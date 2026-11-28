@@ -153,7 +153,7 @@ those outlive the rig by weeks. One that reaches the live display takes the oper
 keyboard shortcuts, or the keyboard itself. Anything one launches, such as a terminal
 opened from a shortcut, inherits the dead bus, and so does every program started from
 it: Scribobulate started there cannot find its running copy and starts a second one.
-The gtk4-rs skill (AP-300 family, "a private display is not a sandbox") has the measured
+GTK4Rs/AP-398 (and the gtk4-rs skill's "a private display is not a sandbox") has the measured
 detail.
 
 - Run GUI tests and app launches only through `scripts/gtk-run.sh` or

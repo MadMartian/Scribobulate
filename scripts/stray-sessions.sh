@@ -20,11 +20,11 @@
 # answering; and anything such a daemon launches — a Konsole from a shortcut — inherits
 # the dead bus, so every program started from that terminal runs cut off from the
 # desktop (Scribobulate, for one, can no longer find its running copy and starts a
-# second). POLICY § Test rigs and the live desktop; gtk4-rs skill AP-300 family.
+# second). POLICY § Test rigs and the live desktop; gtk4-rs skill GTK4Rs/AP-398.
 #
 # "Stray" is decided by the BUS, never by process name: the same daemons run on the real
 # desktop under identical names, and matching by name is how a teardown kills the
-# operator's own (gtk4-rs skill AP-132). The live bus is never a stray, whatever its state.
+# operator's own (GTK4Rs/AP-132). The live bus is never a stray, whatever its state.
 set -u
 
 reap=false
