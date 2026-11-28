@@ -56,6 +56,22 @@ PIDS=()
 cleanup() {
     for p in "${PIDS[@]}"; do kill -CONT "$p" 2>/dev/null || true; kill "$p" 2>/dev/null || true; done
     wait 2>/dev/null || true
+    # What the private bus started for us (KWin's kglobalaccel5, portals) is no PID we
+    # hold, and it outlives the bus. Stop every process carrying THIS bus's address —
+    # never match by name, the desktop runs the same daemons (POLICY § Test rigs and
+    # the live desktop).
+    local d environ strays=()
+    for d in /proc/[0-9]*; do
+        [ "${d#/proc/}" = "$$" ] && continue
+        [ -O "$d" ] && [ -r "$d/environ" ] || continue
+        environ=$({ tr '\0' '\n' < "$d/environ"; } 2>/dev/null) || continue
+        case "$environ" in *"DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"*) strays+=("${d#/proc/}") ;; esac
+    done
+    if [ "${#strays[@]}" -gt 0 ]; then
+        kill "${strays[@]}" 2>/dev/null || true
+        sleep 0.5
+        kill -9 "${strays[@]}" 2>/dev/null || true
+    fi
 }
 trap cleanup EXIT
 

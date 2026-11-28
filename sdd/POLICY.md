@@ -145,6 +145,32 @@ per-render series, because no render repeats it.
   actually run. One without the other is incomplete.
 - A new TDD section lands together with its manual-test section.
 
+### Test rigs and the live desktop
+
+Set by the operator. A test rig's private D-Bus session can start the desktop's own
+services (KDE's `kglobalaccel5`, `kactivitymanagerd`, `xdg-desktop-portal-kde`), and
+those outlive the rig by weeks. One that reaches the live display takes the operator's
+keyboard shortcuts, or the keyboard itself. Anything one launches, such as a terminal
+opened from a shortcut, inherits the dead bus, and so does every program started from
+it: Scribobulate started there cannot find its running copy and starts a second one.
+The gtk4-rs skill (AP-300 family, "a private display is not a sandbox") has the measured
+detail.
+
+- Run GUI tests and app launches only through `scripts/gtk-run.sh` or
+  `scripts/winplace-rig.sh`. Both start the private bus inside a private display and
+  stop what that bus started when they exit. Do not build a private bus or display by
+  hand (`dbus-daemon`, a bare `dbus-run-session`, `Xvfb` plus a bus).
+- If a hand-built rig is unavoidable, start nothing in it with `DISPLAY=:0`, and on exit
+  stop every process whose environment carries the rig's bus address. Match on the
+  address, never on a process name: the same daemons run on the desktop under the same
+  names.
+- **After every testing session, run `scripts/stray-sessions.sh`.** It lists this
+  user's processes left on a session bus that no longer exists. Stop what your session
+  left with `scripts/stray-sessions.sh --reap SECONDS`, where SECONDS covers your
+  session's length; it stops only processes that young. Report anything older to the
+  operator instead of stopping it: those are usually the operator's own programs,
+  started through an earlier stray, and stopping them loses their windows.
+
 ### Footprint verification
 
 **VRAM ceiling: 50 MiB on every platform — hard limit, no exceptions.** It is the
