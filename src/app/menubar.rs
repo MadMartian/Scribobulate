@@ -451,6 +451,63 @@ fn assemble_view_menu(parts: &ViewSections) -> (Menu, Menu) {
     (outer, documents_menu)
 }
 
+/// One Annotate command as every surface offering it shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AnnotateItem {
+    /// The plain label; `mnem` gives its access-key form.
+    pub(crate) label: &'static str,
+    /// The detailed action name (`win.suggest`).
+    pub(crate) action: &'static str,
+    /// The action's string target, if it takes one.
+    pub(crate) target: Option<&'static str>,
+    /// The toolbar button's glyph; the menus show the label alone.
+    pub(crate) icon: crate::icons::Icon,
+}
+
+impl AnnotateItem {
+    /// The detailed action name (`win.suggest::add`), the key its shortcut is bound to.
+    pub(crate) fn detailed_action(&self) -> String {
+        match self.target {
+            Some(t) => format!("{}::{t}", self.action),
+            None => self.action.to_string(),
+        }
+    }
+
+    /// The shortcut every surface shows for this command, if it has one.
+    pub(crate) fn accel(&self) -> Option<&'static str> {
+        crate::app::inline_accel(&self.detailed_action())
+    }
+}
+
+/// The Annotate commands, shared by the Edit menu, the document context menu and the
+/// toolbar's Annotate section so all three list the same items in the same order.
+pub(crate) const ANNOTATE_SUBMENU: [AnnotateItem; 4] = [
+    AnnotateItem {
+        label: "Comment",
+        action: "win.annotate",
+        target: None,
+        icon: crate::icons::Icon::AnnotateComment,
+    },
+    AnnotateItem {
+        label: "Add",
+        action: "win.suggest",
+        target: Some("add"),
+        icon: crate::icons::Icon::AnnotateAdd,
+    },
+    AnnotateItem {
+        label: "Replace",
+        action: "win.suggest",
+        target: Some("replace"),
+        icon: crate::icons::Icon::AnnotateReplace,
+    },
+    AnnotateItem {
+        label: "Delete",
+        action: "win.suggest",
+        target: Some("delete"),
+        icon: crate::icons::Icon::AnnotateDelete,
+    },
+];
+
 /// Edit menu: the EDIT_CMDS commands and an editor section mirroring the GtkSourceView
 /// context menu — Insert Emoji and a Change Case submenu. All menu-only (not in
 /// EDIT_CMDS, so no toolbar buttons). The find bar's option toggles have no menu item:
@@ -462,7 +519,28 @@ fn build_edit_menu() -> Menu {
     // Annotate — an inline-accel command (Ctrl+Alt+M), menu-only here
     // (its toolbar/overlay button lives in the shared Format row); the accel hint is set
     // from the SSOT inline table, like Go To Line / Outline.
-    editor_section.append_item(&item("Annotate", "win.annotate"));
+    // Annotate ▸ — Comment and the three suggested edits (TDD 17.79). The row names the
+    // handler-less `win.annotate-available` so it greys with its items, as Change Case's
+    // row does (see there).
+    let annotate = Menu::new();
+    for crate::app::AnnotateItem {
+        label,
+        action,
+        target,
+        ..
+    } in ANNOTATE_SUBMENU
+    {
+        let menu_item = MenuItem::new(Some(&mnem(label)), None);
+        menu_item
+            .set_action_and_target_value(Some(action), target.map(|t| t.to_variant()).as_ref());
+        annotate.append_item(&menu_item);
+    }
+    let annotate_row = MenuItem::new_submenu(Some(&mnem("Annotate")), &annotate);
+    annotate_row.set_attribute_value(
+        "action",
+        Some(&format!("win.{}", crate::window::ANNOTATE_AVAILABLE).to_variant()),
+    );
+    editor_section.append_item(&annotate_row);
     // The annotation walk, beside the command that creates one. Menu items are how a
     // reader FINDS a keyboard command — a shortcut nobody can discover is reachable
     // only by the people who already knew — and the Action CAM owes every command a
@@ -1116,40 +1194,75 @@ mod tests {
             .into_iter()
             .find_map(|(title, menu)| (title == "_Edit").then_some(menu))
             .expect("the Edit menu");
-        let mut row = None;
-        for i in 0..edit.n_items() {
-            let Some(section) = edit.item_link(i, "section") else {
-                continue;
-            };
-            let section: Menu = section.downcast().expect("a section link is a Menu");
-            for j in 0..section.n_items() {
-                if section.item_link(j, "submenu").is_some()
-                    && section
-                        .item_attribute_value(j, "label", None)
-                        .and_then(|v| v.str().map(str::to_string))
-                        .as_deref()
-                        == Some("Chan_ge Case")
-                {
-                    row = Some((section.clone(), j));
-                }
-            }
-        }
-        let (section, j) = row.expect("Edit has a Change Case submenu row");
-        let attr = |name: &str| {
-            section
-                .item_attribute_value(j, name, None)
+        let label_of = |menu: &Menu, j: i32| {
+            menu.item_attribute_value(j, "label", None)
                 .and_then(|v| v.str().map(str::to_string))
         };
-        assert_eq!(
-            attr("action").as_deref(),
-            Some("win.change-case-available"),
-            "the Change Case row must name an action, or GTK draws it enabled over greyed items"
-        );
-        assert_eq!(
-            attr("hidden-when"),
-            None,
-            "the row greys; it is never hidden"
-        );
+        // The Annotate row (TDD 17.79) is built the same way, for the same reason.
+        let annotate_available = format!("win.{}", crate::window::ANNOTATE_AVAILABLE);
+        for (label, twin) in [
+            ("Chan_ge Case", "win.change-case-available"),
+            ("A_nnotate", annotate_available.as_str()),
+        ] {
+            let mut row = None;
+            for i in 0..edit.n_items() {
+                let Some(section) = edit.item_link(i, "section") else {
+                    continue;
+                };
+                let section: Menu = section.downcast().expect("a section link is a Menu");
+                for j in 0..section.n_items() {
+                    if section.item_link(j, "submenu").is_some()
+                        && label_of(&section, j).as_deref() == Some(label)
+                    {
+                        row = Some((section.clone(), j));
+                    }
+                }
+            }
+            let (section, j) = row.unwrap_or_else(|| panic!("Edit has a {label} submenu row"));
+            let attr = |name: &str| {
+                section
+                    .item_attribute_value(j, name, None)
+                    .and_then(|v| v.str().map(str::to_string))
+            };
+            assert_eq!(
+                attr("action").as_deref(),
+                Some(twin),
+                "the {label} row must name an action, or GTK draws it enabled over greyed items"
+            );
+            assert_eq!(
+                attr("hidden-when"),
+                None,
+                "the row greys; it is never hidden"
+            );
+            if label == "A_nnotate" {
+                let sub: Menu = section
+                    .item_link(j, "submenu")
+                    .and_downcast()
+                    .expect("a submenu link is a Menu");
+                let items: Vec<_> = (0..sub.n_items())
+                    .map(|k| {
+                        let action = sub
+                            .item_attribute_value(k, "action", None)
+                            .and_then(|v| v.str().map(str::to_string));
+                        let target = sub
+                            .item_attribute_value(k, "target", None)
+                            .and_then(|v| v.str().map(str::to_string));
+                        (label_of(&sub, k), action, target)
+                    })
+                    .collect();
+                let expected: Vec<_> = ANNOTATE_SUBMENU
+                    .iter()
+                    .map(|i| {
+                        (
+                            Some(mnem(i.label)),
+                            Some(i.action.to_string()),
+                            i.target.map(str::to_string),
+                        )
+                    })
+                    .collect();
+                assert_eq!(items, expected, "Comment, Add, Replace, Delete");
+            }
+        }
     }
 }
 

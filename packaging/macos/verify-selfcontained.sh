@@ -129,7 +129,11 @@ fi
 echo "   PASS — $checked Mach-O files, every reference internal"
 
 echo ":: Condition 2 — launches with the Homebrew prefix unreadable"
-PROFILE="$(mktemp -t scribo-selfcontained).sb"
+# A private directory, removed on every exit: `mktemp -t X` creates X itself, so appending
+# `.sb` to its name used to strand an empty X in $TMPDIR on every run.
+PROFILE_DIR="$(mktemp -d -t scribo-selfcontained)"
+trap 'rm -rf "$PROFILE_DIR"' EXIT
+PROFILE="$PROFILE_DIR/profile.sb"
 cat > "$PROFILE" <<'PROFILE_EOF'
 (version 1)
 (allow default)
@@ -145,7 +149,6 @@ PROFILE_EOF
 # ours and untranslated. It costs nothing and keeps this invocation independent of the
 # tester's environment, which is the property the previous version of this check lost.
 out="$(LC_ALL=C sandbox-exec -f "$PROFILE" "$BIN" --probe-startup 2>&1 || true)"
-rm -f "$PROFILE"
 
 # Here-strings, never `printf | grep -q`: under pipefail grep quitting at its first match
 # can SIGPIPE the writer and fail the pipeline (rpath.sh's header).

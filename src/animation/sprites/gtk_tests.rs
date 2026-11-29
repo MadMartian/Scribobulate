@@ -38,15 +38,20 @@ fn mapped_host(app: &gtk::Application) -> (gtk::Label, gtk::ApplicationWindow) {
     (host, window)
 }
 
-/// A file-backed sprite reference over `bytes`. The directory is leaked for the test's
-/// lifetime, since the reference is by path.
-fn sprite_file(name: &str, bytes: &[u8]) -> SpriteRef {
-    let dir = Box::leak(Box::new(tempfile::tempdir().expect("tempdir")));
+/// A file-backed sprite reference over `bytes`, with the directory that holds it. The
+/// reference is by path, so the caller binds the directory to a named local (`_dir`, never
+/// `_`) and it lives exactly as long as the test body. Only `sprite::texture` reads the
+/// file, synchronously; decodes run from the bytes it cached, so nothing reads the path
+/// once the body returns. Leaking the directory instead stranded one in the temp
+/// directory per case on every run.
+fn sprite_file(name: &str, bytes: &[u8]) -> (tempfile::TempDir, SpriteRef) {
+    let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join(name), bytes).expect("write fixture");
-    SpriteRef::File(crate::sprite::resolve(dir.path(), name).expect("resolves"))
+    let r = SpriteRef::File(crate::sprite::resolve(dir.path(), name).expect("resolves"));
+    (dir, r)
 }
 
-fn still_sprite() -> SpriteRef {
+fn still_sprite() -> (tempfile::TempDir, SpriteRef) {
     // The smallest fixture that actually decodes — see `sprite::tests::write_test_png`.
     const PNG: &[u8] = &[
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
@@ -58,7 +63,7 @@ fn still_sprite() -> SpriteRef {
     sprite_file("chip.png", PNG)
 }
 
-fn animated_sprite() -> SpriteRef {
+fn animated_sprite() -> (tempfile::TempDir, SpriteRef) {
     sprite_file(
         "anim.webp",
         include_bytes!(concat!(
@@ -76,7 +81,7 @@ fn a_still_sprite_is_returned_unchanged_and_creates_no_driver_state() {
     crate::sprite::clear_cache();
     let app = test_app("still");
     let (host, _window) = mapped_host(&app);
-    let r = still_sprite();
+    let (_dir, r) = still_sprite();
     // A test is a holder too: `release()` before this goes out of scope, exactly as
     // a host widget's `dispose` does. `TableInner`'s drop asserts it.
     let table = SpriteTable::default();
@@ -117,7 +122,7 @@ fn a_resampled_animated_sprite_plays_at_the_requested_size() {
     crate::sprite::clear_cache();
     let app = test_app("scaled");
     let (host, window) = mapped_host(&app);
-    let r = animated_sprite();
+    let (_dir, r) = animated_sprite();
     // A test is a holder too: `release()` before this goes out of scope, exactly as
     // a host widget's `dispose` does. `TableInner`'s drop asserts it.
     let table = SpriteTable::default();
@@ -163,7 +168,7 @@ fn a_pass_that_does_not_draw_the_sprite_drops_its_driver() {
     crate::sprite::clear_cache();
     let app = test_app("pass");
     let (host, window) = mapped_host(&app);
-    let r = animated_sprite();
+    let (_dir, r) = animated_sprite();
     // A test is a holder too: `release()` before this goes out of scope, exactly as
     // a host widget's `dispose` does. `TableInner`'s drop asserts it.
     let table = SpriteTable::default();
@@ -194,7 +199,7 @@ fn a_pass_that_does_not_draw_the_sprite_drops_its_driver() {
 fn an_unmapped_host_plays_nothing_and_paints_the_still_frame() {
     let _enable = crate::animation::policy::EnableAnimationsGuard::set(true);
     crate::sprite::clear_cache();
-    let r = animated_sprite();
+    let (_dir, r) = animated_sprite();
     let host = gtk::Label::new(Some("never shown"));
     // A test is a holder too: `release()` before this goes out of scope, exactly as
     // a host widget's `dispose` does. `TableInner`'s drop asserts it.
@@ -237,7 +242,7 @@ fn a_decode_outlived_by_its_own_driver_is_refused_by_the_rebuilt_one() {
 
     let app = test_app("stale-driver");
     let (host, window) = mapped_host(&app);
-    let r = animated_sprite();
+    let (_dir, r) = animated_sprite();
     // A test is a holder too: `release()` before this goes out of scope, exactly as
     // a host widget's `dispose` does. `TableInner`'s drop asserts it.
     let table = SpriteTable::default();
@@ -328,7 +333,7 @@ fn a_failing_test_that_never_released_its_table_unwinds_cleanly() {
     crate::sprite::clear_cache();
     let app = test_app("unwind");
     let (host, _window) = mapped_host(&app);
-    let r = animated_sprite();
+    let (_dir, r) = animated_sprite();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let table = SpriteTable::default();
         table.begin_pass();
