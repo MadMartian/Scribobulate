@@ -9,7 +9,7 @@
 # Usage:
 #   scripts/gen-splash.sh capture     # stage 1: render every per-frame shot
 #   scripts/gen-splash.sh composite   # stage 2: composite every keyframe
-#   scripts/gen-splash.sh <frameID>   # capture + composite ONE frame (A|B|C|D|E)
+#   scripts/gen-splash.sh <frameID>   # capture + composite ONE frame (A|B|C|D|E|F)
 #   scripts/gen-splash.sh encode      # stage 3+4: tween + encode webp/gif
 #   scripts/gen-splash.sh all         # the whole pipeline (default)
 #
@@ -82,11 +82,14 @@ export GTK_THEME="${GTK_THEME:-Adwaita:dark}"
 
 # ── Per-frame declarative config ──────────────────────────────────────────────
 # SHOT_SPEC entries:  id | fixture.md | theme | view_mode | unsafe | outline | annot | card
-#   theme:     system | sepia | synthwave | terminal
+#   theme:     any built-in theme id (system | sepia | synthwave | terminal |
+#              candy | pixelquest | …)
 #   view_mode: preview | edit | split
 #   outline:   on | off   (the outline sidebar section)
 #   annot:     on | off   (the annotations sidebar section)
-#   card:      on | off   (open the first annotation's card and composite it in)
+#   card:      off | N[,N…]  (open the card of the Nth annotation, in document
+#              order, and composite it in; a list composites one card per entry,
+#              ascending, so one shot can show cards of different kinds)
 # Both sidebar sections are set through the session file's [windows.chrome]
 # table, which is what the app itself writes — NOT by synthesising an F9/F8
 # keystroke. A keystroke has to win a race against first-frame layout and leaves
@@ -98,12 +101,9 @@ declare -A SHOT_SPEC=(
   [b_outline]="outline-showcase.md|system|preview|true|on|off|off"
   [c_arch]="architecture.md|terminal|preview|true|off|off|off"
   [d_sepia]="editing.md|sepia|split|true|off|off|off"
-  [e_annot]="annotated.md|system|preview|true|off|on|on"
+  [e_annot]="annotated.md|pixelquest|preview|true|off|on|1,4"
+  [f_candy]="candy.md|candy|preview|true|off|off|off"
 )
-
-# CARD_PAD: transparent margin added around the captured annotation card so its
-# synthetic drop shadow has somewhere to fall (px, in captured-window pixels).
-CARD_PAD=18
 
 # SHOT_CROP: OPTIONAL zoom. A shot listed here is cropped to "WxH+X+Y" (in the
 # captured 1100x740 window's own pixels) before scaling — a magnified detail card
@@ -121,8 +121,9 @@ declare -A FRAME_SHOTS=(
   [C]="c_arch"
   [D]="d_sepia"
   [E]="e_annot"
+  [F]="f_candy"
 )
-FRAME_ORDER=(A B C D E)   # animation cycle order (loops back A after E)
+FRAME_ORDER=(A B C D E F)   # animation cycle order (loops back A after F)
 
 # place_shots FRAME_ID — echo one "<shot> <x> <y> <scalePct>" line per placement.
 # Frame A overlaps two shots diagonally; every other frame centers its single
@@ -151,6 +152,7 @@ place_shots() {
     # left and the margin chips on the right, and any crop tight enough to
     # enlarge the text drops one edge or the other.
     E) place_centered "$1" 110 -10  12 ;;
+    F) place_centered "$1" 110  12 -10 ;;
     *) place_centered "$1" 92 0 0 ;;
   esac
 }
@@ -238,54 +240,38 @@ show_unsafe_images = $unsafe
 EOF
 }
 
-# overlay_card DISPLAY TOPLEVEL_WID SHOT_PNG — composite the open annotation card
-# into an already-captured window shot, at the position it actually occupies.
+# overlay_card DISPLAY TOPLEVEL_WID BASE_PNG SHOT_PNG — composite the annotation
+# card open right now into SHOT_PNG, at the spot it occupies.
 #
-# A GTK4 popover is its own X toplevel, NOT a child of the window it points at, so
-# `xwd -id <toplevel>` cannot see it — and, measured here, neither can `xwd -root`
-# under bare Xvfb (the card's own X window exists and reports its geometry, but its
-# contents are not in the root capture). What DOES work is capturing the card's
-# window by id and pasting it where its geometry says it sits, which is also the only
-# route that keeps the rest of the shot exactly as the app drew it.
-#
-# The card is drawn on an ARGB surface, so everything outside its rounded body and
-# its arrow comes back as near-black rather than transparent; `-transparent black`
-# with a fuzz well under the card's own background (37,41,44) restores the shape
-# without eating any of it. The drop shadow is synthetic — a bare Xvfb has no
-# compositor to cast one — and is what makes the card read as being ABOVE the page
-# rather than pasted into it.
+# The card is drawn INSIDE the toplevel's own X window (it has no X window of its
+# own), so a capture of the window with the card open is the base capture plus the
+# card. The difference against BASE_PNG (the same window before any card opened) is
+# therefore exactly the card, rounded corners and shadow included, and is used as
+# the mask that lifts it out. This composites the card as the app drew it: no
+# synthetic shadow, and no near-black ARGB margin. (The retired route captured a
+# separate popover window and keyed out its black margin, which left a thick black
+# border around the card.) Masking rather than cropping a rectangle lets a second
+# card land beside the first without a rectangle of plain page painting over it.
 overlay_card() {
-  local disp="$1" wid="$2" shot="$3"
-  local X Y WIDTH HEIGHT
-  eval "$(DISPLAY="$disp" xdotool getwindowgeometry --shell "$wid")"
-  local win_x="$X" win_y="$Y"
-  # The card is the one other window with real area: every remaining GTK helper
-  # surface is 1x1, and the toplevel is excluded by id.
-  local pop="" pw=0 ph=0 px=0 py=0 w
-  for w in $(DISPLAY="$disp" xdotool search --name "" 2>/dev/null || true); do
-    [ "$w" = "$wid" ] && continue
-    WIDTH=""; HEIGHT=""; X=""; Y=""
-    eval "$(DISPLAY="$disp" xdotool getwindowgeometry --shell "$w" 2>/dev/null)" || continue
-    [ -n "$WIDTH" ] && [ -n "$HEIGHT" ] || continue
-    [ "$((WIDTH*HEIGHT))" -lt 8000 ] && continue
-    [ "$WIDTH" -ge "$WIN_W" ] && continue
-    pop="$w"; pw="$WIDTH"; ph="$HEIGHT"; px="$X"; py="$Y"; break
-  done
+  local disp="$1" wid="$2" base="$3" shot="$4"
+  local raw; raw="$(mktemp /tmp/scrib-card.XXXXXX.png)"
+  DISPLAY="$disp" xwd -id "$wid" 2>/dev/null | magick xwd:- "$raw"
+  local bbox
+  bbox="$(magick "$base" "$raw" -compose difference -composite -threshold 2% -format '%@' info:)"
   # FATAL: the frame exists to show the card. Without it the shot is a plain
   # annotated document that composites and encodes perfectly — the failure would
   # only ever be noticed by someone looking at the published animation.
-  [ -n "$pop" ] || { echo "ERROR: annotation card never opened (no popover window found)" >&2; return 1; }
-  local raw; raw="$(mktemp /tmp/scrib-card.XXXXXX.png)"
-  DISPLAY="$disp" xwd -id "$pop" 2>/dev/null | magick xwd:- "$raw"
-  local pad="$CARD_PAD"
-  magick "$shot" \
-    \( "$raw" -fuzz 8% -transparent black -write mpr:card +delete \
-       -size "$((pw+2*pad))x$((ph+2*pad))" xc:none \
-       \( mpr:card -alpha extract -blur 0x6 -level 0%,55% \
-          -background black -alpha shape \) -geometry "+${pad}+$((pad+5))" -composite \
-       mpr:card -geometry "+${pad}+${pad}" -composite \) \
-    -geometry "+$((px-win_x-pad))+$((py-win_y-pad))" -composite "$shot"
+  case "$bbox" in
+    0x0*|"") rm -f "$raw"
+             echo "ERROR: annotation card never opened (capture identical to the base)" >&2
+             return 1 ;;
+  esac
+  magick "$shot" "$raw" \
+    \( "$base" "$raw" -compose difference -composite -colorspace gray -threshold 1% \
+       -morphology dilate disk:2 \) \
+    -compose over -composite "$shot"
   rm -f "$raw"
+  echo "  card at $bbox"
 }
 
 # capture_shot <id> — render the app headless per SHOT_SPEC[id] -> $SHOTS/<id>.png.
@@ -361,20 +347,26 @@ capture_shot() {
     done
     [ -n "$sized" ] || { echo "ERROR: $id never resized to ${WIN_W}x${WIN_H} (stuck at ${WIDTH:-?}x${HEIGHT:-?})" >&2; return 1; }
     sleep "$SETTLE_SECS"
-    # Open the first annotation's card BEFORE the capture, by ACTION rather than by
-    # clicking its chip: `win.next-annotation` is the same code path the chip click
-    # ends in (`navigate_to_annotation` -> `open_marker_popover_at`), and a keyboard
-    # accelerator needs no chip coordinates — which are a function of the view width,
-    # the theme's margins and the zoom, and would have to be re-derived by hand every
-    # time any of the three moved.
-    if [ "$card" = "on" ]; then
-      DISPLAY="$DISP" xdotool windowfocus "$wid"; sleep 0.4
-      DISPLAY="$DISP" xdotool key ctrl+alt+n
-      sleep 1.5
-    fi
     # xwd reads the window directly, avoiding ImageMagick's flaky XShm under Xvfb.
     DISPLAY="$DISP" xwd -id "$wid" 2>/dev/null | magick xwd:- "$SHOTS/$id.png"
-    [ "$card" = "on" ] && overlay_card "$DISP" "$wid" "$SHOTS/$id.png"
+    local base; base="$(mktemp /tmp/scrib-base.XXXXXX.png)"; cp "$SHOTS/$id.png" "$base"
+    # Open each listed annotation's card by ACTION rather than by clicking its chip:
+    # `win.next-annotation` is the same code path the chip click ends in
+    # (`navigate_to_annotation` -> `open_marker_popover_at`), and a keyboard
+    # accelerator needs no chip coordinates — which are a function of the view width,
+    # the theme's margins and the zoom, and would have to be re-derived by hand every
+    # time any of the three moved. Only one card is open at a time, so each is
+    # composited into the shot as it opens; the next step retargets the card.
+    if [ "$card" != "off" ]; then
+      DISPLAY="$DISP" xdotool windowfocus "$wid"; sleep 0.4
+      local at=0 n
+      for n in ${card//,/ }; do
+        while [ "$at" -lt "$n" ]; do DISPLAY="$DISP" xdotool key ctrl+alt+n; sleep 0.3; at=$((at+1)); done
+        sleep 1.5
+        overlay_card "$DISP" "$wid" "$base" "$SHOTS/$id.png" || { rm -f "$base"; return 1; }
+      done
+    fi
+    rm -f "$base"
     echo "captured $id.png ($theme/$mode, outline=$outline, annot=$annot, card=$card) on $DISP"
   else
     # FATAL, not a warning: with no window there is no shot, and the composite stage
@@ -571,7 +563,7 @@ case "${1:-all}" in
   capture)      stage_capture ;;
   composite)    stage_composite ;;
   encode)       encode ;;
-  A|B|C|D|E)    one_frame "$1" ;;
+  A|B|C|D|E|F)  one_frame "$1" ;;
   all)          stage_capture; stage_composite; encode ;;
-  *) echo "usage: $0 {capture|composite|encode|A|B|C|D|all}" >&2; exit 2 ;;
+  *) echo "usage: $0 {capture|composite|encode|A|B|C|D|E|F|all}" >&2; exit 2 ;;
 esac
