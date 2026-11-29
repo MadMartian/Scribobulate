@@ -68,7 +68,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | F | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which predates the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | High |
 | G | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
 | H | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
-| J | Mac | Test | A macOS lifecycle test's positive control (`a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen`) intermittently finds GDK already reading the zoomed window as maximized — twice on 2026-11-26; green on re-run | Low |
+| J | Mac | Test | A macOS lifecycle test's positive control (`a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen`) intermittently finds GDK already reading the zoomed window as maximized — twice on CI on 2026-11-26, once locally on 2026-11-28; green on re-run | Low |
 | I | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | K | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
 | L | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
@@ -441,7 +441,9 @@ on both the old and the new code, unloaded. Mac: green on every CI run; one loca
 full macOS pipeline (2026-10-27, Paragraph case, editor top 441 where 442 was expected: an
 off-by-one, not the Windows "top 0" shape), and 5 of 5 module reruns passed; a second sighting
 of that same Paragraph 441/442 shape in a full pipeline on 2026-10-29, again with 5 of 5 module
-reruns passing and the pipeline green on re-run. Not reproduced locally on Windows.
+reruns passing and the pipeline green on re-run; a third, 2026-11-28, in
+`handing_the_split_driver_to_the_editor_keeps_a_heading_at_the_top_of_the_preview`
+(441 where 442 was expected), passing 2 of 2 alone. Not reproduced locally on Windows.
 
 **Suspects, unmeasured**: the editor's scroll to the park line is an animated `scroll_to_mark`
 that lands in stages (GTK4Rs/AP-14, GTK4Rs/AP-115), and the helpers' settle may time out on a
@@ -507,7 +509,11 @@ branch onto master): same test, same positive-control panic at `lifecycle.rs`, w
 `gdk_frame_timings_presented() called on skipped frame` just before; 898 others passed,
 master's own run on the identical tree had passed, and the failed job passed on re-run.
 
-**What is known**: two sightings in one day, both on CI, both on identical trees that
+**Third sighting** (2026-11-28, `mac` seat, a local full step-5 run on the 2026-11-28 master): same
+test, same positive-control panic at `lifecycle.rs`; it passed in that seat's previous run
+and 2 of 2 alone. The first sighting off CI, so a slow runner is not required.
+
+**What is known**: three sightings, two on CI and one local, each on a tree that
 passed elsewhere. The control asserts what GDK reports while a sibling
 window's full-screen Space is current, which depends on AppKit's Space transition having
 finished; a slow runner may read it before or after.
