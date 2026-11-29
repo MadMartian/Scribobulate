@@ -57,7 +57,11 @@ fi
 
 echo ":: Generating scribobulate.icns from $(basename "$SVG")"
 mkdir -p "$OUT_DIR"
-ICONSET="$(mktemp -d)/scribobulate.iconset"
+# The iconset's parent is a fresh directory nothing else uses; remove it on every exit
+# path, or each bundle strands ~350K in $TMPDIR.
+ICONSET_ROOT="$(mktemp -d)"
+trap 'rm -rf "$ICONSET_ROOT"' EXIT
+ICONSET="$ICONSET_ROOT/scribobulate.iconset"
 mkdir -p "$ICONSET"
 for size in 16 32 128 256 512; do
     render "$size"           "$ICONSET/icon_${size}x${size}.png"
