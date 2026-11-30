@@ -116,7 +116,7 @@ pub(crate) const fn host() -> Platform {
 /// own binding happened to win the contest first. `XF86Back`/`XF86Forward` and the
 /// two mouse thumb buttons are unaffected (TDD §23.6 declares them platform-neutral
 /// aliases already).
-const MAC_RESERVED: [(&str, &str); 6] = [
+const MAC_RESERVED: [(&str, &str); 9] = [
     // Cmd+H hides the application on every Mac. Find & Replace moves to the
     // macOS convention for it, Cmd+Option+F.
     ("<Primary>h", "<Meta><Alt>f"),
@@ -134,6 +134,17 @@ const MAC_RESERVED: [(&str, &str); 6] = [
     // macOS convention for list levels, works there as everywhere.
     ("<Primary>bracketright", "<Meta><Control>bracketright"),
     ("<Primary>bracketleft", "<Meta><Control>bracketleft"),
+    // The three view modes declare Option chords. Option composes a character on a
+    // Mac before GTK matches a shortcut, and a SHIFTED Option chord then matches
+    // neither exactly nor partially: Option+Shift+V and Option+Shift+E type "◊" and
+    // "´" into the editor and switch nothing (ISSUES O). Cmd+Ctrl composes nothing,
+    // as Indent's rows above show. Numbered in the View menu's order; Cmd+1…6 stay
+    // free for headings (sdd/PLAN.keymaps.md).
+    ("<Alt><Shift>v", "<Meta><Control>1"),
+    ("<Alt><Shift>e", "<Meta><Control>2"),
+    // Option+2 itself still fires (an unshifted Option chord matches partially), but
+    // a lone Option digit beside two Cmd+Ctrl digits would be a set nobody can guess.
+    ("<Alt>2", "<Meta><Control>3"),
 ];
 
 /// `accel` as `platform` spells it. Borrowed unchanged whenever nothing moves,
@@ -439,6 +450,39 @@ mod tests {
                      unreachable from the keyboard. Add an entry to MAC_RESERVED."
                 );
             }
+        }
+    }
+
+    /// **No macOS binding may be a Shift+Option chord on a letter or digit without
+    /// Command.** Option composes a character on a Mac before GTK matches a shortcut:
+    /// the key event's keyval is the composed glyph (Option+Shift+E is "´"), the
+    /// exact match wants the plain letter, and the partial match wants the same
+    /// shift level, which Shift+Option is not. Neither matches, and the glyph is
+    /// typed into the focused editor instead (ISSUES O). The class, not the three
+    /// view-mode rows that first hit it.
+    ///
+    /// Command exempts a chord, by measurement rather than by trace: on GTK 4.22.4,
+    /// Command+Option+Shift+F (`win.copy-path`) fires while Option+Shift+E in the
+    /// same window types "´". An unshifted Option chord is not covered either:
+    /// Option+2 fires, because the partial match finds the same shift level.
+    ///
+    /// MUTATION-CHECKED: removing the view-mode rows from `MAC_RESERVED` fails this
+    /// on `win.view-mode::preview`, the first of the two it would reach.
+    #[test]
+    fn no_mac_binding_is_a_shifted_option_chord_on_a_letter_or_digit() {
+        for (action, accel) in accelerator_bindings_for(Platform::Mac) {
+            let (modifiers, key) = keystroke(&accel);
+            let composing = modifiers.contains(&"<Alt>")
+                && modifiers.contains(&"<Shift>")
+                && !modifiers.contains(&"<Meta>");
+            let printable =
+                key.chars().count() == 1 && key.chars().all(|c| c.is_ascii_alphanumeric());
+            assert!(
+                !(composing && printable),
+                "{action:?} binds {accel:?} on macOS: Option+Shift composes a character \
+                 there, so the shortcut never fires and the character is typed instead. \
+                 Add an entry to MAC_RESERVED."
+            );
         }
     }
 
