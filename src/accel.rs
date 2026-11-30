@@ -137,9 +137,9 @@ const MAC_RESERVED: [(&str, &str); 9] = [
     // The three view modes declare Option chords. Option composes a character on a
     // Mac before GTK matches a shortcut, and a SHIFTED Option chord then matches
     // neither exactly nor partially: Option+Shift+V and Option+Shift+E type "◊" and
-    // "´" into the editor and switch nothing (ISSUES O). Cmd+Ctrl composes nothing,
+    // "´" into the editor and switch nothing. Cmd+Ctrl composes nothing,
     // as Indent's rows above show. Numbered in the View menu's order; Cmd+1…6 stay
-    // free for headings (sdd/PLAN.keymaps.md).
+    // free for headings, which Markdown editors put there.
     ("<Alt><Shift>v", "<Meta><Control>1"),
     ("<Alt><Shift>e", "<Meta><Control>2"),
     // Option+2 itself still fires (an unshifted Option chord matches partially), but
@@ -458,7 +458,7 @@ mod tests {
     /// the key event's keyval is the composed glyph (Option+Shift+E is "´"), the
     /// exact match wants the plain letter, and the partial match wants the same
     /// shift level, which Shift+Option is not. Neither matches, and the glyph is
-    /// typed into the focused editor instead (ISSUES O). The class, not the three
+    /// typed into the focused editor instead. The class, not the three
     /// view-mode rows that first hit it.
     ///
     /// Command exempts a chord, by measurement rather than by trace: on GTK 4.22.4,
