@@ -644,7 +644,11 @@ FLOOR=80
 # raises it; adding it without tests lowers it and the gate goes red with no reading in
 # which that is ordinary drift. `FLOOR` may only be lowered in a change that raises this
 # one — see the header.
-FLOOR_FULL=94
+#
+# RAISED 94 -> 95 by operator decision, 2026-11-29: MEASURED 95.55 on the reference host
+# (231 files, scope-checked) with the Focus Here change. The margin is now about half a
+# point, not a full one.
+FLOOR_FULL=95
 
 # How long leg B may take before a wedge is called. The suite is ~2 min uninstrumented
 # and ~4 min under llvm-cov on the reference host; this is a WEDGE bound, not a duration
