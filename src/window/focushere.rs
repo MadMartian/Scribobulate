@@ -783,12 +783,13 @@ mod gtk_integration_tests {
 
         let pv: gtk::TextView = preview_view(&window).expect("a preview").upcast();
         select_in_editor_text(&st, &doc, "line 12\n");
-        // The split sync has the preview near line 390 now; line 12 is off its screen.
-        until(
-            Clock::Frame,
-            "the preview to follow the editor down",
-            || pv.visible_rect().y() > 2000,
-        );
+        // Park the preview near the document's end, line 12 far off its screen. Explicitly:
+        // whether the split sync has carried it down by now varies by platform (macOS CI).
+        let near_end = pv.buffer().line_count() - 5;
+        panescroll::preview_to_line(&st, near_end);
+        until(Clock::Frame, "the preview to reach the end", || {
+            pv.visible_rect().y() > 2000
+        });
         let target_on_screen = |tv: &gtk::TextView| {
             let buf = tv.buffer();
             let text = buf.slice(&buf.start_iter(), &buf.end_iter(), true);
@@ -985,5 +986,25 @@ mod gtk_integration_tests {
             "the queued live-preview render wiped the selection"
         );
         window.destroy();
+    }
+
+    /// A window closed while a glow plays tears the glow down without a GLib-CRITICAL
+    /// (fatal under `G_DEBUG=fatal-criticals`): its tick, its after-paint handler on the
+    /// view's frame clock and its marks all go with the window.
+    #[gtktest::test]
+    fn closing_the_window_mid_glow_tears_the_glow_down_quietly() {
+        let _motion = crate::widgets::spotlight::MotionOverride::set(true);
+        let (window, st) = window_in("focushere.closemidglow", ViewMode::Split);
+        let overlay = st.split.editor_overlay();
+        select_in_preview(&window, "omega");
+        WidgetExt::activate_action(&window, &format!("win.{TO_EDITOR}"), None).unwrap();
+        until(Clock::Idle, "the spotlight to start", || {
+            spotlights(&overlay) == 1
+        });
+        drop(overlay);
+        drop(st);
+        window.destroy();
+        drop(window);
+        crate::testpump::drain_for(Clock::Frame, std::time::Duration::from_millis(300));
     }
 }
