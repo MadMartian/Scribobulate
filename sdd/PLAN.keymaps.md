@@ -150,6 +150,19 @@ features.
   The Keyboard Shortcuts window says where the file lives.
 - **Starting from another platform's keymap** (`base = "macos"` in a reader's file) is
   not in the first cut. Nothing in the design prevents adding it.
+- **No command loses its shortcut.** The 29 commands with no platform convention keep
+  one, chosen by us under these rules, on every platform:
+  - not on that platform's never-bind list (below);
+  - no Alt on Linux or Windows (Alt+letter opens menus), no Option on macOS (Option
+    composes characters first);
+  - no Shift on a digit or punctuation key: GTK's matcher only case-maps letters, so
+    Ctrl+Shift+1 or Ctrl+Shift+] never fires (GTK4Rs/AP-51);
+  - the same letter on every platform where possible, Ctrl on Linux and Windows and Cmd
+    on macOS, so a reader moving between machines finds the same key.
+  Commands whose current shortcut already meets the rules keep it (Focus Here Ctrl+J,
+  the F8 and Shift+F8/F9 sidebar keys, Strikethrough, Superscript, Subscript, Insert
+  Table, and Code Span everywhere but macOS, where Cmd+` switches windows). The rest get
+  new ones, proposed in "Our own shortcuts" below.
 - **Windows Redo is Ctrl+Y only**, not Ctrl+Shift+Z beside it.
 - **At most two shortcuts per command.** A keymap entry is one keystroke, two, or
   none. The first is the one every surface shows; the second is an alternate that also
@@ -162,9 +175,9 @@ features.
 From the researcher's survey (2026-11-30): OS vendor guidance first (GNOME HIG and
 KDE `KStandardShortcut`, Microsoft's do-not-reassign list and Win32 UX guide, Apple HIG
 and Apple Support), then Typora, iA Writer and VS Code where the OS is silent. Full
-table with sources and confidence: [scribobulate-keymap-conventions.md](../../../../AI/Research/scribobulate-keymap-conventions.md)
+table with sources and confidence: [scribobulate-keymap-conventions.md](file:///home/jonathan/Documents/Projects/AI/Research/scribobulate-keymap-conventions.md)
 (outside this repository, so the link resolves only on the Linux seat's machine). The base files take these. Brackets mark the alternate; "—"
-means no convention exists, which Q7 below decides.
+means no convention exists; those take our own shortcut (Decisions above).
 
 | Command | Linux | Windows | macOS |
 |---|---|---|---|
@@ -210,9 +223,52 @@ What changes against today, beyond the macOS spelling:
   reserved on Windows).
 - **Next / Previous Tab drop Ctrl+Tab** (it moves focus in GTK and GNOME). On macOS they
   are Control+Page Down/Up, not Command.
-- **Keyboard Shortcuts is Ctrl+? on Linux and macOS and F1 on Windows.** GNOME gives F1 to
+- **Keyboard Shortcuts is Ctrl+? on Linux, Cmd+? on macOS and F1 on Windows.** GNOME gives F1 to
   Help, a different command.
 - **Close Tab on Windows is Ctrl+F4**, with Ctrl+W as the alternate.
+
+### Our own shortcuts (proposed, for review)
+
+For the commands with no convention, from the researcher under the rules in Decisions.
+One shortcut each, the same key on all three platforms (Ctrl on Linux and Windows, Cmd
+on macOS) unless noted. Unshifted punctuation (`'`, `/`, `\`) and function keys are
+used where a letter would collide; Shift on a function key is safe, Shift on a digit or
+punctuation key is not.
+
+| Command | Shortcut | Why, and what else uses it |
+|---|---|---|
+| Edit | Ctrl+E | E for edit. Explorer's search focus; iA Writer (Windows) Library |
+| Preview | Ctrl+8 | Ctrl+P is Print. 8 sits past headings 1–6. Browsers' eighth tab |
+| Side by Side | Ctrl+\ | VS Code's Split Editor, the same job |
+| Save All | Ctrl+7 | S and Shift+S are taken. Weak mnemonic. Browsers' seventh tab |
+| Copy Full Path | Shift+F2 | Beside Rename on F2 |
+| Move Tab to New Window | Ctrl+Shift+M | M for move. VS Code Problems panel |
+| Highlight | Ctrl+Shift+H | Ctrl+H stays Replace. VS Code replace-in-files |
+| Code Block | Ctrl+Shift+K | Typora's fence shortcut. VS Code delete line |
+| Quote | Ctrl+' | Q quits, and Cmd+Shift+Q logs out on a Mac. The key moves on non-US layouts |
+| Bulleted List | Ctrl+Shift+L | L for list. VS Code select all occurrences |
+| Numbered List | Ctrl+Shift+O | O for ordered. VS Code Go to Symbol |
+| Task List | Ctrl+Shift+E | Y would sit on Windows Redo. VS Code Explorer |
+| Horizontal Rule | Ctrl+9 | Minus is Zoom Out. Browsers' last tab |
+| Insert Image | Ctrl+Shift+I | Typora's image shortcut. Browser developer tools |
+| Comment | Ctrl+/ | iA Writer and VS Code comment. Shares the key with Ctrl+? (a different keystroke) |
+| Suggest Addition | Ctrl+Shift+A | GNOME lists it as Deselect All, which this app does not have |
+| Suggest Replacement | Ctrl+Shift+R | Browsers' hard reload |
+| Suggest Deletion | Ctrl+Shift+D | Chrome's bookmark all tabs |
+| Next Annotation | F7 | Beside Annotations on F8. Word's spelling check |
+| Previous Annotation | Shift+F7 | |
+| Code Span (macOS) | Ctrl+` | Control, not Cmd: Cmd+` switches windows |
+| Outline (macOS) | F9 | As on Linux and Windows |
+| Rename Document (macOS) | F2 | As on Linux and Windows; Finder uses Return |
+
+Left unused on purpose: Ctrl+Shift+U (IBus Unicode entry), Ctrl+Shift+V (Paste
+Special), Ctrl+Shift+Y (beside Windows Redo), Ctrl+Shift+J (browser console),
+Ctrl+Shift+Q / Cmd+Shift+Q (log out).
+
+> **For review.** Ctrl+7/8/9 for Save All, Preview and Horizontal Rule are the weakest
+> picks: no mnemonic, chosen because the letters are taken. On macOS the view modes are
+> Cmd+Ctrl+1/2/3 today; this table moves them again to Cmd+E / Cmd+8 / Cmd+\ so all
+> three platforms match. Annotate anything you would change.
 
 **Never bind** (each platform's reserved keys, summarised; full lists in the survey):
 - *Linux*: any Super chord; Alt as a shortcut modifier (Alt+letter is an access key);
@@ -222,19 +278,11 @@ What changes against today, beyond the macOS spelling:
   Alt+F6; any Windows-key chord.
 - *macOS*: Cmd+H, Cmd+Option+H, Cmd+M, Cmd+Option+M, Cmd+Q (Quit only), Cmd+Shift+Q,
   Cmd+Option+Shift+Q, Cmd+Tab, Cmd+`, Cmd+Space, Cmd+Option+Esc, Cmd+Ctrl+F, Ctrl+arrows,
-  Cmd+Shift+3/4/5, Cmd+Option+W, Cmd+T, Cmd+U, Cmd+Option+T. **And any Option or
-  Option+Shift chord on a letter or digit**: Option composes a character first, and
-  GTK's matcher then fails a shifted Option chord outright (see Technical details).
-
-### Open
-
-> **Q7. Commands with no convention.** About 30 commands have no platform shortcut.
-> The researcher's advice is to leave them unbound by default rather than keep today's
-> Alt chords. The alternative is to give them our own shortcuts, chosen from keys no
-> platform reserves and with no Alt (Linux, Windows) or Option (macOS). Losing them
-> would cost the formatting and annotation shortcuts writers use most. Recommendation:
-> give our own shortcuts to the view modes, the formatting commands and the annotation
-> commands; leave the rest unbound. Which do you want?
+  Cmd+Shift+3/4/5, Cmd+Option+W, Cmd+T, Cmd+U, Cmd+Option+T. **And any Option+Shift
+  chord on a letter or digit without Cmd**: Option composes a character first, and
+  GTK's matcher then fails it outright (see Technical details). Measured on GTK 4.22.4,
+  Cmd+Option+Shift+F does fire, and so does an unshifted Option chord; the keymap's
+  own rule (no Option at all) is stricter than GTK requires, for predictability.
 
 ## Proposed TDD Rubrics
 
@@ -304,7 +352,13 @@ What changes against today, beyond the macOS spelling:
   `gdk_key_event_matches` needs that keyval exactly, or for a partial match the same
   hardware key at the same shift level (`gdk/gdkevents.c`, about 1867–1912). Option+Shift
   chords are level 1 against a level-0 letter, so they never match. Unshifted Option
-  chords can match partially. Command does not leave group 1.
+  chords can match partially. The trace also said holding Command does not help, but
+  the `mac` seat measured Cmd+Option+Shift+F firing on GTK 4.22.4 while Option+Shift+E
+  typed "´" in the same window. The researcher's follow-up explains it: the GTK
+  matcher still misses, but Copy Full Path is a menu item, and AppKit matches a menu
+  key equivalent from the plain letter plus the modifier mask
+  (`gtkapplication-quartz-menu.c` 268–293, `gdkmacoskeymap.c` 736–739). So a
+  Cmd+Option chord works on macOS only for a command in the menu bar.
 - `gtk_accelerator_parse` reads `<Primary>` as `GDK_CONTROL_MASK` on every backend
   (`gtk/gtkaccelgroup.c` 287–291); Command is `<Meta>`. So "Cmd" in a keymap file is
   `<Meta>` on macOS, and "Ctrl" is `<Control>` everywhere.
