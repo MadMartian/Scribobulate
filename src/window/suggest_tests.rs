@@ -10,10 +10,14 @@ const SETTLE: Duration = Duration::from_millis(300);
 const DOC: &str = "The cat sat.\n\nA dog ran.\n";
 
 fn document_window(id: &str) -> (ApplicationWindow, crate::codeview::CodePreviewView) {
+    window_over(id, DOC)
+}
+
+fn window_over(id: &str, doc: &str) -> (ApplicationWindow, crate::codeview::CodePreviewView) {
     let app = crate::window::testkit::test_app(&format!(
         "com.extollit.scribobulate.integrationtest.{id}"
     ));
-    let win = crate::window::new_window(&app, id, DOC, None);
+    let win = crate::window::new_window(&app, id, doc, None);
     win.present();
     let view = crate::window::zoom::get_preview_view(&win).expect("a preview");
     until(Clock::Frame, "the preview to lay out", || view.height() > 0);
@@ -222,6 +226,46 @@ fn the_toolbar_annotate_section_drives_the_same_commands() {
         until(Clock::Frame, "the deletion", || {
             source(&win).contains("{--cat--}")
         });
+        crate::testpump::destroy_after_tooltip_delay(win.upcast_ref(), || {});
+    });
+}
+
+/// A replacement in one table cell, then another in the next row's cell: each card opens
+/// holding its own cell's text and writes over it. A suggestion changes a cell's text
+/// while the body buffer stays identical (the table is one anchor), so the preview's
+/// in-place refresh must hand every live cell its new copy map — a cell left with the
+/// old one resolved the second selection one byte early, onto the space before it.
+#[gtktest::test]
+fn successive_replacements_in_one_table_each_land_on_their_cell() {
+    use crate::annotate::suggest::SuggestKind;
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let (win, view) = window_over(
+            "suggestcells",
+            "| # | Target |\n|---|---|\n| 1 | P |\n| 2 | P |\n",
+        );
+        for (typed, expected) in [
+            ("G", "| 1 | {~~P~>G~~} |\n| 2 | P |"),
+            ("GP", "| 1 | {~~P~>G~~} |\n| 2 | {~~P~>GP~~} |"),
+        ] {
+            until(Clock::Frame, "the table's cells to lay out", || {
+                crate::preview::scrib_labels(&view)
+                    .is_some_and(|l| l.borrow().iter().any(|c| c.text() == "P" && c.width() > 0))
+            });
+            let cell = crate::preview::scrib_labels(&view)
+                .expect("the table registered its cells")
+                .borrow()
+                .iter()
+                .find(|l| l.text() == "P")
+                .cloned()
+                .expect("a cell reading P");
+            cell.select_region(0, 1);
+            suggest(&win, SuggestKind::Replace);
+            type_into_card(&win, "P", typed);
+            until(Clock::Frame, "the replacement", || {
+                source(&win).contains(expected)
+            });
+        }
         crate::testpump::destroy_after_tooltip_delay(win.upcast_ref(), || {});
     });
 }
