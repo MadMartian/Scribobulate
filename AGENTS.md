@@ -64,6 +64,8 @@ Read all of the above, plus:
   channel (Homebrew, winget, Flathub, a package repository) or a step that feeds one.
 - [`sdd/PLAN.profiling.md`](sdd/PLAN.profiling.md) — before profiling, proposing a
   performance gate, or reaching for a GTK debug channel.
+- [`sdd/PLAN.keymaps.md`](sdd/PLAN.keymaps.md) — before adding or changing a keyboard
+  shortcut, or touching `src/accel.rs`.
 
 ## Task triggers
 

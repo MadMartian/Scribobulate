@@ -1,0 +1,315 @@
+# Plan: Keymap files
+
+## Problem
+
+Every keyboard shortcut is compiled into the binary, so a reader cannot change one, and a
+platform's conventions can only be expressed as code.
+
+- **No customisation.** A reader who wants Ctrl+Shift+F for Find & Replace, or who
+  collides with a desktop-wide shortcut, has no recourse short of rebuilding.
+- **One spelling, rewritten for macOS by code.** Shortcuts are declared once, in Linux
+  spelling, and `accel.rs` rewrites them for macOS: it swaps `<Primary>` and `<Meta>`,
+  then overrides six keystrokes the platform owns (`MAC_RESERVED`: Cmd+H, Cmd+Option+H,
+  Option+Left/Right, Cmd+[ and Cmd+]). Each Mac convention is an exception carved out of
+  the Linux table, and the reason each exists lives only in a comment.
+- **Windows has no voice of its own.** `accel::Platform` has two values, `Mac` and
+  `Other`, so Windows gets Linux's shortcuts verbatim. The conventions Windows readers
+  expect (Ctrl+Y redo, F3 find next, and others) cannot be offered without another
+  layer of exceptions.
+- **Option shortcuts on macOS do not work.** The View-mode shortcuts are Alt+Shift+V /
+  Alt+Shift+E, and on a Mac Option composes a character before GTK looks for a shortcut:
+  Option+Shift+E types "´" into the editor. The mechanism is traced in GTK's source
+  (Technical details below); the `mac` seat saw it through automation on 2026-11-30.
+
+### Where shortcuts live today
+
+| What | Where |
+|---|---|
+| Declared shortcut per command | `accel` / `accels` on `FILE_CMDS`, `EDIT_CMDS`, `VIEW_CMDS`, `FORMAT_CMDS`, `INLINE_ACCEL_CMDS` (`src/app/commands.rs`), and `HEADING_ACCELS` (`src/app/setup.rs`): about 70 bindings |
+| Platform rewrite | `src/accel.rs` (`map`, `for_host`, `MAC_RESERVED`) |
+| Binding | `setup::register_accelerators` → `set_accels_for_action` |
+| Shown | menu hints (read back from the registration), toolbar tooltips (`tooltip_with_accel`), context-menu hints (`accel_hint`), the Keyboard Shortcuts window (`app/shortcuts.rs`) |
+| Guards | `accel::tests::bindings_are_unique_on_every_platform`, `shortcuts::every_inline_accel_cmd_is_displayed`, the menubar hint test; CAM's Command CAM accelerator row |
+| Outside the action system | key controllers in the find bar, sidebar filter, edit bar (list indent, newline, dialogs), comment entry, annotation card, reload prompt, context menus, `macwordnav` |
+
+The single-source-of-truth rule this plan keeps is POLICY's: one declaration per
+binding, and every surface that binds or shows it reads that declaration.
+
+## Possible approaches
+
+### ✅ 1. Per-platform base keymap files, plus one user overlay
+
+Three shipped files, `data/keymaps/linux.toml`, `windows.toml` and `macos.toml`, compiled
+into the gresource bundle. Each binds every command in that platform's own terms:
+`macos.toml` says `Cmd+S` for Save and binds Find & Replace to `Cmd+Option+F` outright,
+with no swap and no exceptions table. The build selects the file with `cfg(target_os)`.
+That is the "autodetect": a binary only ever runs on the OS it was built for.
+
+A reader's `keymap.toml` in the user config directory (`config::user_config_dir()`,
+which already resolves to `~/.config/scribobulate/` or `%APPDATA%\scribobulate\` and
+must be used instead of GLib's, as the themes file does) is merged over the base **per
+command**:
+- a command it names takes the user's one or two shortcuts in place of the base's;
+- an empty entry unbinds the command;
+- a command it does not name keeps the base binding.
+
+The descriptors in `commands.rs` lose their `accel` field. They keep the command's
+identity (its action name and target), its label and its icon. The resolved keymap
+becomes the one table that `register_accelerators`, `accel_hint`, `tooltip_with_accel`
+and `shortcuts::interface_xml` read.
+
+**Pros**: each platform's conventions are data in one place and can be reviewed side by
+side. `accel.rs`'s swap and `MAC_RESERVED` retire. Windows gets its own conventions.
+User customisation is a small merge over a structure that already exists.
+**Cons**: about 70 bindings are written three times, so a new command needs three lines,
+and a guard (below) has to stop the files drifting apart. Every display surface has to
+move from reading a `&'static str` to reading the resolved table.
+
+### ❌ 2. One base file with per-platform override sections
+
+One `keymap.toml` with a `[bindings]` table and `[macos]` / `[windows]` sections that
+override individual commands.
+
+**Pros**: a binding shared by every platform is written once.
+**Cons**: it is the current design, the Linux table plus exceptions, moved into a data
+file. A reader cannot see a platform's whole keymap in one place, and that is what both
+reviewing a platform's conventions and writing a user override need.
+
+### ❌ 3. User overlay only, keep the compiled defaults and `accel.rs`
+
+Add only the user `keymap.toml` merge.
+
+Rejected: it delivers customisation but neither of the platform goals, and it leaves
+macOS's conventions as code.
+
+### ❌ 4. GTK's own mechanisms (`GtkShortcutController` from a `.ui` file, or GSettings)
+
+Rejected: GSettings needs a compiled schema installed per platform (a packaging burden on
+Windows and macOS for one table). A `GtkShortcutController` bypasses
+`set_accels_for_action`, which is where the menu hints come from (`menubar.rs`), so the
+menus would stop showing the shortcuts.
+
+## Recommendation
+
+**Approach 1.** It is the only option that meets all three goals: customisation, each
+platform's own conventions, and a keymap a person can read whole. The three-file
+duplication is the price, and it is paid with a guard rather than with structure.
+
+Shape of the work, in order:
+1. **Keymap model** (a pure module, unit-tested with no display): parse a keymap file,
+   merge a user file over a base, validate, and resolve each command to its keystrokes.
+   Files are written in readable spelling (`Ctrl+Shift+S`, `Cmd+S`; see "Decisions"
+   below), translated to GTK's accelerator syntax here and nowhere else. The key name
+   after the last `+` is checked with `gtk::accelerator_parse`, so no second key-name
+   list exists.
+2. **Linux base file**, generated once from today's descriptors so that nothing changes
+   on Linux. A test asserts the file equals today's table, then the descriptors drop
+   `accel`.
+3. **macOS base file**, generated from `accel::map(…, Mac)`. It reproduces today's Mac
+   bindings exactly, then `accel.rs`'s swap and `MAC_RESERVED` are deleted. The
+   exceptions' reasons move into comments beside those lines in `macos.toml`.
+4. **Windows base file**, and then the convention changes on all three, from the
+   canonical table below. Each platform's changes are their own reviewed change.
+5. **Surfaces**: the binding, menu hints, toolbar tooltips, context-menu hints and the
+   shortcuts window read the resolved keymap.
+6. **User overlay**: load, merge, report problems.
+7. **Docs**: SCHEMA (file format and search path), TECH (module map), CAM (the Command
+   CAM accelerator row now names the keymap), POLICY (the single-source-of-truth rule
+   now names the keymap files), and `tests/MANUAL-TEST.md`.
+
+Steps 1–3 and 5 change no behaviour, and the guards prove it. Steps 4 and 6 are the
+features.
+
+### Guards that keep three files honest
+
+- **Same commands everywhere.** Each base file binds exactly the set of commands that
+  have a shortcut. A command may be left unbound on one platform only if that line says
+  so explicitly (for example `"win.foo" = []  # reserved by the OS`).
+- **Every command name exists**: no file names an action that is not registered.
+- **No collisions**: within each resolved keymap no two commands share a keystroke. This
+  is `bindings_are_unique_on_every_platform`, now run over the files.
+- **Every surface agrees**: the existing hint, tooltip and shortcuts-window tests read
+  the resolved keymap.
+
+### Decisions
+
+- **What a keymap covers.** Every command bound through `set_accels_for_action`, the
+  ~70 above. Keys that belong to a widget's own behaviour stay in code: Escape to
+  dismiss, Enter to confirm, Tab/Shift+Tab list indent, arrow navigation, menu access
+  keys (mnemonics) and GtkSourceView's built-in editing keys. Rebinding Escape is how a
+  reader gets stuck.
+- **Spelling.** Every keymap file, shipped or the reader's, is written the way people
+  write shortcuts: `Ctrl+Shift+S`, `Cmd+S`, `Alt+Left`, `F2`. Modifier names: `Ctrl`,
+  `Shift`, `Alt` (`Option` accepted as a synonym), `Cmd`, `Super`. The model translates
+  to GTK's syntax: `Cmd` to `<Meta>` on macOS; elsewhere `Cmd` and `Super` both mean the
+  Super/Windows key (`<Super>`).
+- **A reader's binding that collides** with another command wins; the other command
+  loses that keystroke. The conflict is reported once, in the log and as a status bar
+  notice on the first window.
+- **No live reload.** The file is read at startup, and is not planned to be watched.
+  The Keyboard Shortcuts window says where the file lives.
+- **Starting from another platform's keymap** (`base = "macos"` in a reader's file) is
+  not in the first cut. Nothing in the design prevents adding it.
+- **Windows Redo is Ctrl+Y only**, not Ctrl+Shift+Z beside it.
+- **At most two shortcuts per command.** A keymap entry is one keystroke, two, or
+  none. The first is the one every surface shows; the second is an alternate that also
+  works (Zoom In's Ctrl+= beside Ctrl++, Back's keyboard Back key beside Alt+Left). A
+  third is a mistake in the file, reported like any other (Keymaps 5). Today's
+  commands fit: none has more than two.
+
+### Canonical shortcuts per platform
+
+From the researcher's survey (2026-11-30): OS vendor guidance first (GNOME HIG and
+KDE `KStandardShortcut`, Microsoft's do-not-reassign list and Win32 UX guide, Apple HIG
+and Apple Support), then Typora, iA Writer and VS Code where the OS is silent. Full
+table with sources and confidence: [scribobulate-keymap-conventions.md](../../../../AI/Research/scribobulate-keymap-conventions.md)
+(outside this repository, so the link resolves only on the Linux seat's machine). The base files take these. Brackets mark the alternate; "—"
+means no convention exists, which Q7 below decides.
+
+| Command | Linux | Windows | macOS |
+|---|---|---|---|
+| New Document | Ctrl+N | Ctrl+N | Cmd+N |
+| New Window | Ctrl+Shift+N | Ctrl+Shift+N | Cmd+Shift+N |
+| Open / Save / Save As | Ctrl+O / Ctrl+S / Ctrl+Shift+S | same | Cmd+O / Cmd+S / Cmd+Shift+S |
+| Close Tab | Ctrl+W | Ctrl+F4 [Ctrl+W] | Cmd+W |
+| Exit | Ctrl+Q | Ctrl+Q (free, not canonical) | Cmd+Q |
+| Rename Document | F2 | F2 | — |
+| Next / Previous Tab | Ctrl+Page Down / Up | same | Ctrl+Page Down / Up |
+| Undo | Ctrl+Z | Ctrl+Z | Cmd+Z |
+| Redo | Ctrl+Shift+Z | Ctrl+Y | Cmd+Shift+Z |
+| Copy / Select All | Ctrl+C / Ctrl+A | same | Cmd+C / Cmd+A |
+| Copy Document (Markdown) | Ctrl+Shift+C | Ctrl+Shift+C | Cmd+Shift+C |
+| Find | Ctrl+F | Ctrl+F | Cmd+F |
+| Find & Replace | Ctrl+H | Ctrl+H | Cmd+Option+F |
+| Find Next / Previous | Ctrl+G [F3] / Ctrl+Shift+G [Shift+F3] | F3 / Shift+F3 | Cmd+G / Cmd+Shift+G |
+| Go To Line | — | Ctrl+G | Ctrl+G |
+| Back / Forward | Alt+Left / Right [Back / Forward key] | same | Cmd+[ / Cmd+] [Back / Forward key] |
+| Outline sidebar | F9 | F9 | — |
+| Zoom In / Out / Reset | Ctrl++ [Ctrl+=] / Ctrl+- / Ctrl+0 | same | Cmd++ [Cmd+=] / Cmd+- / Cmd+0 |
+| Keyboard Shortcuts | Ctrl+? | F1 | Cmd+? |
+| Bold / Italic | Ctrl+B / Ctrl+I | same | Cmd+B / Cmd+I |
+| Heading 1–6 | Ctrl+1 … Ctrl+6 | same | Cmd+1 … Cmd+6 |
+| Insert Link | Ctrl+K | Ctrl+K | Cmd+K |
+| Increase / Decrease Indent | Ctrl+] / Ctrl+[ | same | Cmd+Ctrl+] / Cmd+Ctrl+[ |
+| Indent / Dedent list item | Tab / Shift+Tab | same | same |
+
+No convention on any platform: Save All, Copy Full Path, Move Tab to New Window, the
+three view modes, Focus Here, Annotations sidebar, Jump to Heading, Jump to Comment,
+Strikethrough, Highlight, Code Span, Code Block, Superscript, Subscript, Quote, the
+three list types, Horizontal Rule, Insert Image, Insert Table, Comment, the three
+Suggest commands, Next/Previous Annotation.
+
+What changes against today, beyond the macOS spelling:
+- **New Document moves from Ctrl+T to Ctrl+N**, and New Window from Ctrl+N to
+  Ctrl+Shift+N. Ctrl+T is New Document on no platform (on macOS it is Fonts or New Tab).
+  Move Tab to New Window loses Ctrl+Shift+N to New Window.
+- **Find Next / Previous become keymap commands.** Today they live only in the find bar.
+  On GNOME, Ctrl+G is Find Next, so Go To Line has no Linux shortcut.
+- **Insert Link moves from Ctrl+L to Ctrl+K** (Typora and iA Writer agree; GNOME's Ctrl+L
+  is Enter Location). **Headings move from Shift+F1–F6 to Ctrl+1–6** (Shift+F1 is
+  reserved on Windows).
+- **Next / Previous Tab drop Ctrl+Tab** (it moves focus in GTK and GNOME). On macOS they
+  are Control+Page Down/Up, not Command.
+- **Keyboard Shortcuts is Ctrl+? on Linux and macOS and F1 on Windows.** GNOME gives F1 to
+  Help, a different command.
+- **Close Tab on Windows is Ctrl+F4**, with Ctrl+W as the alternate.
+
+**Never bind** (each platform's reserved keys, summarised; full lists in the survey):
+- *Linux*: any Super chord; Alt as a shortcut modifier (Alt+letter is an access key);
+  Alt+Tab, Alt+F4–F8, Alt+Space, F10; Ctrl+Tab where Tab has a job; Ctrl+U (Underline).
+- *Windows*: Ctrl+A/C/F/N/O/P/S/V/X/Y/Z and F1 except for the command Microsoft names;
+  Shift+F1, Shift+F10, F10; Alt+letter, Alt+Tab, Alt+Esc, Alt+Space, Alt+Enter, Alt+F4,
+  Alt+F6; any Windows-key chord.
+- *macOS*: Cmd+H, Cmd+Option+H, Cmd+M, Cmd+Option+M, Cmd+Q (Quit only), Cmd+Shift+Q,
+  Cmd+Option+Shift+Q, Cmd+Tab, Cmd+`, Cmd+Space, Cmd+Option+Esc, Cmd+Ctrl+F, Ctrl+arrows,
+  Cmd+Shift+3/4/5, Cmd+Option+W, Cmd+T, Cmd+U, Cmd+Option+T. **And any Option or
+  Option+Shift chord on a letter or digit**: Option composes a character first, and
+  GTK's matcher then fails a shifted Option chord outright (see Technical details).
+
+### Open
+
+> **Q7. Commands with no convention.** About 30 commands have no platform shortcut.
+> The researcher's advice is to leave them unbound by default rather than keep today's
+> Alt chords. The alternative is to give them our own shortcuts, chosen from keys no
+> platform reserves and with no Alt (Linux, Windows) or Option (macOS). Losing them
+> would cost the formatting and annotation shortcuts writers use most. Recommendation:
+> give our own shortcuts to the view modes, the formatting commands and the annotation
+> commands; leave the rest unbound. Which do you want?
+
+## Proposed TDD Rubrics
+
+### Keymaps 1. Shortcuts follow the platform's own conventions
+- **Given** the application on Linux, Windows or macOS, with no keymap of the reader's own
+- **When** the reader uses any command's keyboard shortcut
+- **Then** it is that platform's customary shortcut for the command, wherever the
+  platform has a custom, and the keystrokes the operating system reserves for itself are
+  left to it
+- **And** every surface that shows a shortcut (menu hint, toolbar tooltip, context-menu
+  hint, Keyboard Shortcuts window) shows the one that works
+- **And** no two commands share a keystroke
+
+### Keymaps 2. A reader can rebind a command
+- **Given** the reader's own keymap file names a command with a different shortcut
+- **When** the application starts
+- **Then** that shortcut invokes the command, and the shortcut it had before no longer does
+- **And** every surface that shows the command's shortcut shows the reader's
+- **And** every command the file does not name keeps its usual shortcut
+
+### Keymaps 3. A reader writes shortcuts the way people say them
+- **Given** the reader writes a shortcut in their keymap with the modifier and key names
+  printed on a keyboard or used in documentation (Ctrl, Shift, Alt or Option, Cmd, a
+  letter, an arrow or function key)
+- **When** the application starts
+- **Then** that is the shortcut the command answers to, with no other notation to learn
+
+### Keymaps 4. A reader can remove a shortcut
+- **Given** the reader's keymap gives a command no shortcut
+- **When** the application starts
+- **Then** the command has no keyboard shortcut and no surface shows one, while the menu
+  and toolbar still offer it
+
+### Keymaps 5. A mistake in the reader's keymap costs only that line
+- **Given** the reader's keymap has an entry that cannot be used: a command that does not
+  exist, a keystroke that cannot be read, or a shortcut another command holds
+- **When** the application starts
+- **Then** it starts normally, every other entry applies, and the reader is told once
+  which entry was not applied and why
+- **And** a keymap file that cannot be read at all leaves every command on its usual
+  shortcut, and the reader is told so
+
+### Keymaps 6. The reader can find their keymap
+- **Given** the Keyboard Shortcuts window is open
+- **When** the reader looks for how to change a shortcut
+- **Then** the window names the keymap file's location on this computer
+
+## Technical details preserved
+
+- `<Primary>` is **Control** on GTK4's Quartz backend; Command is `<Meta>`
+  (`gtkapplication-quartz.c`, GTK 4.22.4, 204-224; `GNSMenuItem didChangeAccel` maps
+  `GDK_META_MASK` to Command). `macos.toml` should spell Command `<Meta>` directly.
+- GTK's Quartz backend binds `gtkinternal.*` actions for Cmd+H and Cmd+Option+H as an
+  application action group, and they always win over a `win.*` action on the same key.
+  `text.undo`, `clipboard.*` and `selection.select-all` are widget-class actions and do
+  not win. Measured on 4.22.4; full text in `accel.rs`'s `MAC_RESERVED` doc, which moves
+  into `macos.toml` comments.
+- GtkSourceView binds Alt+Left/Right to `move-words` (`gtksourceview.c:953`), which fires
+  on the editor ahead of a `win.*` action; `macwordnav` pre-empts it on macOS.
+- Menu hints come only from `set_accels_for_action`; menu models carry no `accel`
+  attribute (`menubar.rs`, TDD 16.9). Keep that: it is what lets a rebind reach the menus
+  with no menu code.
+- **How GTK matches a shortcut on macOS when Option is held** (GTK 4.22.4 and 4.24.1,
+  source read by the researcher): Option sets `GDK_ALT_MASK` and also moves the event to
+  keyboard group 1, the Option layer, so the event's keyval is the composed character
+  (`gdkmacosdisplay-translate.c` 151–152, 331–335; `gdkmacoskeymap.c` 73–81, 308–315).
+  `gdk_key_event_matches` needs that keyval exactly, or for a partial match the same
+  hardware key at the same shift level (`gdk/gdkevents.c`, about 1867–1912). Option+Shift
+  chords are level 1 against a level-0 letter, so they never match. Unshifted Option
+  chords can match partially. Command does not leave group 1.
+- `gtk_accelerator_parse` reads `<Primary>` as `GDK_CONTROL_MASK` on every backend
+  (`gtk/gtkaccelgroup.c` 287–291); Command is `<Meta>`. So "Cmd" in a keymap file is
+  `<Meta>` on macOS, and "Ctrl" is `<Control>` everywhere.
+- GtkNotebook's own tab switching is bound to Control+Page Down/Up
+  (`gtknotebook.c` 1451–1458), and Ctrl+Tab is its focus-out.
+- The user config directory must come from `config::user_config_dir()`, never
+  `glib::user_config_dir()`: on GTK 4.6 the Compose workaround redirects
+  `XDG_CONFIG_HOME`, and GLib caches whichever answer it sees first.

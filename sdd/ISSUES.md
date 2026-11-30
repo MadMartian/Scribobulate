@@ -74,6 +74,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | L | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
 | M | Windows | Test | `verify-licenses.ps1` run on an installed tree always flags the three files the installer itself adds (`scribobulate.ico`, `unins000.dat`, `unins000.exe`), so its result there needs reading by hand | Low |
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
+| O | Mac | Production | On macOS the Preview and Edit view-mode shortcuts (Option+Shift+V, Option+Shift+E) never fire: Option composes a character first (◊, ´), and GTK's matcher then finds no shortcut, so the character is typed into the editor instead | Medium |
 
 ## Closed issues
 
@@ -673,6 +674,32 @@ macOS appearance notification is the path that misses the editor.
 **Mitigation options**:
 - Find where the editor's style scheme is chosen and make it follow the same appearance
   signal the title bar does.
+
+## O. On macOS the Preview and Edit shortcuts type a character instead of switching mode
+
+**Severity**: Medium (two commands unreachable from the keyboard on every Mac with a
+US layout, and a stray character typed into the document instead).
+
+**Observed** (2026-11-30, `mac` seat, through System Events automation): Option+Shift+E
+in Preview typed "´" into the editor rather than switching to Edit. Not yet reproduced
+by hand on a physical keyboard.
+
+**Mechanism** (researcher, GTK 4.22.4 and 4.24.1 source, `gdkmacosdisplay-translate.c`,
+`gdkmacoskeymap.c`, `gdk/gdkevents.c` `gdk_key_event_matches`, `gtkshortcutcontroller.c`):
+Option puts the key event on keyboard group 1, the Option layer, so its keyval is the
+composed character (Shift+Option+E is U+00B4 ´, Shift+Option+V is U+25CA ◊). The exact
+match needs that keyval to be `e`/`v`. The partial match needs the same shift level, and
+Shift+Option is level 1 while the letter is level 0, so neither matches and the text view
+receives the character. An unshifted Option chord (`<Alt>2`, Side by Side) still matches
+partially, so Side by Side and Find & Replace (Command+Option+F) can still fire. Linux
+and Windows are unaffected: Alt does not compose there.
+
+**Mitigation options**:
+- Give the two commands Mac shortcuts with no Option+Shift (Command-based), through the
+  existing `accel::MAC_RESERVED` overrides. Small. `sdd/PLAN.keymaps.md` replaces that
+  table with a macOS keymap file, so this would move there later.
+- Fold it into the keymap work (PLAN.keymaps.md), where every Option chord on macOS is
+  being replaced.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
