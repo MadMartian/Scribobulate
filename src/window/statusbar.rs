@@ -287,6 +287,10 @@ pub(crate) fn refresh_zoom_indicator(window: &ApplicationWindow) {
 /// tab's cached counts at once, and recount if they describe an older buffer.
 pub(crate) fn refresh_text_indicators(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
+    // The selection too: an edit that replaces it (a paste over a select-all) moves the
+    // selection marks without a `mark-set`, so the caret path never heard of it and the
+    // old selection's figure would stand against the new document.
+    recount_selection(window, &st);
     render_text_indicators(&st);
     let current = st
         .text_stats
@@ -338,8 +342,16 @@ pub(crate) fn note_buffer_changed(window: &ApplicationWindow, tab: &Rc<TabState>
 /// and neither of those is on the input-method reset path this handler sits on.
 pub(crate) fn note_selection_changed(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
+    recount_selection(window, &st);
+    render_text_indicators(&st);
+}
+
+/// Count what the focused pane has selected into `selection_count`, synchronously and
+/// only while it is small; see [`note_selection_changed`] for why nothing here may
+/// attach a source.
+fn recount_selection(window: &ApplicationWindow, st: &TabState) {
     let chrome = st.chrome();
-    match selected_text(window, &st) {
+    match selected_text(window, st) {
         None => chrome.selection_count.set(None),
         Some(selection) if selection.len() <= INLINE_SELECTION_BYTES => {
             chrome.selection_count.set(Some((st.id, selection.count())));
@@ -352,7 +364,6 @@ pub(crate) fn note_selection_changed(window: &ApplicationWindow) {
         // switch recount it, so the blank is brief and self-correcting.
         Some(_) => chrome.selection_count.set(None),
     }
-    render_text_indicators(&st);
 }
 
 /// (Re)start the text-statistics debounce timer. The timer clears its own cell when it
@@ -1087,6 +1098,50 @@ mod tests {
             chrome.statusbar.words.text()
         );
         assert_eq!(chrome.statusbar.line_endings.text(), "Mixed");
+        window.destroy();
+    }
+
+    /// TDD 16.11 — a paste over a selection drops that selection's count. The paste moves
+    /// the selection marks without a `mark-set`, so only the edit's own recount can see
+    /// the selection is gone. Mutation: take `recount_selection` out of
+    /// `refresh_text_indicators` and the old "… of …" figure stands against the new
+    /// document; this fails on the last assertion.
+    #[gtktest::test]
+    fn pasting_over_a_selection_drops_its_count() {
+        let app = make_app("com.extollit.scribobulate.integrationtest.statusbar.pasteover");
+        let window = new_window(&app, "w", "one two three four five six\n", None);
+        window.present();
+        super::super::actions::change_action_state(&window, "view-mode", &"edit".to_variant());
+        let chrome = crate::winstate::chrome(&window).expect("chrome registered");
+        let tab = state(&window).expect("a tab");
+        tab.editor.grab_focus();
+        refresh_status_indicators(&window);
+        assert!(
+            pump_until(|| chrome.statusbar.words.text() == "6 words"),
+            "got {:?}",
+            chrome.statusbar.words.text()
+        );
+
+        let buf = &tab.editor_buf;
+        buf.select_range(&buf.start_iter(), &buf.end_iter());
+        assert!(
+            pump_until(|| chrome.statusbar.words.text().contains(" of ")),
+            "precondition: the selection is counted; got {:?}",
+            chrome.statusbar.words.text()
+        );
+
+        // What a paste does to a selection: delete it, insert at the caret.
+        buf.delete_selection(true, true);
+        buf.insert_at_cursor("alpha bravo\n");
+        assert!(
+            !buf.has_selection(),
+            "precondition: the paste left no selection"
+        );
+        assert!(
+            pump_until(|| chrome.statusbar.words.text() == "2 words"),
+            "the replaced selection's count stayed: {:?}",
+            chrome.statusbar.words.text()
+        );
         window.destroy();
     }
 

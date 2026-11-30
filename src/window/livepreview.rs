@@ -78,9 +78,16 @@ pub(super) fn wire_live_preview(content_box: &gtk::Box, buffer: &sourceview::Buf
         // Schedule a fresh 300 ms re-render.
         let pending_c = Rc::clone(&pending);
         let cb_c = cb.clone();
+        let typed_in = tab.id;
         let id = glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
             pending_c.set(None); // mark this timeout as consumed
             let Some(window) = resolve_tab_window(&cb_c) else {
+                return;
+            };
+            // Still the tab that was typed in. The reader may have switched tabs during
+            // the 300 ms, and the window's active tab is then a different, unedited
+            // document; the edited one renders when it is shown again.
+            let Some(st) = state(&window).filter(|active| active.id == typed_in) else {
                 return;
             };
 
@@ -89,7 +96,6 @@ pub(super) fn wire_live_preview(content_box: &gtk::Box, buffer: &sourceview::Buf
             if !mode.is_editor_visible() {
                 return;
             }
-            let Some(st) = state(&window) else { return };
 
             // The outline follows the live buffer in both editor modes.
             refresh_outline(&window);
@@ -696,5 +702,85 @@ mod gtk_integration_tests {
             FoldState::default(),
             "the active tab's folds name an unmoved document and must survive"
         );
+    }
+
+    /// TDD 4.1 (Derived-view CAM): a keystroke's debounced re-render belongs to the tab
+    /// typed in. Leave that tab inside the 300 ms and the tab you arrive at keeps its
+    /// outline and preview as they were: no rebuild, so no dropped selection or moved
+    /// scroll.
+    ///
+    /// Mutation: resolve the active tab inside the debounce without comparing it to the
+    /// tab typed in, and the arrived-at tab's outline is rebuilt; this fails on the
+    /// outline assertion. Its preview is spared by the render-generation skip as long as
+    /// it was last rendered at its current text, which is why the outline is the witness
+    /// and the preview count only a second line. The control at the end proves the
+    /// counter sees a real re-render.
+    #[gtktest::test]
+    fn leaving_a_tab_inside_the_debounce_leaves_the_tab_arrived_at_alone() {
+        use crate::testpump::{drain_for, until, Clock};
+        use gtk::prelude::TextBufferExt;
+        use std::time::Duration;
+
+        let app = crate::window::testkit::test_app_suffixed("livepreview.wrongtab");
+        let window = crate::window::new_window(&app, "IT-A", "# A\n\nAlpha text.\n", None);
+        window.present();
+        change_action_state(&window, "view-mode", &"split".to_variant());
+        let a = state(&window).expect("tab A");
+
+        crate::window::create_tab_in_window(&window, "# B\n\nBravo text.\n", None, false, false)
+            .expect("tab B");
+        let chrome = crate::winstate::chrome(&window).expect("chrome");
+        chrome.tabs.set_current_page(Some(1));
+        change_action_state(&window, "view-mode", &"split".to_variant());
+        let b = state(&window).expect("tab B");
+        assert_ne!(a.id, b.id, "precondition: two tabs");
+        drain_for(Clock::Frame, Duration::from_millis(400));
+        let b_preview = super::super::actions::preview_text_view(&window).expect("B's preview");
+        let refills = Rc::new(Cell::new(0u32));
+        b_preview.buffer().connect_changed(glib::clone!(
+            #[strong]
+            refills,
+            move |_| refills.set(refills.get() + 1)
+        ));
+
+        chrome.tabs.set_current_page(Some(0));
+        assert_eq!(
+            state(&window).map(|s| s.id),
+            Some(a.id),
+            "precondition: A is showing"
+        );
+        drain_for(Clock::Frame, Duration::from_millis(400));
+
+        // Type in A, then go straight to B: the debounce is still pending.
+        let mut at = a.editor_buf.end_iter();
+        a.editor_buf.insert(&mut at, "x");
+        chrome.tabs.set_current_page(Some(1));
+        assert_eq!(
+            state(&window).map(|s| s.id),
+            Some(b.id),
+            "precondition: B is showing"
+        );
+        let after_switch = refills.get();
+        // An outline rebuild replaces the tab's cached headings, so the same list after
+        // the debounce means B's outline was left alone too.
+        let b_headings = Rc::clone(&b.outline_headings.borrow());
+        drain_for(Clock::Frame, Duration::from_millis(700));
+        assert!(
+            Rc::ptr_eq(&b_headings, &b.outline_headings.borrow()),
+            "A's debounce rebuilt B's outline"
+        );
+        assert_eq!(
+            refills.get(),
+            after_switch,
+            "A's debounce re-rendered B's preview"
+        );
+
+        // Control: typing in B does re-render B, so the counter can see one.
+        let mut at = b.editor_buf.end_iter();
+        b.editor_buf.insert(&mut at, "y");
+        until(Clock::Frame, "B's own debounce to re-render B", || {
+            refills.get() > after_switch
+        });
+        window.destroy();
     }
 }
