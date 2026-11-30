@@ -56,8 +56,15 @@ use super::super::*;
 /// matching the pure core.
 #[derive(Debug)]
 enum NewlinePlan {
-    /// Insert `text` at the caret, then place the caret at absolute offset `caret`.
-    Insert { text: String, caret: i32 },
+    /// Delete the `trim` chars straight before the caret and the `replace` chars
+    /// straight after it, insert `text` there, then place the caret at absolute
+    /// offset `caret`.
+    Insert {
+        text: String,
+        trim: i32,
+        replace: i32,
+        caret: i32,
+    },
     /// Delete the first `len` chars of buffer line `line` (insert nothing).
     ClearLine { line: i32, len: i32 },
 }
@@ -97,16 +104,30 @@ fn plan_for_caret(buf: &gtk::TextBuffer) -> Option<NewlinePlan> {
         // delimiter. The caret lands on the empty middle line.
         return Some(NewlinePlan::Insert {
             text: format!("\n\n{}{}", fence.indent, fence.fence),
+            trim: 0,
+            replace: 0,
             caret: caret_off + 1,
         });
     }
     match format::line_continuation(&line_text, cursor_col)? {
-        format::LineContinuation::Continue { marker } => {
+        format::LineContinuation::Continue {
+            marker,
+            replace,
+            trim,
+        } => {
             let text = format!("\n{marker}");
             // Place the caret after the freshly-inserted marker (the "insert" mark's
-            // gravity would otherwise leave it before the newline).
-            let caret = caret_off + text.chars().count() as i32;
-            Some(NewlinePlan::Insert { text, caret })
+            // gravity would otherwise leave it before the newline). What is replaced
+            // lies after the caret and does not move this offset; what is trimmed lies
+            // before it and does.
+            let trim = trim as i32;
+            let caret = caret_off - trim + text.chars().count() as i32;
+            Some(NewlinePlan::Insert {
+                text,
+                trim,
+                replace: replace as i32,
+                caret,
+            })
         }
         format::LineContinuation::Clear { line_len } => Some(NewlinePlan::ClearLine {
             line,
@@ -171,8 +192,18 @@ pub(crate) fn wire_newline_edits(view: &sourceview::View) {
                     buf.delete_selection(true, true);
                 }
                 match plan_for_caret(&buf) {
-                    Some(NewlinePlan::Insert { text, caret }) => {
-                        let mut at = buf.iter_at_mark(&buf.get_insert());
+                    Some(NewlinePlan::Insert {
+                        text,
+                        trim,
+                        replace,
+                        caret,
+                    }) => {
+                        let at = buf.iter_at_mark(&buf.get_insert());
+                        let (from, to) = (at.offset() - trim, at.offset() + replace);
+                        let mut at = buf.iter_at_offset(from);
+                        if from < to {
+                            buf.delete(&mut at, &mut buf.iter_at_offset(to));
+                        }
                         buf.insert(&mut at, &text);
                         buf.place_cursor(&buf.iter_at_offset(caret));
                     }
@@ -362,5 +393,59 @@ mod gtk_integration_tests {
             plan_for_caret(&tb).is_none(),
             "a closing fence must propagate as a plain newline, not auto-close again"
         );
+    }
+
+    /// Press Enter on `view` through the capture-phase controller
+    /// [`wire_newline_edits`] installs — the real route a keypress takes first.
+    fn press_enter(view: &sourceview::View) -> bool {
+        let controllers = view.observe_controllers();
+        let key = (0..controllers.n_items())
+            .filter_map(|i| {
+                controllers
+                    .item(i)
+                    .and_downcast::<gtk::EventControllerKey>()
+            })
+            .find(|c| c.propagation_phase() == gtk::PropagationPhase::Capture)
+            .expect("wire_newline_edits installs a capture-phase key controller");
+        key.emit_by_name::<bool>(
+            "key-pressed",
+            &[&gdk::Key::Return, &0u32, &gdk::ModifierType::empty()],
+        )
+    }
+
+    /// TDD 10.13: Enter just before a list marker the reader typed mid-item opens the
+    /// next item without it, keeping a task box it carried, as one undo step.
+    #[gtktest::test]
+    fn enter_before_a_typed_marker_opens_the_item_without_it() {
+        for (line, at, want) in [
+            (
+                "- Here's first bullet - with another thing",
+                "- with",
+                "- Here's first bullet\n- with another thing",
+            ),
+            ("- [ ] a task - more", "- more", "- [ ] a task\n- [ ] more"),
+            ("1. step - [ ] task", "- [ ]", "1. step\n2. [ ] task"),
+        ] {
+            let (buf, view) = editor(line);
+            let caret = line[..line.find(at).unwrap()].chars().count() as i32;
+            buf.place_cursor(&buf.iter_at_offset(caret));
+            assert!(press_enter(&view), "the continuation claims the Enter");
+            assert_eq!(text_of(&buf), want);
+            let caret_now = buf.iter_at_mark(&buf.get_insert());
+            assert_eq!(
+                (caret_now.line(), caret_now.line_offset()),
+                (
+                    1,
+                    want.split('\n')
+                        .nth(1)
+                        .unwrap()
+                        .find(|c: char| c.is_alphabetic())
+                        .unwrap() as i32
+                ),
+                "the caret sits after the new marker, before the item's text"
+            );
+            buf.undo();
+            assert_eq!(text_of(&buf), line, "one Undo restores the line");
+        }
     }
 }

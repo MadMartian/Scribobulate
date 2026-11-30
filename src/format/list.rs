@@ -26,9 +26,16 @@ pub(super) fn bullet_marker(line: &str) -> Option<(char, usize)> {
 /// [`super::continuation`]).
 pub(super) fn task_marker(line: &str) -> Option<usize> {
     let (_, bullet_len) = bullet_marker(line)?;
-    let mut cs = line.chars().skip(bullet_len);
+    let rest: String = line.chars().skip(bullet_len).collect();
+    task_box(&rest).map(|len| bullet_len + len)
+}
+
+/// A GFM task box — `[ ]`, `[x]` or `[X]` and a trailing space — at the front of
+/// `rest`, the text straight after a list marker. Returns its length in chars (4).
+pub(super) fn task_box(rest: &str) -> Option<usize> {
+    let mut cs = rest.chars();
     match (cs.next(), cs.next(), cs.next(), cs.next()) {
-        (Some('['), Some(' ' | 'x' | 'X'), Some(']'), Some(' ')) => Some(bullet_len + 4),
+        (Some('['), Some(' ' | 'x' | 'X'), Some(']'), Some(' ')) => Some(4),
         _ => None,
     }
 }
