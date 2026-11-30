@@ -461,9 +461,12 @@ mod tests {
     /// typed into the focused editor instead. The class, not the three
     /// view-mode rows that first hit it.
     ///
-    /// Command exempts a chord, by measurement rather than by trace: on GTK 4.22.4,
-    /// Command+Option+Shift+F (`win.copy-path`) fires while Option+Shift+E in the
-    /// same window types "´". An unshifted Option chord is not covered either:
+    /// Command exempts a chord, measured on GTK 4.22.4: Command+Option+Shift+F
+    /// (`win.copy-path`) fires while Option+Shift+E in the same window types "´".
+    /// GTK's own matcher still misses it; AppKit runs it as the menu item's key
+    /// equivalent, which it matches from the plain letter and the modifier mask
+    /// (`gtkapplication-quartz-menu.c` `didChangeAccel`). So the exemption holds only
+    /// for a command on the menu bar. An unshifted Option chord is not covered either:
     /// Option+2 fires, because the partial match finds the same shift level.
     ///
     /// MUTATION-CHECKED: removing the view-mode rows from `MAC_RESERVED` fails this
