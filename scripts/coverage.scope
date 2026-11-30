@@ -232,6 +232,7 @@ src/widgets/disclosure.rs
 src/widgets/floating_card.rs
 src/widgets/mod.rs
 src/widgets/rule.rs
+src/widgets/spotlight.rs
 src/widgets/tab/layout.rs
 src/widgets/table/cellattrs.rs
 src/widgets/table/cellselect.rs

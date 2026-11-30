@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+<!--
+  scribobulate-focus-here-symbolic — Edit ▸ Focus Here (TDD 9.41): a viewfinder's
+  four corner brackets closing on a dot, "look here".
+
+  Drawn to the rules spelled out in scribobulate-annotations-symbolic.svg: fills
+  only (GTK's symbolic stylesheet forces `fill` with `!important`, so a stroke
+  changes shape), integer edges where the shape allows, and this comment INSIDE
+  <svg> so gdk-pixbuf's sniffer still finds `<svg` in the file's first bytes.
+-->
+ <g fill="#2e3436">
+  <path d="M1 1 H6 V3 H3 V6 H1 Z"/>
+  <path d="M15 1 V6 H13 V3 H10 V1 Z"/>
+  <path d="M1 15 V10 H3 V13 H6 V15 Z"/>
+  <path d="M15 15 H10 V13 H13 V10 H15 Z"/>
+  <path d="M8 5 A3 3 0 1 1 8 11 A3 3 0 1 1 8 5 Z"/>
+ </g>
+</svg>

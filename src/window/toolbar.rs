@@ -117,6 +117,19 @@ fn cmd_button(cmd: &Cmd) -> gtk::Button {
     btn
 }
 
+/// The Edit section's Focus Here button (TDD 9.41): a [`cmd_button`] whose tooltip takes
+/// its shortcut from `INLINE_ACCEL_CMDS`, where the binding is declared.
+fn focus_here_button() -> gtk::Button {
+    let cmd = &crate::app::FOCUS_HERE_TOOLBAR;
+    let btn = cmd_button(cmd);
+    crate::a11y::name_with_accel(
+        &btn,
+        cmd.label,
+        crate::app::inline_accel(cmd.action).unwrap_or(""),
+    );
+    btn
+}
+
 /// Build one action-driven toggle button from a [`Cmd`] row (e.g. Auto-Reload).
 fn cmd_toggle_button(cmd: &Cmd) -> gtk::ToggleButton {
     let btn = gtk::ToggleButton::new();
@@ -164,6 +177,10 @@ pub(super) fn build_toolbar() -> BuiltToolbar {
     push(&toolbar, &mut edit_items, undo_redo);
     for cmd in EDIT_CMDS.iter().skip(2) {
         push(&toolbar, &mut edit_items, cmd_button(cmd));
+        // Focus Here sits beside Select All, as it does in the menus (TDD 9.41).
+        if cmd.action == "win.select-all" {
+            push(&toolbar, &mut edit_items, focus_here_button());
+        }
     }
 
     // ── format section ─────────────────────────────────────────────────────────

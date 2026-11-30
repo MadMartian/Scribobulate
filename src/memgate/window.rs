@@ -157,13 +157,43 @@ fn assert_menus_shared(a: &gtk::ApplicationWindow, b: &gtk::ApplicationWindow) {
             .item_link(index, "submenu")
             .expect("a top-level submenu")
     };
-    for (index, title) in [(0, "File"), (1, "Edit"), (4, "Help")] {
+    for (index, title) in [(0, "File"), (4, "Help")] {
         assert_eq!(
             submenu(a, index),
             submenu(b, index),
             "TDD 6.13: the {title} menu is built per window, so a closed window's copy is kept for good"
         );
     }
+    // Edit is per window only around Select All's section, whose Focus Here label follows
+    // the window (TDD 9.41); every other section is the shared one.
+    let (ea, eb) = (submenu(a, 1), submenu(b, 1));
+    assert_eq!(
+        ea.n_items(),
+        eb.n_items(),
+        "the two Edit menus differ in shape"
+    );
+    let section = |m: &gtk::gio::MenuModel, i| m.item_link(i, "section");
+    let own = crate::winstate::chrome(a)
+        .expect("chrome")
+        .focus_here_menu
+        .clone();
+    let mut found = 0;
+    for i in 0..ea.n_items() {
+        let (sa, sb) = (section(&ea, i), section(&eb, i));
+        if sa.as_ref() == Some(own.upcast_ref()) {
+            found += 1;
+            assert_ne!(sa, sb, "the Focus Here section is each window's own");
+            continue;
+        }
+        assert_eq!(
+            sa, sb,
+            "TDD 6.13: an Edit section other than Select All's is built per window"
+        );
+    }
+    assert_eq!(
+        found, 1,
+        "the window's Edit menu links its Focus Here section"
+    );
 }
 
 /// TDD 6.13, the finalization half: a closed window's widgets are gone, so a retention shows

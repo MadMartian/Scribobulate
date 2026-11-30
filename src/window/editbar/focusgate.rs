@@ -112,6 +112,10 @@ pub(crate) fn sync_gate_to_pane_focus(window: &ApplicationWindow) -> bool {
     let moved =
         crate::winstate::chrome(window).is_some_and(|ch| ch.focused_pane.replace(pane) != pane);
     recompute_copy_enabled(window);
+    // Focus Here's label and Ctrl+J follow the same record in a split (TDD 9.41).
+    if moved {
+        crate::window::focushere::update_state(window);
+    }
     // Find follows the same record in split mode (TDD 11.19), so a move to the other
     // pane moves the open search with it.
     if moved && current_mode(window) == crate::winstate::ViewMode::Split {

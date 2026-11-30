@@ -1385,6 +1385,93 @@ pub(crate) fn wrap_span(tree: &CopyTree, md: &str, a: i32, b: i32) -> Option<Ran
     Some(widen_to_constructs(&tree.scripts, span))
 }
 
+/// The CLEANED-source byte span a preview buffer selection `[a, b)` STANDS FOR, as
+/// tightly as the render allows — Focus Here in Editor (TDD 9.41).
+///
+/// The precise sibling of [`wrap_span`]. That one widens to whole constructs so a
+/// `{==…==}` can never split a delimiter; this one is for SHOWING the reader the same
+/// text in the other pane, so a selection inside a bold word maps to those letters,
+/// not to the `**…**` around them. A non-1:1 run (an escape, an entity) and an opaque
+/// construct (table, image) still map whole: their interior has no character map.
+/// `None` when the selection overlaps no text-bearing node — the caller falls back to
+/// [`wrap_span`].
+pub(crate) fn select_span(tree: &CopyTree, md: &str, a: i32, b: i32) -> Option<Range<usize>> {
+    let (a, b) = (a.min(b), a.max(b));
+    select_span_node(md, &tree.root, a, b).or_else(|| wrap_span(tree, md, a, b))
+}
+
+fn select_span_node(md: &str, node: &Node, a: i32, b: i32) -> Option<Range<usize>> {
+    let BufSpan { start: c0, end: c1 } = node.buf();
+    if a.max(c0) >= b.min(c1) {
+        return None;
+    }
+    match node {
+        Node::Leaf { .. } | Node::Opaque { .. } => wrap_span_node(md, node, a, b),
+        Node::Branch { children, .. } => children
+            .iter()
+            .filter_map(|c| select_span_node(md, c, a, b))
+            .reduce(|l, r| l.start.min(r.start)..l.end.max(r.end)),
+    }
+}
+
+/// The preview buffer char span that CLEANED-source byte range `[s, e)` renders as —
+/// Focus Here in Preview (TDD 9.41). The inverse of [`select_span`].
+///
+/// Every text-bearing node the range touches contributes: a 1:1 run the characters
+/// the range covers, anything else (a non-1:1 run, a table, an image) its whole
+/// buffer extent. Source that renders as nothing — a `## ` marker, a `**` alone —
+/// touches no node; when the whole range is like that the answer is `None`, and the
+/// caller places the caret at the nearest waypoint instead.
+pub(crate) fn buffer_span(tree: &CopyTree, md: &str, s: usize, e: usize) -> Option<BufSpan> {
+    let (s, e) = (s.min(e), s.max(e));
+    buffer_span_node(md, &tree.root, s, e)
+}
+
+fn buffer_span_node(md: &str, node: &Node, s: usize, e: usize) -> Option<BufSpan> {
+    let union = |l: BufSpan, r: BufSpan| BufSpan::new(l.start.min(r.start), l.end.max(r.end));
+    match node {
+        Node::Leaf {
+            buf,
+            src,
+            one_to_one,
+        } => {
+            let (lo, hi) = (s.max(src.start), e.min(src.end));
+            if lo >= hi {
+                return None;
+            }
+            if !*one_to_one {
+                return Some(*buf);
+            }
+            let content = sl(md, src.clone());
+            // Chars of the run wholly before byte `at` (`ceil` false), or started before
+            // it (`ceil` true). A partly covered character stays IN the span: the start
+            // rounds down and the end up.
+            let count = |at: usize, ceil: bool| -> i32 {
+                let rel = at - src.start;
+                content
+                    .char_indices()
+                    .take_while(|&(i, c)| {
+                        if ceil {
+                            i < rel
+                        } else {
+                            i + c.len_utf8() <= rel
+                        }
+                    })
+                    .count() as i32
+            };
+            Some(BufSpan::new(
+                buf.start + count(lo, false),
+                (buf.start + count(hi, true)).min(buf.end),
+            ))
+        }
+        Node::Opaque { buf, src } => (s.max(src.start) < e.min(src.end)).then_some(*buf),
+        Node::Branch { children, .. } => children
+            .iter()
+            .filter_map(|c| buffer_span_node(md, c, s, e))
+            .reduce(union),
+    }
+}
+
 /// Grow `span` until it contains every tight construct it touches, whole.
 ///
 /// The tree above cannot do this on its own for a fence that WRAPS other inline

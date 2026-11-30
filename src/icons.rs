@@ -160,6 +160,9 @@ pub(crate) enum Icon {
     EditDelete,
     /// Edit ▸ Select All.
     EditSelectAll,
+    /// Edit ▸ Focus Here (TDD 9.41). Bundled: a viewfinder closing on a dot; no
+    /// common theme names "show this place in the other pane".
+    FocusHere,
     /// Edit ▸ Find.
     EditFind,
     /// Edit ▸ Find & Replace.
@@ -266,6 +269,7 @@ impl Icon {
             Icon::CopyDocument => "copy-document-symbolic",
             Icon::EditDelete => "edit-delete-symbolic",
             Icon::EditSelectAll => "edit-select-all-symbolic",
+            Icon::FocusHere => "scribobulate-focus-here-symbolic",
             Icon::EditFind => "edit-find-symbolic",
             Icon::EditFindReplace => "edit-find-replace-symbolic",
             Icon::FormatTextBold => "format-text-bold-symbolic",
@@ -369,7 +373,8 @@ impl Icon {
             Icon::EditPaste => Some(Icon::CopyDocument),
             Icon::CopyDocument => Some(Icon::EditDelete),
             Icon::EditDelete => Some(Icon::EditSelectAll),
-            Icon::EditSelectAll => Some(Icon::EditFind),
+            Icon::EditSelectAll => Some(Icon::FocusHere),
+            Icon::FocusHere => Some(Icon::EditFind),
             Icon::EditFind => Some(Icon::EditFindReplace),
             Icon::EditFindReplace => Some(Icon::FormatTextBold),
             Icon::FormatTextBold => Some(Icon::FormatTextItalic),
@@ -471,6 +476,7 @@ impl Icon {
             | Icon::CopyDocument
             | Icon::EditDelete
             | Icon::EditSelectAll
+            | Icon::FocusHere
             | Icon::EditFind
             | Icon::EditFindReplace
             | Icon::MediaPlaybackPause => Resolution::MustResolve,

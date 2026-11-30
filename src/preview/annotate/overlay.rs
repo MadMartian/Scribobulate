@@ -148,7 +148,7 @@ fn release_cell_focus(view: &CodePreviewView) {
 }
 
 /// First table-cell label (if any) that currently has a non-empty selection.
-fn selected_cell_label(view: &CodePreviewView) -> Option<(Label, i32, i32)> {
+pub(crate) fn selected_cell_label(view: &CodePreviewView) -> Option<(Label, i32, i32)> {
     let labels = crate::preview::scrib_labels(view)?;
     for label in labels.borrow().iter() {
         if let Some((a, b)) = label.selection_bounds() {

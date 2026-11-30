@@ -52,6 +52,9 @@ struct Exported {
     documents: gtk::gio::Menu,
     /// `Format ▸`'s insert section: a copy of the active window's Link/Image/Table items.
     insert: gtk::gio::Menu,
+    /// Edit ▸ Select All's section: a copy of the active window's, whose Focus Here item
+    /// says which pane it leads to.
+    focus: gtk::gio::Menu,
 }
 
 thread_local! {
@@ -70,6 +73,7 @@ fn with_exported<R>(f: impl FnOnce(&Exported) -> R) -> R {
                 menus,
                 documents_menu,
                 format_insert_menu,
+                focus_here_menu,
             } = crate::app::build_top_level_menus();
             let root = gtk::gio::Menu::new();
             for (title, menu) in &menus {
@@ -79,6 +83,7 @@ fn with_exported<R>(f: impl FnOnce(&Exported) -> R) -> R {
                 root,
                 documents: documents_menu,
                 insert: format_insert_menu,
+                focus: focus_here_menu,
             }
         }))
     })
@@ -111,6 +116,27 @@ fn mirror(from: &gtk::gio::Menu, into: &gtk::gio::Menu) {
     }
 }
 
+thread_local! {
+    /// Whether a [`follow`] is already queued: one relabel is a remove then an insert, two
+    /// `items-changed`, and each copy into the exported model builds `NSMenuItem`s the
+    /// Quartz tracker never frees (see [`mirror`]), so a burst is copied once, settled.
+    static FOLLOW_QUEUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`follow`] on the next idle, once per burst of changes.
+fn follow_soon(window: &gtk::ApplicationWindow) {
+    if FOLLOW_QUEUED.with(|q| q.replace(true)) {
+        return;
+    }
+    let window = window.downgrade();
+    gtk::glib::idle_add_local_once(move || {
+        FOLLOW_QUEUED.with(|q| q.set(false));
+        if let Some(window) = window.upgrade() {
+            follow(&window);
+        }
+    });
+}
+
 /// Copy `window`'s per-window menu content into the exported model.
 fn follow(window: &gtk::ApplicationWindow) {
     let Some(chrome) = crate::winstate::chrome(window) else {
@@ -119,6 +145,7 @@ fn follow(window: &gtk::ApplicationWindow) {
     with_exported(|ex| {
         mirror(&chrome.documents_menu, &ex.documents);
         mirror(&chrome.format_insert_menu, &ex.insert);
+        mirror(&chrome.focus_here_menu, &ex.focus);
     });
 }
 
@@ -130,7 +157,7 @@ fn follow(window: &gtk::ApplicationWindow) {
 /// tree (~100 `GNSMenu` and ~470 `GNSMenuItem`, each with its `GtkMenuTrackerItem`) that was
 /// never freed: MEASURED with `heap` across 8 Cmd+N/Cmd+W cycles, 1.66 MB of `MALLOC_SMALL`
 /// per cycle, two activations to the cycle (MANUAL-TEST 8.6). What differs by window is only
-/// the two small submenus above, so those are copied in on activation and nothing else moves.
+/// the three small submenus above, so those are copied in on activation and nothing else moves.
 ///
 /// A window whose chrome is not registered yet, or an activation with no window at all (the
 /// last one closed), leaves the current content in place rather than blanking the bar.
@@ -150,7 +177,11 @@ pub(crate) fn track_active_window(app: &gtk::Application) {
             WATCHED.set(window, true);
             // While this window is the active one, a change to its tab list or insert
             // labels (an idle-deferred rebuild) reaches the bar too.
-            for menu in [&chrome.documents_menu, &chrome.format_insert_menu] {
+            for menu in [
+                &chrome.documents_menu,
+                &chrome.format_insert_menu,
+                &chrome.focus_here_menu,
+            ] {
                 menu.connect_items_changed(gtk::glib::clone!(
                     #[weak]
                     window,
@@ -160,7 +191,7 @@ pub(crate) fn track_active_window(app: &gtk::Application) {
                             .and_then(|app| app.active_window())
                             .is_some_and(|active| active == window);
                         if is_active {
-                            follow(&window);
+                            follow_soon(&window);
                         }
                     }
                 ));

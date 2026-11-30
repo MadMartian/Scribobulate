@@ -414,12 +414,18 @@ impl SplitView {
     /// scroller so the CriticMarkup Annotate bar can float in-surface (GTK4Rs/AP-83); dig
     /// one level through it to the scroller every consumer expects.
     pub(crate) fn preview_scroller(&self) -> Option<gtk::ScrolledWindow> {
+        self.preview_overlay()
+            .and_then(|o| o.child())
+            .and_then(|c| c.downcast::<gtk::ScrolledWindow>().ok())
+    }
+
+    /// The preview PANE: the `GtkOverlay` around [`Self::preview_scroller`], which
+    /// in-surface chrome (the Annotate bar, the Focus Here spotlight) floats on.
+    pub(crate) fn preview_overlay(&self) -> Option<gtk::Overlay> {
         self.imp()
             .holder()
             .first_child()
             .and_then(|c| c.downcast::<gtk::Overlay>().ok())
-            .and_then(|o| o.child())
-            .and_then(|c| c.downcast::<gtk::ScrolledWindow>().ok())
     }
 
     /// Install (or clear) the preview pane. Pass the freshly-`render`ed preview

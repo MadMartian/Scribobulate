@@ -307,6 +307,17 @@ pub(crate) struct WindowChrome {
     /// about. Either that rule is real and this site had to obey it, or the Documents
     /// idle machinery beside it was unnecessary; both could not be true.
     pub(crate) format_menu_refresh_scheduled: Cell<bool>,
+    /// This window's own Edit ▸ Select All section; its last item is Focus Here, whose
+    /// label says which pane it leads to (TDD 9.41).
+    pub(crate) focus_here_menu: gtk::gio::Menu,
+    /// The label [`focus_here_menu`](Self::focus_here_menu) SHOWS — written only by the
+    /// idle that relabels it, as [`format_menu_kind`](Self::format_menu_kind) is.
+    pub(crate) focus_menu_label: Cell<&'static str>,
+    /// The label most recently REQUESTED, awaiting that idle.
+    pub(crate) focus_menu_pending: Cell<&'static str>,
+    /// Coalescing guard for the relabel, the twin of
+    /// [`format_menu_refresh_scheduled`](Self::format_menu_refresh_scheduled).
+    pub(crate) focus_menu_refresh_scheduled: Cell<bool>,
     /// Coalescing guard for [`documents_menu`](Self::documents_menu) rebuilds:
     /// set true when a rebuild is scheduled, cleared when the single
     /// `glib::idle_add_local` fires. Mutating a GMenu bound to a realized (and

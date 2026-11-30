@@ -109,6 +109,14 @@ pub(super) fn wire_live_preview(content_box: &gtk::Box, buffer: &sourceview::Buf
             // Read live buffer text; the source/baseline are NOT touched.
             let text = st.editor_text();
 
+            // Already rendered at this very edit — Focus Here in Preview renders ahead of
+            // the debounce (TDD 9.41) — and a second render would only wipe the selection
+            // and scroll it just made. Keyed on the generation, not the text: an edit
+            // undone inside the debounce is the same text and still has folds to redraw.
+            if st.split_rendered_generation.get() == Some(st.text_generation.get()) {
+                return;
+            }
+
             // Re-render the preview in-place: the GtkTextBuffer's CONTENT is
             // rebuilt (the buffer, the GtkScrolledWindow and its GtkAdjustment all
             // stay alive — replacing the buffer is fatal, see

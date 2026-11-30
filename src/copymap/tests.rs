@@ -1381,3 +1381,114 @@ fn building_the_copy_map_of_deeply_nested_lists_grows_with_depth_not_exponential
         "{shallow:?} at depth 8, {deep:?} at depth 24 — grows faster than the depth"
     );
 }
+
+// ── Focus Here (TDD 9.41): select_span / buffer_span ──
+
+/// The buffer text a [`BufSpan`] covers, for readable assertions.
+fn buf_text(text: &str, span: BufSpan) -> String {
+    text.chars()
+        .skip(span.start as usize)
+        .take((span.end - span.start) as usize)
+        .collect()
+}
+
+#[test]
+fn select_span_inside_bold_maps_to_the_letters_not_the_delimiters() {
+    let (t, md, text) = render("a **bold** tail.");
+    let a = woff(&text, "bold");
+    let span = select_span(&t, &md, a, a + 3).unwrap(); // "bol"
+    assert_eq!(&md[span], "bol");
+}
+
+#[test]
+fn select_span_across_constructs_starts_and_ends_at_the_selected_letters() {
+    let (t, md, text) = render("start with `code span` and **bold word** at end.");
+    let a = woff(&text, "with");
+    let b = woff(&text, "bold") + 2; // "bo"
+    let span = select_span(&t, &md, a, b).unwrap();
+    // The code span is atomic (no char map), so it rides along whole; the bold word
+    // is cut where the selection ends.
+    assert_eq!(&md[span], "with `code span` and **bo");
+}
+
+#[test]
+fn select_span_in_a_heading_skips_the_hashes() {
+    let (t, md, text) = render("## A Heading\n\nbody\n");
+    let a = woff(&text, "Heading");
+    let span = select_span(&t, &md, a, a + 7).unwrap();
+    assert_eq!(&md[span], "Heading");
+}
+
+#[test]
+fn buffer_span_of_plain_source_is_exact() {
+    let (t, md, text) = render("just some plain words here.");
+    let s = md.find("plain").unwrap();
+    let span = buffer_span(&t, &md, s, s + 5).unwrap();
+    assert_eq!(buf_text(&text, span), "plain");
+}
+
+#[test]
+fn buffer_span_of_a_bold_word_with_its_delimiters_is_the_word() {
+    let (t, md, text) = render("a **bold** tail.");
+    let s = md.find("**bold**").unwrap();
+    let span = buffer_span(&t, &md, s, s + 8).unwrap();
+    assert_eq!(buf_text(&text, span), "bold");
+}
+
+#[test]
+fn buffer_span_of_a_whole_heading_line_is_its_text() {
+    let (t, md, text) = render("## A Heading\n\nbody\n");
+    let span = buffer_span(&t, &md, 0, "## A Heading".len()).unwrap();
+    assert_eq!(buf_text(&text, span), "A Heading");
+}
+
+#[test]
+fn buffer_span_of_markup_alone_is_none() {
+    let (t, md, _) = render("## A Heading\n\nbody\n");
+    assert_eq!(buffer_span(&t, &md, 0, 3), None, "`## ` renders as nothing");
+}
+
+/// The round trip the command pair relies on: a preview selection mapped to source
+/// and back lands on the same buffer characters.
+#[test]
+fn select_span_then_buffer_span_round_trips() {
+    let md_in = "# Title\n\nSome *emphasis* and a [link](http://x) here.\n\n- one\n- two item\n";
+    let (t, md, text) = render(md_in);
+    for sub in [
+        "emphasis",
+        "and a",
+        "link",
+        "two item",
+        "Title",
+        "ome *empha",
+    ] {
+        let needle = sub.replace('*', "");
+        let a = woff(&text, &needle);
+        let b = a + needle.chars().count() as i32;
+        let src = select_span(&t, &md, a, b).unwrap();
+        let back = buffer_span(&t, &md, src.start, src.end).unwrap();
+        assert_eq!(
+            buf_text(&text, back),
+            needle,
+            "round trip of {sub:?} (source {:?})",
+            &md[src]
+        );
+    }
+}
+
+#[test]
+fn focus_here_maps_multibyte_text_by_characters() {
+    let (t, md, text) = render("café **naïve** 😀 tail and more");
+    for needle in ["naïve", "😀 tail", "afé"] {
+        let a = woff(&text, needle);
+        let b = a + needle.chars().count() as i32;
+        let src = select_span(&t, &md, a, b).unwrap();
+        assert_eq!(&md[src.clone()], needle, "select_span of {needle:?}");
+        let back = buffer_span(&t, &md, src.start, src.end).unwrap();
+        assert_eq!(buf_text(&text, back), needle, "buffer_span of {needle:?}");
+    }
+    // A byte range that starts or ends inside a multibyte character keeps it.
+    let s = md.find('😀').unwrap();
+    let span = buffer_span(&t, &md, s + 1, s + 2).unwrap();
+    assert_eq!(buf_text(&text, span), "😀");
+}

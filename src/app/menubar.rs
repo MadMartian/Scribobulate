@@ -202,6 +202,9 @@ pub(crate) struct BuiltMenubar {
     /// `Format ▸`'s insert section (Link = 0, Image = 1, Table = 2), relabeled
     /// Insert↔Edit by `update_format_menu_labels`.
     pub format_insert_menu: Menu,
+    /// Edit ▸ Select All's section, whose last item Focus Here is relabelled by
+    /// `update_focus_menu_label`.
+    pub focus_here_menu: Menu,
 }
 
 /// Build one flat command menu from a `Cmd` slice, inserting a section separator
@@ -479,6 +482,34 @@ impl AnnotateItem {
     }
 }
 
+/// One Focus Here command (TDD 9.41): its label, its action, and which pane's selection
+/// it starts from — the context menu offers only the one for the pane it opened on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FocusHereItem {
+    /// The plain label; `mnem` gives its access-key form.
+    pub(crate) label: &'static str,
+    /// The action name (`win.focus-in-editor`).
+    pub(crate) action: &'static str,
+    /// Whether the command starts from a PREVIEW selection (else from the editor's).
+    pub(crate) from_preview: bool,
+}
+
+/// The two directed Focus Here commands: the document context menu offers the one for
+/// its pane, beneath Select All, and their labels are what the Edit menu's one Focus Here
+/// item (`win.focus-here`) is relabelled between.
+pub(crate) const FOCUS_HERE: [FocusHereItem; 2] = [
+    FocusHereItem {
+        label: "Focus Here in Editor",
+        action: "win.focus-in-editor",
+        from_preview: true,
+    },
+    FocusHereItem {
+        label: "Focus Here in Preview",
+        action: "win.focus-in-preview",
+        from_preview: false,
+    },
+];
+
 /// The Annotate commands, shared by the Edit menu, the document context menu and the
 /// toolbar's Annotate section so all three list the same items in the same order.
 pub(crate) const ANNOTATE_SUBMENU: [AnnotateItem; 4] = [
@@ -514,6 +545,8 @@ pub(crate) const ANNOTATE_SUBMENU: [AnnotateItem; 4] = [
 /// they qualify a search that exists only while the bar is open, so the bar is their
 /// one surface (operator, 2026-10-24).
 fn build_edit_menu() -> Menu {
+    // Focus Here sits beneath Select All, but is not here: its label follows the window,
+    // so it lives in the per-window copy of Select All's section (`assemble_edit_menu`).
     let edit_menu = build_command_menu(&EDIT_CMDS);
     let editor_section = Menu::new();
     // Annotate — an inline-accel command (Ctrl+Alt+M), menu-only here
@@ -710,6 +743,9 @@ pub(crate) struct TopLevelMenus {
     pub menus: Vec<(&'static str, Menu)>,
     pub documents_menu: Menu,
     pub format_insert_menu: Menu,
+    /// Edit ▸ Select All's section, this window's own: its last item is Focus Here,
+    /// relabelled by [`update_focus_menu_label`].
+    pub focus_here_menu: Menu,
 }
 
 /// The menus, and parts of menus, that no window changes: built ONCE per application and
@@ -759,6 +795,13 @@ impl SharedMenus {
         for menu in every_menu {
             menu.freeze();
         }
+        // Edit's sections too: each window links them directly into its own Edit menu
+        // (`assemble_edit_menu`), so the frozen parent no longer guards them.
+        for i in 0..shared.edit.n_items() {
+            if let Some(sec) = shared.edit.item_link(i, "section").and_downcast::<Menu>() {
+                sec.freeze();
+            }
+        }
         shared
     }
 
@@ -767,18 +810,85 @@ impl SharedMenus {
     fn assemble(&self) -> TopLevelMenus {
         let (view_menu, documents_menu) = assemble_view_menu(&self.view);
         let (format_menu, format_insert_menu) = assemble_format_menu(&self.format_inline);
+        let (edit_menu, focus_here_menu) = assemble_edit_menu(&self.edit);
         TopLevelMenus {
             menus: vec![
                 ("_File", self.file.clone()),
-                ("_Edit", self.edit.clone()),
+                ("_Edit", edit_menu),
                 ("Fo_rmat", format_menu),
                 ("_View", view_menu),
                 ("_Help", self.help.clone()),
             ],
             documents_menu,
             format_insert_menu,
+            focus_here_menu,
         }
     }
+}
+
+/// One window's Edit menu: the shared sections, except that Select All's section is this
+/// window's own copy with Focus Here beneath it — the one Edit item whose label follows
+/// the window (TDD 9.41; [`update_focus_menu_label`]). Returns that section as the handle.
+///
+/// Same shape as `assemble_format_menu`: only the section that changes is per-window, so a
+/// closed window strands a few items, not a whole menu (GTK4Rs/AP-387).
+fn assemble_edit_menu(shared: &Menu) -> (Menu, Menu) {
+    let edit = Menu::new();
+    let focus = Menu::new();
+    let holds_select_all = |sec: &gtk::gio::MenuModel| {
+        (0..sec.n_items()).any(|i| {
+            sec.item_attribute_value(i, "action", None)
+                .and_then(|v| v.str().map(|s| s == "win.select-all"))
+                .unwrap_or(false)
+        })
+    };
+    for i in 0..shared.n_items() {
+        match shared.item_link(i, "section") {
+            Some(sec) if holds_select_all(&sec) => {
+                for j in 0..sec.n_items() {
+                    focus.append_item(&MenuItem::from_model(&sec, j));
+                }
+                focus.append_item(&focus_here_item(FOCUS_HERE[0].label));
+                edit.append_section(None, &focus);
+            }
+            Some(sec) => edit.append_section(None, &sec),
+            None => edit.append_item(&MenuItem::from_model(shared, i)),
+        }
+    }
+    (edit, focus)
+}
+
+/// The Edit menu's Focus Here item: `win.focus-here` (Ctrl+J) under the directed label.
+fn focus_here_item(label: &str) -> MenuItem {
+    item(label, crate::app::FOCUS_HERE_TOOLBAR.action)
+}
+
+/// Relabel `window`'s Edit ▸ Focus Here to `label` — "in Editor" or "in Preview", for
+/// where it would take the reader now (TDD 9.41). Coalesced onto one idle and skipped
+/// when the menu already shows it, exactly as [`update_format_menu_labels`] is: the
+/// model is live-bound, so it is never mutated from inside a signal (GTK4Rs/AP-76).
+pub(crate) fn update_focus_menu_label(window: &gtk::ApplicationWindow, label: &'static str) {
+    let Some(chrome) = crate::winstate::chrome(window) else {
+        return;
+    };
+    chrome.focus_menu_pending.set(label);
+    if chrome.focus_menu_label.get() == label {
+        return;
+    }
+    defer_live_menu_mutation(
+        window,
+        |chrome| &chrome.focus_menu_refresh_scheduled,
+        |_, chrome| {
+            let label = chrome.focus_menu_pending.get();
+            if chrome.focus_menu_label.replace(label) == label {
+                return;
+            }
+            let menu = &chrome.focus_here_menu;
+            let idx = menu.n_items() - 1;
+            menu.remove(idx);
+            menu.insert_item(idx, &focus_here_item(label));
+        },
+    );
 }
 
 thread_local! {
@@ -831,6 +941,7 @@ pub(crate) fn build_menubar() -> BuiltMenubar {
         menus,
         documents_menu,
         format_insert_menu,
+        focus_here_menu,
     } = build_top_level_menus();
 
     let menubar = Menu::new();
@@ -852,6 +963,7 @@ pub(crate) fn build_menubar() -> BuiltMenubar {
         model: menubar,
         documents_menu,
         format_insert_menu,
+        focus_here_menu,
     }
 }
 
@@ -1068,7 +1180,7 @@ mod tests {
                 .find_map(|(t, m)| (*t == title).then(|| m.clone()))
                 .unwrap_or_else(|| panic!("no {title} menu"))
         };
-        for title in ["_File", "_Edit", "_Help"] {
+        for title in ["_File", "_Help"] {
             assert_eq!(
                 menu(&first, title),
                 menu(&second, title),
@@ -1079,7 +1191,7 @@ mod tests {
                 "the shared {title} menu can be mutated through one window's handle"
             );
         }
-        for title in ["Fo_rmat", "_View"] {
+        for title in ["_Edit", "Fo_rmat", "_View"] {
             assert_ne!(
                 menu(&first, title),
                 menu(&second, title),
@@ -1088,7 +1200,9 @@ mod tests {
         }
         assert_ne!(first.documents_menu, second.documents_menu);
         assert_ne!(first.format_insert_menu, second.format_insert_menu);
+        assert_ne!(first.focus_here_menu, second.focus_here_menu);
         assert!(first.documents_menu.is_mutable() && first.format_insert_menu.is_mutable());
+        assert!(first.focus_here_menu.is_mutable());
 
         // Inside the two per-window menus, everything but the per-window section is shared.
         let section = |menu: &Menu, i: i32| menu.item_link(i, "section").expect("a section");
@@ -1101,6 +1215,45 @@ mod tests {
             section(&menu(&first, "_View"), 0),
             section(&menu(&second, "_View"), 0),
             "View's leading sections are built per window"
+        );
+        // Edit: every section but Select All's (Focus Here, TDD 9.41) is the shared one.
+        let (e1, e2) = (menu(&first, "_Edit"), menu(&second, "_Edit"));
+        assert_eq!(e1.n_items(), e2.n_items());
+        let own = |m: &TopLevelMenus| m.focus_here_menu.clone().upcast::<gtk::gio::MenuModel>();
+        let mut found = 0;
+        for i in 0..e1.n_items() {
+            let (s1, s2) = (section(&e1, i), section(&e2, i));
+            if s1 == own(&first) {
+                found += 1;
+                assert_eq!(
+                    s2,
+                    own(&second),
+                    "the second Edit links its own Focus Here section"
+                );
+            } else {
+                assert_eq!(s1, s2, "Edit section {i} is built per window");
+                assert!(!s1.is_mutable(), "a shared Edit section can be mutated");
+            }
+        }
+        assert_eq!(found, 1, "Edit links its Focus Here section exactly once");
+        let last = first.focus_here_menu.n_items() - 1;
+        assert_eq!(
+            first
+                .focus_here_menu
+                .item_attribute_value(last, "action", None)
+                .and_then(|v| v.str().map(str::to_owned))
+                .as_deref(),
+            Some("win.focus-here"),
+            "Focus Here is that section's last item"
+        );
+        assert_eq!(
+            first
+                .focus_here_menu
+                .item_attribute_value(last - 1, "action", None)
+                .and_then(|v| v.str().map(str::to_owned))
+                .as_deref(),
+            Some("win.select-all"),
+            "the per-window section is Select All's, with Focus Here beneath it"
         );
     }
 

@@ -347,7 +347,7 @@ fn merge(
 /// [`super::cleaned_to_original`] biased to the END of the text before `cleaned_off`:
 /// where markup was cleaned away at `cleaned_off`, the original offset BEFORE that
 /// markup, not after it. Every other offset maps identically.
-fn cleaned_to_original_before(
+pub(crate) fn cleaned_to_original_before(
     shifts: &[(usize, usize)],
     cleaned_off: CleanedByteOffset,
 ) -> OriginalByteOffset {

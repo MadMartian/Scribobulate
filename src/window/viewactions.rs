@@ -169,6 +169,8 @@ fn register_view_mode_action(window: &ApplicationWindow) {
                         &st.folds.borrow(),
                     );
                     st.split.set_preview(Some(&preview));
+                    st.split_rendered_generation
+                        .set(Some(st.text_generation.get()));
                 }
                 // Edit-only: free the preview (nothing to render/zoom/spy on there).
                 ViewMode::Edit => st.split.set_preview(None),

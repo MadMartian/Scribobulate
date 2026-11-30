@@ -10,7 +10,7 @@
 | 6 | Resource footprint (viability gate) | 6.1 – 6.10 |
 | 7 | Window & layout | 7.0b – 7.25 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.40 |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.41 |
 | 10 | Markdown formatting commands | 10.1 – 10.22 |
 | 11 | Find & replace | 11.1 – 11.19 |
 | 12 | Document outline | 12.1 – 12.29 |
@@ -1029,7 +1029,7 @@
 - **Then** process memory does not grow repeatedly across the remaining cycles, by the same measure as 6.6
 - **And** every widget of a closed window, and its editor's buffer with the document's text, is gone once the application has dropped its references and the main loop has drained — the only survivors allowed are the toolkit's own (GTK's shared tooltip window), named in the test so the list can only shrink. A survivor is reported by type, which names the root a leaked subtree hangs from
 - **And** the cycle is the application's own: the window is built by the production path and ended by the production close
-- **Evidence, recorded here for the same reason as 6.9's**: a window kept about 0.6 MB per cycle with no plateau over 80 cycles, which 6.6–6.10 could not see because no render repeats a retention owned by a window. Three independent retentions were found by weak reference and each, reintroduced on its own, reddens the finalization half: the editor Annotate card and the find bar each had a closure, reached from widgets inside them, that owned the widget it hid, stranding the card and the bar with the editor they point at; and a tab's editor never finalized because GtkSourceView 5.4.1 keeps `view → gutter → renderer → view` alive once line numbers are shown, broken by removing the line-number renderer (disposing the view instead aborts on newer GtkSourceView). A residue of about 0.14 MB per cycle (release build, 80 cycles, linear) remained and was the menu models: GTK 4.6.9 keeps every submenu model bound to a menu bar alive after its window closes (GTK4Rs/AP-387), and a valgrind run of 20 cycles showed every still-reachable block whose count equalled the cycle count to be a `GMenu`, its items or their strings. Building the File, Edit and Help menus, and the parts of View and Format no window changes, once per application and freezing them takes that to about 3 KB per cycle (80 cycles: +0.24 MB from the tenth on, against +7.9 MB before), which is what remains of the two per-window menus, View ▸ Documents and Format's insert section, and the footprint half's bound absorbs it. The finalization half cannot see a model, so a second assertion in it holds two live windows to the same File, Edit and Help submenu, and a unit test holds the shared/per-window split
+- **Evidence, recorded here for the same reason as 6.9's**: a window kept about 0.6 MB per cycle with no plateau over 80 cycles, which 6.6–6.10 could not see because no render repeats a retention owned by a window. Three independent retentions were found by weak reference and each, reintroduced on its own, reddens the finalization half: the editor Annotate card and the find bar each had a closure, reached from widgets inside them, that owned the widget it hid, stranding the card and the bar with the editor they point at; and a tab's editor never finalized because GtkSourceView 5.4.1 keeps `view → gutter → renderer → view` alive once line numbers are shown, broken by removing the line-number renderer (disposing the view instead aborts on newer GtkSourceView). A residue of about 0.14 MB per cycle (release build, 80 cycles, linear) remained and was the menu models: GTK 4.6.9 keeps every submenu model bound to a menu bar alive after its window closes (GTK4Rs/AP-387), and a valgrind run of 20 cycles showed every still-reachable block whose count equalled the cycle count to be a `GMenu`, its items or their strings. Building the File, Edit and Help menus, and the parts of View and Format no window changes, once per application and freezing them takes that to about 3 KB per cycle (80 cycles: +0.24 MB from the tenth on, against +7.9 MB before), which is what remains of the two per-window menus, View ▸ Documents and Format's insert section, and the footprint half's bound absorbs it. Edit's Select All section became a third, small per-window section later, for Focus Here's label (9.41). The finalization half cannot see a model, so a second assertion in it holds two live windows to the same File and Help submenu and the same Edit sections apart from Select All's, and a unit test holds the shared/per-window split
 
 ---
 
@@ -1785,6 +1785,16 @@
 - **And** the menu stays open so several sections can be changed in one visit, and closes on Escape, on a click outside it, or when the bar it belongs to is hidden
 - **And given** a toolbar section is ever added or removed
 - **Then** View ▸ Toolbar and this menu change together; neither can offer a section the other does not
+
+### 9.41 Focus Here moves the reader to the same text in the other pane
+- **Given** a selection in the preview (in its text or inside a table cell), or in the editor
+- **When** the reader looks at the Edit menu or that pane's right-click menu
+- **Then** the right-click menu offers, beneath Select All, the one that leads away from the pane it opened on — **Focus Here in Editor** in the preview, **Focus Here in Preview** in the editor — enabled only while that pane holds a selection
+- **And** the Edit menu offers one **Focus Here** item beneath Select All, with the shortcut **Ctrl+J** (Cmd+J on macOS), whose label always names the pane it would lead to now — **in Editor** or **in Preview** — and the toolbar's Edit section a **Focus Here** button beside Select All that does the same; they lead away from the pane holding the selection, or, with a selection in both panes, away from the pane the reader was last working in
+- **When** the reader invokes it
+- **Then** the other pane selects the same text — the words the reader selected, not the Markdown around them, inside the same table cell when they are in a table — scrolls it into view and takes the keyboard
+- **And** in Preview mode Focus Here in Editor switches to Edit, and in Edit mode Focus Here in Preview switches to Preview
+- **And** a brief golden glow, about a second and a half, blooms and fades once around the selected text so the eye finds it; it does not play when the desktop asks for no animation, and the selection alone marks the place
 
 ## 10. Markdown formatting commands
 

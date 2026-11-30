@@ -273,6 +273,14 @@ pub(crate) struct TabState {
     /// still the text (`window::defer_with_tab`). A reload writes the buffer, so it
     /// moves this too.
     pub(crate) text_generation: Cell<u64>,
+    /// The [`text_generation`](Self::text_generation) the preview was last rendered from
+    /// the editor at (a view-mode switch into a preview, or a split re-render). The
+    /// live-preview debounce skips a render this already is, which Focus Here in Preview
+    /// (TDD 9.41) relies on after rendering ahead of it; Focus Here treats a preview of
+    /// an older generation as stale. A generation, not a text compare: an edit undone
+    /// inside the debounce is the same text and still has the reader's dropped folds to
+    /// redraw.
+    pub(crate) split_rendered_generation: Cell<Option<u64>>,
     /// The last word count and line-ending classification computed for this document,
     /// with the generation it describes. A background tab keeps a stale one until it
     /// is activated (Derived-view CAM deferral rule).
@@ -695,6 +703,7 @@ impl TabState {
             backing_settle: Cell::new(None),
             live_reload_off: Cell::new(false),
             text_generation: Cell::new(0),
+            split_rendered_generation: Cell::new(None),
             text_stats: Cell::new(None),
             loading: Cell::new(false),
             write_gate: crate::winstate::WriteGate::default(),

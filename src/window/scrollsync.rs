@@ -403,6 +403,8 @@ pub(super) fn rerender_split_preview_driven_by_editor(window: &ApplicationWindow
     let Some((_, preview_sw)) = split_scrollers(window) else {
         return;
     };
+    st.split_rendered_generation
+        .set(Some(st.text_generation.get()));
     let zoom = st.chrome().zoom_level.get();
     let allow_unsafe = st.allow_unsafe_images.get();
     st.scroll.driver.set(ScrollDriver::Editor);

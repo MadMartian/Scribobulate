@@ -69,6 +69,9 @@ pub(super) struct Chrome {
     /// This window's OWN `Format ▸` insert section — relabeled Insert↔Edit by
     /// `app::update_format_menu_labels`.
     pub format_insert_menu: gtk::gio::Menu,
+    /// This window's OWN Edit ▸ Select All section, whose Focus Here item is
+    /// relabelled by `app::update_focus_menu_label`.
+    pub focus_here_menu: gtk::gio::Menu,
     /// This window's self-built `GtkPopoverMenuBar` (GTK4Rs/AP-76). Retained
     /// so the nested-submenu-activation stray-menu workaround can walk
     /// its top-level item popovers and `popdown()` any GTK left mapped.
@@ -813,6 +816,7 @@ pub(super) fn build_chrome(
         find_bar_revealer,
         documents_menu: menubar.documents_menu,
         format_insert_menu: menubar.format_insert_menu,
+        focus_here_menu: menubar.focus_here_menu,
         menubar: menubar.bar,
         menu_model: menubar.model,
     }

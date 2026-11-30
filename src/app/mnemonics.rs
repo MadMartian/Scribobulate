@@ -38,6 +38,10 @@ const MENU_MNEMONICS: &[(&str, &str)] = &[
     ("Select All", "Select _All"), ("Find", "_Find"),
     ("Find & Replace", "Find & Re_place"), ("Insert Emoji", "Insert _Emoji"),
     ("Annotate", "A_nnotate"), ("Change Case", "Chan_ge Case"),
+    // Focus Here (TDD 9.41): one Edit item relabelled between these two, each keyed on
+    // its DESTINATION pane's word (`E`/`d` and `P`/`r`/`e`/`v` are taken in this popover).
+    ("Focus Here in Editor", "Focus Here in Ed_itor"),
+    ("Focus Here in Preview", "Focus Here in Previe_w"),
     // The Annotate submenu — its own popover, so its keys need only be unique there.
     ("Comment", "_Comment"), ("Add", "_Add"), ("Replace", "_Replace"),
     // The annotation walk (INLINE_ACCEL_CMDS, not an EDIT_CMDS row). `x`/`v` mirror

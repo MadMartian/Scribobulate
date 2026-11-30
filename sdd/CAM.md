@@ -551,6 +551,7 @@ The invalidation classes (matrix columns):
 | 16 | Find's captured **preview** scope (`src/window/find.rs`, `FindScope::Preview`) | preview **buffer** char range + the render it was taken from | ✓ | ✓ | ✓ | ✓ | Keyed on the same `view_serial` + `generation` pair the hit cache uses, and checked on every access. Nothing tracks the range because nothing can: a re-render replaces the text wholesale. **Unresolvable ⇒ re-derive, never refuse** — the toggle turns itself off and the search covers the whole pane, because reinterpreting the range against the new render confines the search to whatever now happens to sit at those offsets, which is a confident answer about a passage the reader never chose (TDD 11.16). This is the arm the retired `fold_epoch` got wrong and `PreviewFindCache` got right, and the two differ in nothing else |
 | 14 | Outline selection and the scroll-spy's guard (`TabState::outline_selected`, `outline_spy_doc`) | heading title **path** | ✓ | n/a | ✓ | ✓ | Both are re-resolved into the current build's indexes at `refresh_outline`, exactly as the sibling `outline_collapsed` already was. Held as indexes, the first re-selected whichever heading had moved into that position and the second suppressed a genuine activation whenever two builds' rows happened to share one |
 | 17 | Open annotation comment card's anchor and the markers it lists (`src/codeview/card.rs`, re-keyed by `src/codeview/cardfollow.rs`) | source bytes (the first annotation's start) + marker-list **indices** | ✓ | ✓ | ✓ | ✓ | Re-keyed at every render of the view, at the one place a render installs its markers: each listed annotation is found in the new markers by its construct's text and neighbours, nearest where it was, and the card adopts the new indices and start, then re-points after the next paint. Any member not found dismisses the card (TDD 17.51). Before this the identity was re-read only on a scroll, so a render in place left both naming the previous render, and the card pointed at text that had moved in under it (TDD 17.47) |
+| 18 | Focus Here's pending focus and spotlight span (`src/window/focushere.rs`, TDD 9.41) | editor or preview buffer chars, or a table cell's label chars | ✓ | ⚠ | ✓ | ✓ | Resolved synchronously and applied on the next idle through `foldreveal::defer_with_tab`, which drops the step when the tab, its text generation or its view mode changed meanwhile; a re-render with the text unchanged leaves the offsets valid. A fold toggled in that one idle would shift preview offsets uncaught: the cost is a glow on the wrong lines for 1.5 s, and the selection itself was already set. No back-sweep: this row adds one feature's held reference, not a new class; it is judged against the existing columns |
 
 **Row 6's `◑` under content mutation is the one deliberate weakness in this matrix,
 and it is bounded rather than unnoticed.** A slug survives an edit (class A) by
@@ -1178,6 +1179,25 @@ A deviation from any matrix above must be requested and explicitly green-lit by
 the operator. Each approved deviation is recorded here so it is not re-litigated.
 This list records only the approved deviations; the matrices themselves are the
 rule.
+
+- **Focus Here is three `GAction`s, split by surface** — **GRANTED (operator,
+  2026-11-29).** TDD 9.41. The Action CAM asks for one `GAction` reached from every
+  surface. Focus Here has a direction (toward the editor or toward the preview), and the
+  surfaces disagree on who chooses it:
+
+  | `GAction` | Direction chosen by | Surfaces |
+  |---|---|---|
+  | `win.focus-in-editor` | the pane the right-click menu opened on (the preview) | preview context menu, beneath Select All |
+  | `win.focus-in-preview` | the pane the right-click menu opened on (the editor) | editor context menu, beneath Select All |
+  | `win.focus-here` | which pane holds the selection, else the pane last in use | Edit menu (one item, relabelled "in Editor" / "in Preview"), Edit toolbar button, `Ctrl+J`, Keyboard Shortcuts window |
+
+  **Why:** a right-click names its pane, so its menu offers the one direction leading
+  away from it; the menu bar, toolbar and keyboard have no pane, so they take the either-
+  direction form and say where it goes. **Every other cell holds:** each `GAction` has one
+  enabled-state source (`focushere::update_state`), the two directed actions and the
+  either one share a single implementation per direction, and `Ctrl+J` reaches the menu
+  hint, the toolbar tooltip and the Keyboard Shortcuts window from `INLINE_ACCEL_CMDS`.
+  The context-menu rows carry no shortcut hint: they are not `win.focus-here`.
 
 - **No toolbar button for the "no state to show" command family** — **GRANTED
   (operator, 2026-08-15).** The Action CAMs' "Other action" column requires a toolbar

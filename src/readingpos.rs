@@ -226,9 +226,109 @@ pub(crate) fn reading_to_preview_char(
     }
 }
 
+/// Carry byte range `span` of `old` into `new`, an edit of it, by the edit's shape: the
+/// common prefix stands still, the common suffix moves by the length change, and an end
+/// inside the edited stretch clamps to that stretch's edge (the start to its start, the
+/// end to its end). For a reference taken from a render that lags the live text — the
+/// split preview between a keystroke and its debounced re-render (Focus Here, TDD 9.41).
+/// Identity when `old == new`; ends land on char boundaries of `new`.
+pub(crate) fn carry_span(
+    old: &str,
+    new: &str,
+    span: std::ops::Range<usize>,
+) -> std::ops::Range<usize> {
+    if old == new {
+        return span;
+    }
+    let prefix: usize = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum();
+    let room = old.len().min(new.len()) - prefix;
+    let suffix: usize = old
+        .chars()
+        .rev()
+        .zip(new.chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .scan(0usize, |acc, n| {
+            *acc += n;
+            (*acc <= room).then_some(n)
+        })
+        .sum();
+    let (old_tail, new_tail) = (old.len() - suffix, new.len() - suffix);
+    let carry = |b: usize, inside: usize| {
+        if b <= prefix {
+            b
+        } else if b >= old_tail {
+            b - old_tail + new_tail
+        } else {
+            inside
+        }
+    };
+    carry(span.start, prefix)..carry(span.end, new_tail)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Focus Here's carry (TDD 9.41): before the edit stands still, after it moves by
+    /// the length change, inside it clamps outward; multibyte text stays on boundaries.
+    #[test]
+    fn a_span_is_carried_through_an_edit_by_its_shape() {
+        let old = "alpha beta gamma";
+        let new = "alpha XX beta gamma"; // "XX " typed before "beta"
+        assert_eq!(carry_span(old, new, 0..5), 0..5, "before the edit");
+        let b = old.find("gamma").unwrap();
+        let r = carry_span(old, new, b..b + 5);
+        assert_eq!(&new[r], "gamma", "after the edit");
+        assert_eq!(carry_span(old, old, 3..7), 3..7, "no edit");
+        let (o, n) = ("café é tail", "café ééé tail");
+        let t = o.find("tail").unwrap();
+        assert_eq!(&n[carry_span(o, n, t..t + 4)], "tail");
+        let r = carry_span(o, n, 0..o.len());
+        assert!(n.is_char_boundary(r.start) && n.is_char_boundary(r.end));
+        assert_eq!(r, 0..n.len(), "a span over the edit grows with it");
+    }
+
+    /// A REPLACEMENT, where the "inside the edit" arm decides: a span exactly over the
+    /// replaced text becomes the replacement, an end inside it clamps outward, and the
+    /// suffix scan stops at the prefix (`room`).
+    #[test]
+    fn a_span_over_a_replacement_becomes_the_replacement() {
+        let (o, n) = ("one two three", "one 2 three");
+        assert_eq!(&n[carry_span(o, n, 4..7)], "2", "exactly the replaced word");
+        assert_eq!(
+            &n[carry_span(o, n, 0..6)],
+            "one 2",
+            "an end inside clamps outward"
+        );
+        assert_eq!(
+            &n[carry_span(o, n, 5..13)],
+            "2 three",
+            "a start inside clamps outward"
+        );
+        let (o, n) = ("née café", "née cafè");
+        assert_eq!(
+            &n[carry_span(o, n, 5..o.len())],
+            "cafè",
+            "multibyte replacement"
+        );
+        // Repeated text: the suffix must not reach into the prefix. Where the insertion
+        // went is ambiguous; it is read as after the common prefix, so the span keeps its
+        // own four characters and stays inside the new text.
+        let (o, n) = ("aaaa", "aaaaaa");
+        assert_eq!(carry_span(o, n, 0..4), 0..4);
+        assert_eq!(carry_span(o, n, 2..4), 2..4);
+        let (o, n) = ("abab", "ab");
+        assert_eq!(carry_span(o, n, 0..4), 0..2, "a deletion stays inside");
+        // The suffix is capped by what the prefix leaves (`room`): without the cap this
+        // reads 1..2, a span the edit never touched moved back into the prefix.
+        assert_eq!(carry_span(o, n, 3..4), 2..2);
+    }
 
     /// Local mirror of the render's own inversion (`preview::sourcemap`), so these
     /// tests exercise this module's arithmetic without reaching into a private

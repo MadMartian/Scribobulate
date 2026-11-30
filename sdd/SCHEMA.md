@@ -64,6 +64,9 @@ member. For a stateful action the work is driven by `change-state`, not
 | `win.paste` | — | — | Paste the clipboard into the editor at the caret, replacing the selection. Enabled while an editor pane is visible; the clipboard is not consulted to decide that (TDD 9.37). |
 | `win.delete` | — | — | Delete the editor selection without copying it. |
 | `win.select-all` | — | — | Select the whole buffer. |
+| `win.focus-in-editor` | — | — | Select the preview selection's text in the editor, scroll to it and focus it, switching Preview to Edit (TDD 9.41). Enabled while the preview is on screen and holds a selection. |
+| `win.focus-in-preview` | — | — | Select the editor selection's text in the preview, scroll to it and focus it, switching Edit to Preview (TDD 9.41). Enabled while the editor is on screen and holds a selection. |
+| `win.focus-here` | — | — | Ctrl+J; Edit ▸ Focus Here (relabelled "in Editor" / "in Preview" for where it leads) and the Edit toolbar's Focus Here button: runs whichever of the two above is enabled; when both are, the one leading away from the pane that last held focus (TDD 9.41). |
 | `win.change-case` | `s` | — | Recase the editor selection. Targets below. |
 | `win.insert-emoji` | — | — | Open the platform emoji chooser at the caret. |
 | `win.go-to-line` | — | — | Prompt for a line number and move the caret there. |

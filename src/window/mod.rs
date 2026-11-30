@@ -152,6 +152,7 @@ mod editoractions;
 mod export;
 mod export_pdf;
 mod findbar;
+pub(crate) mod focushere;
 mod imagerefusal;
 mod lifecycle;
 mod linknav;
@@ -572,6 +573,7 @@ fn build_window(
     // single-source-of-truth shape every other command has (POLICY; ScrAP-9).
     export::register_export_action(&window);
     register_annotate_action(&window);
+    focushere::register(&window);
     register_annotation_step_actions(&window);
     // Before the view actions: the split forwarders seed their ticks from it.
     arrangement::ensure_registered(app);
@@ -802,6 +804,10 @@ fn build_window_chrome_state(
         tabs: chrome.tabs.clone(),
         documents_menu: chrome.documents_menu.clone(),
         format_insert_menu: chrome.format_insert_menu.clone(),
+        focus_here_menu: chrome.focus_here_menu.clone(),
+        focus_menu_label: Cell::new(crate::app::FOCUS_HERE[0].label),
+        focus_menu_pending: Cell::new(crate::app::FOCUS_HERE[0].label),
+        focus_menu_refresh_scheduled: Cell::new(false),
         menubar: chrome.menubar.clone(),
         menu_model: chrome.menu_model.clone(),
         format_menu_kind: Cell::new(None),

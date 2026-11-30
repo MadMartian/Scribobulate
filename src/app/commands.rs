@@ -432,6 +432,20 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
     },
 ];
 
+/// Focus Here's either-direction command (TDD 9.41): the Edit toolbar button beside
+/// Select All, `Ctrl+J`, and the Edit menu's one Focus Here item (relabelled for where it
+/// leads, `menubar::update_focus_menu_label`). Not an `EDIT_CMDS` row, whose items take a
+/// fixed label; the context menus offer the directed commands (`menubar::FOCUS_HERE`). Its accelerator lives in `INLINE_ACCEL_CMDS`, the one table
+/// every surface reads it from, so `accel` here stays empty.
+pub(crate) const FOCUS_HERE_TOOLBAR: Cmd = Cmd {
+    action: "win.focus-here",
+    label: "Focus Here in the Other Pane",
+    accel: "",
+    icon: Icon::FocusHere,
+    section_start: false,
+    is_toggle: false,
+};
+
 /// Where a Format command sits: formatting a run of text, changing a block, or inserting
 /// something. The Format menu's sections and the Keyboard Shortcuts window's Format,
 /// Blocks and Insert groups are both derived from it.
@@ -833,6 +847,15 @@ pub(crate) const INLINE_ACCEL_CMDS: &[InlineCmd] = &[
         group: "Navigate",
         label: "Go To Line",
         accels: &["<Primary>g"],
+    },
+    // Focus Here (TDD 9.41): the toolbar's either-pane command. J for "jump": macOS
+    // apps already use Cmd+J for Jump to Selection, and Ctrl+J is unbound here and in
+    // GtkTextView/GtkSourceView's own key bindings.
+    InlineCmd {
+        action: "win.focus-here",
+        group: "Navigate",
+        label: "Focus Here in the Other Pane",
+        accels: &["<Primary>j"],
     },
     // Annotate the preview selection. Ctrl+Alt+M — the Google-Docs
     // "add comment" convention (M for coMMent), and a layout-stable <Primary><Alt>+letter

@@ -1075,6 +1075,21 @@ mod gtk_integration_tests {
             || view.visible_rect().height() > 0,
             "the editor to be allocated",
         );
+        // At this width the toolbar sits at a row break (MEASURED: it wraps once the Edit
+        // section's Focus Here button is in), and the document picker takes its label
+        // after the window maps (36 → 92 px), which then adds a row and takes ~34 px from
+        // the editor mid-reveal. The subject here is the reveal, not a resize, so start
+        // from a settled layout.
+        let settled = crate::testpump::until_stable(
+            crate::testpump::Clock::Frame,
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(500),
+            || view.height(),
+        );
+        assert!(
+            settled.converged,
+            "precondition: the window's layout settles"
+        );
 
         let caret_on_screen = || {
             let (y, h) = view.line_yrange(&buf.iter_at_mark(&buf.get_insert()));

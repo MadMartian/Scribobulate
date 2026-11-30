@@ -367,11 +367,34 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
         // ── "main" page: EDIT_CMDS rows with section separators, then the editor
         //    section (Insert Emoji + the Change Case submenu row). ──
         let main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // Focus Here, beneath Select All (TDD 9.41): only the command that starts from
+        // THIS pane's selection — the preview offers the editor, the editor the preview.
+        let on_preview = view.is::<crate::codeview::CodePreviewView>();
+        let focus_here = crate::app::FOCUS_HERE
+            .into_iter()
+            .find(|f| f.from_preview == on_preview)
+            .map(|f| {
+                let btn = keyed_btn(&crate::app::mnem(f.label), "", "main");
+                // Bound by NAME, so GTK drives sensitivity and activation from the one
+                // action (POLICY SSOT / ScrAP-9); the click only dismisses the menu.
+                btn.set_action_name(Some(f.action));
+                btn.connect_clicked(glib::clone!(
+                    #[weak(rename_to = po)]
+                    popover,
+                    move |_| dismiss_context_popover(&po)
+                ));
+                btn
+            });
         for (i, btn) in edit_btns.iter().enumerate() {
             if EDIT_CMDS[i].section_start {
                 main_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
             }
             main_box.append(btn);
+            if EDIT_CMDS[i].action == "win.select-all" {
+                if let Some(f) = focus_here.as_ref() {
+                    main_box.append(f);
+                }
+            }
         }
         main_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
@@ -810,6 +833,63 @@ mod gtk_integration_tests {
             crate::window::set_action_enabled(&win, "change-case-available", false);
             menu.popdown();
             drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+            drop(view);
+            win.destroy();
+        });
+    }
+
+    /// Every label's text under `root`, in reading order.
+    fn texts_in_order(root: &gtk::Widget) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(l) = root.downcast_ref::<gtk::Label>() {
+            out.push(l.text().to_string());
+        }
+        let mut c = root.first_child();
+        while let Some(child) = c {
+            out.extend(texts_in_order(&child));
+            c = child.next_sibling();
+        }
+        out
+    }
+
+    /// TDD 9.41: each pane's menu offers, right beneath Select All, only the Focus Here
+    /// that leads AWAY from it. Mutation: pick the item by `!=` pane, or append it
+    /// anywhere but after Select All, and this fails.
+    #[gtktest::test]
+    fn each_panes_menu_offers_its_own_focus_here_beneath_select_all() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let (win, view) = document_window("docmenufocus", "# H\n\ntext\n");
+            crate::window::change_action_state(&win, "view-mode", &"split".to_variant());
+            let view = crate::window::zoom::get_preview_view(&win).unwrap_or(view);
+            let editor = crate::winstate::state(&win).expect("a tab").editor.clone();
+            for (pane, own, other) in [
+                (
+                    view.upcast_ref::<gtk::Widget>(),
+                    "Focus Here in Editor",
+                    "Focus Here in Preview",
+                ),
+                (
+                    editor.upcast_ref::<gtk::Widget>(),
+                    "Focus Here in Preview",
+                    "Focus Here in Editor",
+                ),
+            ] {
+                let menu = open_document_menu(&win, pane);
+                let texts = texts_in_order(menu.upcast_ref());
+                let at = texts
+                    .iter()
+                    .position(|t| t == "Select All")
+                    .expect("Select All");
+                let next = texts[at + 1..]
+                    .iter()
+                    .find(|t| t.starts_with("Focus Here") || t.starts_with("Find"))
+                    .expect("a row after Select All");
+                assert_eq!(next, own, "the row beneath Select All");
+                assert!(!texts.iter().any(|t| t == other), "{other} is offered too");
+                menu.popdown();
+                drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+            }
             drop(view);
             win.destroy();
         });
