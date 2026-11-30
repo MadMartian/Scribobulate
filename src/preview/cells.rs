@@ -84,10 +84,31 @@ fn set_cell_copymap(label: &Label, tree: CopyTree) {
 // helper, used by BOTH `CodePreviewView::snapshot_layer` (marker chips) and
 // `scroll_to_cell_offset` (find's cell scroll-to-hit).
 
-/// Pair each marker whose claim lives in a table cell with a weak ref to that
+/// Whether a marker whose cleaned range is `claim` belongs to the table cell whose
+/// cleaned extent (everything between its pipes) is `cell`.
+///
+/// A claim — a highlight, a suggested edit's visible text — keeps text, and belongs to
+/// the cell it overlaps. A comment that keeps no text (a point comment, or a follow-up
+/// written after a claim's own comment) has an EMPTY range, which overlaps nothing; it
+/// belongs to the cell it sits in, ends included: a comment written straight against
+/// the next pipe sits exactly at the cell's end, and one written first in a pipe-less
+/// row's cell exactly at its start. Neighbouring extents never touch — a pipe lies
+/// between them — so an inclusive end cannot claim the next cell's marker.
+pub(super) fn marker_in_cell(
+    claim: &std::ops::Range<usize>,
+    cell: &std::ops::Range<usize>,
+) -> bool {
+    if claim.is_empty() {
+        cell.start <= claim.start && claim.start <= cell.end
+    } else {
+        claim.start < cell.end && cell.start < claim.end
+    }
+}
+
+/// Pair each marker that lives in a table cell with a weak ref to that
 /// cell's `GtkLabel` (cell-marker pairing; table cells). `cell_src_spans` is
 /// row-major per table-child (same order as [`attach_cell_copymaps`]); a marker
-/// matches when its `cleaned_content` overlaps a span. Call AFTER the table
+/// matches by [`marker_in_cell`]. Call AFTER the table
 /// widgets are parented (post `install_products_into_view`); the Y refine itself
 /// is a cell→table transform done at draw time in `snapshot_layer`.
 pub(super) fn attach_cell_marker_widgets(
@@ -108,19 +129,14 @@ pub(super) fn attach_cell_marker_widgets(
             let next = c.next_sibling();
             if let Some(span) = cell_src_spans.get(k) {
                 if let Ok(label) = c.clone().downcast::<Label>() {
-                    if !span.is_empty() {
-                        for m in markers.iter_mut() {
-                            // Overlap of cleaned claim with this cell's content span.
-                            if m.source.cleaned_content.start < span.end
-                                && span.start < m.source.cleaned_content.end
-                            {
-                                m.cell_widget = Some(label.downgrade());
-                                // Record THIS table's anchor: snapshot_layer uses its
-                                // line_yrange as the table-top base for the cell→table
-                                // refine (bug C — `m.anchor` alone is a proxy that lands
-                                // above the table).
-                                m.cell_table_anchor = Some(anchor.clone());
-                            }
+                    for m in markers.iter_mut() {
+                        if marker_in_cell(&m.source.cleaned_content, span) {
+                            m.cell_widget = Some(label.downgrade());
+                            // Record THIS table's anchor: snapshot_layer uses its
+                            // line_yrange as the table-top base for the cell→table
+                            // refine (bug C — `m.anchor` alone is a proxy that lands
+                            // above the table).
+                            m.cell_table_anchor = Some(anchor.clone());
                         }
                     }
                 }
@@ -187,4 +203,36 @@ pub(crate) fn cell_search_targets(view: &CodePreviewView) -> Vec<(i32, Label)> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::marker_in_cell;
+
+    /// A cell's extent is `10..20`: the bytes between its pipes, which sit at 9 and 20.
+    const CELL: std::ops::Range<usize> = 10..20;
+
+    #[test]
+    fn a_comment_that_keeps_no_text_belongs_to_the_cell_it_sits_in_edges_included() {
+        for at in [10, 15, 20] {
+            assert!(marker_in_cell(&(at..at), &CELL), "{at}");
+        }
+        for at in [9, 21] {
+            assert!(!marker_in_cell(&(at..at), &CELL), "{at}");
+        }
+    }
+
+    #[test]
+    fn a_claim_belongs_to_the_cell_it_overlaps() {
+        assert!(marker_in_cell(&(12..15), &CELL));
+        assert!(marker_in_cell(&(19..25), &CELL));
+        assert!(
+            !marker_in_cell(&(20..25), &CELL),
+            "a claim starting at the pipe"
+        );
+        assert!(
+            !marker_in_cell(&(3..10), &CELL),
+            "a claim ending where the cell starts"
+        );
+    }
 }

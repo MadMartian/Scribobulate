@@ -28,6 +28,8 @@ mod altsuppression;
 pub(crate) mod annotate;
 pub(crate) use annotate::AnnotateKind;
 pub(crate) mod build;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod cellmarkertests;
 mod cells;
 mod css;
 mod interactions;

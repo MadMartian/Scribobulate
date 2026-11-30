@@ -159,9 +159,10 @@ pub(super) struct RenderProducts {
     /// transposed at one call site and not the other compiled clean and produced a wrong
     /// preview on exactly one render route (F-INSTALL-001).
     pub(super) install: ViewInstall,
-    /// Per-cell cleaned-source spans (row-major, same order as table children /
-    /// `cell_maps`). Used after widgets exist to attach `cell_widget` on markers
-    /// whose claim lives in a table cell (cell-marker pairing).
+    /// Per-cell cleaned-source extents (row-major, same order as table children /
+    /// `cell_maps`): the whole cell between its pipes, padding included — not just the
+    /// span of its content. Used after widgets exist to attach `cell_widget` on markers
+    /// that live in a table cell (cell-marker pairing, `cells::marker_in_cell`).
     pub(super) cell_src_spans: Vec<std::ops::Range<usize>>,
     /// Buffer runs carrying a claim style's tag (the annotation highlight, or a suggested
     /// edit's addition or deletion colours) — the same tags
@@ -566,10 +567,14 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
     // plain text (what `label.selection_bounds()` indexes); its offset basis is the
     // rendered width of each inner event (`copymap::cell_width`).
     let mut cell_maps: Vec<crate::copymap::CopyTree> = Vec::new();
-    // Per-cell cleaned-source span covering that cell's content events (row-major,
-    // same order as `cell_maps` / table children). Used to pair markers with
-    // cell labels after widgets exist (cell-marker pairing).
+    // Per-cell cleaned-source extent (row-major, same order as `cell_maps` / table
+    // children): the range pulldown-cmark gives the cell itself, i.e. everything between
+    // its pipes. Used to pair markers with cell labels after widgets exist (cell-marker
+    // pairing). NOT the span of the cell's content events: a point comment or a
+    // follow-up comment keeps no text, so its marker sits on an empty range at a cell's
+    // edge or in its padding — just past the content, where a content span cannot see it.
     let mut cell_src_spans: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut cell_extent: std::ops::Range<usize> = 0..0;
     let mut cell_active = false;
     let mut cell_evs: Vec<crate::copymap::RawEv> = Vec::new();
     let mut cell_off: i32 = 0;
@@ -660,6 +665,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
             match &ev {
                 Event::Start(Tag::TableCell) => {
                     cell_active = true;
+                    cell_extent = src_range.clone();
                     cell_evs.clear();
                     cell_off = 0;
                 }
@@ -667,14 +673,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
                     let mut cell_map = crate::copymap::build(md, &cell_evs, cell_off, &r.scripts);
                     cell_map.omit(prepared.copy_omits());
                     cell_maps.push(cell_map);
-                    let span = if cell_evs.is_empty() {
-                        0..0
-                    } else {
-                        let lo = cell_evs.iter().map(|e| e.src.start).min().unwrap_or(0);
-                        let hi = cell_evs.iter().map(|e| e.src.end).max().unwrap_or(0);
-                        lo..hi
-                    };
-                    cell_src_spans.push(span);
+                    cell_src_spans.push(std::mem::replace(&mut cell_extent, 0..0));
                     cell_active = false;
                 }
                 // dispatch-selector: selects on whether the walk is INSIDE a table
