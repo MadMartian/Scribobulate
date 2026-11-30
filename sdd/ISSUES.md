@@ -68,13 +68,14 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | F | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which predates the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | High |
 | G | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
 | H | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
-| J | Mac | Test | A macOS lifecycle test's positive control (`a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen`) intermittently finds GDK already reading the zoomed window as maximized — twice on CI on 2026-11-26, once locally on 2026-11-28; green on re-run | Low |
+| J | Mac | Test | A macOS lifecycle test's positive control (`a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen`) intermittently finds GDK already reading the zoomed window as maximized — twice on CI on 2026-11-26, once locally on 2026-11-28, once on CI on 2026-11-30; green on re-run | Low |
 | I | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | K | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
 | L | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
 | M | Windows | Test | `verify-licenses.ps1` run on an installed tree always flags the three files the installer itself adds (`scribobulate.ico`, `unins000.dat`, `unins000.exe`), so its result there needs reading by hand | Low |
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
 | O | Any | Production | After pasting over a select-all, the status bar shows a stale selection count ("167 of 8 words") | Low |
+| P | Any | Production | Leaving a tab within 300 ms of typing in it re-renders the tab you arrive at: the live preview's pending refresh reads the window's active tab when it fires, not the tab that was typed in | Low |
 
 ## Closed issues
 
@@ -513,7 +514,10 @@ master's own run on the identical tree had passed, and the failed job passed on 
 test, same positive-control panic at `lifecycle.rs`; it passed in that seat's previous run
 and 2 of 2 alone. The first sighting off CI, so a slow runner is not required.
 
-**What is known**: three sightings, two on CI and one local, each on a tree that
+**Fourth sighting** (2026-11-30, run 46352910774, the merge of `feature/focus-here` onto
+master, macOS CI): same test, same positive-control panic; the failed job passed on re-run.
+
+**What is known**: four sightings, three on CI and one local, each on a tree that
 passed elsewhere. The control asserts what GDK reports while a sibling
 window's full-screen Space is current, which depends on AppKit's Space transition having
 finished; a slow runner may read it before or after.
@@ -684,6 +688,27 @@ the word count and its selection tracking are shared code.
 **Mitigation options**:
 - Recount the selection on the buffer change that replaces it, not only on a
   selection-bounds change.
+
+## P. Leaving a tab just after typing re-renders the tab you arrive at
+
+**Severity**: Low (an extra render of a document that has not changed; seen in reading, not
+reported).
+
+**Observed** (2026-11-30, reading `src/window/livepreview.rs` during Focus Here; not yet
+reproduced): a keystroke schedules a 300 ms refresh only when its tab is the window's
+active one, but the refresh, when it fires, takes the window's active tab and its view
+mode afresh rather than the tab that was typed in. Switch tabs inside those 300 ms and:
+- the tab you arrive at, if it is in Split, has its preview re-rendered from its own
+  unchanged text, which drops a preview selection and can move its scroll, and its
+  outline and annotations lists are rebuilt;
+- the tab you left gets no refresh until it is shown again, which already renders it.
+
+**Mitigation options**:
+- Resolve the tab inside the refresh by the id captured at the keystroke, and do nothing
+  if it is no longer the active tab (it renders when shown). Small; the check at
+  scheduling time already compares ids.
+- Cancel the pending refresh when the active tab changes. Same effect, but one more
+  place that has to know about the timer.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 

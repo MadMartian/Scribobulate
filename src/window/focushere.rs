@@ -914,7 +914,7 @@ mod gtk_integration_tests {
     fn the_reduced_motion_setting_the_spotlight_reads_exists_from_gtk_4_22() {
         let settings = gtk::Settings::default().expect("settings");
         let has = settings
-            .find_property(crate::widgets::spotlight::REDUCED_MOTION_SETTING)
+            .find_property(crate::widgets::motionpref::REDUCED_MOTION_SETTING)
             .is_some();
         let since = gtk::check_version(4, 22, 0).is_none();
         assert_eq!(

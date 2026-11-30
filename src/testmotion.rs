@@ -35,7 +35,7 @@ use gtk::prelude::*;
 
 /// The `GtkSettings` property `gtk_adjustment_animate_to_value` consults (GTK ≥ 4.24).
 /// Read by name at runtime: the crate targets GTK 4.6, whose bindings have no accessor.
-const REDUCED_MOTION: &str = crate::widgets::spotlight::REDUCED_MOTION_SETTING;
+const REDUCED_MOTION: &str = crate::widgets::motionpref::REDUCED_MOTION_SETTING;
 
 /// The `GtkReducedMotion` nick that lets an adjustment animate.
 const NO_PREFERENCE: &str = "no-preference";

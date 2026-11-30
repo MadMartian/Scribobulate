@@ -275,6 +275,15 @@ name = "popover_deferred_focus"
 harness = false
 required-features = ["gtk-integration-tests"]
 
+# Same shape again. Proves the spotlight's motion check (`src/widgets/motionpref.rs`)
+# reads the real `gtk-enable-animations` and `gtk-interface-reduced-motion` by writing
+# both, which are process-global: in the shared suite those writes would reach every
+# later test. Runs on every platform.
+[[test]]
+name = "motion_preference"
+harness = false
+required-features = ["gtk-integration-tests"]
+
 # The main-thread GTK suite. A SECOND CRATE ROOT inside `src/`, not a file in
 # `tests/`: cargo builds this `--cfg test`, so it compiles the whole module tree
 # including every `#[cfg(test)]` module and its dev-dependencies, and reaches

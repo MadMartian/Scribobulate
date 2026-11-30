@@ -19,6 +19,8 @@
 //! - [`rule`] — `SpriteRule`, the horizontal rule when a theme tiles a sprite across
 //!   it (TDD 18.31). Built only where the theme states one; the flat rule stays the
 //!   stock `GtkSeparator` it has always been.
+//! - [`motionpref`] — whether the desktop lets anything animate; a leaf, so a
+//!   standalone test target can read it against a real `GtkSettings`.
 //! - [`spotlight`] — `Spotlight`, the one-shot golden glow Focus Here plays over the
 //!   span it moved to (TDD 9.41), floated over a pane's overlay.
 //! - [`sprite_icon`] — `SpriteIcon`, a theme sprite drawn at a fixed square size (the
@@ -37,6 +39,7 @@ use gtk::prelude::*;
 pub(crate) mod comment_entry;
 pub(crate) mod disclosure;
 pub(crate) mod floating_card;
+pub(crate) mod motionpref;
 pub(crate) mod rule;
 pub(crate) mod spotlight;
 pub(crate) mod sprite_icon;
