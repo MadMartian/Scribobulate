@@ -75,7 +75,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | M | Windows | Test | `verify-licenses.ps1` run on an installed tree always flags the three files the installer itself adds (`scribobulate.ico`, `unins000.dat`, `unins000.exe`), so its result there needs reading by hand | Low |
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
 | O | Any | Production | The Bulleted, Numbered and Task List commands read only a line's first marker, so a numbered task (`1. [ ] x`) or a stacked marker run (`- 1. x`, `1. - x`, `1. 1. x`) comes out with doubled, stray or wrong markers | Low |
-| P | Any | Production | A follow-up comment on a suggestion inside a table cell draws its margin chip above the table instead of level with the cell's row | Low |
 
 ## Closed issues
 
@@ -703,28 +702,6 @@ also never make a numbered task.
   marker after the caret this way (`format::continuation`).
 - Decide what Task List makes of a numbered list: a numbered task (`1. [ ] t`) keeps the
   numbering, which is likely what the reader meant.
-
-## P. A follow-up comment in a table cell puts its chip above the table
-
-**Severity**: Low (the comment is intact and listed in the sidebar; only its chip is
-misplaced).
-
-**Observed** (2026-11-30, Linux, the operator, in the preview): a table cell holding a
-suggested replacement, the comment attached to it, and a follow-up comment after that —
-`{~~Ctrl+8~>…~~}{>>Claude: …<<}{>>What about `*` instead of `8` then? …<<}` — draws the
-follow-up's chip above the table, not level with the cell's row.
-
-**Not yet investigated.** A chip is placed on a cell's row only when it is paired with that
-cell's label (`preview::cells::attach_cell_marker_widgets`, which tests the comment's
-cleaned span for overlap with the cell's content span). A follow-up's span may be empty,
-or fall just past the cell's content, so it pairs with no cell and keeps the
-table-anchor position. That is an inference from the code, not a measurement.
-
-**Mitigation options**:
-- Reproduce with a one-row table holding a suggestion, its comment and a follow-up, then
-  log the follow-up's cleaned span against the cell's span.
-- If the span is empty or ends at the cell's edge, pair a follow-up with the cell of the
-  comment it follows.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
