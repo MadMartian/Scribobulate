@@ -245,7 +245,20 @@ impl Spotlight {
     fn release(&self) {
         let imp = self.imp();
         if let Some((clock, id)) = imp.after_paint.take() {
-            clock.disconnect(id);
+            // The handler may already be gone: disposing an object drops every handler on
+            // it, and a window closed mid-glow can dispose its frame clock while this still
+            // holds a ref. A second disconnect is a GLib-CRITICAL ("has no handler with
+            // id"), fatal under G_DEBUG=fatal-criticals. Seen in CI's Linux in-process run
+            // (Ubuntu 26.04's GTK); GTK 4.6.9 keeps the handlers and does not show it.
+            // SAFETY: `clock` is a live GObject (a strong ref is held) and `as_raw` is the
+            // id GLib issued for a handler on it; the call only reads.
+            let connected = unsafe {
+                glib::gobject_ffi::g_signal_handler_is_connected(clock.as_ptr().cast(), id.as_raw())
+                    != 0
+            };
+            if connected {
+                clock.disconnect(id);
+            }
         }
         if let Some((a, b)) = imp.marks.take() {
             for m in [a, b] {
