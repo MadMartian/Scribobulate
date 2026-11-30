@@ -233,8 +233,8 @@ fn copy_path_if_shown(window: &ApplicationWindow) -> bool {
 pub(crate) fn refresh_status_indicators(window: &ApplicationWindow) {
     refresh_position_indicator(window);
     refresh_zoom_indicator(window);
+    // Recounts the selection as well as the document.
     refresh_text_indicators(window);
-    note_selection_changed(window);
 }
 
 /// Line/column choke point (TDD 9.21): the active tab's own editor caret, hidden when
