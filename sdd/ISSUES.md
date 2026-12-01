@@ -74,6 +74,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | L | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
 | M | Windows | Test | `verify-licenses.ps1` run on an installed tree always flags the three files the installer itself adds (`scribobulate.ico`, `unins000.dat`, `unins000.exe`), so its result there needs reading by hand | Low |
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
+| O | Mac | Production | ⌘M does not minimize the window on macOS, as it does in every Mac application; the window's own minimize button does | Low |
 
 ## Closed issues
 
@@ -515,7 +516,12 @@ and 2 of 2 alone. The first sighting off CI, so a slow runner is not required.
 **Fourth sighting** (2026-11-30, run 46352910774, the merge of `feature/focus-here` onto
 master, macOS CI): same test, same positive-control panic; the failed job passed on re-run.
 
-**What is known**: four sightings, three on CI and one local, each on a tree that
+**Fifth sighting** (2026-11-30, `mac` seat, local step 5 on `feature/keymaps`, GTK 4.24.1):
+same test, same positive-control panic, then `Gdk-CRITICAL gdk_surface_request_layout`
+`'frame_clock'`; 927 of 928 passed, the test passed 2 of 2 alone, and the seat's previous
+run on the same box passed.
+
+**What is known**: five sightings, three on CI and two local, each on a tree that
 passed elsewhere. The control asserts what GDK reports while a sibling
 window's full-screen Space is current, which depends on AppKit's Space transition having
 finished; a slow runner may read it before or after.
@@ -644,7 +650,11 @@ A second sighting, on the reference Linux host's local pipeline (2026-11-27, a b
 toolbar icons and touching no image code): `758.892249ms at a quarter of the cap,
 8.31901741s at the cap`, about 11×. So it is not a property of CI's shared runners alone.
 
-**What is known**: two sightings, both inside coverage instrumentation, which slows the code
+A third sighting, on Linux CI (run 46569425668, 2026-12-01, `feature/keymaps`, touching no
+image code), the coverage pass: `declarations sharing one '?>': 1.130758982s at a quarter of
+the cap, 12.272114128s at the cap` (about 10.9×); the plain test pass in the same run passed.
+
+**What is known**: three sightings, all inside coverage instrumentation, which slows the code
 unevenly and shares the runner with the rest of the suite. A real quadratic regression
 would fail the plain pass as well, and it did not.
 
@@ -881,4 +891,20 @@ group from a capture-phase key controller when a printable key arrives over a se
 and close it on an idle, holding the group open across a main-loop turn, and it would do
 nothing for input-method composition. Reopen only if GTK changes the behaviour, or if a
 route appears that also covers composition.
+
+## O. ⌘M does not minimize the window on macOS
+
+**Severity**: Low (the window's minimize button works; only the keyboard convention is missing).
+
+**Observed** (2026-11-30, `mac` seat, GTK 4.22.4, MANUAL-TEST 9.36b): ⌘M does nothing,
+while the window's own minimize button sets `AXMinimized`. The same on master before the
+keymap work, so it is not a regression of it. Linux and Windows have no such convention.
+Cause not traced: nothing in the app binds ⌘M, and GTK's Quartz backend evidently does not
+either.
+
+**Mitigation options**:
+- Add a Minimize command (`win.minimize`, calling the window's `minimize()`) and bind it
+  to ⌘M in `data/keymaps/macos.toml` only — a keymap line, no platform branch in code.
+  It would need a menu item on every platform (CAM), or an Uncommon-command entry.
+- Accept the limitation.
 

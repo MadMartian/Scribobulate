@@ -53,8 +53,6 @@ pub(super) struct Chrome {
     pub find_history_btn: gtk::MenuButton,
     /// The same, for the replacement field.
     pub replace_history_btn: gtk::MenuButton,
-    pub find_prev_btn: gtk::Button,
-    pub find_next_btn: gtk::Button,
     pub match_count_label: gtk::Label,
     pub close_find_btn: gtk::Button,
     pub replace_entry: gtk::Entry,
@@ -553,16 +551,16 @@ pub(super) fn build_chrome(
     cap_field_width(&find_entry);
     let find_history_btn = history_button("Recent searches");
 
+    // The bar's buttons are surfaces of the Find Previous / Find Next commands, so their
+    // names and shortcut hints come from the command (and the keymap), like any other.
     let find_prev_btn = gtk::Button::from_icon_name(Icon::GoUp.name());
-    crate::a11y::name_with_tooltip(
-        &find_prev_btn,
-        "Previous match",
-        "Previous match (Shift+Enter)",
-    );
+    find_prev_btn.set_action_name(Some("win.find-previous"));
+    crate::a11y::name_from_action(&find_prev_btn, "win.find-previous");
     find_prev_btn.add_css_class("flat");
 
     let find_next_btn = gtk::Button::from_icon_name(Icon::GoDown.name());
-    crate::a11y::name_with_tooltip(&find_next_btn, "Next match", "Next match (Enter)");
+    find_next_btn.set_action_name(Some("win.find-next"));
+    crate::a11y::name_from_action(&find_next_btn, "win.find-next");
     find_next_btn.add_css_class("flat");
 
     let match_count_label = gtk::Label::new(None);
@@ -804,8 +802,6 @@ pub(super) fn build_chrome(
         find_entry,
         find_history_btn,
         replace_history_btn,
-        find_prev_btn,
-        find_next_btn,
         match_count_label,
         close_find_btn,
         replace_entry,

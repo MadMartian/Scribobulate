@@ -296,8 +296,10 @@ confident falsehood. MANUAL-TEST §A.2 and §A.3 each state their own rule.
 - **One action per command.** Every surface showing a command — menu bar, toolbar,
   context menu, overlay — binds the same action by name, and its enabled state is driven
   from one place. Never set sensitivity or wire activation per surface. A command's
-  accelerator is declared once, in its descriptor; menu models set no accelerator
-  attribute of their own.
+  shortcuts are declared once per platform, in that platform's keymap file
+  (`data/keymaps/`), and every surface that binds or shows one reads the resolved
+  keymap; code holds no per-command or per-platform shortcut branch, and menu models
+  set no accelerator attribute of their own.
 - **Extend an existing code path rather than adding a parallel one.** When a new path
   is justified, say why in the code.
 - **All document I/O goes through the async document-I/O module**, never on the main

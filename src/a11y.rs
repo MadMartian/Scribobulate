@@ -82,7 +82,7 @@ pub(crate) fn name_with_accel(control: &impl IsA<gtk::Widget>, label: &str, acce
 pub(crate) fn name_from_action(control: &impl IsA<gtk::Widget>, action: &str) {
     let cmd = crate::app::inline_cmd(action)
         .unwrap_or_else(|| panic!("a11y: {action} missing from INLINE_ACCEL_CMDS"));
-    name_with_accel(control, cmd.label, cmd.accels[0]);
+    name_with_accel(control, cmd.label, cmd.accel());
 }
 
 /// Name a control whose tooltip carries a hint this module should not re-derive — a

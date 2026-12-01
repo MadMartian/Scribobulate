@@ -12,7 +12,7 @@
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.41 |
 | 10 | Markdown formatting commands | 10.1 – 10.27 |
-| 11 | Find & replace | 11.1 – 11.20 |
+| 11 | Find & replace | 11.1 – 11.21 |
 | 12 | Document outline | 12.1 – 12.29 |
 | 13 | Preview zoom | 13.1 – 13.12 |
 | 14 | Show Unsafe Images | 14.1 – 14.10 |
@@ -29,6 +29,7 @@
 | 25 | Exporting a document | 25.1 – 25.26 |
 | 26 | Self-contained macOS bundle | 26.1 – 26.11 |
 | 27 | Animated images | 27.1 – 27.9 |
+| 28 | Keymaps | 28.1 – 28.6 |
 
 ---
 
@@ -851,7 +852,7 @@
 - **And** Save As remains available in every mode regardless of dirty state (it can write a copy of even a clean document to a new path)
 
 ### 4.13 Option+Left/Right moves the caret by a word in every text surface, on macOS
-<!-- Why this rubric is macOS-scoped BY MECHANISM rather than by convention: Option+Left/Right in the editor silently ran GtkSourceView's own `move-words` binding — a word-TRANSPOSITION edit, not navigation — instead of moving the caret, because macOS has no other claim on that key and, ON QUARTZ, GtkSourceView's own class binding wins over the app's Back/Forward accelerator (§23.6) declared on the same keystroke — an ordering measured to be REVERSED on Win32 and X11 (ScrAP-311), so this rubric is macOS-scoped by mechanism and not merely by convention. See accel.rs MAC_RESERVED and macwordnav.rs for the full mechanism, sourced to `gtksourceview.c:953`. -->
+<!-- Why this rubric is macOS-scoped BY MECHANISM rather than by convention: Option+Left/Right in the editor silently ran GtkSourceView's own `move-words` binding — a word-TRANSPOSITION edit, not navigation — instead of moving the caret, because macOS has no other claim on that key and, ON QUARTZ, GtkSourceView's own class binding wins over the app's Back/Forward accelerator (§23.6) declared on the same keystroke — an ordering measured to be REVERSED on Win32 and X11 (ScrAP-311), so this rubric is macOS-scoped by mechanism and not merely by convention. See macwordnav.rs and data/keymaps/macos.toml for the full mechanism, sourced to `gtksourceview.c:953`. -->
 - **Given** any of this application's text surfaces has focus, on macOS — the document editor, the find field, the replace field, the Outline and Annotations filter boxes, the annotation comment entry, or the shared prompt field behind Go To Line, Rename and Insert Link/Image/Table
 - **When** the reader presses Option+Left or Option+Right
 - **Then** the caret moves one word back or forward, exactly as Ctrl+Left/Ctrl+Right already do on every platform (Linux/Windows convention) — Option is the macOS spelling of the same movement, not a second, different one
@@ -1396,7 +1397,7 @@
 
 ### 9.1 File ▸ New Document opens a tab in the current window
 - **Given** the application is running with a document open
-- **When** the user selects File ▸ New Document or presses Ctrl+T
+- **When** the user selects File ▸ New Document or presses its shortcut
 - **Then** a new tab opens in the current window — pre-populated with the **welcome/starter template content** (a starting point, not literally empty; the same content a no-argument launch or View ▸ New Window shows), and counted as an untouched "blank" tab (reusable in place per 1.5, and a "blank welcome" tab for 9.10's purposes) until the user edits it — without closing the existing window or any of its other tabs (opening a brand-new *window* instead is View ▸ New Window — §15)
 
 ### 9.2 File > Open lets the user pick a Markdown file
@@ -1504,7 +1505,7 @@
 ### 9.16 Undo and Redo follow the editor's undo stack in every view mode
 - **Given** any view mode after the user has made at least one edit
 - **When** the user invokes Undo (Edit menu, toolbar, context menu, or Ctrl+Z)
-- **Then** the last edit is reverted, and Redo becomes enabled in every surface; invoking Redo (or Ctrl+Shift+Z) re-applies it
+- **Then** the last edit is reverted, and Redo becomes enabled in every surface; invoking Redo (or its shortcut) re-applies it
 - **And given** there is nothing left to undo (or to redo)
 - **When** the user looks at Undo (or Redo)
 - **Then** it is disabled in every surface — Undo and Redo enable only when the editor has a corresponding stack entry
@@ -1530,7 +1531,7 @@
 
 ### 9.18 Help > About opens the About dialog
 - **Given** a document window
-- **When** the user selects Help ▸ About (F1 opens the keyboard-shortcuts window instead — §16.1)
+- **When** the user selects Help ▸ About
 - **Then** a modal About dialog opens showing the application name, version, description, copyright, and a **Scribobulate on GitHub** link to the project's source repository, which opens in the system browser
 - **And** the description names no platform — the same copy ships on every platform, so a platform list there would go stale as platforms are added (it once read "Linux-first … also compatible with macOS" while a Windows build shipped)
 - **And** the About page names the licence — "See the Apache License, Version 2.0 for details", the licence name a link to its text — set through the dialog's `license-type`. There is no License button or page: GTK4's `GtkAboutDialog` shows its License page only for a custom licence text (`gtkaboutdialog.c`, `update_license_button_visibility`), and the known type's link is the whole affordance
@@ -1557,7 +1558,7 @@
 
 ### 9.20 Go To Line jumps the editor caret to a chosen line
 - **Given** edit or split mode, with the editor pane focused
-- **When** the user invokes View ▸ Go To Line… (menu, toolbar, or Ctrl+G) and enters a line number
+- **When** the user invokes View ▸ Go To Line… (menu, toolbar, or its shortcut where the platform's keymap gives it one) and enters a line number
 - **Then** a small dialog prompts for a line number, pre-filled with the caret's current line; confirming moves the caret to the start of that line and scrolls it into view, clamping an out-of-range number to the first/last line
 - **And given** pure-preview mode (no editor pane), or edit/split mode with focus outside the editor (e.g. the preview pane, find bar, or a menu/popover)
 - **Then** the command is disabled (menu item, toolbar button, and accelerator all inert) — there is no editor caret to place in preview mode, and no unambiguous "the editor" target without editor focus in split mode
@@ -1823,7 +1824,7 @@
 
 ### 10.4 Heading applies a tier to the spanned line(s)
 - **Given** the caret on a line, or a selection spanning one or more lines
-- **When** the user picks Heading 1–6 (the Format ▸ Heading submenu, the toolbar `(Hn)` menu, the overlay, or Shift+F1–F6)
+- **When** the user picks Heading 1–6 (the Format ▸ Heading submenu, the toolbar `(Hn)` menu, the overlay, or their shortcuts)
 - **Then** each spanned line is prefixed with that many `#` followed by a space, replacing any existing heading prefix; picking the same tier again removes the heading
 
 ### 10.5 Block commands prefix, fence, or insert
@@ -1850,7 +1851,7 @@
 
 ### 10.7 Accelerators apply the markup
 - **Given** edit or split mode with editor focus
-- **When** the user presses a Format accelerator (e.g. Ctrl+B, Ctrl+Shift+X, Shift+F2)
+- **When** the user presses a Format command's shortcut (e.g. Bold's or Strikethrough's)
 - **Then** the corresponding markup is applied, matching the hints shown in the Format menu
 
 ### 10.8 The caret overlay appears on selection
@@ -1888,7 +1889,7 @@
 
 ### 10.11 Insert Link / Image / Table prompt for fields and splice once
 - **Given** the editor pane is focused, with an optional selection
-- **When** the user invokes Insert Link, Insert Image, or Insert Table (Format menu — below a separator, after the inline commands — / toolbar / caret overlay / Ctrl+L for Link, Ctrl+Alt+I for Image, Ctrl+Shift+T for Table)
+- **When** the user invokes Insert Link, Insert Image, or Insert Table (Format menu — below a separator, after the inline commands — / toolbar / caret overlay / each command's shortcut)
 - **Then** a small modal dialog appears prompting for the fields (Link: text + URL; Image: alt + URL + title; Table: columns + rows + first cell), with the selection pre-filled into the caption / alt / first-cell field
 - **And** confirming inserts the corresponding Markdown — `[text](url)`, `![alt](url "title")`, or a GFM table skeleton — as a **single undoable edit** (one Ctrl+Z reverts the whole insertion), and the preview renders it as a real link / image / table — **whatever the fields hold**: a URL or title containing spaces, parentheses, quotes, backslashes or `<`/`>` is written in a form Markdown reads back as exactly that value (a destination that cannot stand bare goes in `<…>`; a typed value is never percent-encoded), so an inserted image is never literal text
 - **And** Cancel or Escape closes the dialog leaving the document unchanged
@@ -2046,8 +2047,8 @@
 
 ### 11.1 Opening find and find-replace
 - **Given** a document window
-- **When** the user presses Ctrl+F (or Edit ▸ Find) or Ctrl+H (or Edit ▸ Find & Replace)
-- **Then** a find bar slides in at the bottom of the window with the search field focused; Ctrl+H additionally reveals the replace row
+- **When** the user invokes Find or Find & Replace (Edit menu or shortcut)
+- **Then** a find bar slides in at the bottom of the window with the search field focused; Find & Replace additionally reveals the replace row
 - **And given** the field already holds the previous term — a reopen
 - **Then** the term is selected, so the next keystroke replaces it rather than extending it
 - **And** the selection is in place **before** the field takes focus, never after: `GtkText` arms its cursor-blink tick on a focus-in that finds no selection and has no path that disarms it when one appears, so the other order leaves the toolkit blinking a caret over a selection and logging `unexpected blinking selection` about itself. Both orders settle to the same selection, so only an observation taken at the instant of focus-in can tell them apart
@@ -2213,6 +2214,13 @@
 - **When** the user opens Find or Find & Replace
 - **Then** the field opens holding that text and searches for it at once; with regular expressions on, the text is escaped so it finds itself
 - **And** a selection across lines leaves the field as it was, since that is what *in selection* confines the search to (11.16)
+
+### 11.21 Find Next and Find Previous work from the document
+- **Given** a search showing in the find bar, with the keyboard focus in the document rather than the bar
+- **When** the reader invokes Find Next or Find Previous (Edit menu or shortcut)
+- **Then** the search steps to the next or previous match exactly as the bar's own buttons do, in the pane 11.19 names
+- **And when** the find bar is closed, or open with nothing typed in it
+- **Then** the command opens the find bar with its field focused, as Find does: there is nothing to step to yet
 
 ## 12. Document outline
 
@@ -2570,19 +2578,19 @@
 
 ### 15.3 View ▸ New Window opens a separate window
 - **Given** the application is running with one or more windows open
-- **When** the user selects View ▸ New Window or presses Ctrl+N
+- **When** the user selects View ▸ New Window or presses its shortcut
 - **Then** a brand-new window opens with one new blank tab, and every existing window is left untouched
 
 ### 15.4 View ▸ Move Tab to New Window detaches the active tab
 - **Given** a window with two or more tabs
-- **When** the user selects View ▸ Move Tab to New Window (or presses Ctrl+Shift+N)
+- **When** the user selects View ▸ Move Tab to New Window (or presses its shortcut)
 - **Then** the active tab (its content, undo history, and view mode) moves into a brand-new window
 - **And given** a window has only ONE tab
 - **Then** the command is disabled entirely (menu item, toolbar button, and accelerator all inert) — moving a window's only tab would just leave an identical, empty-of-purpose window behind (see 7.7 for the still-reachable drag/desktop-drop paths, which are unaffected)
 
 ### 15.5 Previous Tab / Next Tab cycle within the window
 - **Given** a window with two or more tabs — including when the active tab is the window's initial tab, not yet manually switched to
-- **When** the user selects View ▸ Next Tab / Previous Tab, or presses Ctrl+PageDown/Up or Ctrl+Tab/Ctrl+Shift+Tab
+- **When** the user selects View ▸ Next Tab / Previous Tab, or presses their shortcuts
 - **Then** the active tab advances or retreats by one, wrapping around at either end, without affecting any other window
 
 ### 15.6 Tabs can be reordered within a window
@@ -2752,7 +2760,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 
 ### 16.1 A keyboard-shortcuts window is discoverable
 - **Given** any open window
-- **When** the user presses F1 (or Ctrl+?), or chooses Help ▸ Keyboard Shortcuts
+- **When** the user presses its shortcut, or chooses Help ▸ Keyboard Shortcuts
 - **Then** a keyboard-shortcuts window opens, listing the application's shortcuts
 
 ### 16.2 The shortcuts window is accurate and complete
@@ -2988,7 +2996,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 
 ### 17.23 Annotate is a first-class command reachable from several surfaces, gated on a selection
 - **Given** a document open in the editor or preview
-- **When** the user consults the ways to annotate — the keyboard accelerator (Ctrl+Alt+M), the Edit menu's Annotate ▸ Comment item, the Comment button in the toolbar's Annotate section (17.80), and the right-click context menu's Annotate ▸ Comment item
+- **When** the user consults the ways to annotate — the keyboard shortcut, the Edit menu's Annotate ▸ Comment item, the Comment button in the toolbar's Annotate section (17.80), and the right-click context menu's Annotate ▸ Comment item
 - **Then** all four drive the one `win.annotate` command and are enabled exactly when the active pane has a non-empty selection (disabled otherwise), never diverging from one another
 - **And** the Annotate submenu row, in the Edit menu and the context menu alike, is greyed exactly when its items are
 
@@ -3181,9 +3189,9 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 
 ### 17.54 The annotation walk advances, and it goes back
 - **Given** a document holding several comment-bearing annotations
-- **When** the reader invokes **Next Annotation** repeatedly (Ctrl+Alt+N, or Edit ▸ Next Annotation)
+- **When** the reader invokes **Next Annotation** repeatedly (its shortcut, or Edit ▸ Next Annotation)
 - **Then** each invocation moves on to the next annotation in document order and opens its comment — never re-opening the one already showing — wrapping from the last back to the first
-- **And when** they invoke **Previous Annotation** (Ctrl+Alt+P, or Edit ▸ Previous Annotation)
+- **And when** they invoke **Previous Annotation** (its shortcut, or Edit ▸ Previous Annotation)
 - **Then** the walk goes the other way, wrapping from the first back to the last, so overshooting an annotation costs one keypress rather than a lap of the whole document
 - **And** the walk is measured from where the reader *is*: clicking or navigating into the document between presses resumes the walk from there, rather than from wherever it last was
 - **And** both are ordinary commands — one action each, an Edit-menu item each, and both listed in the Keyboard Shortcuts help window
@@ -3350,7 +3358,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 ### 17.79 A selection can become a suggested addition, replacement or deletion
 - **Given** a selection in the preview or the editor
 - **When** the reader looks at the pop-up over a preview selection, or at Annotate in the Edit menu or the right-click menu
-- **Then** the pop-up is titled "Annotate" and offers Comment, Add, Replace and Delete, each with its toolbar icon (17.80) beside its name; besides Comment's Ctrl+Alt+M, Add, Replace and Delete have the shortcuts Ctrl+Alt+Shift+A, R and D (⌘⌥⇧ on macOS), shown beside them in both menus; the Edit menu's and the right-click menu's Annotate is a submenu of the same four, each enabled exactly when Comment is (17.23)
+- **Then** the pop-up is titled "Annotate" and offers Comment, Add, Replace and Delete, each with its toolbar icon (17.80) beside its name; each item's shortcut is shown beside it in both menus; the Edit menu's and the right-click menu's Annotate is a submenu of the same four, each enabled exactly when Comment is (17.23)
 - **And when** the reader chooses Delete, the selection is wrapped `{--selection--}` at once, with no card; when they choose Replace, a card opens holding the selection as written in the file, and on Save it becomes `{~~selection~>typed~~}`; when they choose Add, an empty card opens, and on Save `{++typed++}` is written straight after the selection — each a suggested edit as in 17.71, with Undo removing it in one step
 - **And** a selection touching an inline construct (`**bold**`, a code span, a link) takes all of it, as a highlight does (17.39); what is typed cannot end the construct early (17.78), and an addition with nothing typed writes nothing
 - **But** a selection across blocks, into a code block, front matter, an HTML block or math, or touching an existing annotation, writes nothing, and the status bar says a suggested edit cannot go there — CriticMarkup does not nest
@@ -4272,7 +4280,7 @@ browser uses. One rule underlies every rubric below: **a history entry is
 created by an act of navigation, and traversing history is not one of them.**
 
 ### 23.1 Back returns to the document that was being read before
-- **Given** a window in which the reader has moved from one document to another — by clicking a tab, by Ctrl+PageUp/PageDown or Ctrl+Tab, by picking one from View ▸ Documents, by following a link, or by opening a file
+- **Given** a window in which the reader has moved from one document to another — by clicking a tab, by the Next / Previous Tab shortcuts, by picking one from View ▸ Documents, by following a link, or by opening a file
 - **When** the reader invokes Back
 - **Then** the document that was active *before* that move becomes active again, and the window is otherwise unchanged — no document is reloaded, re-rendered from disk, or has its own scroll position disturbed by the traversal
 
@@ -4842,3 +4850,40 @@ up doing.
 - **Then** it answers "yes", "no", or **"no opinion"** — and "no opinion" resolves to *not reduced*, never to a guess, matching GTK's own default for `gtk-enable-animations` where no setting object exists
 - **And** a platform with a real source must not abstain: on Windows the answer is always an opinion, read live so a setting changed while the application runs takes effect without a restart
 - **And** a platform with no source (Linux, and macOS until 27.7's deferral is closed) abstains rather than inventing an answer, so adding the seam changed no behaviour on either
+
+## 28. Keymaps
+
+### 28.1 Shortcuts follow the platform's own conventions
+- **Given** the application on Linux, Windows or macOS, with no keymap of the reader's own
+- **When** the reader uses any command's keyboard shortcut
+- **Then** it is that platform's customary shortcut for the command, wherever the platform has a custom, and the keystrokes the operating system reserves for itself are left to it
+- **And** every surface that shows a shortcut (menu hint, toolbar tooltip, context-menu hint, Keyboard Shortcuts window) shows the one that works
+- **And** no two commands share a keystroke
+
+### 28.2 A reader can rebind a command
+- **Given** the reader's own keymap file names a command with a different shortcut
+- **When** the application starts
+- **Then** that shortcut invokes the command, and the shortcut it had before no longer does
+- **And** every surface that shows the command's shortcut shows the reader's
+- **And** every command the file does not name keeps its usual shortcut
+
+### 28.3 A reader writes shortcuts the way people say them
+- **Given** the reader writes a shortcut in their keymap with the modifier and key names printed on a keyboard or used in documentation (Ctrl, Shift, Alt or Option, Cmd, a letter, an arrow or function key)
+- **When** the application starts
+- **Then** that is the shortcut the command answers to, with no other notation to learn
+
+### 28.4 A reader can remove a shortcut
+- **Given** the reader's keymap gives a command no shortcut
+- **When** the application starts
+- **Then** the command has no keyboard shortcut and no surface shows one, while the menu and toolbar still offer it
+
+### 28.5 A mistake in the reader's keymap costs only that line
+- **Given** the reader's keymap has an entry that cannot be used: a command that does not exist, a keystroke that cannot be read, or one keystroke given to two commands in the same file
+- **When** the application starts
+- **Then** it starts normally, every other entry applies, and the reader is told once which entry was not applied and why
+- **And** a keymap file that cannot be read at all leaves every command on its usual shortcut, and the reader is told so
+
+### 28.6 The reader can find their keymap
+- **Given** the Keyboard Shortcuts window is open
+- **When** the reader looks for how to change a shortcut
+- **Then** the window names the keymap file's location on this computer

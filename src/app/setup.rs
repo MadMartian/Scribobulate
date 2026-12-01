@@ -7,7 +7,7 @@ use super::appactions::{
     add_about_action, add_markdown_help_action, add_new_action, add_open_action,
     add_play_animations_action, add_preview_theme_action, add_quit_action,
 };
-use super::commands::{EDIT_CMDS, FILE_CMDS, FORMAT_CMDS, VIEW_CMDS, WELCOME};
+use super::commands::WELCOME;
 use crate::preview::{css, theme_css};
 use crate::window::{connect_buf_to_copy_action, new_window, rerender_tab_preview_in_place};
 use gtk::prelude::*;
@@ -170,6 +170,7 @@ fn on_startup(app: &Application) {
     // differently off this action's initial state (the action owns only the control
     // and the policy the paintables subscribe to — no picture exists yet that reads it).
     add_play_animations_action(app);
+    install_keymap(app);
     register_accelerators(app);
 
     // ── menu bar ─────────────────────────────────────────────────────────
@@ -288,97 +289,47 @@ fn connect_theme_change(app: &Application) {
     }
 }
 
-/// Every `(detailed action name, accelerator)` pair the command descriptors declare —
-/// the one enumeration of "what is bound to what".
+/// Bind every command's keystrokes from the keymap in force (`crate::keymap`), the
+/// one table the menu hints, tooltips, context-menu hints and the Keyboard Shortcuts
+/// window also read, so a binding and what is shown for it cannot drift.
 ///
-/// Extracted so [`register_accelerators`] is not the only thing that can answer it: an
-/// accelerator is declared once, in its descriptor (POLICY § Architecture rules, "One
-/// action per command").
-pub(crate) fn accelerator_bindings() -> Vec<(String, String)> {
-    accelerator_bindings_for(crate::accel::host())
-}
-
-/// [`accelerator_bindings`] for an explicitly named platform.
-///
-/// The platform is a parameter rather than a `cfg!` read so the whole binding
-/// set can be enumerated for *both* platforms from either one — which is what
-/// lets `accel::tests::bindings_are_unique_on_every_platform` prove that the
-/// macOS re-spelling introduces no collision without a macOS host, and what
-/// keeps that check a plain `cargo test` unit test rather than a `#[cfg]`'d
-/// (i.e. deleted, POLICY § Unit tests) one.
-pub(crate) fn accelerator_bindings_for(platform: crate::accel::Platform) -> Vec<(String, String)> {
-    // Every accelerator leaves this function already in the host's spelling, so
-    // no consumer downstream has to know a platform difference exists — the
-    // single transform point POLICY's accelerator-SSOT rule requires.
-    let spell = |accel: &str| crate::accel::map(accel, platform).into_owned();
-    let mut out: Vec<(String, String)> = Vec::new();
-    for cmd in FILE_CMDS.iter().chain(EDIT_CMDS.iter()) {
-        if !cmd.accel.is_empty() {
-            out.push((cmd.action.to_string(), spell(cmd.accel)));
-        }
-    }
-    // View-mode accelerators use the detailed action name syntax so GTK
-    // activates the correct string-variant target (D2, VIEW_CMDS descriptor).
-    for cmd in VIEW_CMDS.iter().filter(|c| !c.accel.is_empty()) {
-        out.push((
-            format!("win.view-mode::{}", cmd.action_target),
-            spell(cmd.accel),
-        ));
-    }
-    // Every command with no Cmd-table row — tab/window navigation, zoom, the
-    // outline toggle, Go To Line, and the F1/Ctrl+? shortcuts-help overlay — is
-    // bound from the single INLINE_ACCEL_CMDS table (QA M-4), the same table the
-    // menu hints, the shortcuts window, and the toolbar tooltips read, so binding
-    // and display can never drift. `app.about` intentionally has NO accelerator.
-    // These `win.*` actions route to whichever window is focused.
-    for cmd in crate::app::INLINE_ACCEL_CMDS {
-        for accel in cmd.accels {
-            out.push((cmd.action.to_string(), spell(accel)));
-        }
-    }
-    // Format accelerators — detailed win.format::<target> syntax, same as
-    // view-mode.  Headings bind to Shift+F1..F6 (chosen to avoid the existing
-    // Alt+Shift+2 "Side by Side" accelerator — used by formatters).
-    for cmd in FORMAT_CMDS.iter().filter(|c| !c.accel.is_empty()) {
-        out.push((format!("win.format::{}", cmd.target), spell(cmd.accel)));
-    }
-    for (n, accel) in HEADING_ACCELS.iter().enumerate() {
-        out.push((format!("win.format::h{}", n + 1), spell(accel)));
-    }
-    out
-}
-
-/// The six heading accelerators, in `h1..h6` order. A `const` rather than a formatted
-/// `<Shift>F{n}` because the set is closed: there are exactly six heading levels.
-const HEADING_ACCELS: [&str; 6] = [
-    "<Shift>F1",
-    "<Shift>F2",
-    "<Shift>F3",
-    "<Shift>F4",
-    "<Shift>F5",
-    "<Shift>F6",
-];
-
-/// Register every keyboard accelerator from the command descriptors so bindings
-/// can never drift from the accel strings stored there. `pub(crate)` only so the
-/// `gtk-integration-tests` guard in `shortcuts.rs` can assert that what this binds
-/// matches what the shortcuts window / tooltips display (QA M-4).
+/// One `set_accels_for_action` per command carrying ALL its keystrokes: the call
+/// REPLACES an action's list rather than adding to it. A command the keymap leaves
+/// with none is still called, with an empty list, so nothing earlier survives.
 pub(crate) fn register_accelerators(app: &Application) {
-    // One `set_accels_for_action` per action, carrying ALL of its accelerators:
-    // the call REPLACES an action's accel list rather than adding to it, so an
-    // action with two bindings (Ctrl++ and Ctrl+= — see `INLINE_ACCEL_CMDS`) must
-    // be registered in a single call or the second silently unbinds the first.
-    let mut by_action: Vec<(String, Vec<String>)> = Vec::new();
-    for (action, accel) in accelerator_bindings() {
-        match by_action.iter_mut().find(|(name, _)| *name == action) {
-            Some((_, accels)) => accels.push(accel),
-            None => by_action.push((action, vec![accel])),
+    for (command, keys) in crate::keymap::active().entries() {
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        app.set_accels_for_action(command, &keys);
+    }
+}
+
+/// Read the reader's keymap and put the merged keymap in force, then queue its one
+/// status-bar notice (if any) for the first window (PLAN.keymaps edge case E6).
+fn install_keymap(app: &Application) {
+    let names = super::command_names();
+    let known = |name: &str| names.iter().any(|n| n == name);
+    let Some(notice) = crate::keymap::load::install_for_startup(&known) else {
+        return;
+    };
+    // The first window is built after startup; tell the reader there.
+    let handler: std::rc::Rc<std::cell::Cell<Option<glib::SignalHandlerId>>> =
+        std::rc::Rc::default();
+    let slot = std::rc::Rc::clone(&handler);
+    let id = app.connect_window_added(move |app, window| {
+        // The first DOCUMENT window: anything else added first keeps the wait going.
+        let Ok(window) = window.clone().downcast::<gtk::ApplicationWindow>() else {
+            return;
+        };
+        if let Some(id) = slot.take() {
+            app.disconnect(id);
         }
-    }
-    for (action, accels) in &by_action {
-        let accels: Vec<&str> = accels.iter().map(String::as_str).collect();
-        app.set_accels_for_action(action, &accels);
-    }
+        let notice = notice.clone();
+        // After the window's own construction finishes, so its status bar exists.
+        glib::idle_add_local_once(move || {
+            crate::window::show_keymap_notice(&window, &notice);
+        });
+    });
+    handler.set(Some(id));
 }
 
 /// GApplication `activate`: a bare launch/re-activation with no file arguments.

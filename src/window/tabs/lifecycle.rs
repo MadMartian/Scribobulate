@@ -214,7 +214,7 @@ pub(crate) fn build_tab_editor(md: &str) -> (sourceview::Buffer, sourceview::Vie
 
     // Option+Left/Option+Right word navigation — the macOS convention GTK itself
     // does not implement on any backend, and which the window's own Back/Forward
-    // accelerator used to swallow before `accel::MAC_RESERVED` moved off this key
+    // accelerator used to swallow before the macOS keymap moved it to Cmd+[ / Cmd+]
     // (see `macwordnav`'s module doc comment). Wired here for the same reason as
     // the two calls above: this is the one place every editor view is built.
     #[cfg(target_os = "macos")]

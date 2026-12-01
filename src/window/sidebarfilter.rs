@@ -200,7 +200,7 @@ impl FilterBar {
         button.add_css_class("flat");
         button.set_valign(gtk::Align::Center);
         let accel =
-            crate::app::inline_accel(&format!("win.{}", pane.filter_action())).unwrap_or_default();
+            crate::app::shortcut_for(&format!("win.{}", pane.filter_action())).unwrap_or_default();
         crate::a11y::name_with_accel(&button, pane.control_name(), accel);
         // Pressed exactly while the bar is open, in both directions, so an open filter is
         // always visible in the header (the plan's approach 2).

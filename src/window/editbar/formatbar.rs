@@ -24,7 +24,7 @@ fn format_button(cmd: &crate::app::FmtCmd) -> gtk::Button {
         Some(name) => gtk::Button::from_icon_name(name),
         None => gtk::Button::with_label(cmd.glyph),
     };
-    crate::a11y::name_with_accel(&btn, cmd.label, cmd.accel);
+    crate::a11y::name_with_accel(&btn, cmd.label, cmd.accel());
     btn.add_css_class("flat");
     btn.set_focus_on_click(false);
     btn.set_action_name(Some("win.format"));
@@ -144,8 +144,8 @@ mod gtk_integration_tests {
             .iter()
             .filter_map(|w| w.clone().downcast::<gtk::Button>().ok())
             .collect();
-        for cmd in FORMAT_CMDS.iter().filter(|c| !c.accel.is_empty()) {
-            let want = crate::app::tooltip_with_accel(cmd.label, cmd.accel);
+        for cmd in FORMAT_CMDS.iter().filter(|c| !c.accel().is_empty()) {
+            let want = crate::app::tooltip_with_accel(cmd.label, cmd.accel());
             let btn = buttons
                 .iter()
                 .find(|b| {

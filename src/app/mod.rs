@@ -21,9 +21,9 @@ mod setup;
 mod shortcuts;
 
 pub(crate) use commands::{
-    accel_hint, inline_accel, inline_cmd, tooltip_with_accel, Cmd, FmtCmd, EDITOR_KEYS, EDIT_CMDS,
-    FILE_CMDS, FOCUS_HERE_TOOLBAR, FORMAT_CMDS, INLINE_ACCEL_CMDS, TBTN_SECTION_COUNT,
-    TBTN_SECTION_IDS, VIEW_CMDS, WELCOME,
+    accel_hint, command_names, heading_command, inline_cmd, shortcut_for, tooltip_with_accel, Cmd,
+    FmtCmd, EDITOR_KEYS, EDIT_CMDS, FILE_CMDS, FOCUS_HERE_TOOLBAR, FORMAT_CMDS, INLINE_ACCEL_CMDS,
+    TBTN_SECTION_COUNT, TBTN_SECTION_IDS, VIEW_CMDS, WELCOME,
 };
 pub(crate) use commands::{
     toolbar_section_action, toolbar_toggles, ToolbarToggle, TOOLBAR_SHOW_ACTION,
@@ -39,11 +39,6 @@ pub(crate) use open::{
     attach_file_backing, dialog_dir_for, find_open_tab_for_path, focus_tab, remember_dialog_dir,
     LAST_DIALOG_DIR,
 };
-/// The whole binding set for an explicitly named platform — the pure enumeration
-/// `accel`'s cross-platform collision guard checks. Test-only: production code
-/// wants `setup::accelerator_bindings`, which asks for the host.
-#[cfg(test)]
-pub(crate) use setup::accelerator_bindings_for;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use setup::register_accelerators;
 pub(crate) use setup::setup_app;

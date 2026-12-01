@@ -32,7 +32,7 @@ impl FmtInsertKind {
         crate::app::FORMAT_CMDS
             .iter()
             .find(|c| c.target == self.target())
-            .map_or("", |c| c.accel)
+            .map_or("", |c| c.accel())
     }
 
     /// The surface label/tooltip for this command in insert vs edit mode.

@@ -36,7 +36,11 @@ const MENU_MNEMONICS: &[(&str, &str)] = &[
     ("Paste", "Pa_ste"), ("Copy Document", "Copy Docu_ment"),
     ("Copy Link Location", "Copy _Link Location"), ("Delete", "_Delete"),
     ("Select All", "Select _All"), ("Find", "_Find"),
-    ("Find & Replace", "Find & Re_place"), ("Insert Emoji", "Insert _Emoji"),
+    ("Find & Replace", "Find & Re_place"),
+    // Find Next / Find Previous: every other letter of either is taken in this popover,
+    // so Insert Emoji moved from `E` to `j` to free `e` for Find Next.
+    ("Find Next", "Find N_ext"), ("Find Previous", "Find Previ_ous"),
+    ("Insert Emoji", "Insert Emo_ji"),
     ("Annotate", "A_nnotate"), ("Change Case", "Chan_ge Case"),
     // Focus Here (TDD 9.41): one Edit item relabelled between these two, each keyed on
     // its DESTINATION pane's word (`E`/`d` and `P`/`r`/`e`/`v` are taken in this popover).

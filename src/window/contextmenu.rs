@@ -296,7 +296,7 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
             .iter()
             .map(|cmd| {
                 // Same accel-hint derivation the toolbar tooltips use (SSOT).
-                let hint = crate::app::accel_hint(cmd.accel).unwrap_or_default();
+                let hint = crate::app::accel_hint(cmd.accel()).unwrap_or_default();
                 keyed_btn(&crate::app::mnem(cmd.label), &hint, "main")
             })
             .collect();

@@ -35,27 +35,13 @@ use gtk::prelude::*;
 /// `GtkActionMuxer` as its observable, so the fallback is live there too and `<Meta>`
 /// lands on `NSEventModifierFlagCommand`.
 ///
-/// **This file used to set the attribute anyway, and that was the defect worth removing.**
-/// [`crate::app::setup::accelerator_bindings_for`] already re-spells every accelerator
-/// for the host *before* `set_accels_for_action`, so the attribute could only ever
-/// restate what GTK was about to say — a second source of truth for the same string,
-/// with nothing comparing the two. And where they disagree the attribute WINS silently:
-/// MEASURED, a build that set `<Primary><Alt>F12` on Zoom In rendered exactly that while
-/// `Ctrl++` went on working. So the mechanism could not add a hint, and could only ever
-/// subtract correctness — POLICY's "a second copy is how the first one silently stops
-/// matching", with the copy losing.
-///
-/// A review (M36/M-4) read the two items that had *never* set the attribute — Previous
-/// Tab and Next Tab — as a live defect showing no key. They were not: two release
-/// binaries driven identically on GTK 4.6.9/X11 both showed `Ctrl+Page Up` /
-/// `Ctrl+Page Down`, and the macOS seat read `⌘PageUp`/`⌘PageDown` off the live system
-/// menu bar through the Accessibility API. Those two items were right and the other
-/// sixteen were carrying redundant weight.
-///
-/// What replaces the mechanism is `every_menu_command_with_a_shortcut_is_registered`:
-/// the fallback fires only for actions the muxer can resolve, so making
-/// `set_accels_for_action` the sole source makes *registration* the thing worth
-/// asserting.
+/// So no menu item sets an `accel` attribute: the keystrokes `register_accelerators`
+/// hands `set_accels_for_action` from the keymap are the only source of every hint.
+/// An attribute would be a second copy, and where the two disagree the attribute wins
+/// silently (MEASURED: `<Primary><Alt>F12` set on Zoom In rendered while `Ctrl++` went on
+/// working). `no_menu_item_declares_its_own_accel_attribute` holds that, and
+/// `every_bound_command_has_a_menu_item` that every bound command has an item for GTK
+/// to draw the hint on.
 fn item(label: &str, action: &str) -> MenuItem {
     MenuItem::new(Some(&mnem(label)), Some(action))
 }
@@ -478,7 +464,7 @@ impl AnnotateItem {
 
     /// The shortcut every surface shows for this command, if it has one.
     pub(crate) fn accel(&self) -> Option<&'static str> {
-        crate::app::inline_accel(&self.detailed_action())
+        crate::app::shortcut_for(&self.detailed_action())
     }
 }
 
@@ -548,10 +534,20 @@ fn build_edit_menu() -> Menu {
     // Focus Here sits beneath Select All, but is not here: its label follows the window,
     // so it lives in the per-window copy of Select All's section (`assemble_edit_menu`).
     let edit_menu = build_command_menu(&EDIT_CMDS);
+    // Find Next / Find Previous, after Find & Replace: Uncommon commands (CAM.md), so a
+    // menu item each and no toolbar button. The menu is how a reader finds that the
+    // keymap gives them a shortcut.
+    let find_section = Menu::new();
+    for (label, action) in [
+        ("Find Next", "win.find-next"),
+        ("Find Previous", "win.find-previous"),
+    ] {
+        find_section.append_item(&item(label, action));
+    }
+    edit_menu.append_section(None, &find_section);
     let editor_section = Menu::new();
-    // Annotate — an inline-accel command (Ctrl+Alt+M), menu-only here
-    // (its toolbar/overlay button lives in the shared Format row); the accel hint is set
-    // from the SSOT inline table, like Go To Line / Outline.
+    // Annotate — an inline command, menu-only here (its toolbar/overlay button lives in
+    // the shared Format row); GTK draws its hint from the keymap's binding.
     // Annotate ▸ — Comment and the three suggested edits (TDD 17.79). The row names the
     // handler-less `win.annotate-available` so it greys with its items, as Change Case's
     // row does (see there).
@@ -971,7 +967,6 @@ pub(crate) fn build_menubar() -> BuiltMenubar {
 mod tests {
     use super::*;
     use crate::app::commands::INLINE_ACCEL_CMDS;
-    use crate::app::setup::accelerator_bindings_for;
     use std::collections::BTreeSet;
 
     /// Every `action` a shipped menubar item drives, sections and submenus flattened.
@@ -1016,47 +1011,12 @@ mod tests {
         out
     }
 
-    /// Every menu item whose command has a declared accelerator has that accelerator
-    /// **registered**, as the first one for its action.
-    ///
-    /// This is the assertion the menubar earns by NOT setting an `accel` attribute. GTK
-    /// draws each hint from `gtk_action_muxer_get_primary_accel`, which is `accels[0]`
-    /// as handed to `set_accels_for_action` — so registration is now the sole source of
-    /// every hint on every platform, and an action the muxer cannot resolve is the one
-    /// state that produces a genuinely hintless item. Nothing else in the toolchain asks
-    /// this question: the binding works whether or not the command has a menu entry, and
-    /// the menu entry works whether or not the command has a binding.
-    ///
-    /// `accelerator_bindings_for(Other)` rather than the host's, so the check is about
-    /// the program and not about the machine running it.
+    /// Every command a shipped keymap binds, on any platform, has a menu-bar item,
+    /// under the same name: GTK draws each hint from the registered keystrokes for the
+    /// item's action, so a keymap line whose name the menus do not use would bind a key
+    /// no menu advertises — and a menu item is how a reader finds a shortcut at all.
     #[test]
-    fn every_menu_command_with_a_shortcut_is_registered() {
-        let bindings = accelerator_bindings_for(crate::accel::Platform::Other);
-        // First-registered wins: `register_accelerators` groups by action preserving
-        // first-seen order, and GTK displays `accels[0]`.
-        let first_accel = |action: &str| -> Option<String> {
-            bindings
-                .iter()
-                .find(|(a, _)| a == action)
-                .map(|(_, accel)| accel.clone())
-        };
-        // What each command DECLARES, from the same tables the bindings are built from.
-        let mut declared: Vec<(String, &str)> = Vec::new();
-        for cmd in FILE_CMDS.iter().chain(EDIT_CMDS.iter()) {
-            if !cmd.accel.is_empty() {
-                declared.push((cmd.action.to_string(), cmd.accel));
-            }
-        }
-        for cmd in VIEW_CMDS.iter().filter(|c| !c.accel.is_empty()) {
-            declared.push((format!("win.view-mode::{}", cmd.action_target), cmd.accel));
-        }
-        for cmd in FORMAT_CMDS.iter().filter(|c| !c.accel.is_empty()) {
-            declared.push((format!("win.format::{}", cmd.target), cmd.accel));
-        }
-        for cmd in INLINE_ACCEL_CMDS {
-            declared.push((cmd.action.to_string(), cmd.accels[0]));
-        }
-
+    fn every_bound_command_has_a_menu_item() {
         let in_menu: BTreeSet<String> = menu_actions().into_iter().collect();
         // GEP-1 guard-against-the-guard: a walk that descends wrongly scans nothing
         // and passes forever. Pin one item per construction route — a flat Cmd-table
@@ -1074,25 +1034,18 @@ mod tests {
                 in_menu.len()
             );
         }
-
-        let mut problems: Vec<String> = Vec::new();
-        for (action, accel) in &declared {
-            if !in_menu.contains(action) {
-                continue;
-            }
-            match first_accel(action) {
-                Some(registered) if registered == *accel => {}
-                Some(registered) => problems.push(format!(
-                    "{action}: menu hint will show {registered:?} (first registered), \
-                     but the command declares {accel:?}"
-                )),
-                None => problems.push(format!(
-                    "{action}: declares {accel:?} but nothing registers it — its menu \
-                     item will show NO key hint, on every platform"
-                )),
+        let mut missing: BTreeSet<String> = BTreeSet::new();
+        for platform in crate::accel::Platform::ALL {
+            for (command, keys) in crate::keymap::shipped(platform).entries() {
+                if !keys.is_empty() && !in_menu.contains(command) {
+                    missing.insert(command.to_string());
+                }
             }
         }
-        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        assert!(
+            missing.is_empty(),
+            "bound by a keymap but on no menu: {missing:?}"
+        );
     }
 
     /// No menubar item carries an `accel` attribute.
@@ -1278,7 +1231,7 @@ mod tests {
     /// it, for the same reason [`menu_actions`] is (a guard whose input is a copy of
     /// its subject reports on the copy). No `#[gtktest::test]` needed: a `GMenu`
     /// model is a plain data structure, not a live display object — the same
-    /// reasoning `every_menu_command_with_a_shortcut_is_registered` and
+    /// reasoning `every_bound_command_has_a_menu_item` and
     /// `no_menu_item_declares_its_own_accel_attribute` above already rely on.
     #[test]
     fn play_animations_shares_the_show_unsafe_images_section() {

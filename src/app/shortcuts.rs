@@ -17,19 +17,14 @@
 //!
 //! ## Drift
 //!
-//! Every row for a Cmd-table command (File/Edit/Format/View) is generated *from*
-//! `FILE_CMDS` / `EDIT_CMDS` / `FORMAT_CMDS` / `VIEW_CMDS`, so it cannot drift
-//! from the actual accelerators `setup::register_accelerators` binds (both read
-//! the same arrays). The handful of commands whose accelerators are registered
-//! inline in `setup.rs` rather than via a Cmd table (tab/window/zoom navigation,
-//! the outline toggle, Go To Line, the shortcuts-help overlay) come from the
-//! shared [`crate::app::INLINE_ACCEL_CMDS`] table — the SAME table
-//! `setup::register_accelerators` binds from and the menu hints / toolbar tooltips
-//! read — so the display here can no longer drift from the real binding (QA M-4;
-//! this replaced a hand-mirrored `EXTRA_ROWS` list that had already drifted —
-//! zoom-in bound `<Primary>plus`+`<Primary>equal` but showed only `plus`). The
-//! `gtk_integration_tests` below assert both parseability and that what
-//! `register_accelerators` binds equals what this window displays.
+//! Every row's keystroke comes from the keymap in force (`crate::keymap`), the same
+//! table `setup::register_accelerators` binds from and the menu hints and toolbar
+//! tooltips read, so this window cannot advertise a key the app does not bind. A
+//! command the keymap leaves without a shortcut has no row. The
+//! `gtk_integration_tests` below assert that every shipped keystroke parses and that
+//! what `register_accelerators` binds equals the keymap.
+//!
+//! The window also names the reader's keymap file (TDD Keymaps 6).
 
 use crate::app::commands::FormatGroup;
 use crate::app::{EDITOR_KEYS, EDIT_CMDS, FILE_CMDS, FORMAT_CMDS, INLINE_ACCEL_CMDS, VIEW_CMDS};
@@ -47,11 +42,9 @@ fn xml_escape(s: &str) -> String {
 /// One `<GtkShortcutsShortcut>` child (accelerator kind, the default). Empty
 /// accelerators are the caller's responsibility to skip.
 ///
-/// `accel` arrives as the **declared** string and is re-spelled for the host by
-/// [`crate::accel::for_host`] — the same transform `register_accelerators` and the
-/// menu hints apply, so this window advertises the key the platform actually
-/// binds. `GtkShortcutsShortcut` renders the modifier glyphs itself from the
-/// parsed accelerator, so on macOS `<Meta>` draws as ⌘ with no further help.
+/// `accel` is the keymap's, already in this platform's spelling.
+/// `GtkShortcutsShortcut` renders the modifier glyphs itself from the parsed
+/// accelerator, so on macOS `<Meta>` draws as ⌘ with no further help.
 fn shortcut_xml(title: &str, accel: &str) -> String {
     format!(
         "<child><object class=\"GtkShortcutsShortcut\">\
@@ -59,7 +52,7 @@ fn shortcut_xml(title: &str, accel: &str) -> String {
            <property name=\"accelerator\">{}</property>\
          </object></child>",
         xml_escape(title),
-        xml_escape(&crate::accel::for_host(accel)),
+        xml_escape(accel),
     )
 }
 
@@ -68,18 +61,13 @@ fn shortcut_xml(title: &str, accel: &str) -> String {
 ///
 /// It carries no `action`, and that is the point of it being a separate table:
 /// nothing here is bound by `register_accelerators`, because a wheel is not
-/// expressible as an accelerator string. A row states the modifier as a **declared**
-/// accelerator so it is re-spelled for the host like every other row (⌘ on macOS),
-/// and names the motion in a subtitle.
+/// expressible as an accelerator string. A row's modifier is the platform's primary
+/// one ([`primary_modifier_accel`], ⌘ on macOS), and its subtitle names the motion.
 struct PointerCmd {
     /// The shortcuts-window group heading this row appears under.
     group: &'static str,
     /// Human label — what the gesture does.
     label: &'static str,
-    /// The modifier held, as a **declared, modifier-only** accelerator. GTK parses
-    /// one of these to `keyval 0` with the modifier mask set, which
-    /// `GtkShortcutLabel` renders as the bare modifier keycap and nothing else.
-    accel: &'static str,
     /// The motion, in words, since GTK's accelerator vocabulary has none for a
     /// wheel: `gtkshortcutlabel.c` understands only `...`, `+` and `&`, and hands
     /// everything else to `gtk_accelerator_parse`.
@@ -92,11 +80,6 @@ struct PointerCmd {
 const POINTER_CMDS: &[PointerCmd] = &[PointerCmd {
     group: "Zoom",
     label: "Zoom Preview In / Out",
-    // The same `<Primary>` the zoom accelerators declare, so the keycap drawn here
-    // and the modifier `window::zoomwheel` tests for are one platform decision, not
-    // two. `pointer_row_modifier_matches_the_gesture_mask` below is what holds them
-    // together.
-    accel: "<Primary>",
     subtitle: "With the mouse wheel",
 }];
 
@@ -109,7 +92,19 @@ const POINTER_CMDS: &[PointerCmd] = &[PointerCmd {
 /// accelerator row — the explicit setter controls its visibility on its own and is
 /// conditioned on nothing (`:132-133`, `:201`).
 fn pointer_shortcut_xml(cmd: &PointerCmd) -> String {
-    subtitled_shortcut_xml(cmd.label, cmd.accel, cmd.subtitle)
+    subtitled_shortcut_xml(cmd.label, primary_modifier_accel(), cmd.subtitle)
+}
+
+/// The platform's primary modifier as a **modifier-only** accelerator, the keycap a
+/// [`PointerCmd`] row draws: the mask `window::zoomwheel` tests an event for, spelled.
+/// GTK parses one of these to `keyval 0` with the modifier mask set, which
+/// `GtkShortcutLabel` renders as the bare modifier keycap and nothing else.
+fn primary_modifier_accel() -> &'static str {
+    if crate::accel::primary_modifier_for_host() == gtk::gdk::ModifierType::META_MASK {
+        "<Meta>"
+    } else {
+        "<Control>"
+    }
 }
 
 /// An accelerator row with a subtitle: a [`PointerCmd`], or an
@@ -122,7 +117,7 @@ fn subtitled_shortcut_xml(label: &str, accel: &str, subtitle: &str) -> String {
            <property name=\"subtitle\">{}</property>\
          </object></child>",
         xml_escape(label),
-        xml_escape(&crate::accel::for_host(accel)),
+        xml_escape(accel),
         xml_escape(subtitle),
     )
 }
@@ -139,11 +134,10 @@ fn group_xml(title: &str, rows: &str) -> String {
 }
 
 /// Collect the `(title, accelerator)` rows for one group: every Cmd-table entry
-/// with a non-empty accel, then any [`crate::app::INLINE_ACCEL_CMDS`] tagged with
-/// this group, then any [`POINTER_CMDS`] tagged with it. Inline commands show their
-/// CANONICAL (first) accelerator — the same one the menu hint / tooltip show —
-/// while `register_accelerators` binds all of its aliases, both from the one table
-/// (QA M-4).
+/// with a shortcut, then any [`crate::app::INLINE_ACCEL_CMDS`] tagged with this group
+/// that has one, then any [`POINTER_CMDS`] tagged with it. A command shows its first
+/// keystroke — the one the menu hint and tooltip show — while
+/// `register_accelerators` binds its alternate too, both from the keymap.
 fn rows_for(group: &str, cmd_rows: &[(&str, &str)]) -> Vec<String> {
     let mut out = Vec::new();
     for (title, accel) in cmd_rows {
@@ -152,7 +146,9 @@ fn rows_for(group: &str, cmd_rows: &[(&str, &str)]) -> Vec<String> {
         }
     }
     for cmd in INLINE_ACCEL_CMDS.iter().filter(|c| c.group == group) {
-        out.push(shortcut_xml(cmd.label, cmd.accels[0]));
+        if !cmd.accel().is_empty() {
+            out.push(shortcut_xml(cmd.label, cmd.accel()));
+        }
     }
     // Last in the group: a gesture is a footnote to the keys above it, not a peer.
     for cmd in POINTER_CMDS.iter().filter(|c| c.group == group) {
@@ -192,6 +188,7 @@ fn group_rows(
     file: &[(&str, &str)],
     edit: &[(&str, &str)],
     view: &[(&str, &str)],
+    keymap_path: Option<&str>,
 ) -> Vec<(&'static str, Vec<String>)> {
     // The Format menu is split across four groups to respect MAX_GROUP_ROWS: text
     // styles, blocks, headings, insertions — by each command's own `group`, so a new
@@ -204,17 +201,19 @@ fn group_rows(
         });
         FORMAT_CMDS
             .iter()
-            .filter(|c| !c.accel.is_empty() && c.group == group)
-            .map(|c| shortcut_xml(c.label, c.accel))
+            .filter(|c| !c.accel().is_empty() && c.group == group)
+            .map(|c| shortcut_xml(c.label, c.accel()))
             // After the group's accelerators: a key that works only in one place
             // is a footnote to them, like a pointer gesture.
             .chain(editor_keys.map(|k| subtitled_shortcut_xml(k.label, k.accel, k.context)))
             .collect()
     };
-    // The six heading accelerators are registered by setup.rs in a `1..=6` loop
-    // rather than from a table.
+    // The six headings are keymap commands with no FORMAT_CMDS row.
     let headings: Vec<String> = (1..=6u8)
-        .map(|n| shortcut_xml(&format!("Heading {n}"), &format!("<Shift>F{n}")))
+        .filter_map(|n| {
+            let accel = crate::keymap::primary(&crate::app::heading_command(n));
+            (!accel.is_empty()).then(|| shortcut_xml(&format!("Heading {n}"), accel))
+        })
         .collect();
     vec![
         ("File", rows_for("File", file)),
@@ -233,17 +232,44 @@ fn group_rows(
         // INLINE_ACCEL_CMDS (group "Windows & Tabs"), pulled in by rows_for's empty
         // cmd slice.
         ("Windows & Tabs", rows_for("Windows & Tabs", &[])),
+        (KEYMAP_GROUP, keymap_rows(keymap_path)),
     ]
+}
+
+/// The group that tells the reader where their keymap lives (TDD Keymaps 6).
+const KEYMAP_GROUP: &str = "Your Keymap";
+
+/// What the keymap row says beneath the file's location (edge case E16: one process
+/// serves every window, so the file is read again only once every window is closed).
+const KEYMAP_SUBTITLE: &str =
+    "Change a shortcut there, then close every Scribobulate window and start it again";
+
+/// The keymap group's one row: the file's location, with no keystroke, and how a
+/// change takes effect. `None` when this machine has no user configuration directory.
+fn keymap_rows(path: Option<&str>) -> Vec<String> {
+    let Some(path) = path else {
+        return Vec::new();
+    };
+    vec![format!(
+        "<child><object class=\"GtkShortcutsShortcut\">\
+           <property name=\"title\">{}</property>\
+           <property name=\"subtitle\">{}</property>\
+         </object></child>",
+        xml_escape(path),
+        xml_escape(KEYMAP_SUBTITLE),
+    )]
 }
 
 /// Build the interface XML for the whole shortcuts window.
 fn interface_xml() -> String {
     // File / Edit / View rows come straight off the Cmd tables (labels + accels).
-    let file: Vec<(&str, &str)> = FILE_CMDS.iter().map(|c| (c.label, c.accel)).collect();
-    let edit: Vec<(&str, &str)> = EDIT_CMDS.iter().map(|c| (c.label, c.accel)).collect();
-    let view: Vec<(&str, &str)> = VIEW_CMDS.iter().map(|c| (c.label, c.accel)).collect();
+    let file: Vec<(&str, &str)> = FILE_CMDS.iter().map(|c| (c.label, c.accel())).collect();
+    let edit: Vec<(&str, &str)> = EDIT_CMDS.iter().map(|c| (c.label, c.accel())).collect();
+    let view: Vec<(&str, &str)> = VIEW_CMDS.iter().map(|c| (c.label, c.accel())).collect();
+    let path = crate::keymap::load::user_keymap_path()
+        .map(|p| crate::keymap::escape(&p.display().to_string()));
     let mut groups = String::new();
-    for (title, rows) in group_rows(&file, &edit, &view) {
+    for (title, rows) in group_rows(&file, &edit, &view, path.as_deref()) {
         groups += &group_xml(title, &rows.concat());
     }
 
@@ -285,29 +311,25 @@ pub(crate) fn make_shortcuts_window() -> gtk::ShortcutsWindow {
 mod tests {
     use super::*;
 
-    /// The generated XML must be well-formed enough to contain every group and to
-    /// escape the accelerator angle brackets (a raw `<Primary>` would break the
-    /// XML). Checked without a display by inspecting the string.
-    /// The host's spelling of File ▸ Open's accelerator, as it must appear
-    /// escaped in the generated XML. Pinned as a `#[cfg]`'d literal rather than
-    /// derived through `accel::for_host` (GEP-18): the *point* of the
-    /// assertion is that this window advertises Command on macOS, and deriving
-    /// the expectation from the transform under test would make it agree with
-    /// itself and pass whichever modifier it emitted.
+    /// The host's spelling of File ▸ Open's accelerator, as it must appear escaped in
+    /// the generated XML. Pinned as a `#[cfg]`'d literal rather than read from the
+    /// keymap (GEP-18): the *point* of the assertion is that this window advertises
+    /// Command on macOS, and deriving the expectation from the keymap under test would
+    /// make it agree with itself.
     #[cfg(target_os = "macos")]
     const OPEN_ACCEL_XML: &str = "&lt;Meta&gt;o";
     #[cfg(not(target_os = "macos"))]
-    const OPEN_ACCEL_XML: &str = "&lt;Primary&gt;o";
+    const OPEN_ACCEL_XML: &str = "&lt;Control&gt;o";
 
     /// No group may be taller than MAX_GROUP_ROWS: the tallest group sets the
     /// window's minimum height, and the window cannot shrink below it (issue found
     /// at 22 rows → 1095 px, switcher off a laptop screen).
     #[test]
     fn no_shortcut_group_is_taller_than_the_cap() {
-        let file: Vec<(&str, &str)> = FILE_CMDS.iter().map(|c| (c.label, c.accel)).collect();
-        let edit: Vec<(&str, &str)> = EDIT_CMDS.iter().map(|c| (c.label, c.accel)).collect();
-        let view: Vec<(&str, &str)> = VIEW_CMDS.iter().map(|c| (c.label, c.accel)).collect();
-        for (title, rows) in group_rows(&file, &edit, &view) {
+        let file: Vec<(&str, &str)> = FILE_CMDS.iter().map(|c| (c.label, c.accel())).collect();
+        let edit: Vec<(&str, &str)> = EDIT_CMDS.iter().map(|c| (c.label, c.accel())).collect();
+        let view: Vec<(&str, &str)> = VIEW_CMDS.iter().map(|c| (c.label, c.accel())).collect();
+        for (title, rows) in group_rows(&file, &edit, &view, Some("/home/u/keymap.toml")) {
             assert!(!rows.is_empty(), "shortcut group {title:?} is empty");
             assert!(
                 rows.len() <= MAX_GROUP_ROWS,
@@ -322,7 +344,7 @@ mod tests {
     #[test]
     fn every_format_shortcut_is_listed_once() {
         let xml = interface_xml();
-        for c in FORMAT_CMDS.iter().filter(|c| !c.accel.is_empty()) {
+        for c in FORMAT_CMDS.iter().filter(|c| !c.accel().is_empty()) {
             let needle = format!(
                 "<property name=\"title\">{}</property>",
                 xml_escape(c.label)
@@ -371,6 +393,7 @@ mod tests {
             "Navigate",
             "Zoom",
             "Windows &amp; Tabs",
+            KEYMAP_GROUP,
         ] {
             assert!(xml.contains(group), "interface XML missing group {group:?}");
         }
@@ -387,46 +410,65 @@ mod tests {
         );
     }
 
-    /// Every inline-accelerator command must actually be *displayed* in the
-    /// window, not merely bound. `interface_xml` renders a FIXED set of group
-    /// headings (see `group_rows`), so an
-    /// `INLINE_ACCEL_CMDS` row tagged with a group outside that set — or any new
-    /// off-table accelerator path — would be bound by `register_accelerators`
-    /// yet silently never listed here: the accel works, the help window just
-    /// never advertises it (the latent CAM-gap this guards). Asserting each row's
-    /// label AND canonical accelerator reach the generated XML closes that hole
-    /// for any future row regardless of its group, and needs no display (pure
-    /// string check), unlike the `#[gtktest::test]` bind/display equality guard.
-    /// (CAM Action matrix — "advertised in the Keyboard Shortcuts help window".)
+    /// Every inline command that has a shortcut must actually be *displayed* in the
+    /// window, not merely bound, and one without a shortcut must not be.
+    /// `interface_xml` renders a FIXED set of group headings (see `group_rows`), so an
+    /// `INLINE_ACCEL_CMDS` row tagged with a group outside that set would be bound
+    /// yet silently never listed here (the latent CAM gap this guards).
     #[test]
     fn every_inline_accel_cmd_is_displayed() {
         let xml = interface_xml();
         for cmd in INLINE_ACCEL_CMDS {
-            // The exact title, once: a bare substring let "New Window" be satisfied by
+            // The exact title: a bare substring let "New Window" be satisfied by
             // "Move Tab to New Window".
             let needle = format!(
                 "<property name=\"title\">{}</property>",
                 xml_escape(cmd.label)
             );
+            let expected = usize::from(!cmd.accel().is_empty());
             assert_eq!(
                 xml.matches(&needle).count(),
-                1,
-                "INLINE_ACCEL_CMDS {:?} (group {:?}) must be displayed exactly once \
-                 in the shortcuts window — is its group a rendered heading?",
+                expected,
+                "INLINE_ACCEL_CMDS {:?} (group {:?}, shortcut {:?}) must be listed \
+                 {expected} time(s) — is its group a rendered heading?",
                 cmd.action,
                 cmd.group,
+                cmd.accel(),
             );
-            // The host's spelling, since that is what the window renders. Which
-            // spelling is right for this platform is pinned by
-            // `OPEN_ACCEL_XML` above and by `accel`'s own literal-pinned tests;
-            // here the subject is coverage of the table, not the transform.
-            let shown = crate::accel::for_host(cmd.accels[0]);
-            assert!(
-                xml.contains(&xml_escape(&shown)),
-                "INLINE_ACCEL_CMDS {:?} canonical accelerator {shown:?} is not shown \
-                 in the shortcuts window",
-                cmd.action,
-            );
+            if expected == 1 {
+                // The whole row, so `F7` cannot be satisfied by `<Shift>F7`.
+                assert!(
+                    xml.contains(&shortcut_xml(cmd.label, cmd.accel())),
+                    "INLINE_ACCEL_CMDS {:?} shortcut {:?} is not shown",
+                    cmd.action,
+                    cmd.accel(),
+                );
+            }
+        }
+    }
+
+    /// The window names the reader's keymap file and how a change takes effect
+    /// (TDD Keymaps 6). MUTATION-CHECKED: dropping the keymap group from
+    /// `group_rows` fails it.
+    #[test]
+    fn the_window_names_the_keymap_file() {
+        let rows = keymap_rows(Some("/home/u/.config/scribobulate/keymap.toml"));
+        let xml = rows.concat();
+        assert!(xml.contains("/home/u/.config/scribobulate/keymap.toml"));
+        assert!(xml.contains(&xml_escape(KEYMAP_SUBTITLE)));
+        assert!(
+            !xml.contains("accelerator"),
+            "the keymap row is a note, not a shortcut"
+        );
+        assert!(keymap_rows(None).is_empty());
+        let groups = group_rows(&[], &[], &[], Some("/k.toml"));
+        assert!(groups
+            .iter()
+            .any(|(title, rows)| *title == KEYMAP_GROUP && rows.concat().contains("/k.toml")));
+        // And the window actually built carries this machine's path, escaped.
+        if let Some(path) = crate::keymap::load::user_keymap_path() {
+            let shown = xml_escape(&crate::keymap::escape(&path.display().to_string()));
+            assert!(interface_xml().contains(&shown), "{shown} missing");
         }
     }
 
@@ -451,9 +493,9 @@ mod tests {
                     cmd.group,
                 );
             }
-            let shown = crate::accel::for_host(cmd.accel);
+            let shown = primary_modifier_accel();
             assert!(
-                xml.contains(&xml_escape(&shown)),
+                xml.contains(&xml_escape(shown)),
                 "POINTER_CMDS {:?} modifier {shown:?} is not shown",
                 cmd.label,
             );
@@ -468,7 +510,6 @@ mod tests {
 mod gtk_integration_tests {
     use super::*;
     use gtk::prelude::*;
-    use std::borrow::Cow;
 
     /// Every accelerator we render must be parseable by GTK, or the
     /// `GtkShortcutsShortcut` shows nothing / warns. Guards EVERY accelerator in
@@ -527,7 +568,7 @@ mod gtk_integration_tests {
             pages += 1;
             page = pg.next_sibling();
         }
-        let declared: Vec<String> = group_rows(&[], &[], &[])
+        let declared: Vec<String> = group_rows(&[], &[], &[], Some("/k.toml"))
             .into_iter()
             .map(|(t, _)| t.to_string())
             .collect();
@@ -538,65 +579,46 @@ mod gtk_integration_tests {
         );
     }
 
+    /// Every keystroke in every shipped keymap parses as GTK reads it, all three
+    /// platforms from any host: a string GTK cannot parse binds nothing and draws a
+    /// blank shortcut label.
     #[gtktest::test]
-    fn inline_accel_cmds_are_parseable() {
-        for cmd in INLINE_ACCEL_CMDS {
-            assert!(
-                !cmd.accels.is_empty(),
-                "INLINE_ACCEL_CMDS {:?} has no accelerator",
-                cmd.action
-            );
-            for accel in cmd.accels {
-                // Both the declared string and the host's re-spelling of it must
-                // parse: the declared one is what the table asserts, the
-                // re-spelling is what is actually bound and drawn.
-                for form in [Cow::Borrowed(*accel), crate::accel::for_host(accel)] {
+    fn every_shipped_keystroke_parses() {
+        for platform in crate::accel::Platform::ALL {
+            for (command, keys) in crate::keymap::shipped(platform).entries() {
+                for key in keys {
                     assert!(
-                        gtk::accelerator_parse(form.as_ref()).is_some(),
-                        "INLINE_ACCEL_CMDS {:?} has an unparseable accelerator {form:?}",
-                        cmd.action
+                        gtk::accelerator_parse(key).is_some(),
+                        "{platform:?} {command}: GTK cannot parse {key:?}"
                     );
                 }
             }
         }
     }
 
-    /// The M-4 drift guard proper: what `register_accelerators` actually BINDS for
-    /// each inline command must equal the `accels` this window displays from — so
-    /// the shortcuts window can never advertise a key the app doesn't bind (the
-    /// zoom-in `plus`/`equal` drift the reviewer caught). Registering onto a real
-    /// `GtkApplication` and reading `accels_for_action` back is the only faithful
-    /// check, hence a `gtk-integration-tests` `#[gtktest::test]`.
+    /// What `register_accelerators` actually BINDS for each command equals the keymap
+    /// every surface displays from, so no surface advertises a key the app doesn't
+    /// bind. Registering onto a real `GtkApplication` and reading `accels_for_action`
+    /// back is the only faithful check.
     #[gtktest::test]
-    fn registered_accels_match_the_inline_table() {
+    fn registered_accels_match_the_keymap() {
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.acceltest"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
         );
         crate::app::register_accelerators(&app);
-        for cmd in INLINE_ACCEL_CMDS {
-            // Compare PARSED (key, modifier) pairs, not raw strings: GTK
-            // canonicalises `<Primary>` to `<Control>` when it stores an accel, so
-            // `accels_for_action` reads back the normalized form. `accelerator_parse`
-            // maps both spellings to the same pair.
+        let keymap = crate::keymap::active();
+        assert!(keymap.entries().count() > 50, "the keymap is nearly empty");
+        for (command, keys) in keymap.entries() {
             let bound: Vec<_> = app
-                .accels_for_action(cmd.action)
+                .accels_for_action(command)
                 .iter()
                 .map(|s| gtk::accelerator_parse(s.as_str()))
                 .collect();
-            // Compared in the HOST's spelling, which is what `register_accelerators`
-            // binds. That the host's spelling is the right one is pinned separately
-            // by `accel`'s literal expectations — this guard's subject is bind ↔
-            // display drift, not the transform.
-            let expected: Vec<_> = cmd
-                .accels
-                .iter()
-                .map(|a| gtk::accelerator_parse(crate::accel::for_host(a).as_ref()))
-                .collect();
+            let expected: Vec<_> = keys.iter().map(gtk::accelerator_parse).collect();
             assert_eq!(
                 bound, expected,
-                "binding for {:?} drifted from its INLINE_ACCEL_CMDS row",
-                cmd.action
+                "binding for {command:?} drifted from the keymap"
             );
         }
     }
@@ -612,14 +634,17 @@ mod gtk_integration_tests {
     /// parse failure takes the whole label down rather than degrading, so the row
     /// would render blank with nothing logged.
     ///
-    /// MUTATION-CHECKED: `primary_modifier(Platform::Other)` → `ALT_MASK` fails it (and
-    /// `accel`'s own sibling guard) — the two are the pair that would have to agree for
-    /// a wrong modifier to ship silently.
     #[gtktest::test]
     fn pointer_row_modifier_matches_the_gesture_mask() {
+        // Pinned per platform, not read from the code under test (GEP-18).
+        #[cfg(target_os = "macos")]
+        const EXPECTED: &str = "<Meta>";
+        #[cfg(not(target_os = "macos"))]
+        const EXPECTED: &str = "<Control>";
+        assert_eq!(primary_modifier_accel(), EXPECTED);
         for cmd in POINTER_CMDS {
-            let shown = crate::accel::for_host(cmd.accel);
-            let (keyval, modifiers) = gtk::accelerator_parse(shown.as_ref())
+            let shown = primary_modifier_accel();
+            let (keyval, modifiers) = gtk::accelerator_parse(shown)
                 .unwrap_or_else(|| panic!("POINTER_CMDS {shown:?} does not parse"));
             assert_eq!(
                 glib::translate::IntoGlib::into_glib(keyval),

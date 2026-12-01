@@ -110,22 +110,22 @@ two never drift.
 
 The **accelerator row is a reference row** — like Document Rendering CAM rows
 9–10, it defers to a gate that already owns the concern rather than restating it.
-Every command's accelerator flows from one source-of-truth table (`FILE_CMDS` /
-`EDIT_CMDS` / `FORMAT_CMDS` / `VIEW_CMDS`, or `INLINE_ACCEL_CMDS` for a command
-with no Cmd-table row), and `setup::register_accelerators` (the binding), the
-menu hints, the toolbar tooltips, and `shortcuts::interface_xml` (the Keyboard
-Shortcuts help window) all read that same table — so a table-backed command
-cannot advertise a key it doesn't bind, or bind one it never shows (QA M-4). The
-cell earns its place because the guarantee is only as wide as the tables: an
-`INLINE_ACCEL_CMDS` row tagged with a group heading the help window doesn't
-render, or any future off-table accelerator path, is *bound but silently absent
-from the help window* — `interface_xml` renders a fixed set of group headings, so
-a novel group falls through. This is the latent gap the row guards. It is
-verified headlessly, not by a manual-test cell: `shortcuts.rs`'s
-`every_inline_accel_cmd_is_displayed` asserts each inline row's label and
-canonical accelerator reach the generated XML, and the `#[gtk::test]`
-`registered_accels_match_the_inline_table` asserts what is bound equals what is
-displayed.
+Every command's shortcuts flow from one table, the keymap in force (the platform's
+`data/keymaps/` file with the reader's `keymap.toml` merged over it), under the
+command's detailed action name; `setup::register_accelerators` (the binding), the
+menu hints, the toolbar tooltips, the context-menu hints and
+`shortcuts::interface_xml` (the Keyboard Shortcuts help window) all read it — so a
+command cannot advertise a key it doesn't bind, or bind one it never shows (QA M-4).
+The cell earns its place because the guarantee is only as wide as the descriptor
+tables that give a command its label and Keyboard Shortcuts group: an
+`INLINE_ACCEL_CMDS` row tagged with a group heading the help window doesn't render
+is *bound but silently absent from the help window* — `interface_xml` renders a fixed
+set of group headings, so a novel group falls through. This is the latent gap the row
+guards. It is verified headlessly, not by a manual-test cell: `shortcuts.rs`'s
+`every_inline_accel_cmd_is_displayed` asserts each inline row with a shortcut reaches
+the generated XML, `registered_accels_match_the_keymap` asserts what is bound equals
+the keymap, and `menubar.rs`'s `every_bound_command_has_a_menu_item` asserts every
+command a shipped keymap binds has a menu-bar item under the same name.
 
 ### Toggleable actions — one further obligation, gated on behaviour not surface
 
@@ -176,15 +176,16 @@ exceptions](#granted-cam-exceptions) (which records departures *from* a
 category a command IS in). It is built as an ad-hoc menu item outside the
 `FILE_CMDS`/`EDIT_CMDS`/`FORMAT_CMDS`/`VIEW_CMDS` tables — a table row
 auto-generates a toolbar button — but still driven by ONE `GAction`, so the
-single-`GAction` and consistent-sensitivity rows still hold, and an
-accelerator (if it has one) still flows through `INLINE_ACCEL_CMDS` so it
-reaches the menu hint and the Keyboard Shortcuts window like any other.
+single-`GAction` and consistent-sensitivity rows still hold, and a
+shortcut (if the keymap gives it one) reaches the menu hint and, through its
+`INLINE_ACCEL_CMDS` row, the Keyboard Shortcuts window like any other.
 
 Current members:
 
 | Command | Why uncommon |
 |---|---|
 | `win.export` (PDF/HTML) | peripheral to this app's primary audience (developers reviewing agent-written prose); `File ▸ Export` submenu only |
+| `win.find-next`, `win.find-previous` | step through the find bar's matches from the document (TDD 11.21). The find bar's own Next/Previous buttons are their in-bar surface; a permanent toolbar seat beside them would duplicate the bar. Edit menu items and keymap shortcuts only |
 | `win.save-all` | **operator, 2026-09-02** — its toolbar button sat confusingly adjacent to Save/Save As; demoted to a menu item + its existing accelerator |
 | `win.pick-find-history` | a find-bar field's recent entries. Its only surface IS the drop-down beside the field it fills; a menu-bar item for it would have to enumerate a per-tab list of arbitrary strings in a shared model, and there is no command to name — the row IS the command |
 | `win.find-in-selection` | the find bar's scope toggle; like the match options, the bar is its only surface. Same reasoning as the match options below, plus one of its own: it is meaningless without a selection, so it is the one find control that is routinely unavailable, and an unavailable permanent toolbar button teaches nothing |
@@ -1189,14 +1190,14 @@ rule.
   |---|---|---|
   | `win.focus-in-editor` | the pane the right-click menu opened on (the preview) | preview context menu, beneath Select All |
   | `win.focus-in-preview` | the pane the right-click menu opened on (the editor) | editor context menu, beneath Select All |
-  | `win.focus-here` | which pane holds the selection, else the pane last in use | Edit menu (one item, relabelled "in Editor" / "in Preview"), Edit toolbar button, `Ctrl+J`, Keyboard Shortcuts window |
+  | `win.focus-here` | which pane holds the selection, else the pane last in use | Edit menu (one item, relabelled "in Editor" / "in Preview"), Edit toolbar button, its keymap shortcut, Keyboard Shortcuts window |
 
   **Why:** a right-click names its pane, so its menu offers the one direction leading
   away from it; the menu bar, toolbar and keyboard have no pane, so they take the either-
   direction form and say where it goes. **Every other cell holds:** each `GAction` has one
   enabled-state source (`focushere::update_state`), the two directed actions and the
-  either one share a single implementation per direction, and `Ctrl+J` reaches the menu
-  hint, the toolbar tooltip and the Keyboard Shortcuts window from `INLINE_ACCEL_CMDS`.
+  either one share a single implementation per direction, and its shortcut reaches the
+  menu hint, the toolbar tooltip and the Keyboard Shortcuts window from the keymap.
   The context-menu rows carry no shortcut hint: they are not `win.focus-here`.
 
 - **No toolbar button for the "no state to show" command family** — **GRANTED

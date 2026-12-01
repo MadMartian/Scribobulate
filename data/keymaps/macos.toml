@@ -1,0 +1,91 @@
+# Scribobulate keyboard shortcuts for macOS.
+#
+# Shipped with the application; do not edit this copy. To change a shortcut,
+# write the command's line, with your keystrokes, in your own keymap.toml
+# (Help ▸ Keyboard Shortcuts says where it lives) and restart Scribobulate.
+# A command your keymap does not name keeps the shortcut it has here, and
+# an empty list [] removes a command's shortcut.
+#
+# The first keystroke is the one the menus show; a second is an alternate.
+# Each line's comment names the command as its menu shows it.
+
+# File
+"app.new"        = ["Cmd+N"]                  # New Document
+"win.new-window" = ["Cmd+Shift+N"]            # New Window
+"app.open"       = ["Cmd+O"]                  # Open
+"win.save"       = ["Cmd+S"]                  # Save
+"win.save-as"    = ["Cmd+Shift+S"]            # Save As…
+"win.save-all"   = ["Cmd+Option+S"]           # Save All — exception to no-Option: fires because Save All is on the menu bar, and AppKit matches a menu key equivalent from the plain letter
+"win.rename"     = ["F2"]                     # Rename Document
+"win.copy-path"  = ["Shift+F2"]               # Copy Full Path
+"win.close-tab"  = ["Cmd+W"]                  # Close Tab
+"app.quit"       = ["Cmd+Q"]                  # Exit
+
+# Edit
+"win.undo"          = ["Cmd+Z"]                  # Undo
+"win.redo"          = ["Cmd+Shift+Z"]            # Redo
+"win.copy"          = ["Cmd+C"]                  # Copy
+"win.copy-document" = ["Cmd+Shift+C"]            # Copy Document
+"win.select-all"    = ["Cmd+A"]                  # Select All
+"win.focus-here"    = ["Cmd+J"]                  # Focus Here in the Other Pane
+"win.find"          = ["Cmd+F"]                  # Find
+"win.find-replace"  = ["Cmd+Option+F"]           # Find & Replace — Cmd+H hides the application. An Option chord, but on the menu bar, where AppKit matches it
+"win.find-next"     = ["Cmd+G"]                  # Find Next
+"win.find-previous" = ["Cmd+Shift+G"]            # Find Previous
+
+# Navigate
+"win.go-to-line"  = ["Ctrl+G"]                 # Go To Line — Control, not Command
+"win.nav-back"    = ["Cmd+[", "Back"]          # Back — Option+Left moves by word in every Mac text field
+"win.nav-forward" = ["Cmd+]", "Forward"]       # Forward — Option+Right moves by word in every Mac text field
+
+# View
+"win.view-mode::edit"    = ["Cmd+E"]                  # Edit
+"win.view-mode::preview" = ["Cmd+*", "Cmd+Num*"]      # Preview
+"win.view-mode::split"   = ["Cmd+\\", "Cmd+7"]        # Side by Side — Cmd+7 is for layouts where \ needs Option (German), which Cmd+\ cannot match
+"win.outline"            = ["F9"]                     # Outline
+"win.filter-outline"     = ["Shift+F9"]               # Jump to Heading
+"win.annotations"        = ["F8"]                     # Annotations
+"win.filter-annotations" = ["Shift+F8"]               # Jump to Comment
+"win.zoom-in"            = ["Cmd++", "Cmd+="]         # Zoom In
+"win.zoom-out"           = ["Cmd+-"]                  # Zoom Out
+"win.zoom-reset"         = ["Cmd+0"]                  # Reset Zoom
+
+# Format
+"win.format::bold"          = ["Cmd+B"]                  # Bold
+"win.format::italic"        = ["Cmd+I"]                  # Italic
+"win.format::strike"        = ["Cmd+Shift+X"]            # Strikethrough
+"win.format::highlight"     = ["Cmd+Shift+H"]            # Highlight
+"win.format::code-span"     = ["Ctrl+`"]                 # Code Span — Control: Cmd+` switches windows
+"win.format::sup"           = ["Cmd+Shift+P"]            # Superscript
+"win.format::sub"           = ["Cmd+Shift+B"]            # Subscript
+"win.format::h1"            = ["Cmd+1"]                  # Heading 1
+"win.format::h2"            = ["Cmd+2"]                  # Heading 2
+"win.format::h3"            = ["Cmd+3"]                  # Heading 3
+"win.format::h4"            = ["Cmd+4"]                  # Heading 4
+"win.format::h5"            = ["Cmd+5"]                  # Heading 5
+"win.format::h6"            = ["Cmd+6"]                  # Heading 6
+"win.format::code-block"    = ["Cmd+Shift+K"]            # Code Block
+"win.format::quote"         = ["Cmd+'"]                  # Quote
+"win.format::bulleted-list" = ["Cmd+Shift+L"]            # Bulleted List
+"win.format::numbered-list" = ["Cmd+Shift+O"]            # Numbered List
+"win.format::task-list"     = ["Cmd+Shift+E"]            # Task List
+"win.format::indent"        = ["Cmd+Ctrl+]"]             # Increase Indent — Cmd+] is Forward
+"win.format::dedent"        = ["Cmd+Ctrl+["]             # Decrease Indent — Cmd+[ is Back
+"win.format::hr"            = ["Cmd+_"]                  # Horizontal Bar
+"win.format::link"          = ["Cmd+K"]                  # Insert Link…
+"win.format::image"         = ["Cmd+Shift+I"]            # Insert Image…
+"win.format::table"         = ["Cmd+Shift+T"]            # Insert Table…
+
+# Annotate
+"win.annotate"         = ["Cmd+/"]                  # Comment
+"win.suggest::add"     = ["Cmd+Shift+A"]            # Suggest Addition
+"win.suggest::replace" = ["Cmd+Shift+R"]            # Suggest Replacement
+"win.suggest::delete"  = ["Cmd+Shift+D"]            # Suggest Deletion
+"win.next-annotation"  = ["F7"]                     # Next Annotation
+"win.prev-annotation"  = ["Shift+F7"]               # Previous Annotation
+
+# Windows & Tabs
+"win.move-tab-new-window" = ["Cmd+Shift+M"]            # Move Tab to New Window
+"win.next-tab"            = ["Ctrl+Page Down"]         # Next Tab — Control, not Command: GTK's own tab keys
+"win.previous-tab"        = ["Ctrl+Page Up"]           # Previous Tab — Control, not Command: GTK's own tab keys
+"win.show-help-overlay"   = ["F1", "Cmd+?"]            # Keyboard Shortcuts — F1 first: macOS keeps Cmd+? for the Help menu's search, so the menu cannot show it, though it still works

@@ -625,14 +625,15 @@ cd "$(dirname "$0")/.."
 #    ended "FLOOR stays 82" directly above `FLOOR=80` — a number contradicting the line
 #    under it, left behind when the value moved and the prose did not.
 #
-#    * 80 is the current value. It gates LEG A: the unit tests alone, which is the only
+#    * 81 is the current value (raised from 80 by operator decision, 2026-11-30, at a
+#      measured 81.87%). It gates LEG A: the unit tests alone, which is the only
 #      leg that can see whether a decision core was extracted at all.
 #    * It may be LOWERED only in a change that RAISES `FLOOR_FULL`. That is the rule
 #      making the pair a ratchet rather than two numbers, and no script can enforce it —
 #      a script cannot see history.
 #    * Whole numbers only, one point at a time, and only once the measurement reaches the
 #      next integer with room to spare on every host that runs the gate.
-FLOOR=80
+FLOOR=81
 
 # ── LEG B's floor: the same 160 files, measured with the GTK integration suite running.
 #

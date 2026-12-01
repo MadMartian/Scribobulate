@@ -124,6 +124,13 @@ Shape of the work, in order:
    now names the keymap files), and `tests/MANUAL-TEST.md` (a check per platform that each
    shipped shortcut fires, the owner of the shortcut-rule claims).
 
+8. **QA review, after it lands and before it merges to `master`.** The work moves
+   per-platform exceptions, branching and platform-specific code out of the Rust and
+   into one abstraction that depends on external keymap files, so the refactor gets a
+   full QA round (operator decision, 2026-11-30). The QA agent reviews the keymap model,
+   the loader's handling of an untrusted file, and every surface that now reads the
+   resolved keymap.
+
 Steps 1–3 and 5 change no behaviour, and the guards prove it. Steps 4 and 6 are the
 features.
 
@@ -315,9 +322,7 @@ there; a reader on such a layout rebinds it in their keymap.
   Cmd+Option+Shift+F does fire, and so does an unshifted Option chord; the keymap's
   own rule (no Option at all) is stricter than GTK requires, for predictability.
 
-## Edge cases (open, for review)
-
-Each has a recommendation; annotate any you would change.
+## Edge cases
 
 ### Reading the reader's file safely
 
@@ -360,8 +365,9 @@ Anyone can write the reader's `keymap.toml`, and nothing in it is trusted.
 - **E11. One keystroke written two ways** (`ctrl+s`, `Control+S`, `Ctrl+=` and
   `Ctrl+equal`) is normalised before the collision check, so it is caught as one key.
   Letters ignore case; Shift is never implied by an upper-case letter.
-- **E12. The reader binds one keystroke to two commands in their own file.** Neither gets
-  it (no order to break the tie), and the reader is told.
+- **E12. The reader binds one keystroke to two commands in their own file.** None of
+  those lines is applied (no order to break the tie), each command keeps its shipped
+  shortcuts, and the reader is told.
 - **E13. Writing the keypad.** The reader writes the numeric keypad as `Num*`, `Num+`,
   `Num1` and so on. The shipped files use the same names.
 
@@ -376,13 +382,47 @@ Anyone can write the reader's `keymap.toml`, and nothing in it is trusted.
   its windows, so every window must close. The Keyboard Shortcuts window says so beside
   the file's path.
 
-### Keyboard layouts (to be measured, not assumed)
+### Keyboard layouts (source-read by the researcher, 2026-11-30; MANUAL-TEST 28.1a)
 
-- **E17. Non-Latin layouts** (Russian, Greek): whether Ctrl+S still fires is decided by
-  GTK's fallback matching across layout groups. Question for the researcher before step
-  4, then a `tests/MANUAL-TEST.md` check.
-- **E18. Characters behind AltGr** (`\` on a German layout is AltGr+ß): whether `Ctrl+\`
-  fires there is unknown. Same route as E17.
+- **E17. Non-Latin layouts.** Ctrl+S fires on the physical Latin-S key when a Latin
+  layout is configured beside Russian or Greek (X11 XKB groups, Win32 installed
+  layouts), and not when Russian or Greek is the only layout. On macOS a Control-letter
+  shortcut misses under a Russian input source; a Command shortcut on the menu bar
+  still fires (AppKit's ⌘ layer is Latin). Accepted, no change.
+- **E18. AltGr characters.** `Ctrl+\` fires as Ctrl+AltGr+ß on a German layout on X11
+  and Windows; on macOS German `\` is Option+Shift+7 and Cmd+`\` cannot match. Side by
+  Side therefore has `Ctrl+7` / `Cmd+7` as its alternate on all three. `Ctrl+*` and
+  `Ctrl+_` fire on German as typed.
+
+## Implementation decisions
+
+- **The shipped files are compiled in with `include_str!`, not the gresource bundle**, so
+  the guard tests read all three files from any host without registering resources.
+- **Key names resolve through `gdk_keyval_from_name`**, the table
+  `gtk_accelerator_parse` uses for the key, because the latter needs an initialised GTK
+  and the model is display-free. The output is canonical GTK spelling, so E11's
+  comparison is a string comparison.
+- **TDD 28.5's "a shortcut another command holds" became "one keystroke given to two
+  commands in the same file"**, to agree with Decisions: a reader's binding that takes a
+  shipped command's key wins and is reported, it is not refused.
+- **A reader may bind a command no shipped file binds** (`"win.reload" = ["Ctrl+R"]`):
+  every descriptor's action name is a valid keymap name.
+- **Find Next / Find Previous are new `win.find-next` / `win.find-previous` actions**
+  (TDD 11.21), Uncommon commands in CAM with Edit menu items. With no query in the bar
+  they open it. Insert Emoji's access key moved from `E` to `j` to free a letter.
+- **Windows has no Back/Forward key alternate.** GDK-Win32 (4.24.1, measured by the
+  `windows` seat) delivers VK_BROWSER_BACK/FORWARD as `VoidSymbol`, so an `XF86Back`
+  accelerator can never match there; mouse buttons 8 and 9 still navigate.
+- **Accepted edge cases from QA round 1.** A reader who binds several commands that
+  ship without a shortcut can push one Keyboard Shortcuts group past its row cap, making
+  that window taller (GTK4Rs/AP-348). A FIFO swapped in between the type check and the
+  open still blocks the open; closing that needs a Unix-only non-blocking open in a
+  platform seam, and the swap needs write access to the reader's own config folder.
+- **Version stays 1.1.0** (operator ruling, 2026-11-30), although several keystrokes
+  move and POLICY § Version numbers would otherwise make this MAJOR. Carry the ruling
+  into `docs/RELEASE.v1.1.0.md` when that release is cut.
+- **F1 on Linux is unbound** (GNOME's Help), so the welcome page now points at Help ▸
+  Keyboard Shortcuts instead of naming a key.
 
 ## Proposed TDD Rubrics
 

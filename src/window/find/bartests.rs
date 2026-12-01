@@ -1184,3 +1184,64 @@ fn a_selection_within_one_line_seeds_the_find_field() {
         "a table cell's selection seeds Find"
     );
 }
+
+/// The find bar's Next / Previous buttons are surfaces of the Find Next / Find Previous
+/// commands (TDD 11.21), so a click reaches the same action as the keymap shortcut.
+/// MUTATION-CHECKED: dropping either `set_action_name` in `chrome.rs` fails it.
+#[gtktest::test]
+fn the_bars_step_buttons_are_the_find_commands() {
+    let app = test_app("com.extollit.scribobulate.integrationtest.findbuttons");
+    let win = crate::window::new_window(&app, "IT-findbuttons", MD, None);
+    let chrome = crate::winstate::chrome(&win).expect("chrome");
+    let mut actions = Vec::new();
+    let mut walk = vec![chrome.find_bar_revealer.clone().upcast::<gtk::Widget>()];
+    while let Some(w) = walk.pop() {
+        if let Some(b) = w.downcast_ref::<gtk::Button>() {
+            if let Some(name) = b.action_name() {
+                actions.push(name.to_string());
+            }
+        }
+        let mut c = w.first_child();
+        while let Some(ch) = c {
+            c = ch.next_sibling();
+            walk.push(ch);
+        }
+    }
+    for want in ["win.find-next", "win.find-previous"] {
+        assert!(
+            actions.iter().any(|a| a == want),
+            "no find-bar button runs {want}: {actions:?}"
+        );
+    }
+    win.destroy();
+}
+
+/// In Find & Replace with nothing typed yet, Find Next has nothing to step to: it puts
+/// the reader in the field and leaves the replace row where it was.
+/// MUTATION-CHECKED: calling `open_find_bar(false)` there instead fails it.
+#[gtktest::test]
+fn find_next_with_an_empty_query_keeps_the_replace_row() {
+    let app = test_app("com.extollit.scribobulate.integrationtest.findnextempty");
+    let win = crate::window::new_window(&app, "IT-findnextempty", MD, None);
+    set_mode(&win, "edit");
+    crate::window::actions::simple_action(&win, "find-replace")
+        .expect("win.find-replace is registered")
+        .activate(None);
+    let chrome = crate::winstate::chrome(&win).expect("chrome");
+    assert!(
+        chrome.replace_row.is_visible(),
+        "precondition: replace row shown"
+    );
+    assert!(
+        chrome.find_entry.text().is_empty(),
+        "precondition: no query"
+    );
+    crate::window::actions::simple_action(&win, "find-next")
+        .expect("win.find-next is registered")
+        .activate(None);
+    assert!(
+        chrome.replace_row.is_visible(),
+        "Find Next with an empty query collapsed the replace row"
+    );
+    win.destroy();
+}

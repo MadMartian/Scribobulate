@@ -1,8 +1,9 @@
 //! Command descriptor tables — the single source of truth for every command's
-//! label, accelerator, and icon. All three UI surfaces (menubar model,
-//! context-menu buttons, `set_accels_for_action`) are derived from these arrays,
-//! so adding or changing a command here keeps every surface in sync (POLICY.md
-//! single-source-of-truth rule; ScrAP-9).
+//! label and icon. The menubar model and context-menu buttons are derived from these
+//! arrays, so adding or changing a command here keeps every surface in sync (POLICY.md
+//! single-source-of-truth rule; ScrAP-9). A command's keystrokes are the keymap's
+//! (`crate::keymap`, one file per platform), read under the command's detailed
+//! action name; [`command_names`] lists every name a keymap may use.
 
 use crate::icons::Icon;
 
@@ -26,33 +27,28 @@ on, or toss away. Nothing is saved unless you ask.
   person or agent who opens it will find it there.
 - **Let your agents get to work.** When something rewrites an open file, the page
   refreshes on its own, and your unsaved edits are never quietly overwritten.
-- **Find your way around.** Press F1 whenever you like for every keyboard shortcut.
+- **Find your way around.** Help ▸ Keyboard Shortcuts lists every shortcut, and says
+  where your own keymap lives if you would like to change one.
 
 Happy writing, and thank you for stopping by!
 "#;
 
-// ── command descriptor table (single source of truth for labels/accels/icons) ─
-// All three surfaces — menubar model, context-menu buttons, set_accels_for_action
-// — are derived from these arrays.  Add/change a command here; nothing else drifts.
+// ── command descriptor table (single source of truth for labels and icons) ─────
+// The menubar model and context-menu buttons are derived from these arrays; each
+// command's keystrokes come from the keymap (`crate::keymap`) under its detailed
+// action name.
 
-/// Platform-correct human label for a GTK accelerator string (e.g. `"<Primary>o"`
-/// → `"Ctrl+O"`), or `None` for an empty accel. Wraps `accelerator_parse` +
-/// `accelerator_get_label` — the single derivation the pane context menu, the
-/// toolbar tooltips, and the keyboard-shortcuts window all share, so a
-/// shortcut hint is always rendered the same, platform-correct way (single
-/// source of truth, ScrAP-9).
-///
-/// Takes the **declared** string and re-spells it for the host first
-/// ([`crate::accel::for_host`]), exactly as `register_accelerators` does — so the
-/// hint a surface shows and the key the app binds are derived from one string by
-/// one transform, and cannot disagree about which modifier this platform uses.
+/// Platform-correct human label for a GTK accelerator string (e.g. `"<Control>o"`
+/// → `"Ctrl+O"`, `"<Meta>o"` → `"⌘O"`), or `None` for an empty accel. Wraps
+/// `accelerator_parse` + `accelerator_get_label` — the single derivation the pane
+/// context menu, the toolbar tooltips, and the keyboard-shortcuts window all share.
+/// The string comes from the keymap (`crate::keymap`), already in this platform's
+/// spelling, so the hint a surface shows is the key the app binds.
 pub(crate) fn accel_hint(accel: &str) -> Option<String> {
     if accel.is_empty() {
         return None;
     }
-    let accel = crate::accel::for_host(accel);
-    gtk::accelerator_parse(accel.as_ref())
-        .map(|(k, m)| gtk::accelerator_get_label(k, m).to_string())
+    gtk::accelerator_parse(accel).map(|(k, m)| gtk::accelerator_get_label(k, m).to_string())
 }
 
 /// A toolbar/tooltip string joining a command label with its accelerator hint in
@@ -69,24 +65,6 @@ pub(crate) fn tooltip_with_accel(label: &str, accel: &str) -> String {
 pub(crate) struct Cmd {
     pub(crate) action: &'static str,
     pub(crate) label: &'static str,
-    /// The command's accelerator, **as declared** — the one place it is written
-    /// down, in GTK's accelerator format. Empty string = no keyboard shortcut.
-    ///
-    /// Every consumer re-spells this for the host through [`crate::accel`] before
-    /// using it: `set_accels_for_action`, the menu item's `accel` display
-    /// attribute, the context-menu hint, the toolbar tooltip and the shortcuts
-    /// window. So the declared string is not necessarily the keystroke a given
-    /// platform ends up with, and no surface may read this field raw.
-    ///
-    /// The transform exists because GTK4 dropped GTK3's Quartz `<Primary>`→Command
-    /// mapping, leaving `<Primary>` as *Control* on macOS while the platform's own
-    /// command modifier is Command (which GTK spells `<Meta>` there). That is a
-    /// difference in spelling only — `accel` stays the single source of truth, and
-    /// `accel::tests::bindings_are_unique_on_every_platform` proves the
-    /// re-spelling introduces no collision. Write the Linux/Windows spelling here;
-    /// a keystroke macOS reserves for itself is handled in `accel::MAC_RESERVED`,
-    /// not by a second field and never by a per-surface special case.
-    pub(crate) accel: &'static str,
     /// The toolbar/menu icon for this command (all symbolic — GTK4Rs/AP-174).
     pub(crate) icon: Icon,
     /// When true, insert a section separator before this item in both the menu
@@ -98,16 +76,20 @@ pub(crate) struct Cmd {
     pub(crate) is_toggle: bool,
 }
 
+impl Cmd {
+    /// The keystroke every surface shows for this command, or `""` (`crate::keymap`).
+    pub(crate) fn accel(&self) -> &'static str {
+        crate::keymap::primary(self.action)
+    }
+}
+
 pub(crate) const FILE_CMDS: [Cmd; 9] = [
     // Relabeled "New Document" (operator decision) — opens a
     // new TAB in the current window rather than a new window (View ▸ New
-    // Window, below, is the old window-spawning behavior). Ctrl+N moves to
-    // New Window; Ctrl+T is free for this because Insert Table
-    // moved to Ctrl+Shift+T (see FORMAT_CMDS).
+    // Window is the old window-spawning behavior).
     Cmd {
         action: "app.new",
         label: "New Document",
-        accel: "<Primary>t",
         icon: Icon::DocumentNew,
         section_start: false,
         is_toggle: false,
@@ -115,7 +97,6 @@ pub(crate) const FILE_CMDS: [Cmd; 9] = [
     Cmd {
         action: "app.open",
         label: "Open",
-        accel: "<Primary>o",
         icon: Icon::DocumentOpen,
         section_start: false,
         is_toggle: false,
@@ -123,7 +104,6 @@ pub(crate) const FILE_CMDS: [Cmd; 9] = [
     Cmd {
         action: "win.save",
         label: "Save",
-        accel: "<Primary>s",
         icon: Icon::DocumentSave,
         section_start: false,
         is_toggle: false,
@@ -131,7 +111,6 @@ pub(crate) const FILE_CMDS: [Cmd; 9] = [
     Cmd {
         action: "win.save-as",
         label: "Save As…",
-        accel: "<Primary><Shift>s",
         icon: Icon::DocumentSaveAs,
         section_start: false,
         is_toggle: false,
@@ -141,7 +120,6 @@ pub(crate) const FILE_CMDS: [Cmd; 9] = [
     Cmd {
         action: "win.reload",
         label: "Reload",
-        accel: "",
         icon: Icon::ViewRefresh,
         section_start: false,
         is_toggle: false,
@@ -151,7 +129,6 @@ pub(crate) const FILE_CMDS: [Cmd; 9] = [
     Cmd {
         action: "win.copy-path",
         label: "Copy Full Path",
-        accel: "<Primary><Alt><Shift>f",
         icon: Icon::EditCopy,
         section_start: true,
         is_toggle: false,
@@ -161,7 +138,6 @@ pub(crate) const FILE_CMDS: [Cmd; 9] = [
     Cmd {
         action: "win.auto-reload",
         label: "Auto-Reload",
-        accel: "",
         icon: Icon::EmblemSynchronizing,
         section_start: false,
         is_toggle: true,
@@ -188,7 +164,6 @@ pub(crate) const FILE_CMDS: [Cmd; 9] = [
     Cmd {
         action: "win.allow-outside-links",
         label: "Load Unsafe Linked Documents",
-        accel: "",
         icon: Icon::InsertLink,
         section_start: false,
         is_toggle: true,
@@ -196,7 +171,6 @@ pub(crate) const FILE_CMDS: [Cmd; 9] = [
     Cmd {
         action: "app.quit",
         label: "Exit",
-        accel: "<Primary>q",
         icon: Icon::ApplicationExit,
         section_start: true,
         is_toggle: false,
@@ -204,15 +178,25 @@ pub(crate) const FILE_CMDS: [Cmd; 9] = [
 ];
 
 // ── VIEW_CMDS — drives View menu radio items and (Phase 3) toolbar toggles ────
-// action_target maps to the "s"-typed state of win.view-mode.
-// Accelerators are registered with the detailed "win.view-mode::<target>"
-// syntax in setup_app so GTK displays the hint in the menu automatically.
+// action_target maps to the "s"-typed state of win.view-mode. Each mode's keymap
+// command is the detailed "win.view-mode::<target>" ([`ViewCmd::command`]).
 
 pub(crate) struct ViewCmd {
     pub(crate) action_target: &'static str,
     pub(crate) label: &'static str,
     pub(crate) icon: Icon,
-    pub(crate) accel: &'static str,
+}
+
+impl ViewCmd {
+    /// The keymap name of this mode's command, `win.view-mode::<target>`.
+    pub(crate) fn command(&self) -> String {
+        format!("win.view-mode::{}", self.action_target)
+    }
+
+    /// The keystroke every surface shows for this mode, or `""`.
+    pub(crate) fn accel(&self) -> &'static str {
+        crate::keymap::primary(&self.command())
+    }
 }
 
 pub(crate) const VIEW_CMDS: [ViewCmd; 3] = [
@@ -220,24 +204,16 @@ pub(crate) const VIEW_CMDS: [ViewCmd; 3] = [
         action_target: "preview",
         label: "Preview",
         icon: Icon::DocumentPageSetup,
-        accel: "<Alt><Shift>v",
     },
     ViewCmd {
         action_target: "edit",
         label: "Edit",
         icon: Icon::DocumentEdit,
-        accel: "<Alt><Shift>e",
     },
     ViewCmd {
         action_target: "split",
         label: "Side by Side",
         icon: Icon::ViewDual,
-        // NOT "<Alt><Shift>2" — a <Shift>+digit accelerator can never fire on a
-        // layout where the digit's shifted glyph differs (researcher-verified
-        // GDK defect, GTK4Rs/AP-51): gdk_key_event_matches uppercases
-        // the spec's keyval for the exact-match check, which is a no-op for
-        // digits, so the produced '@' never matches a spec'd '2'.
-        accel: "<Alt>2",
     },
 ];
 
@@ -324,7 +300,6 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
     Cmd {
         action: "win.undo",
         label: "Undo",
-        accel: "<Primary>z",
         icon: Icon::EditUndo,
         section_start: false,
         is_toggle: false,
@@ -332,7 +307,6 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
     Cmd {
         action: "win.redo",
         label: "Redo",
-        accel: "<Primary><Shift>z",
         icon: Icon::EditRedo,
         section_start: false,
         is_toggle: false,
@@ -340,7 +314,6 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
     Cmd {
         action: "win.copy",
         label: "Copy",
-        accel: "<Primary>c",
         icon: Icon::EditCopy,
         section_start: true,
         is_toggle: false,
@@ -348,7 +321,6 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
     Cmd {
         action: "win.cut",
         label: "Cut",
-        accel: "",
         icon: Icon::EditCut,
         section_start: false,
         is_toggle: false,
@@ -359,7 +331,6 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
     Cmd {
         action: "win.paste",
         label: "Paste",
-        accel: "",
         icon: Icon::EditPaste,
         section_start: false,
         is_toggle: false,
@@ -370,12 +341,9 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
     // *selection* (operator-requested). Bundled
     // "copy-document-symbolic" icon (data/icons) — no standard "copy whole
     // document" icon exists on any common icon theme, researcher-verified.
-    // Ctrl+Shift+C (Cmd+Shift+C on macOS): Ctrl+Alt+C is Task List's, and a third
-    // modifier to tell them apart has no key most Linux and Windows keyboards press.
     Cmd {
         action: "win.copy-document",
         label: "Copy Document",
-        accel: "<Primary><Shift>c",
         icon: Icon::CopyDocument,
         section_start: false,
         is_toggle: false,
@@ -384,16 +352,11 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
     // the browser's "Copy Link Location", aimed at the source rather than at a
     // rendered anchor. Enabled only with the editor visible AND a link under the
     // caret (`window::copylink`), so it is greyed everywhere in preview-only mode
-    // and everywhere the caret is in ordinary prose. No accelerator: every
-    // layout-stable <Primary><Alt>+letter this would plausibly take is already
-    // claimed (`l` by Insert Link, `c`/`u`/`o`/`h`/`m`/`n` by the format and
-    // annotate commands), and inventing a <Shift>+punctuation one is the
-    // GTK4Rs/AP-51 trap. Menu, toolbar and context menu reach it; the Keyboard
-    // Shortcuts window correctly omits an unbound command.
+    // and everywhere the caret is in ordinary prose. No shipped keymap binds it;
+    // menu, toolbar and context menu reach it.
     Cmd {
         action: "win.copy-link-location",
         label: "Copy Link Location",
-        accel: "",
         icon: Icon::InsertLink,
         section_start: false,
         is_toggle: false,
@@ -401,7 +364,6 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
     Cmd {
         action: "win.delete",
         label: "Delete",
-        accel: "",
         icon: Icon::EditDelete,
         section_start: false,
         is_toggle: false,
@@ -409,7 +371,6 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
     Cmd {
         action: "win.select-all",
         label: "Select All",
-        accel: "<Primary>a",
         icon: Icon::EditSelectAll,
         section_start: true,
         is_toggle: false,
@@ -417,7 +378,6 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
     Cmd {
         action: "win.find",
         label: "Find",
-        accel: "<Primary>f",
         icon: Icon::EditFind,
         section_start: true,
         is_toggle: false,
@@ -425,7 +385,6 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
     Cmd {
         action: "win.find-replace",
         label: "Find & Replace",
-        accel: "<Primary>h",
         icon: Icon::EditFindReplace,
         section_start: false,
         is_toggle: false,
@@ -435,12 +394,11 @@ pub(crate) const EDIT_CMDS: [Cmd; 11] = [
 /// Focus Here's either-direction command (TDD 9.41): the Edit toolbar button beside
 /// Select All, `Ctrl+J`, and the Edit menu's one Focus Here item (relabelled for where it
 /// leads, `menubar::update_focus_menu_label`). Not an `EDIT_CMDS` row, whose items take a
-/// fixed label; the context menus offer the directed commands (`menubar::FOCUS_HERE`). Its accelerator lives in `INLINE_ACCEL_CMDS`, the one table
-/// every surface reads it from, so `accel` here stays empty.
+/// fixed label; the context menus offer the directed commands (`menubar::FOCUS_HERE`).
+/// Its shortcut is the keymap's `win.focus-here`, like every other command's.
 pub(crate) const FOCUS_HERE_TOOLBAR: Cmd = Cmd {
     action: "win.focus-here",
     label: "Focus Here in the Other Pane",
-    accel: "",
     icon: Icon::FocusHere,
     section_start: false,
     is_toggle: false,
@@ -470,7 +428,18 @@ pub(crate) struct FmtCmd {
     pub(crate) label: &'static str,
     pub(crate) icon: Option<Icon>,
     pub(crate) glyph: &'static str,
-    pub(crate) accel: &'static str,
+}
+
+impl FmtCmd {
+    /// The keymap name of this command, `win.format::<target>`.
+    pub(crate) fn command(&self) -> String {
+        format!("win.format::{}", self.target)
+    }
+
+    /// The keystroke every surface shows for this command, or `""`.
+    pub(crate) fn accel(&self) -> &'static str {
+        crate::keymap::primary(&self.command())
+    }
 }
 
 pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
@@ -480,7 +449,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Bold",
         icon: Some(Icon::FormatTextBold),
         glyph: "B",
-        accel: "<Primary>b",
     },
     FmtCmd {
         target: "italic",
@@ -488,7 +456,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Italic",
         icon: Some(Icon::FormatTextItalic),
         glyph: "I",
-        accel: "<Primary>i",
     },
     FmtCmd {
         target: "strike",
@@ -496,7 +463,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Strikethrough",
         icon: Some(Icon::FormatTextStrikethrough),
         glyph: "S",
-        accel: "<Primary><Shift>x",
     },
     // Highlight (`==text==`, mark). No reliable freedesktop symbolic icon on the
     // common themes, so `icon` is empty and the toolbar falls back to the "H" glyph
@@ -508,11 +474,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Highlight",
         icon: None,
         glyph: "H",
-        // <Primary><Alt>h — a layout-stable unshifted letter ("h" for Highlight),
-        // avoiding the <Shift>+letter/punctuation matcher traps (GTK4Rs/AP-51/ScrAP-51). Verified free both in ~/.config/kglobalshortcutsrc and among the
-        // app's own accelerators; same <Primary><Alt> family as the other
-        // non-standard-shortcut format commands.
-        accel: "<Primary><Alt>h",
     },
     FmtCmd {
         target: "code-span",
@@ -520,7 +481,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Code Span",
         icon: None,
         glyph: "`",
-        accel: "<Primary>grave",
     },
     FmtCmd {
         target: "sup",
@@ -528,7 +488,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Superscript",
         icon: Some(Icon::FormatTextSuperscript),
         glyph: "x²",
-        accel: "<Primary><Shift>p",
     },
     FmtCmd {
         target: "sub",
@@ -536,7 +495,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Subscript",
         icon: Some(Icon::FormatTextSubscript),
         glyph: "x₂",
-        accel: "<Primary><Shift>b",
     },
     FmtCmd {
         target: "code-block",
@@ -544,12 +502,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Code Block",
         icon: None,
         glyph: "```",
-        // GTK4Rs/AP-51: <Primary><Shift>grave never fires
-        // (Shift+` produces `~` on a US layout, and GDK's accelerator matcher
-        // only case-maps letters, not punctuation). Swapped Shift for Alt on
-        // the same physical key — reliable and layout-stable, per GTK4Rs/AP-51's
-        // resolution option 1. No collision in ~/.config/kglobalshortcutsrc.
-        accel: "<Primary><Alt>grave",
     },
     FmtCmd {
         target: "quote",
@@ -557,24 +509,15 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Quote",
         icon: None,
         glyph: "❝",
-        // GTK4Rs/AP-51: <Primary><Shift>period never fires
-        // (Shift+. produces `>`). Same Alt-for-Shift swap as Code Block.
-        accel: "<Primary><Alt>period",
     },
-    // List block commands. Their natural accelerators (Word/Docs use Ctrl+Shift+7/8)
-    // are <Shift>+digit, which GDK can never match on a layout where the shifted
-    // glyph differs (GTK4Rs/AP-51) — so, like Code Block / Quote / Horizontal
-    // Bar, they take the layout-stable <Primary><Alt> family: `u` for unordered
-    // (bulleted), `o` for ordered (numbered). Both confirmed free of a WM binding in
-    // ~/.config/kglobalshortcutsrc. Breeze ships format-list-{un,}ordered-symbolic;
-    // the glyph fallback covers themes that don't (format_button, GTK4Rs/AP-48).
+    // List block commands. Breeze ships format-list-{un,}ordered-symbolic; the glyph
+    // fallback covers themes that don't (format_button, GTK4Rs/AP-48).
     FmtCmd {
         target: "bulleted-list",
         group: FormatGroup::Block,
         label: "Bulleted List",
         icon: Some(Icon::FormatListUnordered),
         glyph: "•",
-        accel: "<Primary><Alt>u",
     },
     FmtCmd {
         target: "numbered-list",
@@ -582,31 +525,21 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Numbered List",
         icon: Some(Icon::FormatListOrdered),
         glyph: "1.",
-        accel: "<Primary><Alt>o",
     },
     // GFM task/checkbox list: prefixes every line with `- [ ] ` (toggles off if
     // already a task list). No standard "checklist" symbolic icon exists on the
     // common themes, so `icon` is empty and `format_button` falls back to the ☑
     // glyph (same pattern as Code Span / Quote / Horizontal Bar, GTK4Rs/AP-48).
-    // Accelerator <Primary><Alt>c — "c" for Checklist (the sibling list commands use
-    // a semantic letter: u=unordered, o=ordered). The more obvious Ctrl+Alt+{K,T,L}
-    // are all claimed in ~/.config/kglobalshortcutsrc (layout switch / Konsole /
-    // lock), and a <Shift>+digit is an GTK4Rs/AP-51 trap; `c` is an unshifted letter
-    // (layout-stable) and verified free both in KDE's globals and among the app's
-    // accelerators (Code Block is <Primary><Alt>grave, not c).
     FmtCmd {
         target: "task-list",
         group: FormatGroup::Block,
         label: "Task List",
         icon: None,
         glyph: "☑",
-        accel: "<Primary><Alt>c",
     },
-    // List nesting. Ctrl+] / Ctrl+[ is the indent pair of VS Code and Google Docs; on
-    // macOS Cmd+] / Cmd+[ already belongs to Back/Forward (`accel::MAC_RESERVED`), so
-    // it moves there. Tab / Shift+Tab on a list item does the same in the editor
+    // List nesting. Tab / Shift+Tab on a list item does the same in the editor
     // (`editbar::listindent`) — a key the editor takes only on a list line, so it
-    // cannot be an application accelerator. Breeze and Adwaita both ship
+    // is not a keymap command. Breeze and Adwaita both ship
     // format-indent-{more,less}-symbolic; the arrow glyphs cover any theme that does not.
     FmtCmd {
         target: "indent",
@@ -614,7 +547,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Increase Indent",
         icon: Some(Icon::FormatIndentMore),
         glyph: "⇥",
-        accel: "<Primary>bracketright",
     },
     FmtCmd {
         target: "dedent",
@@ -622,7 +554,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Decrease Indent",
         icon: Some(Icon::FormatIndentLess),
         glyph: "⇤",
-        accel: "<Primary>bracketleft",
     },
     FmtCmd {
         target: "hr",
@@ -630,9 +561,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Horizontal Bar",
         icon: None,
         glyph: "—",
-        // GTK4Rs/AP-51: <Primary><Shift>minus never fires
-        // (Shift+- produces `_`). Same Alt-for-Shift swap as Code Block.
-        accel: "<Primary><Alt>minus",
     },
     // Tier-2 insertions: open a field dialog (window.rs insert_link/image/table)
     // rather than wrapping the selection inline. Same win.format::<target> plumbing.
@@ -642,7 +570,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Insert Link…",
         icon: Some(Icon::InsertLink),
         glyph: "🔗",
-        accel: "<Primary>l",
     },
     FmtCmd {
         target: "image",
@@ -650,7 +577,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Insert Image…",
         icon: Some(Icon::InsertImage),
         glyph: "🖼",
-        accel: "<Primary><Alt>i",
     },
     FmtCmd {
         target: "table",
@@ -658,11 +584,6 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         label: "Insert Table…",
         icon: Some(Icon::ViewGrid),
         glyph: "▦",
-        // Moved off Ctrl+T (operator decision) so app.new (File
-        // ▸ New Document) can claim it. Ctrl+Alt+T was the first candidate but
-        // is already claimed by the operator's window manager (spawns a new
-        // terminal); confirmed unused in FORMAT_CMDS/EDIT_CMDS.
-        accel: "<Primary><Shift>t",
     },
 ];
 
@@ -698,43 +619,27 @@ pub(crate) const EDITOR_KEYS: [EditorKey; 2] = [
     },
 ];
 
-// ── INLINE_ACCEL_CMDS — the SSOT for commands with NO Cmd-table row ────────────
-/// A command whose accelerator is registered *inline* in
-/// `setup::register_accelerators` because it has no FILE/EDIT/FORMAT/VIEW `Cmd`
-/// row: tab/window navigation, zoom, the outline toggle, Go To Line, and the
-/// keyboard-shortcuts-help overlay.
-///
-/// This table is the **single source of truth** for the FOUR surfaces that would
-/// otherwise each hand-copy these accelerator strings (QA M-4):
-///   1. the binding — `setup::register_accelerators` calls `set_accels_for_action`
-///      from `accels`;
-///   2. the menu-bar hint — set by GTK itself, from the accelerator surface 1
-///      registered (`gtk_action_muxer_get_primary_accel` returns `accels[0]`). The
-///      menubar model deliberately sets no `accel` attribute of its own; the
-///      context-menu popover, which is hand-built widgets rather than a `GMenu` and so
-///      gets no such fallback, does read [`inline_accel`];
-///   3. the shortcuts-window display row — `shortcuts::interface_xml` derives its
-///      rows from this table;
-///   4. the toolbar tooltip — `window::toolbar` builds tooltips via
-///      [`inline_tooltip`].
-///
-/// Before this table those four drifted (the reviewer caught zoom-in bound to
-/// `<Primary>plus`+`<Primary>equal` but displayed only `plus`); now every surface
-/// reads the one list, so a change is a one-line edit here — the same
-/// single-source-of-truth contract the Cmd tables already satisfy (POLICY.md).
+// ── INLINE_ACCEL_CMDS — commands with no menu-table row ───────────────────────
+/// A command that has no `FILE_CMDS` / `EDIT_CMDS` / `FORMAT_CMDS` / `VIEW_CMDS` row:
+/// tab and window navigation, zoom, the sidebars, Go To Line, the annotation walk and
+/// the Keyboard Shortcuts window. It gives the command a label and a Keyboard
+/// Shortcuts group; its keystrokes come from the keymap like every other command's
+/// (`crate::keymap`), so the binding, the menu hint, the context-menu hint, the
+/// toolbar tooltip and the Keyboard Shortcuts window all read one table.
 pub(crate) struct InlineCmd {
-    /// The full `win.*` action name bound via `set_accels_for_action`.
+    /// The detailed action name, which is also the command's keymap name.
     pub(crate) action: &'static str,
     /// The shortcuts-window group heading this row appears under.
     pub(crate) group: &'static str,
     /// Human label: the shortcuts-window title AND the toolbar-tooltip base label.
     pub(crate) label: &'static str,
-    /// Every accelerator bound to the action. The FIRST is canonical — the only
-    /// one shown in the menu hint, shortcuts window, and tooltip; the rest are
-    /// aliases (Ctrl+= for Ctrl++, Ctrl+Tab for Ctrl+PageDown, Ctrl+? for F1) that
-    /// are still bound. Display and binding both derive from this one list, so
-    /// they can never disagree.
-    pub(crate) accels: &'static [&'static str],
+}
+
+impl InlineCmd {
+    /// The keystroke every surface shows for this command, or `""`.
+    pub(crate) fn accel(&self) -> &'static str {
+        crate::keymap::primary(self.action)
+    }
 }
 
 pub(crate) const INLINE_ACCEL_CMDS: &[InlineCmd] = &[
@@ -742,250 +647,188 @@ pub(crate) const INLINE_ACCEL_CMDS: &[InlineCmd] = &[
         action: "win.close-tab",
         group: "File",
         label: "Close Tab",
-        accels: &["<Primary>w"],
     },
-    // Save every tab in this window that needs writing (dirty or deleted backing
-    // file). An "Uncommon command" (CAM.md) — pulled out of `FILE_CMDS` (operator,
-    // 2026-09-02) because a `FILE_CMDS` row auto-generates a toolbar button, and
-    // this one sat confusingly close to Save/Save As there. Keeps its menu item
-    // (menubar.rs's ad-hoc File-menu section) and its accelerator; loses only the
-    // toolbar presence. Accel is layout-stable <Primary><Alt>s (save family), not
-    // <Shift>+letter (and not <Primary><Shift>s, which is Save As).
+    // An "Uncommon command" (CAM.md): pulled out of `FILE_CMDS` (operator,
+    // 2026-09-02) because a `FILE_CMDS` row auto-generates a toolbar button, and this
+    // one sat confusingly close to Save/Save As there.
     InlineCmd {
         action: "win.save-all",
         group: "File",
         label: "Save All",
-        accels: &["<Primary><Alt>s"],
     },
-    // Rename the open document — F2, the Explorer/Nautilus convention. A bare
-    // F-key is layout-stable and `accel::map` returns it unchanged on every
-    // platform (it rewrites only `<Primary>`/`<Meta>` and the MAC_RESERVED pairs),
-    // so it needs no per-platform spelling; `MAC_RESERVED` does not claim it, and
-    // `accel::tests::bindings_are_unique_on_every_platform` is what proves it
-    // collides with nothing. F1/F8/F9 were the only F-keys bound before it.
     InlineCmd {
         action: "win.rename",
         group: "File",
         label: "Rename Document",
-        accels: &["F2"],
     },
-    // Back / Forward through the window's document-visit history (TDD §23). The
-    // browser bindings, deliberately: Alt+Left/Alt+Right canonical, plus the
-    // dedicated Back/Forward keys a keyboard may carry as aliases. Both are
-    // layout-stable non-letter keys, so neither is an GTK4Rs/AP-51 <Shift>+glyph trap,
-    // and both were verified free of the app's own accelerators and of a
-    // ~/.config/kglobalshortcutsrc WM binding (KDE claims Meta+Alt+Left/Right for
-    // "Switch Window Left/Right" — a different combination).
-    //
-    // On macOS this declared spelling is overridden — not by this table, which
-    // stays the same on every platform per the accelerator SSOT rule, but by
-    // `accel::MAC_RESERVED`, to Cmd+[ / Cmd+] (Safari/Finder's own Back/Forward).
-    // Option+Left/Right is reserved there for word navigation in the editor
-    // instead (`macwordnav`). Measured: this action was never actually reachable
-    // from the editor on that key to begin with — `GtkSourceView`'s own
-    // `move-words` class binding (also default-bound to Alt+Left/Right, and a
-    // *word-transposition* edit, not navigation) fires first and wins. But every
-    // native macOS text field still binds Option+Left/Right to word movement, and
-    // this action has no more business contesting that key than `move-words`
-    // does, so it moves regardless of which of the two used to win.
-    //
-    // The two mouse thumb buttons drive the same actions but cannot appear in this
-    // table: it is the accelerator SSOT, and buttons 8/9 are not expressible as an
-    // accelerator string. They are gestures in `window/navhistory.rs`, and their
-    // absence from the Keyboard Shortcuts window is correct — that window
-    // describes keys (TDD 23.6).
+    // Step through the find bar's matches without the find bar focused (TDD 11.21);
+    // with the bar closed, open it. Uncommon commands (CAM.md): Edit menu only.
+    InlineCmd {
+        action: "win.find-next",
+        group: "Edit",
+        label: "Find Next",
+    },
+    InlineCmd {
+        action: "win.find-previous",
+        group: "Edit",
+        label: "Find Previous",
+    },
+    // Back / Forward through the window's document-visit history (TDD §23). The mouse
+    // thumb buttons drive the same actions as gestures in `window/navhistory.rs`;
+    // the Keyboard Shortcuts window describes keys, so they are not listed (TDD 23.6).
     InlineCmd {
         action: "win.nav-back",
         group: "Navigate",
         label: "Back",
-        accels: &["<Alt>Left", "XF86Back"],
     },
     InlineCmd {
         action: "win.nav-forward",
         group: "Navigate",
         label: "Forward",
-        accels: &["<Alt>Right", "XF86Forward"],
     },
     InlineCmd {
         action: "win.outline",
         group: "View",
         label: "Outline",
-        accels: &["F9"],
     },
     InlineCmd {
         action: "win.annotations",
         group: "View",
         label: "Annotations",
-        accels: &["F8"],
     },
     // The sidebar filters (TDD 12.26, 20.24, 20.25): show the pane if it is hidden, open
     // its filter box and focus it — or, pressed again from inside the box, close it.
-    // Shift+ the pane's own F-key, so each filter sits beside the toggle it belongs to;
-    // both were unbound. An F-key with <Shift> is not the GTK4Rs/AP-51 trap (that is
-    // <Shift>+digit/punctuation, whose keyval the modifier changes — F9 stays F9), and
-    // `accel::map` returns bare F-keys unchanged on every platform.
-    //
     // Labelled "Jump to …" rather than "Filter …" for the View popover's access keys:
     // every letter of "Filter Outline" and "Filter Annotations" is already another View
-    // item's key, and "Jump to Heading" / "Jump to Comment" say what the reader is
-    // using the filter for. The search buttons themselves are named "Filter outline" /
+    // item's key. The search buttons themselves are named "Filter outline" /
     // "Filter annotations", which is what they look like.
     InlineCmd {
         action: "win.filter-outline",
         group: "View",
         label: "Jump to Heading",
-        accels: &["<Shift>F9"],
     },
     InlineCmd {
         action: "win.filter-annotations",
         group: "View",
         label: "Jump to Comment",
-        accels: &["<Shift>F8"],
     },
     InlineCmd {
         action: "win.go-to-line",
         group: "Navigate",
         label: "Go To Line",
-        accels: &["<Primary>g"],
     },
-    // Focus Here (TDD 9.41): the toolbar's either-pane command. J for "jump": macOS
-    // apps already use Cmd+J for Jump to Selection, and Ctrl+J is unbound here and in
-    // GtkTextView/GtkSourceView's own key bindings.
+    // Focus Here (TDD 9.41): the toolbar's either-pane command.
     InlineCmd {
         action: "win.focus-here",
         group: "Navigate",
         label: "Focus Here in the Other Pane",
-        accels: &["<Primary>j"],
     },
-    // Annotate the preview selection. Ctrl+Alt+M — the Google-Docs
-    // "add comment" convention (M for coMMent), and a layout-stable <Primary><Alt>+letter
-    // (an unshifted letter sidesteps the GTK4Rs/AP-51 <Shift>+digit trap). Confirmed free of a
-    // FORMAT/EDIT/FILE accel and of a ~/.config/kglobalshortcutsrc WM binding. Inline
-    // (not a Cmd-table row) while the menu/toolbar surfaces are a follow-up — like
-    // Go To Line, it is keyboard- and (soon) menu-reachable without a toolbar button.
     InlineCmd {
         action: "win.annotate",
         group: "Annotate",
         label: "Comment",
-        accels: &["<Primary><Alt>m"],
     },
-    // The three suggested edits (TDD 17.79), Comment's siblings: Ctrl+Alt+Shift with the
-    // command's initial. Shifted because the bare Primary+Alt letters clash on macOS
-    // (Cmd+Opt+D toggles the Dock) and on some Linux desktops (Ctrl+Alt+D shows the
-    // desktop). Detailed names: each is one target of the parameterised `win.suggest`.
+    // The three suggested edits (TDD 17.79): each is one target of the parameterised
+    // `win.suggest`.
     InlineCmd {
         action: "win.suggest::add",
         group: "Annotate",
         label: "Suggest Addition",
-        accels: &["<Primary><Alt><Shift>a"],
     },
     InlineCmd {
         action: "win.suggest::replace",
         group: "Annotate",
         label: "Suggest Replacement",
-        accels: &["<Primary><Alt><Shift>r"],
     },
     InlineCmd {
         action: "win.suggest::delete",
         group: "Annotate",
         label: "Suggest Deletion",
-        accels: &["<Primary><Alt><Shift>d"],
     },
-    // Read the NEXT annotation's comment (the a11y read path for margin markers).
-    // The margin marker is self-drawn, so it is not in the a11y tree and a pointer
-    // click was the only way to reach a comment; this is the parallel keyboard path
-    // D1 always owed. Ctrl+Alt+N — "next", same layout-stable <Primary><Alt>+letter
-    // family as Annotate's Ctrl+Alt+M (an unshifted letter sidesteps the GTK4Rs/AP-51
-    // <Shift>+punctuation trap). Verified free of every FILE/EDIT/VIEW/FORMAT accel
-    // and of a ~/.config/kglobalshortcutsrc WM binding.
+    // Read the next / previous annotation's comment: the keyboard path to a margin
+    // marker, which is self-drawn and so not in the a11y tree.
     InlineCmd {
         action: "win.next-annotation",
         group: "Annotate",
         label: "Next Annotation",
-        accels: &["<Primary><Alt>n"],
     },
-    // Read the PREVIOUS annotation's comment. The counterpart to Next, and not
-    // optional garnish: with only a forward walk, overshooting an annotation costs a
-    // lap of the entire document to get back one step. Ctrl+Alt+P — the same
-    // layout-stable <Primary><Alt>+letter family, and the conventional "previous" to
-    // Next's N. Verified free of every FILE/EDIT/VIEW/FORMAT accel; KDE's
-    // ~/.config/kglobalshortcutsrc binds Meta+Alt+P (cycle-panels), a different
-    // modifier set, so there is no WM collision.
     InlineCmd {
         action: "win.prev-annotation",
         group: "Annotate",
         label: "Previous Annotation",
-        accels: &["<Primary><Alt>p"],
     },
-    // Ctrl++ and, as an alias for keyboards where + needs Shift, Ctrl+= — both
-    // bound; only Ctrl++ is displayed. (This alias is exactly what used to be
-    // dropped from the shortcuts window / tooltip — QA M-4's live drift.)
     InlineCmd {
         action: "win.zoom-in",
         group: "Zoom",
         label: "Zoom In",
-        accels: &["<Primary>plus", "<Primary>equal"],
     },
     InlineCmd {
         action: "win.zoom-out",
         group: "Zoom",
         label: "Zoom Out",
-        accels: &["<Primary>minus"],
     },
     InlineCmd {
         action: "win.zoom-reset",
         group: "Zoom",
         label: "Reset Zoom",
-        accels: &["<Primary>0"],
     },
     InlineCmd {
         action: "win.new-window",
         group: "Windows & Tabs",
         label: "New Window",
-        accels: &["<Primary>n"],
     },
     InlineCmd {
         action: "win.move-tab-new-window",
         group: "Windows & Tabs",
         label: "Move Tab to New Window",
-        accels: &["<Primary><Shift>n"],
     },
-    // Both the GNOME (Ctrl+PageUp/Down) and browser/VS Code (Ctrl+Tab /
-    // Ctrl+Shift+Tab) conventions are bound as aliases; the GNOME one is canonical.
     InlineCmd {
         action: "win.previous-tab",
         group: "Windows & Tabs",
         label: "Previous Tab",
-        accels: &["<Primary>Page_Up", "<Primary><Shift>Tab"],
     },
     InlineCmd {
         action: "win.next-tab",
         group: "Windows & Tabs",
         label: "Next Tab",
-        accels: &["<Primary>Page_Down", "<Primary>Tab"],
     },
-    // The keyboard-shortcuts-help overlay: F1 (the universal Help key, freed from
-    // app.about which never needed one) plus Ctrl+? (the GtkShortcutsWindow
-    // convention, kept for GNOME muscle memory). F1 is canonical.
     InlineCmd {
         action: "win.show-help-overlay",
         group: "Windows & Tabs",
         label: "Keyboard Shortcuts",
-        accels: &["F1", "<Primary>question"],
     },
 ];
 
 /// The inline command descriptor for `action`, or `None` when `action` has no
-/// inline-registered accelerator (it's a Cmd-table command or has no shortcut).
+/// inline row (it's a menu-table command).
 pub(crate) fn inline_cmd(action: &str) -> Option<&'static InlineCmd> {
     INLINE_ACCEL_CMDS.iter().find(|c| c.action == action)
 }
 
-/// The canonical (first) accelerator string for an inline command, for the
-/// menu-bar `accel` attribute — the SSOT the menu hint reads instead of a
-/// hand-copied literal (QA M-4).
-pub(crate) fn inline_accel(action: &str) -> Option<&'static str> {
-    inline_cmd(action).map(|c| c.accels[0])
+/// The keystroke a command shows, from the keymap in force, or `None` when it has
+/// none. `action` is the detailed action name (`win.suggest::add`).
+pub(crate) fn shortcut_for(action: &str) -> Option<&'static str> {
+    crate::keymap::active().primary(action)
+}
+
+/// The six heading levels' keymap names, `win.format::h1` … `h6`. Headings are not
+/// `FORMAT_CMDS` rows (the menu builds them as a submenu, the toolbar as a combo).
+pub(crate) fn heading_command(level: u8) -> String {
+    format!("win.format::h{level}")
+}
+
+/// Every command name a keymap may bind: each descriptor's detailed action name.
+/// A keymap line naming anything else is that line's mistake (Keymaps 5).
+pub(crate) fn command_names() -> Vec<String> {
+    FILE_CMDS
+        .iter()
+        .chain(EDIT_CMDS.iter())
+        .map(|c| c.action.to_string())
+        .chain(VIEW_CMDS.iter().map(ViewCmd::command))
+        .chain(FORMAT_CMDS.iter().map(FmtCmd::command))
+        .chain((1..=6).map(heading_command))
+        .chain(INLINE_ACCEL_CMDS.iter().map(|c| c.action.to_string()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -1042,17 +885,24 @@ mod tests {
     }
 
     #[test]
-    fn inline_accel_resolves_canonical_accel_from_the_table() {
-        // A known inline command resolves to its canonical (first) accel; a
-        // Cmd-table command / unknown action does not.
-        assert_eq!(inline_accel("win.zoom-in"), Some("<Primary>plus"));
-        assert_eq!(inline_accel("win.show-help-overlay"), Some("F1"));
+    fn shortcut_for_reads_the_keymap_for_any_command() {
+        // Pinned per platform rather than read back from the keymap (GEP-18).
+        #[cfg(target_os = "macos")]
+        const ZOOM_IN: &str = "<Meta>plus";
+        #[cfg(not(target_os = "macos"))]
+        const ZOOM_IN: &str = "<Control>plus";
+        #[cfg(target_os = "macos")]
+        const SAVE: &str = "<Meta>s";
+        #[cfg(not(target_os = "macos"))]
+        const SAVE: &str = "<Control>s";
         assert_eq!(
-            inline_accel("win.save"),
-            None,
-            "save is a Cmd-table command"
+            shortcut_for("win.zoom-in"),
+            Some(ZOOM_IN),
+            "an inline command"
         );
-        assert_eq!(inline_accel("win.nonexistent"), None);
+        assert_eq!(shortcut_for("win.save"), Some(SAVE), "a File-menu command");
+        assert_eq!(shortcut_for("win.reload"), None, "no shipped shortcut");
+        assert_eq!(shortcut_for("win.nonexistent"), None);
         assert!(inline_cmd("win.zoom-in").is_some());
         assert!(inline_cmd("win.save").is_none());
     }
@@ -1092,15 +942,13 @@ mod tests {
 mod gtk_integration_tests {
     use super::*;
 
-    // GTK4 dropped GTK3's Quartz `<Primary>`→⌘ map, so a *declared* `<Primary>`
+    // GTK4 dropped GTK3's Quartz `<Primary>`→⌘ map, so `<Primary>` / `<Control>`
     // labels as the Control glyph U+2303 (⌃) on that backend (GTK4Rs/AP-160;
-    // measured on GTK 4.22.4/macOS, 2026-07-30). That is precisely why
-    // `accel_hint` re-spells the declared string through `accel::for_host`
-    // first: on macOS `<Primary>o` becomes `<Meta>o`, which GTK labels with the
-    // Command glyph U+2318 (⌘) — the platform's actual command modifier, and the
-    // same key `register_accelerators` binds. Asserting ⌘ here is therefore the
-    // load-bearing half of the Cmd-not-Ctrl fix: revert the transform and this
-    // fails, because the label would fall back to ⌃.
+    // measured on GTK 4.22.4/macOS, 2026-07-30). The macOS keymap spells Command
+    // `<Meta>`, which GTK labels ⌘ — the platform's actual command modifier, and the
+    // key `register_accelerators` binds. Asserting ⌘ for Open's keymap entry is the
+    // load-bearing half of the Cmd-not-Ctrl contract (TDD 9.36): a macOS keymap that
+    // said `Ctrl+O` would label ⌃ and fail here.
     //
     // Per GEP-18, the expected glyph is a `#[cfg]`'d *constant*, never derived
     // by calling the function under test — deriving it would make the test agree
@@ -1113,7 +961,11 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn accel_hint_none_for_empty_and_platform_labelled_otherwise() {
         assert_eq!(accel_hint(""), None, "empty accel has no hint");
-        let hint = accel_hint("<Primary>o").expect("Ctrl+O has a hint");
+        let open = FILE_CMDS
+            .iter()
+            .find(|c| c.action == "app.open")
+            .expect("Open is a File command");
+        let hint = accel_hint(open.accel()).expect("Open has a hint");
         // Assert the platform prefix + key without pinning the exact glyph
         // spelling GTK chooses beyond the per-platform constant above (GEP-18).
         assert!(
@@ -1130,7 +982,7 @@ mod gtk_integration_tests {
             "Open",
             "no accel → bare label, no parentheses"
         );
-        let tip = tooltip_with_accel("Open", "<Primary>o");
+        let tip = tooltip_with_accel("Open", crate::keymap::primary("app.open"));
         assert!(
             tip.starts_with("Open ("),
             "tooltip {tip:?} keeps the label first"

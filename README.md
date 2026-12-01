@@ -54,7 +54,7 @@ tool: the review travels with the document, through Git, into the HTML and PDF y
 
 - Margin markers to open, edit, or remove a comment
 - Annotations sidebar listing every comment in the document (F8)
-- Walk the comments from the keyboard (Ctrl+Alt+N / Ctrl+Alt+P)
+- Walk the comments from the keyboard (F7 / Shift+F7)
 
 I have not found another Markdown editor that does this, and it is the feature I reach for
 most when working with an agent.
@@ -83,13 +83,13 @@ paragraph I mean.
 
 ## Features
 
-*(Shortcuts below are shown in Linux/Windows form. On macOS, Ctrl becomes ⌘ —
-see Help ▸ Keyboard Shortcuts in the app for the exact mapping.)*
+*(Shortcuts below are shown in Linux form. Each platform follows its own conventions —
+mostly ⌘ for Ctrl on macOS — and Help ▸ Keyboard Shortcuts lists them all.)*
 
 - **Annotate in the file** — comments saved *in* the Markdown, as described above:
   margin markers to open, edit, or remove one; an annotations sidebar (F8) listing
   every comment, sharing the sidebar's height with the outline on a divider you drag
-  where you want it; Ctrl+Alt+N / Ctrl+Alt+P to walk them from the keyboard without
+  where you want it; F7 / Shift+F7 to walk them from the keyboard without
   hunting for markers.
 - **Light on your machine** — native rendering on the CPU, not a browser engine.
   Leaves GPU memory free for the models and tools you actually care about.
@@ -162,8 +162,10 @@ see Help ▸ Keyboard Shortcuts in the app for the exact mapping.)*
 - **Safe by default**
   - Links and images stay inside the document's folder unless you opt in
   - Remote images are off until you enable them for documents you trust
-- **Familiar desktop app** — native menus, toolbar, keyboard shortcuts, and
-  in-app help (F1 for the shortcut list)
+- **Familiar desktop app** — native menus, toolbar, and keyboard shortcuts that follow
+  your platform's conventions, listed in Help ▸ Keyboard Shortcuts
+- **Your own shortcuts** — rebind or remove any command's shortcut in a small
+  `keymap.toml`, written the way shortcuts are spoken (`Ctrl+Shift+F`)
 
 ## Quickstart
 

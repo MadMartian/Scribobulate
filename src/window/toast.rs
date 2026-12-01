@@ -341,6 +341,20 @@ pub(crate) fn show_unmatched_patterns_notice(window: &ApplicationWindow, pattern
     );
 }
 
+/// The reader's keymap was not read, or some of its entries were not applied
+/// (TDD Keymaps 5): one notice, on the first window, with the details in the log
+/// (sdd/PLAN.keymaps.md edge case E6). A timed notice, CAM Status-notice row 3. The
+/// text quotes nothing from the file (the log does, escaped), and is shown as plain
+/// text.
+pub(crate) fn show_keymap_notice(window: &ApplicationWindow, notice: &str) {
+    show_info_toast(
+        window,
+        Icon::DialogWarning.name(),
+        notice,
+        notice.trim_end_matches('.'),
+    );
+}
+
 /// A clean reload just replaced the content under the user — flag it (TDD 5.4).
 pub(super) fn show_reload_toast(window: &ApplicationWindow) {
     show_info_toast(

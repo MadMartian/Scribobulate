@@ -237,7 +237,7 @@ pub(in crate::window) fn input_form(
     vbox.append(&btn_row);
 
     dialog.set_child(Some(&vbox));
-    bind_button_letters(&dialog, &lettered, crate::accel::host());
+    bind_button_letters(&dialog, &lettered, crate::accel::Platform::host());
     dialog.set_default_widget(Some(&ok));
 
     // Gate the confirm control on the field's current text, and run it ONCE before
@@ -476,7 +476,7 @@ mod tests {
             (window, browse, found)
         };
 
-        let (window, _, other) = shortcuts(Platform::Other);
+        let (window, _, other) = shortcuts(Platform::Linux);
         assert!(
             other.is_empty(),
             "the toolkit's mnemonic serves; nothing is added"

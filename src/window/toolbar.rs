@@ -111,21 +111,21 @@ fn cluster(children: impl IntoIterator<Item = gtk::Widget>) -> gtk::Box {
 /// toggle buttons and the hand-built View-section controls below.
 fn cmd_button(cmd: &Cmd) -> gtk::Button {
     let btn = gtk::Button::from_icon_name(cmd.icon.name());
-    crate::a11y::name_with_accel(&btn, cmd.label, cmd.accel);
+    crate::a11y::name_with_accel(&btn, cmd.label, cmd.accel());
     btn.add_css_class("flat");
     btn.set_action_name(Some(cmd.action));
     btn
 }
 
 /// The Edit section's Focus Here button (TDD 9.41): a [`cmd_button`] whose tooltip takes
-/// its shortcut from `INLINE_ACCEL_CMDS`, where the binding is declared.
+/// its shortcut from the keymap's `win.focus-here`.
 fn focus_here_button() -> gtk::Button {
     let cmd = &crate::app::FOCUS_HERE_TOOLBAR;
     let btn = cmd_button(cmd);
     crate::a11y::name_with_accel(
         &btn,
         cmd.label,
-        crate::app::inline_accel(cmd.action).unwrap_or(""),
+        crate::app::shortcut_for(cmd.action).unwrap_or(""),
     );
     btn
 }
@@ -134,7 +134,7 @@ fn focus_here_button() -> gtk::Button {
 fn cmd_toggle_button(cmd: &Cmd) -> gtk::ToggleButton {
     let btn = gtk::ToggleButton::new();
     btn.set_icon_name(cmd.icon.name());
-    crate::a11y::name_with_accel(&btn, cmd.label, cmd.accel);
+    crate::a11y::name_with_accel(&btn, cmd.label, cmd.accel());
     btn.add_css_class("flat");
     btn.set_action_name(Some(cmd.action));
     btn
@@ -274,7 +274,7 @@ pub(super) fn build_toolbar() -> BuiltToolbar {
     let mode_cluster = cluster(VIEW_CMDS.iter().map(|cmd| {
         let btn = gtk::ToggleButton::new();
         btn.set_icon_name(cmd.icon.name());
-        crate::a11y::name_with_accel(&btn, cmd.label, cmd.accel);
+        crate::a11y::name_with_accel(&btn, cmd.label, cmd.accel());
         btn.add_css_class("flat");
         btn.set_action_name(Some("win.view-mode"));
         btn.set_action_target_value(Some(&cmd.action_target.to_variant()));

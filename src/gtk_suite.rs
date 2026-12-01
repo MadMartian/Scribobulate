@@ -112,6 +112,7 @@ mod imagecache;
 mod imagedecode;
 mod imagefetch;
 mod instance;
+mod keymap;
 mod keynav;
 mod limits;
 mod lineendings;

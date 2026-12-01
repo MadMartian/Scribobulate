@@ -83,6 +83,7 @@ pub(crate) mod imagecache;
 pub(crate) mod imagedecode;
 pub(crate) mod imagefetch;
 pub(crate) mod instance;
+pub(crate) mod keymap;
 pub(crate) mod keynav;
 pub(crate) mod limits;
 pub(crate) mod lineendings;

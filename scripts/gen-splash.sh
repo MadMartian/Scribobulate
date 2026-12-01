@@ -361,7 +361,7 @@ capture_shot() {
       DISPLAY="$DISP" xdotool windowfocus "$wid"; sleep 0.4
       local at=0 n
       for n in ${card//,/ }; do
-        while [ "$at" -lt "$n" ]; do DISPLAY="$DISP" xdotool key ctrl+alt+n; sleep 0.3; at=$((at+1)); done
+        while [ "$at" -lt "$n" ]; do DISPLAY="$DISP" xdotool key F7; sleep 0.3; at=$((at+1)); done
         sleep 1.5
         overlay_card "$DISP" "$wid" "$base" "$SHOTS/$id.png" || { rm -f "$base"; return 1; }
       done

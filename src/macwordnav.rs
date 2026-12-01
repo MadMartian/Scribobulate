@@ -35,7 +35,7 @@
 //! (GTK 4.6.9, GtkSourceView 5.4.1), where the accelerator wins and `move-words` never
 //! fires though the binding is present in both libraries. Quartz is one backend of the
 //! three, and it is the one this module exists for — see ScrAP-311. Moving it off `<Alt>Left`/`<Alt>Right`
-//! (`accel.rs`'s `MAC_RESERVED`, to `<Meta>bracketleft`/`<Meta>bracketright` —
+//! (`data/keymaps/macos.toml` binds Back/Forward to Cmd+[ / Cmd+] —
 //! Safari/Finder's own spelling) is still correct — it removes a claim on a keystroke
 //! the platform owns, and closes the gap for whatever focus state *doesn't* favour the
 //! view's own binding — but it is not, by itself, why the mutation happened, and it
@@ -45,11 +45,11 @@
 //! widget's own class keybindings once a controller in the propagation chain has
 //! consumed the event. Verified live, both directions, same document
 //! (`"…runs away quickly."`, caret at the end): with this module wired (and
-//! `MAC_RESERVED` in place), successive Option+Left presses move the caret one word
+//! Back/Forward off Option+Left/Right), successive Option+Left presses move the caret one word
 //! at a time (column 72→71→64, past the trailing `.` then to the start of
 //! "quickly") with the text byte-identical throughout, and Option+Right retraces it
-//! exactly (64→71); with this module's wiring removed and `MAC_RESERVED`'s two
-//! entries also reverted (so `<Alt>Left` is declared to `win.nav-back` exactly as
+//! exactly (64→71); with this module's wiring removed and Back/Forward's
+//! macOS keys also reverted (so `<Alt>Left` is declared to `win.nav-back` exactly as
 //! before this fix), the second Option+Left instead rewrites the line to
 //! `"…runs quickly away."` — `move-words` fired, and critically, `win.nav-back`'s
 //! accelerator on the very same key did *not* — no tab switch, no history
@@ -340,9 +340,9 @@ mod tests {
 
     #[test]
     fn command_option_left_is_someone_elses_combination() {
-        // A `<Meta><Alt>` accelerator — every declared `<Primary><Alt>` shortcut
-        // becomes one on macOS — must never be reinterpreted as word movement just
-        // because Option is held.
+        // A Cmd+Option shortcut (`<Meta><Alt>`, e.g. Find & Replace in the macOS
+        // keymap) must never be reinterpreted as word movement just because Option is
+        // held.
         assert_eq!(
             word_movement(Key::Left, ModifierType::ALT_MASK | ModifierType::META_MASK),
             None

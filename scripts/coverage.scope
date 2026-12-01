@@ -133,6 +133,9 @@ src/imagedecode/svgencoding.rs
 src/imagedecode/xinclude.rs
 src/imagefetch.rs
 src/instance.rs
+src/keymap/load.rs
+src/keymap/mod.rs
+src/keymap/spelling.rs
 src/keynav.rs
 src/limits.rs
 src/lineendings.rs

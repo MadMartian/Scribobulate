@@ -1,0 +1,91 @@
+# Scribobulate keyboard shortcuts for Windows.
+#
+# Shipped with the application; do not edit this copy. To change a shortcut,
+# write the command's line, with your keystrokes, in your own keymap.toml
+# (Help ▸ Keyboard Shortcuts says where it lives) and restart Scribobulate.
+# A command your keymap does not name keeps the shortcut it has here, and
+# an empty list [] removes a command's shortcut.
+#
+# The first keystroke is the one the menus show; a second is an alternate.
+# Each line's comment names the command as its menu shows it.
+
+# File
+"app.new"        = ["Ctrl+N"]                 # New Document
+"win.new-window" = ["Ctrl+Shift+N"]           # New Window
+"app.open"       = ["Ctrl+O"]                 # Open
+"win.save"       = ["Ctrl+S"]                 # Save
+"win.save-as"    = ["Ctrl+Shift+S"]           # Save As…
+"win.save-all"   = ["Ctrl+Alt+S"]             # Save All — exception to no-Alt: S and Shift+S are taken. Ctrl+Alt is AltGr, so some layouts (Polish) type a letter here instead; rebind it in your keymap
+"win.rename"     = ["F2"]                     # Rename Document
+"win.copy-path"  = ["Shift+F2"]               # Copy Full Path
+"win.close-tab"  = ["Ctrl+F4", "Ctrl+W"]      # Close Tab
+"app.quit"       = ["Ctrl+Q"]                 # Exit
+
+# Edit
+"win.undo"          = ["Ctrl+Z"]                 # Undo
+"win.redo"          = ["Ctrl+Y"]                 # Redo
+"win.copy"          = ["Ctrl+C"]                 # Copy
+"win.copy-document" = ["Ctrl+Shift+C"]           # Copy Document
+"win.select-all"    = ["Ctrl+A"]                 # Select All
+"win.focus-here"    = ["Ctrl+J"]                 # Focus Here in the Other Pane
+"win.find"          = ["Ctrl+F"]                 # Find
+"win.find-replace"  = ["Ctrl+H"]                 # Find & Replace
+"win.find-next"     = ["F3"]                     # Find Next
+"win.find-previous" = ["Shift+F3"]               # Find Previous
+
+# Navigate
+"win.go-to-line"  = ["Ctrl+G"]                 # Go To Line
+"win.nav-back"    = ["Alt+Left"]               # Back — no Back key: GDK-Win32 delivers it as no key at all, so it could never match; mouse button 8 still goes back
+"win.nav-forward" = ["Alt+Right"]              # Forward — no Forward key, for the same reason; mouse button 9 still goes forward
+
+# View
+"win.view-mode::edit"    = ["Ctrl+E"]                 # Edit
+"win.view-mode::preview" = ["Ctrl+*", "Ctrl+Num*"]    # Preview
+"win.view-mode::split"   = ["Ctrl+\\", "Ctrl+7"]      # Side by Side — Ctrl+7 is the same alternate macOS needs
+"win.outline"            = ["F9"]                     # Outline
+"win.filter-outline"     = ["Shift+F9"]               # Jump to Heading
+"win.annotations"        = ["F8"]                     # Annotations
+"win.filter-annotations" = ["Shift+F8"]               # Jump to Comment
+"win.zoom-in"            = ["Ctrl++", "Ctrl+="]       # Zoom In
+"win.zoom-out"           = ["Ctrl+-"]                 # Zoom Out
+"win.zoom-reset"         = ["Ctrl+0"]                 # Reset Zoom
+
+# Format
+"win.format::bold"          = ["Ctrl+B"]                 # Bold
+"win.format::italic"        = ["Ctrl+I"]                 # Italic
+"win.format::strike"        = ["Ctrl+Shift+X"]           # Strikethrough
+"win.format::highlight"     = ["Ctrl+Shift+H"]           # Highlight
+"win.format::code-span"     = ["Ctrl+`"]                 # Code Span
+"win.format::sup"           = ["Ctrl+Shift+P"]           # Superscript
+"win.format::sub"           = ["Ctrl+Shift+B"]           # Subscript
+"win.format::h1"            = ["Ctrl+1"]                 # Heading 1
+"win.format::h2"            = ["Ctrl+2"]                 # Heading 2
+"win.format::h3"            = ["Ctrl+3"]                 # Heading 3
+"win.format::h4"            = ["Ctrl+4"]                 # Heading 4
+"win.format::h5"            = ["Ctrl+5"]                 # Heading 5
+"win.format::h6"            = ["Ctrl+6"]                 # Heading 6
+"win.format::code-block"    = ["Ctrl+Shift+K"]           # Code Block
+"win.format::quote"         = ["Ctrl+'"]                 # Quote
+"win.format::bulleted-list" = ["Ctrl+Shift+L"]           # Bulleted List
+"win.format::numbered-list" = ["Ctrl+Shift+O"]           # Numbered List
+"win.format::task-list"     = ["Ctrl+Shift+E"]           # Task List
+"win.format::indent"        = ["Ctrl+]"]                 # Increase Indent
+"win.format::dedent"        = ["Ctrl+["]                 # Decrease Indent
+"win.format::hr"            = ["Ctrl+_"]                 # Horizontal Bar
+"win.format::link"          = ["Ctrl+K"]                 # Insert Link…
+"win.format::image"         = ["Ctrl+Shift+I"]           # Insert Image…
+"win.format::table"         = ["Ctrl+Shift+T"]           # Insert Table…
+
+# Annotate
+"win.annotate"         = ["Ctrl+/"]                 # Comment
+"win.suggest::add"     = ["Ctrl+Shift+A"]           # Suggest Addition
+"win.suggest::replace" = ["Ctrl+Shift+R"]           # Suggest Replacement
+"win.suggest::delete"  = ["Ctrl+Shift+D"]           # Suggest Deletion
+"win.next-annotation"  = ["F7"]                     # Next Annotation
+"win.prev-annotation"  = ["Shift+F7"]               # Previous Annotation
+
+# Windows & Tabs
+"win.move-tab-new-window" = ["Ctrl+Shift+M"]           # Move Tab to New Window
+"win.next-tab"            = ["Ctrl+Page Down"]         # Next Tab
+"win.previous-tab"        = ["Ctrl+Page Up"]           # Previous Tab
+"win.show-help-overlay"   = ["F1"]                     # Keyboard Shortcuts

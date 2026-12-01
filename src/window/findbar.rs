@@ -31,8 +31,6 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
     let replace_btn = &chrome.replace_btn;
     let replace_all_btn = &chrome.replace_all_btn;
     let close_find_btn = &chrome.close_find_btn;
-    let find_prev_btn = &chrome.find_prev_btn;
-    let find_next_btn = &chrome.find_next_btn;
     let find_bar = &chrome.find_bar;
     let find_history_btn = &chrome.find_history_btn;
     let replace_history_btn = &chrome.replace_history_btn;
@@ -135,6 +133,39 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
             find_replace_action.connect_activate(move |_, _| ofc(true));
         }
         window.add_action(&find_replace_action);
+
+        // Find Next / Find Previous as commands, so the keymap can bind them (F3, Ctrl+G
+        // or Cmd+G by platform) and they work from the document, not only from the
+        // bar's own Enter and buttons. With no query showing in the bar they open it,
+        // as Find does: there is nothing to step to yet.
+        for (name, dir) in [
+            ("find-next", SearchDir::Forward),
+            ("find-previous", SearchDir::Backward),
+        ] {
+            let action = SimpleAction::new(name, None);
+            let ofc = Rc::clone(&open_find_bar);
+            let win = window.downgrade();
+            action.connect_activate(move |_, _| {
+                let Some(w) = win.upgrade() else { return };
+                let Some(chrome) = crate::winstate::chrome(&w) else {
+                    return;
+                };
+                if !chrome.find_bar_revealer.reveals_child() {
+                    ofc(false);
+                    return;
+                }
+                if chrome.find_entry.text().is_empty() {
+                    // The bar is open with nothing to step to: put the reader in the
+                    // field, and leave Find & Replace's replace row as it is.
+                    chrome.find_entry.grab_focus();
+                    return;
+                }
+                let Some(st) = state(&w) else { return };
+                record_committed_query(&st);
+                find_step(&w, &st.search_context, dir);
+            });
+            window.add_action(&action);
+        }
     }
 
     // ── Close find bar (button, ancestor Escape, and GtkSearchEntry's own
@@ -277,48 +308,23 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
         find_entry.connect_stop_search(move |_| cfb());
     }
 
-    // ── Find-next / find-prev buttons ─────────────────────────────────────────
-    find_next_btn.connect_clicked(glib::clone!(
-        #[weak(rename_to = w)]
-        window,
-        move |_| {
-            let Some(st) = state(&w) else { return };
-            record_committed_query(&st);
-            find_step(&w, &st.search_context, SearchDir::Forward);
-        }
-    ));
-    find_prev_btn.connect_clicked(glib::clone!(
-        #[weak(rename_to = w)]
-        window,
-        move |_| {
-            let Some(st) = state(&w) else { return };
-            record_committed_query(&st);
-            find_step(&w, &st.search_context, SearchDir::Backward);
-        }
-    ));
-
     // ── Enter / Shift+Enter in find_entry ────────────────────────────────────
+    // The bar's own Next / Previous: the same commands as the buttons (which carry the
+    // action names, see `chrome.rs`) and the keymap's shortcuts.
     find_entry.connect_activate(glib::clone!(
         #[weak(rename_to = w)]
         window,
         move |_| {
-            let Some(st) = state(&w) else { return };
-            record_committed_query(&st);
-            find_step(&w, &st.search_context, SearchDir::Forward);
+            let _ = WidgetExt::activate_action(&w, "win.find-next", None);
         }
     ));
-
-    // ── Shift+Enter in find_entry (find previous) ─────────────────────────────
     {
         let win = window.downgrade();
         let key_ctrl2 = gtk::EventControllerKey::new();
         key_ctrl2.connect_key_pressed(move |_, key, _, mods| {
             if key == gtk::gdk::Key::Return && mods.contains(gtk::gdk::ModifierType::SHIFT_MASK) {
                 if let Some(w) = win.upgrade() {
-                    if let Some(st) = state(&w) {
-                        record_committed_query(&st);
-                        find_step(&w, &st.search_context, SearchDir::Backward);
-                    }
+                    let _ = WidgetExt::activate_action(&w, "win.find-previous", None);
                 }
                 return glib::Propagation::Stop;
             }

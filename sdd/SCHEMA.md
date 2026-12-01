@@ -652,3 +652,96 @@ banded heading does.
 | `annotation_chip_sprite` | sprite path | — | A sprite drawn in place of the flat chip fill. No expression in the PDF's inline Pango markup — a stated scope limit (TDD 18.19). |
 | `find_hl_all_color` | colour | `#f6d32d` | Highlight for all find matches. |
 | `find_hl_current_color` | colour | `#ff7800` | Highlight for the current find match. Like `find_hl_all_color` and `annotation_hl_color` this is an **overlay wash with no surface to inherit from**, so it resolves to a stated literal rather than to a derivation of the desktop probe — the column said "derived" and the code never was. |
+
+## Keymap file (`keymap.toml`)
+
+Which keystrokes invoke which command (TDD §28). Three keymaps ship compiled into the
+binary, `data/keymaps/linux.toml`, `windows.toml` and `macos.toml`; the build uses the
+one for its own platform. A reader's own `keymap.toml` is merged over it at startup.
+
+### Location
+
+| Platform | Path |
+|----------|------|
+| Linux, macOS | `${XDG_CONFIG_HOME:-~/.config}/scribobulate/keymap.toml` |
+| Windows | `%APPDATA%\scribobulate\keymap.toml` (`XDG_CONFIG_HOME` first, if set) |
+
+The same base directory as `themes.toml`'s row 1. The file is read once, at startup;
+a change takes effect once every window has closed and the application starts again.
+The Keyboard Shortcuts window shows the path on the reader's machine.
+
+### Shape
+
+A TOML table. Each key is a command name in quotes (it contains dots); each value is
+a list of zero, one or two keystroke strings.
+
+| Value | Meaning |
+|-------|---------|
+| `["Ctrl+S"]` | The command's only shortcut |
+| `["Ctrl+W", "Ctrl+F4"]` | The first is shown on every surface; the second also works |
+| `[]` | The command has no shortcut |
+| *(command absent)* | The command keeps the shipped keymap's shortcuts |
+
+```toml
+"win.find-replace" = ["Ctrl+Shift+F"]   # Find & Replace
+"win.save-all"     = []                 # Save All: no shortcut
+```
+
+**Command names** are the detailed action names: `app.<name>` or `win.<name>`, and
+`win.<name>::<target>` for a parameterised command (`win.format::bold`,
+`win.view-mode::split`, `win.suggest::add`, `win.format::h1` … `h6`). Every shipped
+file names every command it binds; a command with no shortcut on one platform has an
+explicit `[]` line there. A reader's file may also bind a command no shipped file binds
+(`"win.reload" = ["Ctrl+R"]`).
+
+### Keystroke spelling
+
+`Modifier+…+Key`. Modifier names and the readable key names in the tables below are
+case-insensitive; an X keysym name is written as X spells it, or all in lower case.
+
+| Modifier | Means |
+|----------|-------|
+| `Ctrl` (`Control`) | Control |
+| `Shift` | Shift |
+| `Alt` (`Option`) | Alt; Option on macOS |
+| `Cmd` (`Command`) | Command on macOS; the Super (Windows) key elsewhere |
+| `Super` | The Super (Windows) key |
+
+| Key | Written |
+|-----|---------|
+| A letter or digit | itself: `S`, `7` (an upper-case letter does not imply Shift) |
+| Punctuation | the character typed: `+`, `*`, `_`, `\`, `'`, `?`, `` ` ``, `[` |
+| Function keys | `F1` … `F35` |
+| Named keys | `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `Page Up` (`PageUp`, `PgUp`), `Page Down` (`PageDown`, `PgDn`), `Insert`, `Delete` (`Del`), `Backspace`, `Space` |
+| Keypad | `Num0` … `Num9`, `Num*`, `Num+`, `Num-`, `Num/`, `Num.`, `NumEnter` |
+| Dedicated keys | `Back`, `Forward` |
+| Anything else | its X keysym name (`equal`, `XF86Back`) |
+
+A shifted punctuation character is written as the character (`Ctrl+*`), never as
+Shift plus the key beneath it: `Shift` on a punctuation or digit key is refused,
+because GTK matches the character typed (GTK4Rs/AP-51).
+
+Keys a widget answers itself are not keymap commands and are not checked against the
+keymap: Escape, Enter, Tab and the arrows, the editor's own editing keys, Option+Left/Right
+word movement on macOS, and the find field's own Ctrl+G. A reader's binding on one of
+those either never fires or is answered by the widget first.
+
+### Limits and refusals
+
+| Condition | Result |
+|-----------|--------|
+| File over 64 KiB, not a regular file, or not UTF-8 | The whole file is ignored; every command keeps its shipped shortcut |
+| Not TOML | As above |
+| A leading byte-order mark | Dropped |
+| Unknown command name, a value that is not a list of strings, more than two keystrokes | That line is ignored |
+| A keystroke longer than 40 characters, an unknown modifier or key | That line is ignored |
+| A key with no modifier but Shift, other than `F1`–`F35`, `Back`, `Forward` | That line is ignored (it would take over typing) |
+| `Shift` on a punctuation or digit key, or a control character in the text | That line is ignored |
+| `Escape`, `Enter`, `Tab` with any modifiers | That line is ignored (the widgets' own keys) |
+| One keystroke on two commands in the reader's file | None of those lines is applied; each command keeps its shipped shortcuts |
+| A reader's keystroke that a shipped command holds | The reader's command gets it; the other command loses it |
+
+Everything ignored or moved is logged (at most 20 problem lines) and summed up in one
+status-bar notice on the first window, which quotes nothing from the file. Text the log
+quotes from the file is cut to 60 characters, and it and the file's path have control,
+line-separator and bidirectional-override characters escaped.
