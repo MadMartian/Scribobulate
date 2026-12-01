@@ -144,6 +144,11 @@ fn on_startup(app: &Application) {
     // reason: the defect is per GdkSurface, so each new window needs arming too.
     #[cfg(target_os = "macos")]
     crate::platform::mac::pointercrossing::track_pointer_crossing();
+    // Lets the pointer through the invisible window AppKit keeps over the top of a
+    // full-screen window to hold its title bar. That strip covers the toolbar row, and
+    // once it takes the pointer, toolbar clicks are lost or hit the wrong button.
+    #[cfg(target_os = "macos")]
+    crate::platform::mac::fullscreenreveal::keep_toolbar_clear_of_title_bar_reveal();
     // Releases every popover's surface shortly after it closes. On macOS, GDK keeps
     // painting empty frames forever once any popover has been shown and hidden (~4.6%
     // of a core while idle); an unrealized popover does not. Linux and Windows idle at

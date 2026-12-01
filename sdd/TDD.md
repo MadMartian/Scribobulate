@@ -1266,6 +1266,13 @@
 - **Then** the tab strip, the preview and the editor are drawn on every frame — never blank, not even briefly — and no `Trying to snapshot … without a current allocation` warning appears
 - **And** each preview re-render asks for the view to be re-measured, not merely re-allocated
 
+### 7.29 A toolbar click lands on the button under the pointer
+- **Given** a document window, whether in a normal window or the operating system's own full-screen mode
+- **When** the reader clicks a toolbar button, including right after a tooltip has shown, the menu bar has slid in, or another window has had the focus
+- **Then** that button acts on the first click: never a click that does nothing, never the neighbouring button
+- **And** each button's tooltip follows the pointer, appearing for the button under it and hiding when the pointer leaves
+- **And** leaving full screen gives the window its normal title bar and window buttons back
+
 ## 8. Single-instance lifecycle
 
 > One process, many windows. Launching the app repeatedly must not spawn

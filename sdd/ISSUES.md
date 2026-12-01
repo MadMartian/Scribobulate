@@ -75,6 +75,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | M | Windows | Test | `verify-licenses.ps1` run on an installed tree always flags the three files the installer itself adds (`scribobulate.ico`, `unins000.dat`, `unins000.exe`), so its result there needs reading by hand | Low |
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
 | O | Mac | Production | ⌘M does not minimize the window on macOS, as it does in every Mac application; the window's own minimize button does | Low |
+| P | Mac | Production | In macOS full screen, toolbar clicks hit the wrong button or none after a tooltip or the menu-bar reveal: the window stops receiving pointer motion | Medium |
 
 ## Closed issues
 
@@ -908,3 +909,44 @@ either.
   It would need a menu item on every platform (CAM), or an Uncommon-command entry.
 - Accept the limitation.
 
+## P. In macOS full screen, toolbar clicks hit the wrong button or none after a tooltip or the menu-bar reveal
+
+**Severity**: Medium (toolbar clicks are unreliable in full screen; a click can land on the
+neighbouring button).
+
+**Observed** (2026-12-01, operator and `mac` seat, master, GTK 4.24.1 Homebrew, Quartz,
+macOS 26): toolbar clicks do nothing or hit the adjacent button. **Measured**: windowed,
+tooltips track the pointer 3/3. In full screen the first tooltip shows, then the window gets
+no more pointer motion: that tooltip never hides, other buttons show none, and a click on
+Search only dismisses the stale tooltip. The operator reports the menu-bar reveal triggers
+it too. The reveal itself is cosmetic and clears.
+
+**Cause** (`mac` seat, measured): in full screen AppKit keeps the title bar in an invisible
+`NSToolbarFullScreenWindow`, a child of the document window lying over the top 32pt of the
+content, which is the toolbar row. Once it has the pointer (after a tooltip shows, or the
+menu bar slides in), the document window gets no more motion. Presses still arrive, but a
+click is lost or lands on the button last seen under the pointer. Setting that window to
+ignore mouse events alone fixes it 5/5; doing so on the tooltip window alone fixes nothing
+(0/5). An earlier diagnosis blaming the tooltip window was wrong.
+
+**Ruled out** (measured): making the revealed title bar transparent, untitled and
+buttonless does not restore clicks.
+
+**Fix under trial**: branch `fix/fullscreen-toolbar-clicks`, commit "Keep toolbar clicks
+landing in macOS full screen" (2026-12-01; `src/platform/mac/fullscreenreveal.rs`). On entering full screen it makes the title-bar window ignore the mouse and
+hides its three window buttons; leaving full screen restores them. Measured: first click on
+Search lost 5/5 before, worked 5/5 after; menu-bar path 3/3 over three enter/exit cycles.
+Checks: TDD 7.29, MANUAL-TEST 7.29m. **Keep this entry until the operator says it is fixed.**
+
+**Still open**:
+- The operator reports misses anywhere along the toolbar, shifted onto a neighbour, and
+  suspects switching to and from a second, windowed Scribobulate window. Measured by `mac`
+  (one process, window A full screen, B windowed, Space switch A→B→A): the switch alone
+  causes no miss (15/15). Switch, then rest on a neighbour until its tooltip shows, then
+  click the target: master 0/15, fix 15/15. Press coordinates and GTK's pick are always
+  right (no fixed offset). On master a click fires only if it lands on the button where the
+  pointer last rested, so the "shift" follows the stale pointer. No wrong-button activation
+  was reproduced in 55 clicks on either build.
+- After a Space round-trip the window might stay non-key (researcher, source-read, never
+  reproduced).
+- User workaround: the command's shortcut or menu item.
