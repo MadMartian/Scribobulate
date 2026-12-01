@@ -1,6 +1,6 @@
 //! The keymap model, display-free: spelling, merging, the reader-file safety rules,
-//! and the guards that keep the three shipped files honest (POLICY, "Choosing a shipped
-//! that keep three files honest"; TDD §Keymaps).
+//! and the guards that keep the three shipped files honest (their headers' rules;
+//! TDD §28).
 
 use super::spelling::{to_gtk, KeystrokeError};
 use super::*;
@@ -541,8 +541,8 @@ fn no_two_shipped_commands_share_a_keystroke() {
     }
 }
 
-/// The macOS keymap leaves the keys macOS keeps for itself alone (POLICY, "Choosing a shipped shortcut"): the
-/// system takes them first, or GTK's Quartz backend binds Cmd+H and Cmd+Option+H to its
+/// The macOS keymap leaves the keys macOS keeps for itself alone (the never-bind list in
+/// `macos.toml`'s header): the system takes them first, or GTK's Quartz backend binds Cmd+H and Cmd+Option+H to its
 /// own `gtkinternal.*` application actions, which win over any `win.*` action. Cmd+Q is
 /// Quit's alone. Keys the spelling refuses anyway (Cmd+Tab, Cmd+Option+Esc,
 /// Cmd+Shift+3/4/5) are not listed. Nor is an Option+Shift chord on a letter or digit

@@ -8,6 +8,26 @@
 #
 # The first keystroke is the one the menus show; a second is an alternate.
 # Each line's comment names the command as its menu shows it.
+#
+# ── For whoever changes this file ──────────────────────────────────────────
+# Every command appears in all three shipped files, with [] where a platform
+# has no shortcut, and with at most two keystrokes. Use the platform's own
+# convention where it has one; otherwise the same letter on every platform,
+# Ctrl on Linux and Windows and Cmd on macOS. No Alt: Alt+letter opens
+# the menus.
+# A punctuation shortcut names the character typed (Ctrl+*), never Shift plus
+# the key under it, with its keypad key as the alternate where one exists
+# (GTK4Rs/AP-51).
+# An exception to these rules is a line in this file with its reason in that
+# line's comment; the code holds none. Whether each line fires is checked by
+# hand (tests/MANUAL-TEST.md §28).
+#
+# Never bind a key Windows keeps or that is left free on purpose:
+#   Ctrl+A/C/F/N/O/P/S/V/X/Y/Z and F1, except for the command Microsoft names;
+#   Shift+F1, Shift+F10, F10; Alt+Tab, Alt+Esc, Alt+Space, Alt+Enter, Alt+F4,
+#   Alt+F6; any Windows-key chord; Ctrl+Shift+V (Paste Special); Ctrl+Shift+J
+#   (browser console); Ctrl+Shift+Y; Ctrl+Shift+Q. The keyboard's Back/Forward
+#   keys never fire here (GTK4Rs/AP-400), so Back and Forward have no such line.
 
 # File
 "app.new"        = ["Ctrl+N"]                 # New Document

@@ -3096,7 +3096,7 @@ on either platform; do not infer one from these cells.
 
 ### §28 Keymaps
 
-> The owner of the shortcut-rule claims (POLICY, "Choosing a shipped shortcut"): no automated test checks that a
+> The owner of the shortcut-rule claims (the rules in each keymap file's header): no automated test checks that a
 > shipped shortcut **fires** on its platform, so these checks are the only evidence. Run
 > 28.1 on each platform against **that platform's** keymap file (`data/keymaps/`). The
 > reader's keymap lives at the path the Keyboard Shortcuts window shows (28.6); move any

@@ -8,6 +8,27 @@
 #
 # The first keystroke is the one the menus show; a second is an alternate.
 # Each line's comment names the command as its menu shows it.
+#
+# ── For whoever changes this file ──────────────────────────────────────────
+# Every command appears in all three shipped files, with [] where a platform
+# has no shortcut, and with at most two keystrokes. Use the platform's own
+# convention where it has one; otherwise the same letter on every platform,
+# Ctrl on Linux and Windows and Cmd on macOS. No Option: Option composes a
+# character first.
+# A punctuation shortcut names the character typed (Ctrl+*), never Shift plus
+# the key under it, with its keypad key as the alternate where one exists
+# (GTK4Rs/AP-51).
+# An exception to these rules is a line in this file with its reason in that
+# line's comment; the code holds none. Whether each line fires is checked by
+# hand (tests/MANUAL-TEST.md §28).
+#
+# Never bind a key macOS keeps or that is left free on purpose:
+#   Cmd+H, Cmd+Option+H (GTK's own actions take these first), Cmd+M,
+#   Cmd+Option+M, Cmd+Q (Quit's alone), Cmd+Shift+Q, Cmd+Option+Shift+Q, Cmd+Tab,
+#   Cmd+`, Cmd+Space, Cmd+Option+Esc, Cmd+Ctrl+F, Ctrl+arrows, Cmd+Shift+3/4/5,
+#   Cmd+Option+W, Cmd+T, Cmd+U, Cmd+Option+T, and any Option+Shift chord on a
+#   letter or digit without Cmd, which GTK cannot match (GTK4Rs/AP-399). A test
+#   checks this list.
 
 # File
 "app.new"        = ["Cmd+N"]                  # New Document

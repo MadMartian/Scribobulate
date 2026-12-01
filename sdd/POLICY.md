@@ -300,28 +300,8 @@ confident falsehood. MANUAL-TEST §A.2 and §A.3 each state their own rule.
   (`data/keymaps/`), and every surface that binds or shows one reads the resolved
   keymap; code holds no per-command or per-platform shortcut branch, and menu models
   set no accelerator attribute of their own.
-- **Choosing a shipped shortcut.** Every shipped keymap names every command, with an
-  explicit `[]` where a platform has none, and at most two keystrokes, the first being
-  the one surfaces show. Use the platform's own convention where it has one; otherwise
-  the same letter everywhere, Ctrl on Linux and Windows and Cmd on macOS. Never Alt on
-  Linux or Windows (Alt+letter opens menus) and never Option on macOS (Option composes a
-  character first); a punctuation shortcut names the character typed (`Ctrl+*`), with
-  its keypad key as the alternate where one exists (GTK4Rs/AP-51). An exception is a line
-  in one file, its reason in that line's comment, and every line ends with a comment
-  naming the command as its menu does. Never bind a key the platform keeps:
-  - *Linux*: any Super chord; Alt+Tab, Alt+F4–F8, Alt+Space, F10; Ctrl+U; Ctrl+Tab where Tab has
-    a job; F1 (the desktop's Help).
-  - *Windows*: Ctrl+A/C/F/N/O/P/S/V/X/Y/Z and F1 except for the command Microsoft names;
-    Shift+F1, Shift+F10, F10; Alt+Tab, Alt+Esc, Alt+Space, Alt+Enter, Alt+F4, Alt+F6;
-    any Windows-key chord. Back/Forward have no Back/Forward key binding, which never
-    fires on Windows (GTK4Rs/AP-400).
-  - *macOS*: Cmd+H, Cmd+Option+H, Cmd+M, Cmd+Option+M, Cmd+Q (Quit's alone), Cmd+Shift+Q,
-    Cmd+Option+Shift+Q, Cmd+Tab, Cmd+`, Cmd+Space, Cmd+Option+Esc, Cmd+Ctrl+F,
-    Ctrl+arrows, Cmd+Shift+3/4/5, Cmd+Option+W, Cmd+T, Cmd+U, Cmd+Option+T, and any
-    Option+Shift chord on a letter or digit without Cmd (GTK4Rs/AP-399).
-
-  The automated guards check the files' shape and the macOS list; whether each shipped
-  keystroke fires is checked by hand (`tests/MANUAL-TEST.md` §28).
+- **Choosing a shipped shortcut.** Follow the rules and the never-bind list in the
+  header of that platform's keymap file (`data/keymaps/`).
 - **Extend an existing code path rather than adding a parallel one.** When a new path
   is justified, say why in the code.
 - **All document I/O goes through the async document-I/O module**, never on the main

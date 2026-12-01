@@ -8,6 +8,25 @@
 #
 # The first keystroke is the one the menus show; a second is an alternate.
 # Each line's comment names the command as its menu shows it.
+#
+# ── For whoever changes this file ──────────────────────────────────────────
+# Every command appears in all three shipped files, with [] where a platform
+# has no shortcut, and with at most two keystrokes. Use the platform's own
+# convention where it has one; otherwise the same letter on every platform,
+# Ctrl on Linux and Windows and Cmd on macOS. No Alt: Alt+letter opens
+# the menus.
+# A punctuation shortcut names the character typed (Ctrl+*), never Shift plus
+# the key under it, with its keypad key as the alternate where one exists
+# (GTK4Rs/AP-51).
+# An exception to these rules is a line in this file with its reason in that
+# line's comment; the code holds none. Whether each line fires is checked by
+# hand (tests/MANUAL-TEST.md §28).
+#
+# Never bind a key Linux keeps or that is left free on purpose:
+#   any Super chord; Alt+Tab, Alt+F4–F8, Alt+Space; F1 (the desktop's Help); F10;
+#   Ctrl+U; Ctrl+Tab where Tab has a job; Ctrl+Shift+U (IBus Unicode entry);
+#   Ctrl+Shift+V (Paste Special); Ctrl+Shift+J (browser console); Ctrl+Shift+Y;
+#   Ctrl+Shift+Q.
 
 # File
 "app.new"        = ["Ctrl+N"]                 # New Document

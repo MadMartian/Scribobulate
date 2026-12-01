@@ -84,5 +84,5 @@ Read the named document before doing any of these:
 | Adding window chrome | TDD §9.38 (no control may set the window's width floor) |
 | Writing a GTK test, or adding a module to `src/lib.rs` | POLICY § GTK-object integration tests |
 | Retiring a plan, or deleting/renaming any document | run `cargo xtask lint-references`; a hand sweep is never complete |
-| Adding or changing a keyboard shortcut, or touching `data/keymaps/` or `src/keymap/` | POLICY § Architecture rules ("Choosing a shipped shortcut") and SCHEMA § Keymap file |
+| Adding or changing a keyboard shortcut, or touching `data/keymaps/` or `src/keymap/` | The header of each `data/keymaps/*.toml` file, and SCHEMA § Keymap file |
 | Changing the architecture | update `sdd/system-overview.svg` in the same change |
