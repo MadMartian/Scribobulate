@@ -89,5 +89,13 @@ pub(super) fn paint_band(
     // metrics and zoom). Every other layer here is sized by the rect, which is already
     // zoomed by the text it was measured from.
     let zoom = ctx.imp.gutter_zoom.get();
-    crate::widgets::paint_band_into(snapshot, &rect, decor, radius, zoom, ctx.frames());
+    crate::widgets::paint_band_into(
+        snapshot,
+        &rect,
+        decor,
+        radius,
+        zoom,
+        gtk::prelude::WidgetExt::scale_factor(ctx.view),
+        ctx.frames(),
+    );
 }

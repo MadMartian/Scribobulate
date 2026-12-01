@@ -8,15 +8,16 @@
 //! (`preview/css.rs`'s `separator.scrib-rule` rule — mechanism C in
 //! [THEMING.md](../../sdd/THEMING.md)). Every other sprite-able decoration is either a
 //! `GtkTextTag` or something `codeview` draws itself, so every other sprite reaches the
-//! screen through `snapshot`/`push_repeat` already.
+//! screen through `snapshot` already.
 //!
 //! CSS cannot carry this one. A GTK CSS `url()` needs a resource or file path, and a
 //! built-in theme's sprite is **compiled into the binary** — `include_bytes!` bytes with
 //! no path anywhere (ScrAP-324). Giving one a path again is the exact defect that entry
 //! records: a decoration resolved against a runtime directory is absent everywhere that
 //! directory is not, silently, because an unresolved sprite is inert by design. So the
-//! tile has to be painted rather than declared, and `gtk_snapshot_push_repeat` +
-//! `append_texture` is how this codebase already paints every other one.
+//! tile has to be painted rather than declared, and `widgets::tile_texture` (which picks
+//! GSK's repeat node or a cairo node over a once-converted surface, by measured cost) is
+//! how this codebase already paints every other one.
 //!
 //! # Why a second widget rather than a smarter separator
 //!
@@ -138,6 +139,7 @@ mod imp {
                 // A standalone widget: its rect IS its own coordinate space, so the
                 // origin and the rect coincide and the phase is fixed either way.
                 current.as_ref().unwrap_or(tex),
+                obj.scale_factor(),
             );
             self.sprites.end_pass();
         }

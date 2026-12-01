@@ -225,7 +225,15 @@ mod imp {
                     // with the cell it is pinned inside at every step away from 100%.
                     // The edge-anchored scene is unaffected either way — it is fitted to
                     // the cell's height, which grows with the text.
-                    crate::widgets::paint_band_into(snapshot, &rect, &decor, radius, 1.0, frames);
+                    crate::widgets::paint_band_into(
+                        snapshot,
+                        &rect,
+                        &decor,
+                        radius,
+                        1.0,
+                        obj.scale_factor(),
+                        frames,
+                    );
                 }
             }
             self.sprites.end_pass();

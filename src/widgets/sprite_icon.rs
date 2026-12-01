@@ -77,6 +77,7 @@ mod imp {
                 snapshot,
                 &rect,
                 sprite,
+                obj.scale_factor(),
                 self.sprites.frames(obj.upcast_ref()),
             );
             self.sprites.end_pass();

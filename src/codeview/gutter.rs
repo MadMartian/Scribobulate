@@ -156,7 +156,7 @@ fn paint_substitute(
         // choice rather than two open-coded idioms. It carries the zero-size guard and
         // the nearest-neighbour rationale; see `widgets::draw_sprite_into`.
         MarkerSubstitute::Sprite(sprite) => {
-            crate::widgets::draw_sprite_into(snapshot, &rect, sprite, frames)
+            crate::widgets::draw_sprite_into(snapshot, &rect, sprite, view.scale_factor(), frames)
         }
         MarkerSubstitute::Glyph(glyph) => {
             // CENTRED in the marker column, like the bullet — not right-aligned like the

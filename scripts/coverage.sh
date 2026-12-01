@@ -943,7 +943,10 @@ IGNORE='src[/\\](window[/\\](tabs[/\\]|editbar[/\\]|navhistory[/\\])?[a-z_]+|app
 # kind again: the `#[gtktest::test]` body for Hangul in the preview's code faces (TDD 25.18).
 # `preview/cellmarkertests.rs` is the same kind as `markertests`: `#[gtktest::test]` bodies
 # for a table cell's margin chips, named individually for the reason `altsuppression` is.
-IGNORE_TESTONLY='src[/\\](testpump|testmotion|animation[/\\]sprites[/\\]testkit|preview[/\\]markertests|preview[/\\]cellmarkertests|preview[/\\]linebreaks|preview[/\\]altsuppression|preview[/\\]refusalnotice|preview[/\\]scripttests|preview[/\\]splice[/\\]excursion([/\\][a-z_]+)*|animation[/\\]visibility[/\\]gtk_tests([/\\][a-z_]+)*|window[/\\]tabs[/\\]documents[/\\]gtk_integration_tests|window[/\\]find[/\\](parity|bartests|splittests|foldtests|testkit)|gtk_log_harness|logrepeat_reproduce)\.rs'
+# `widgets/spritetests.rs` is the same kind again: the theme-sprite painters'
+# `#[gtktest::test]` pixel oracles, beside `widgets/mod.rs` rather than inside it for the
+# same size reason, named individually because `widgets/` holds production files beside it.
+IGNORE_TESTONLY='src[/\\](testpump|testmotion|animation[/\\]sprites[/\\]testkit|preview[/\\]markertests|preview[/\\]cellmarkertests|preview[/\\]linebreaks|preview[/\\]altsuppression|preview[/\\]refusalnotice|preview[/\\]scripttests|preview[/\\]splice[/\\]excursion([/\\][a-z_]+)*|animation[/\\]visibility[/\\]gtk_tests([/\\][a-z_]+)*|window[/\\]tabs[/\\]documents[/\\]gtk_integration_tests|window[/\\]find[/\\](parity|bartests|splittests|foldtests|testkit)|widgets[/\\]spritetests|gtk_log_harness|logrepeat_reproduce)\.rs'
 
 # SCOPE_FILE — the measured set, recorded. Its own header states its role; the one thing
 # worth repeating HERE, where the enforcement lives, is what keeps the two files from

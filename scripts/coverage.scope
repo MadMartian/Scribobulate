@@ -237,6 +237,8 @@ src/widgets/mod.rs
 src/widgets/motionpref.rs
 src/widgets/rule.rs
 src/widgets/spotlight.rs
+src/widgets/spriteroute.rs
+src/widgets/surfacecache.rs
 src/widgets/tab/layout.rs
 src/widgets/table/cellattrs.rs
 src/widgets/table/cellselect.rs

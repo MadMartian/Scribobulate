@@ -690,6 +690,34 @@ keeps them resident once the reader has left it (TDD 18.58). Selecting that them
 again decodes them on the next paint; the unload is not a one-way loss. Pixel Quest
 → System is one instance of the same rule, not a special case.
 
+**A fourth, derived form: the paint surface.** The app draws on the Cairo renderer, whose
+texture node converts a texture's pixels (straight RGBA to premultiplied BGRA) inside GTK
+on every draw, uncached, and whose repeat node re-renders its tile each frame. The
+theme-sprite painters in `widgets/mod.rs` (`tile_texture`, `draw_sprite_into`,
+`draw_scene_into`, `draw_scene_corner`, hence every band, bar, rule, marker and chip) can
+instead paint through a cairo node over a surface `widgets::surfacecache` converts **once**
+per live texture. A cairo node replays a recording, which costs about two composites of
+what it covers, so the converted surface is not always the cheaper route: a tile takes it
+only when the tile is large next to the rect it covers, and a small tile repeated over a
+large rect (an 8×8 texture over a quote panel) stays on GSK's repeat node, and from a
+device scale of 2 every sprite drawn once (a marker, a chip, a scene) keeps GSK's texture
+node and the cache is not consulted for it. `widgets::spriteroute` holds the measured
+rules.
+
+The surface cache is emptied by every theme change (`sprite::clear_cache`), so switching
+away frees the converted copies with the rasters they came from, even when the new theme
+paints nothing. Between theme changes it holds each texture only weakly, so a dropped
+widget or an animated sprite's retired frame frees its surface at the next miss; it is
+bounded by `surfacecache::MAX_CACHED_BYTES` (least recently used out; an eviction costs one
+re-conversion, never a wrong picture), and a surface over
+`surfacecache::MAX_CACHED_SURFACE_BYTES` is not cached at all and paints through GSK as
+before. While it is held a painted sprite exists twice:
+the decoded texture and its converted copy. Document images and `animation::paintable` do
+not take this route, so a large picture is never held twice. A tile's phase is the same on
+both routes: x from the rect, y on the document's tile grid at or above the rect (the
+cached route's pattern matrix carries it), and it must stay within one tile of the rect
+(see `tile_texture`).
+
 The cache going empty is the first half. Widgets that cloned a texture out of it — a
 heading-marker paintable in the buffer, a `SpriteRule`, a `SpriteIcon` (the disclosure
 indicator, an animated heading marker) — keep that GObject alive until the theme-change

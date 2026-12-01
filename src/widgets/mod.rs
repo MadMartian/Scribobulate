@@ -25,6 +25,10 @@
 //!   span it moved to (TDD 9.41), floated over a pane's overlay.
 //! - [`sprite_icon`] — `SpriteIcon`, a theme sprite drawn at a fixed square size (the
 //!   disclosure indicator's sprite shape), so an animated one plays (TDD 27.9).
+//! - [`spriteroute`] — which of two spellings paints a tiled sprite more cheaply, decided
+//!   by measured cost (GTK-free).
+//! - [`surfacecache`] — a texture's pixels as a cairo surface, converted once, so the
+//!   theme-sprite helpers below can paint without GTK re-converting them every frame.
 //! - [`textfield`] — the constructors every `GtkEntry`/`GtkSearchEntry` in the
 //!   application comes from, so the two silent follow-ups a hand-built field owes
 //!   (accessible name; macOS word navigation) cannot be forgotten one surface at a
@@ -43,6 +47,8 @@ pub(crate) mod motionpref;
 pub(crate) mod rule;
 pub(crate) mod spotlight;
 pub(crate) mod sprite_icon;
+pub(crate) mod spriteroute;
+pub(crate) mod surfacecache;
 pub(crate) mod tab;
 pub(crate) mod table;
 pub(crate) mod textfield;
@@ -67,6 +73,55 @@ pub(crate) const TOOLTIP_HOVER_DRAIN: std::time::Duration = std::time::Duration:
 /// described the rule widget as using "the same `push_repeat`/`append_texture` pair every
 /// other sprite in this vocabulary is painted with" — a claim about a shared seam that
 /// did not exist until now.
+///
+/// # The route: chosen per draw by measured cost
+///
+/// The app forces `GSK_RENDERER=cairo`, and that renderer's texture node converts the
+/// texture's pixels (straight RGBA to premultiplied BGRA) on EVERY draw, with no cache,
+/// while a repeat node re-renders its child into a fresh tile-sized surface each frame
+/// (see [`surfacecache`] for the sourcing). There are two spellings, and neither is the
+/// cheaper one everywhere ([`spriteroute`] carries the measurement):
+///
+/// - the **cached surface**: the texture's pixels are converted once into a
+///   `cairo::ImageSurface` ([`surfacecache::cached_surface`]) and tiled by a
+///   `SurfacePattern` with `Extend::Repeat` inside ONE cairo node, the pattern matrix
+///   placing the tile origin at the anchor below. Nothing is converted per frame, but the
+///   node replays a cairo recording, which costs about two composites of the rect;
+/// - the **repeat node** (`tile_texture_via_gsk`, the spelling this function had before
+///   the cache): one conversion of the tile per frame plus one composite of the rect.
+///
+/// So a large tile over a small rect (a 64² tile over a 1000×30 rule) takes the cached
+/// surface, and a small tile repeated over a large rect (an 8² texture over a quote
+/// panel) keeps the repeat node; [`spriteroute::tile_route`] draws the line, by device
+/// `scale`, which is why the callers pass it. The repeat node is also the fallback when
+/// the cache declines the texture (cairo out of memory, or a surface too large to keep).
+///
+/// The two are pixel-identical for whole-pixel rects at scale 1 (`spritetests` renders
+/// both and compares), and equal in the interior and within a few levels on a fractional
+/// rect's partially covered border. At device scale 2 they differ only on the device
+/// pixel either side of each tile SEAM: the cached surface's REPEAT pattern resamples
+/// across the seam into the neighbouring tile, which is continuous for a tile drawn to
+/// repeat, while the repeat node upsamples each tile on its own with padded edges.
+/// `spritetests` pins that as the contract. On GTK 4.22.5 (a GNOME 50 runtime, measured)
+/// the repeat node itself, drawn onto a device-scale-2 cairo target, tiles at twice the
+/// period and leaves every other tile transparent, so it cannot serve as that oracle
+/// there; whether the app's own HiDPI frames hit the same path, where small tiles take
+/// the repeat node, was not measured. Those claims are measured on GTK 4.6.9 only;
+/// the 4.22 Cairo renderer was not re-run against either route (the macOS and Windows
+/// seats check that), and an exact-equality oracle there could differ by resampling.
+///
+/// Everything below that talks about `push_repeat`, `child_bounds` and clips describes
+/// the repeat-node spelling; the anchor it derived is what the pattern matrix reproduces.
+///
+/// # Under a snapshot transform (GTK 4.6.9 and 4.22.4)
+///
+/// `gtk_snapshot_append_cairo` (`gtksnapshot.c:1910-1911` at 4.6.9, `:2699-2700` at
+/// 4.22.4) applies `cairo_scale(S)` and then `cairo_translate(d)` with `d` already in
+/// scaled units, so under a snapshot scale with a translation — a CSS `transform:
+/// scale()` on the widget, for one — its context draws at `S·(p + d)` while its node's
+/// bounds are at `S·p + d`. [`append_sprite_cairo`] rebuilds the context's matrix from
+/// the node's own bounds, so the cached route paints where GSK's nodes would under any
+/// scale and translation, whichever order a GTK version applies them in.
 ///
 /// # The anchor, and why it is not a parameter
 ///
@@ -133,31 +188,32 @@ pub(crate) const TOOLTIP_HOVER_DRAIN: std::time::Duration = std::time::Duration:
 /// partway down the file", and the boundary moves with pane width and preview zoom
 /// because those are what decide the buffer y of any given line.
 ///
+/// The cairo route is exposed to the same ceiling in its own terms: the pattern matrix
+/// carries `-anchor`, and a literal-`0` anchor under the `translate(0, -yoffset)` that
+/// `snapshot_layer` leaves in force does not paint the right pixels at depth (MEASURED for
+/// this route: `a_tile_far_down_the_document_still_paints_with_the_right_phase` passes
+/// at 32 000 px and fails at 100 000 with the anchor at `0`, and passes at all of 32 000,
+/// 100 000 and 3 000 000 px with the nearest grid line; that test's mutation note records
+/// what the failure looked like). The nearest grid line keeps the composed offset a tile
+/// or two wide.
+///
 /// `floor` and not `round`: the anchor must be at or ABOVE the rect, so the tile row the
 /// rect's top samples is the one the grid actually places there.
 ///
-/// Natural size, not stretched: 1:1 pixels need no filter, and GSK 4.6's
-/// `append_texture` filters linearly with no choice (the variant that takes one is 4.10,
-/// GTK4Rs/AP-114). Tiling also means one cached texture per reference instead of one per
-/// decoration width, which a window resize would otherwise mint by the hundred.
+/// Natural size, not stretched: 1:1 pixels need no filter (a whole-pixel pattern offset
+/// samples exactly), and GSK 4.6's `append_texture` filters linearly with no choice (the
+/// variant that takes one is 4.10, GTK4Rs/AP-114). Tiling also means one cached texture
+/// per reference instead of one per decoration width, which a window resize would
+/// otherwise mint by the hundred.
 ///
-/// The same tile rect goes to `push_repeat` and to `append_texture`, and must: they bake
-/// through the same affine, and giving them different origins leaves the first
-/// `child_origin.y - texture_origin.y` rows of every tile empty.
-///
-/// **The repeat covers more than the rect, and a clip cuts it back** (GTK4Rs/AP-380). From
-/// GTK 4.22 the Cairo renderer draws a repeat node strip by strip and stretches each
-/// strip to the bottom of whatever clip is in force (`gsk/gskrepeatnode.c`, `gsk_repeat_node_draw_repeat`,
-/// `end_y = MAX (...)`). Inside the node's own bounds that clip is the view, so a short
-/// bar that crosses a tile-grid line painted its stripes down to the bottom of the view
-/// (MEASURED on GTK 4.22.4, Windows and macOS; GTK 4.6.9 fills exactly the node's bounds
-/// and never showed it). A clip pushed to the rect is NOT enough on its own: GTK emits no
-/// clip node when the clip contains the child's bounds (`gtksnapshot.c`, the
-/// `graphene_rect_contains_rect` early return), and a repeat node's bounds are the rect
-/// it was given. So the repeat is given the rect grown downward to the next grid line
-/// past it — always past it, so it is always strictly taller and the clip is always
-/// kept — and the clip is the rect. On GTK 4.6.9, where the fill is the repeat's own
-/// bounds, the clip is just as load-bearing: without it the whole grown area would paint.
+/// **The repeat covers more than the rect, and a clip cuts it back** (GTK4Rs/AP-380) — a
+/// property of the GSK spelling, which grows the repeat to the next grid line below the
+/// rect and clips to the rect (a clip alone is dropped when it contains the node's
+/// bounds, so the repeat must be strictly larger). The cairo route has no repeat node to
+/// stretch: its pattern is unbounded but the node paints only inside the bounds it was
+/// made with, and `the_tiles_paint_the_rect_and_nothing_outside_it` asserts that on
+/// pixels. That reasoning, and the test, cover 4.6.9; the 4.22 renderer's strip-fill was
+/// not re-run against this route.
 ///
 /// A zero or negative dimension — on either the rect or the texture — paints NOTHING
 /// rather than asking GSK for a degenerate repeat node. Two of the three call sites had
@@ -166,6 +222,7 @@ pub(crate) fn tile_texture(
     snapshot: &gtk::Snapshot,
     rect: &gtk::graphene::Rect,
     tex: &gtk::gdk::Texture,
+    scale: i32,
 ) {
     use gtk::gdk::prelude::TextureExt;
     let (tw, th) = (tex.width(), tex.height());
@@ -177,17 +234,166 @@ pub(crate) fn tile_texture(
     // `rect`. See "Why the anchor is the nearest grid line" above — the literal 0
     // silently paints nothing once the two are 32768 px apart.
     let anchor_y = (rect.y() / th as f32).floor() * th as f32;
-    let tile = gtk::graphene::Rect::new(rect.x(), anchor_y, tw as f32, th as f32);
+    let route = spriteroute::tile_route(tw, th, rect.width(), rect.height(), scale);
+    let Some(surface) = routed_surface(route, tex) else {
+        tile_texture_via_gsk(snapshot, rect, tex, anchor_y);
+        return;
+    };
+    // One cairo node over the rect: a SOURCE pattern repeated over the rect, its
+    // matrix the translation that puts the tile origin at `(rect.x(), anchor_y)`. The
+    // anchor is within one tile of the rect, so the pattern-to-device offset the pixman
+    // 16.16 ceiling is about stays small whatever the document depth. No grown repeat
+    // and no clip-containment dance: a cairo node paints only inside its bounds.
+    let pattern = gtk::cairo::SurfacePattern::create(&surface);
+    pattern.set_extend(gtk::cairo::Extend::Repeat);
+    pattern.set_matrix(gtk::cairo::Matrix::new(
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        -f64::from(rect.x()),
+        -f64::from(anchor_y),
+    ));
+    // No explicit clip: the node paints only inside the bounds it was made with, so the
+    // unbounded pattern cannot reach past the rect (measured, and tested).
+    let cr = append_sprite_cairo(snapshot, rect);
+    if cr.set_source(&pattern).is_ok() {
+        // cairo latches a failure on the context, and a failed paint leaves the node
+        // empty: there is nothing to recover and nothing else to draw instead.
+        let _ = cr.paint();
+    }
+}
+
+/// The texture's cached surface when `route` takes the cached spelling and the cache
+/// admits it; `None` sends the caller to GSK's node, the one fallback for every reason.
+fn routed_surface(
+    route: spriteroute::Route,
+    tex: &gtk::gdk::Texture,
+) -> Option<gtk::cairo::ImageSurface> {
+    match route {
+        spriteroute::Route::CachedSurface => surfacecache::cached_surface(tex),
+        spriteroute::Route::Gsk => None,
+    }
+}
+
+/// `snapshot.append_cairo(bounds)`, with the context's matrix rebuilt so user space maps
+/// onto the node exactly as the snapshot's transform maps `bounds` (see
+/// [`tile_texture`]'s "Under a snapshot transform").
+///
+/// The node's real bounds are the recording surface's extents, `S·bounds.origin + d`,
+/// and GTK leaves the scale `S` on the matrix; so `d` is recovered as the extents'
+/// origin less `S·bounds.origin`, and the matrix set to `p → S·p + d` directly. A
+/// non-affine transform reaches here as a unit scale (GTK wraps the node in a transform
+/// node instead), and then this changes nothing.
+fn append_sprite_cairo(
+    snapshot: &gtk::Snapshot,
+    bounds: &gtk::graphene::Rect,
+) -> gtk::cairo::Context {
+    let cr = snapshot.append_cairo(bounds);
+    let m = cr.matrix();
+    let extents = gtk::cairo::RecordingSurface::try_from(cr.target())
+        .ok()
+        .and_then(|r| r.extents());
+    if let Some(e) = extents {
+        cr.set_matrix(gtk::cairo::Matrix::new(
+            m.xx(),
+            0.0,
+            0.0,
+            m.yy(),
+            e.x() - m.xx() * f64::from(bounds.x()),
+            e.y() - m.yy() * f64::from(bounds.y()),
+        ));
+    }
+    cr
+}
+
+/// The repeat-node spelling: `tile_texture`'s route for a tile small next to its rect
+/// (`spriteroute`), its fallback when the cache declines a texture (too large to keep, or
+/// cairo out of memory), and the pixel oracle the tests compare the cached route to.
+fn tile_texture_via_gsk(
+    snapshot: &gtk::Snapshot,
+    rect: &gtk::graphene::Rect,
+    tex: &gtk::gdk::Texture,
+    anchor_y: f32,
+) {
+    use gtk::gdk::prelude::TextureExt;
+    let (tw, th) = (tex.width() as f32, tex.height() as f32);
+    let tile = gtk::graphene::Rect::new(rect.x(), anchor_y, tw, th);
     // Grown to the first grid line strictly below the rect's bottom, so the clip below
-    // never contains it (see "The repeat covers more than the rect" above). Starting on
-    // the anchor keeps it within two tile rows of the rect, far from pixman's ceiling.
-    let below = ((rect.y() + rect.height()) / th as f32).floor() * th as f32 + th as f32;
+    // never contains it (GTK4Rs/AP-380).
+    let below = ((rect.y() + rect.height()) / th).floor() * th + th;
     let repeat = gtk::graphene::Rect::new(rect.x(), anchor_y, rect.width(), below - anchor_y);
     snapshot.push_clip(rect);
     snapshot.push_repeat(&repeat, Some(&tile));
     snapshot.append_texture(tex, &tile);
     snapshot.pop();
     snapshot.pop();
+}
+
+/// Paint `tex` once, stretched to `dst` and clipped to `clip`.
+///
+/// Two spellings, chosen by device `scale` ([`spriteroute::single_route`], which carries
+/// the measurement): GSK's texture node, which converts the texture inside GTK on every
+/// draw but diffs as unchanged when neither it nor its bounds change, so an untouched
+/// sprite outside a frame's damage is not redrawn at all; or a cairo node over the
+/// texture's [`surfacecache`] surface, which converts nothing but cannot be diffed, so it
+/// is redrawn on every re-snapshot of its widget. The cairo node draws a sprite two to four
+/// times more cheaply at scale 1 and gains nothing at scale 2, so scale 1 takes it.
+///
+/// The cairo spelling mirrors
+/// `gsk_texture_node_draw` (4.6.9): a pattern with `Extend::Pad`, scaled from the
+/// texture's size to `dst`, filling exactly `dst`. PAD matters off the 1:1 case: at a
+/// fractional `dst` or a device scale of 2 the resampler reads half a source pixel past
+/// the edge, and PAD repeats the edge pixel there where `Extend::None` would blend in
+/// transparency and fringe every sprite.
+///
+/// The node is sized to what can actually paint — `dst ∩ clip`, grown to whole pixels —
+/// so it reports no more damage than the sprite (a scene corner inside a whole quote
+/// panel used to report the panel), and an empty intersection paints nothing at all.
+/// The geometry is [`spriteroute::single_plan`]'s; this only carries it out.
+fn paint_texture(
+    snapshot: &gtk::Snapshot,
+    tex: &gtk::gdk::Texture,
+    dst: &gtk::graphene::Rect,
+    clip: &gtk::graphene::Rect,
+    scale: i32,
+) {
+    use gtk::gdk::prelude::TextureExt;
+    let Some(plan) = spriteroute::single_plan(dst, clip, tex.width(), tex.height()) else {
+        return;
+    };
+    let Some(surface) = routed_surface(spriteroute::single_route(scale), tex) else {
+        snapshot.push_clip(clip);
+        snapshot.append_texture(tex, dst);
+        snapshot.pop();
+        return;
+    };
+    let cr = append_sprite_cairo(snapshot, &plan.node);
+    if let Some(c) = plan.clip {
+        cr.rectangle(
+            f64::from(c.x()),
+            f64::from(c.y()),
+            f64::from(c.width()),
+            f64::from(c.height()),
+        );
+        cr.clip();
+    }
+    let pattern = gtk::cairo::SurfacePattern::create(&surface);
+    pattern.set_extend(gtk::cairo::Extend::Pad);
+    let mut matrix = gtk::cairo::Matrix::identity();
+    matrix.scale(plan.scale.0, plan.scale.1);
+    matrix.translate(-plan.origin.0, -plan.origin.1);
+    pattern.set_matrix(matrix);
+    if cr.set_source(&pattern).is_ok() {
+        cr.rectangle(
+            f64::from(dst.x()),
+            f64::from(dst.y()),
+            f64::from(dst.width()),
+            f64::from(dst.height()),
+        );
+        // As in `tile_texture`: a latched failure leaves the node empty, nothing to redo.
+        let _ = cr.fill();
+    }
 }
 
 /// Draw `sprite` ONCE into `rect`, fitted by HEIGHT and anchored to the right edge.
@@ -223,40 +429,44 @@ pub(crate) fn tile_texture(
 ///
 /// `frames` supplies the pixels — an animated scene's current frame (TDD 27.9).
 ///
+/// Painted by `paint_texture`: at device scale 1 through a cairo node over the
+/// texture's cached surface, so a repaint converts no pixels ([`surfacecache`]); at
+/// HiDPI through GSK's texture node ([`spriteroute::single_route`] has the measurement).
+///
 /// Returns `false` — painting nothing — when the rect is degenerate or the sprite will
 /// not decode, this vocabulary's inert-by-default failure.
 pub(crate) fn draw_scene_into(
     snapshot: &gtk::Snapshot,
     rect: &gtk::graphene::Rect,
     sprite: &crate::sprite::SpriteRef,
+    scale: i32,
     frames: crate::animation::sprites::Frames<'_>,
 ) -> bool {
-    use gtk::gdk::prelude::TextureExt;
     let h = rect.height().round() as i32;
     if h <= 0 || rect.width() <= 0.0 {
         return false;
     }
-    let Some(natural) = crate::sprite::texture(sprite) else {
-        return false;
-    };
-    let (nw, nh) = (natural.width(), natural.height());
-    if nw <= 0 || nh <= 0 {
-        return false;
-    }
-    let w = ((f64::from(nw) * f64::from(h) / f64::from(nh)).round() as i32).max(1);
-    let Some(tex) = frames.scaled(sprite, w, h) else {
-        return false;
-    };
-    let dst = gtk::graphene::Rect::new(
-        rect.x() + rect.width() - w as f32,
-        rect.y(),
-        w as f32,
-        h as f32,
-    );
-    snapshot.push_clip(rect);
-    snapshot.append_texture(&tex, &dst);
-    snapshot.pop();
-    true
+    draw_scene(
+        snapshot,
+        rect,
+        sprite,
+        scale,
+        frames,
+        |nw, nh| {
+            (
+                ((f64::from(nw) * f64::from(h) / f64::from(nh)).round() as i32).max(1),
+                h,
+            )
+        },
+        |w, h| {
+            gtk::graphene::Rect::new(
+                rect.x() + rect.width() - w as f32,
+                rect.y(),
+                w as f32,
+                h as f32,
+            )
+        },
+    )
 }
 
 /// Draw `sprite` ONCE in one of `rect`'s CORNERS, at its natural size scaled by
@@ -290,6 +500,10 @@ pub(crate) fn draw_scene_into(
 ///
 /// `frames` supplies the pixels — an animated scene's current frame (TDD 27.9).
 ///
+/// Painted by `paint_texture`: at device scale 1 through a cairo node over the
+/// texture's cached surface, so a repaint converts no pixels ([`surfacecache`]); at
+/// HiDPI through GSK's texture node ([`spriteroute::single_route`] has the measurement).
+///
 /// Returns `false` — painting nothing — when the rect is degenerate or the sprite will
 /// not resample.
 pub(crate) fn draw_scene_corner(
@@ -298,12 +512,55 @@ pub(crate) fn draw_scene_corner(
     sprite: &crate::sprite::SpriteRef,
     anchor: crate::theme::SceneAnchor,
     zoom: f64,
+    scale: i32,
     frames: crate::animation::sprites::Frames<'_>,
 ) -> bool {
-    use gtk::gdk::prelude::TextureExt;
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return false;
     }
+    draw_scene(
+        snapshot,
+        rect,
+        sprite,
+        scale,
+        frames,
+        |nw, nh| {
+            (
+                ((f64::from(nw) * zoom).round() as i32).max(1),
+                ((f64::from(nh) * zoom).round() as i32).max(1),
+            )
+        },
+        |w, h| {
+            // Placement is `SceneAnchor::offset`'s, shared with the PDF sink so the two
+            // cannot put one theme's scene in different corners.
+            let (dx, dy) = anchor.offset(
+                f64::from(rect.width() - w as f32),
+                f64::from(rect.height() - h as f32),
+            );
+            gtk::graphene::Rect::new(
+                rect.x() + dx as f32,
+                rect.y() + dy as f32,
+                w as f32,
+                h as f32,
+            )
+        },
+    )
+}
+
+/// The shared body of the two scene draws: `sprite`'s natural size → `size` (the draw
+/// size from it) → the resampled frame at that size → `place` (where it lands) → painted
+/// clipped to `rect`. `false`, painting nothing, when the sprite will not decode or
+/// resample.
+fn draw_scene(
+    snapshot: &gtk::Snapshot,
+    rect: &gtk::graphene::Rect,
+    sprite: &crate::sprite::SpriteRef,
+    scale: i32,
+    frames: crate::animation::sprites::Frames<'_>,
+    size: impl FnOnce(i32, i32) -> (i32, i32),
+    place: impl FnOnce(i32, i32) -> gtk::graphene::Rect,
+) -> bool {
+    use gtk::gdk::prelude::TextureExt;
     let Some(natural) = crate::sprite::texture(sprite) else {
         return false;
     };
@@ -311,26 +568,11 @@ pub(crate) fn draw_scene_corner(
     if nw <= 0 || nh <= 0 {
         return false;
     }
-    let w = ((f64::from(nw) * zoom).round() as i32).max(1);
-    let h = ((f64::from(nh) * zoom).round() as i32).max(1);
+    let (w, h) = size(nw, nh);
     let Some(tex) = frames.scaled(sprite, w, h) else {
         return false;
     };
-    // Placement is `SceneAnchor::offset`'s, shared with the PDF sink so the two cannot
-    // put one theme's scene in different corners.
-    let (dx, dy) = anchor.offset(
-        f64::from(rect.width() - w as f32),
-        f64::from(rect.height() - h as f32),
-    );
-    let dst = gtk::graphene::Rect::new(
-        rect.x() + dx as f32,
-        rect.y() + dy as f32,
-        w as f32,
-        h as f32,
-    );
-    snapshot.push_clip(rect);
-    snapshot.append_texture(&tex, &dst);
-    snapshot.pop();
+    paint_texture(snapshot, &tex, &place(w, h), rect, scale);
     true
 }
 
@@ -352,6 +594,10 @@ pub(crate) fn draw_scene_corner(
 ///
 /// `frames` supplies the pixels — an animated sprite's current frame (TDD 27.9).
 ///
+/// Painted by `paint_texture`: at device scale 1 through a cairo node over the
+/// texture's cached surface, so a repaint converts no pixels ([`surfacecache`]); at
+/// HiDPI through GSK's texture node ([`spriteroute::single_route`] has the measurement).
+///
 /// Returns `false` — painting nothing — when the rect is degenerate or the sprite will
 /// not resample, which is this vocabulary's inert-by-default failure: the caller then
 /// draws whatever the decoration would have been without a sprite.
@@ -359,6 +605,7 @@ pub(crate) fn draw_sprite_into(
     snapshot: &gtk::Snapshot,
     rect: &gtk::graphene::Rect,
     sprite: &crate::sprite::SpriteRef,
+    scale: i32,
     frames: crate::animation::sprites::Frames<'_>,
 ) -> bool {
     let w = rect.width().round() as i32;
@@ -369,17 +616,10 @@ pub(crate) fn draw_sprite_into(
     let Some(tex) = frames.scaled(sprite, w, h) else {
         return false;
     };
-    snapshot.append_texture(&tex, rect);
+    paint_texture(snapshot, &tex, rect, rect, scale);
     true
 }
 
-/// Unparent every child of a custom `GtkWidget` subclass.
-///
-/// **Contract:** a custom widget that parents its children with `set_parent`
-/// (rather than delegating to a layout manager / container that owns them) must
-/// unparent every child in its `dispose`. GTK does **not** do this automatically
-/// for custom widget subclasses; skipping it leaks the children and emits
-/// finalize-time warnings. Call this once from `dispose`.
 /// **Paint one band into `rect`** — the sprite → gradient → flat precedence, the
 /// rounded clip, and the scene that composites over whichever of those painted.
 ///
@@ -391,6 +631,9 @@ pub(crate) fn draw_sprite_into(
 /// is iterated, how the extent is measured, how the decoration is resolved); everything
 /// below it is identical, and was already once maintained in two copies that diverged
 /// (`codeview::bandpaint`'s own header records what that cost).
+///
+/// `scale` is the painting widget's device scale factor, which decides how a tiled
+/// sprite is painted ([`tile_texture`]).
 ///
 /// `radius` is a FINAL pixel radius — already scaled by zoom and clamped to the rect by
 /// `decorplan::band_corner_radius`. It is taken rather than derived so this function
@@ -406,6 +649,7 @@ pub(crate) fn paint_band_into(
     decor: &crate::theme::Band<'_>,
     radius: f32,
     zoom: f64,
+    scale: i32,
     frames: crate::animation::sprites::Frames<'_>,
 ) {
     use gtk::gsk;
@@ -423,7 +667,7 @@ pub(crate) fn paint_band_into(
     // one lets the colour bleed through (SCHEMA § Key naming).
     let tiled = decor.sprite.and_then(|r| frames.natural(r));
     match tiled {
-        Some(tex) => tile_texture(snapshot, rect, &tex),
+        Some(tex) => tile_texture(snapshot, rect, &tex, scale),
         None => match decor.without_sprite() {
             Some(crate::theme::BandPaint::Gradient { from, to }) => snapshot
                 .append_linear_gradient(
@@ -452,8 +696,8 @@ pub(crate) fn paint_band_into(
     // instead of being rescaled by whatever height the heading happens to have.
     if let Some(scene) = decor.scene {
         match decor.scene_anchor {
-            Some(corner) => draw_scene_corner(snapshot, rect, scene, corner, zoom, frames),
-            None => draw_scene_into(snapshot, rect, scene, frames),
+            Some(corner) => draw_scene_corner(snapshot, rect, scene, corner, zoom, scale, frames),
+            None => draw_scene_into(snapshot, rect, scene, scale, frames),
         };
     }
     if radius > 0.0 {
@@ -461,263 +705,18 @@ pub(crate) fn paint_band_into(
     }
 }
 
+/// Unparent every child of a custom `GtkWidget` subclass.
+///
+/// **Contract:** a custom widget that parents its children with `set_parent`
+/// (rather than delegating to a layout manager / container that owns them) must
+/// unparent every child in its `dispose`. GTK does **not** do this automatically
+/// for custom widget subclasses; skipping it leaks the children and emits
+/// finalize-time warnings. Call this once from `dispose`.
 pub(crate) fn unparent_all_children(widget: &impl IsA<gtk::Widget>) {
     while let Some(child) = widget.first_child() {
         child.unparent();
     }
 }
 
-/// Gated on the integration feature: `gtk::Snapshot::new()` needs a live GTK, so these
-/// bodies cannot run under a plain `cargo test`. `#[gtktest::test]`, never `#[gtk::test]`
-/// — the latter is rejected by `cargo xtask lint-references` check 5 and would leave the
-/// bodies absent from the portable main-thread run (`sdd/POLICY.md`).
 #[cfg(all(test, feature = "gtk-integration-tests"))]
-mod tile_tests {
-    use super::{paint_band_into, tile_texture};
-    use gtk::graphene;
-
-    /// A 2×2 texture, built from bytes rather than decoded — no display, no loader.
-    fn tex() -> gtk::gdk::Texture {
-        use gtk::glib::object::Cast;
-        let bytes = gtk::glib::Bytes::from_owned(vec![0xffu8; 2 * 2 * 4]);
-        gtk::gdk::MemoryTexture::new(2, 2, gtk::gdk::MemoryFormat::R8g8b8a8, &bytes, 2 * 4)
-            .upcast::<gtk::gdk::Texture>()
-    }
-
-    /// **A degenerate rect or texture paints NOTHING.**
-    ///
-    /// Two of the three call sites this seam replaced had no such guard, so folding it
-    /// in here is the whole point of there being a seam. Asserted on the produced render
-    /// node: an empty snapshot yields `None`, and a repeat node over a zero-area rect is
-    /// exactly the shape that reads as "the decoration is missing" with no warning.
-    #[gtktest::test]
-    fn a_zero_dimension_produces_no_node_at_all() {
-        use gtk::prelude::SnapshotExt;
-        let t = tex();
-        // Zero only: `graphene::Rect::new` NORMALISES a negative extent (a
-        // `(0, 0, -4, 10)` rect comes back as `(-4, 0, 4, 10)`), so a negative width
-        // cannot reach the guard through this constructor and asserting it would be
-        // asserting graphene's behaviour, not ours. The guard still tests `<= 0.0`,
-        // because a rect built some other way is not this constructor's promise.
-        for rect in [
-            graphene::Rect::new(0.0, 0.0, 0.0, 10.0),
-            graphene::Rect::new(0.0, 0.0, 10.0, 0.0),
-        ] {
-            let snapshot = gtk::Snapshot::new();
-            tile_texture(&snapshot, &rect, &t);
-            assert!(
-                snapshot.to_node().is_none(),
-                "a {rect:?} tile must paint nothing"
-            );
-        }
-        // The control: a real rect DOES produce a node, so the assertions above are
-        // about the guard and not about the seam painting nothing ever.
-        let snapshot = gtk::Snapshot::new();
-        tile_texture(&snapshot, &graphene::Rect::new(0.0, 0.0, 10.0, 10.0), &t);
-        assert!(snapshot.to_node().is_some());
-    }
-
-    /// **The tile grid is anchored at `(rect.x(), a document grid line)`, and BOTH halves
-    /// are load-bearing.**
-    ///
-    /// This test used to assert the opposite of the truth. It drove a `TileOrigin` enum
-    /// and asserted that the `codeview` sites' choice — the rect's own top-left — was
-    /// what made "the phase travel with the document". It does not:
-    /// `codeview::geometry::span_card_y_extent` clamps a span's `top` to the viewport, so
-    /// anchoring at the rect nails the pattern to the SCREEN. Measured on the blockquote
-    /// bar as a bar column that stayed pixel-identical (AE=0) across a 176px scroll while
-    /// the text scrolled under it. The enum is gone; this asserts the one anchor left.
-    ///
-    /// Three assertions, because the axes fail differently and independently:
-    /// y must be ON the document's own grid (a multiple of the tile height — what
-    /// survives the viewport clamp and keeps the phase travelling with the text), y must
-    /// also be WITHIN one tile of the rect (the literal `0` is on the grid but paints
-    /// nothing once it is 32768 px away — see `tile_texture`'s docs), and x must be the
-    /// rect's own (a `0` there samples the tile at `rect.x() % tile_w` and slices the
-    /// sprite horizontally at every decoration that does not begin on a tile boundary —
-    /// the bug a fix for the y half alone introduces, and one that is visible in a
-    /// screenshot).
-    ///
-    /// **Mutation check (all killed, singly):** `(0.0, 0.0)` fails the x assertion;
-    /// `(rect.x(), rect.y())` fails the on-grid assertion; `(rect.x(), 0.0)` fails the
-    /// proximity assertion. None is visible in `RenderNode`'s `Debug`, which prints only
-    /// the node's OWN bounds — identical under every anchor, so a formatted comparison
-    /// would pass whatever this code did (GEP-10).
-    #[gtktest::test]
-    fn the_tile_grid_is_anchored_at_the_rects_x_and_a_document_grid_line() {
-        let t = tex();
-        let tile_h = {
-            use gtk::gdk::prelude::TextureExt;
-            t.height() as f32
-        };
-        // A rect at neither axis' origin, and a y far enough down that the on-grid and
-        // proximity assertions cannot both be satisfied by the literal 0.
-        let rect = graphene::Rect::new(3.0, 40007.0, 10.0, 10.0);
-        let (x, y) = {
-            use gtk::prelude::SnapshotExt;
-            let snapshot = gtk::Snapshot::new();
-            tile_texture(&snapshot, &rect, &t);
-            let node = snapshot.to_node().expect("a real rect renders");
-            let repeat = node
-                .downcast::<gtk::gsk::ClipNode>()
-                .expect("tile_texture emits a clip over the repeat")
-                .child()
-                .downcast::<gtk::gsk::RepeatNode>()
-                .expect("tile_texture emits a repeat node inside the clip");
-            // The CHILD bounds of the repeat node, which is where the phase lives.
-            let child = repeat.child_bounds();
-            (child.x(), child.y())
-        };
-        assert_eq!(
-            y % tile_h,
-            0.0,
-            "the tile grid must anchor y on the DOCUMENT's own grid — a multiple of the \
-             tile height: that is what survives span_card_y_extent's viewport clamp and \
-             keeps the phase travelling with the text as the reader scrolls (got {y})"
-        );
-        assert!(
-            y <= rect.y() && rect.y() - y < tile_h,
-            "the tile grid must anchor y WITHIN ONE TILE at or above the rect: the Cairo \
-             renderer draws a repeat node as nothing once its child bounds sit 32768 px \
-             from its bounds, so a decoration far down a long document vanishes with no \
-             warning (got {y} for a rect at {})",
-            rect.y()
-        );
-        assert_eq!(
-            x,
-            rect.x(),
-            "the tile grid must take x from the RECT: a 0 here samples the tile at \
-             rect.x() % tile_w and slices the sprite down its left edge (got {x})"
-        );
-    }
-
-    /// **The tiles paint the rect and nothing outside it** (`tile_texture`'s docs, "The
-    /// repeat covers more than the rect").
-    ///
-    /// Drawn through Cairo directly (`RenderNode::draw`), the path the app's
-    /// `GSK_RENDERER=cairo` takes, onto a surface much taller than the rect, so the clip in
-    /// force around the node is the surface: the condition under which GTK 4.22's Cairo
-    /// repeat stretched each strip to the bottom of the view. The rect crosses a grid
-    /// line, which is what made the second strip.
-    ///
-    /// Mutation checks: without the clip, this fails on GTK 4.6.9 (Linux), which fills
-    /// the whole grown repeat. With the old body (a repeat over the rect alone, no clip)
-    /// it is expected to fail on GTK 4.22.4 (the Windows and macOS legs) and passes on
-    /// GTK 4.6.9, whose Cairo repeat never painted outside its own bounds.
-    #[gtktest::test]
-    fn the_tiles_paint_the_rect_and_nothing_outside_it() {
-        use gtk::prelude::SnapshotExt;
-        let bytes = gtk::glib::Bytes::from_owned(vec![0xffu8; 8 * 8 * 4]);
-        let t: gtk::gdk::Texture = gtk::glib::object::Cast::upcast(gtk::gdk::MemoryTexture::new(
-            8,
-            8,
-            gtk::gdk::MemoryFormat::R8g8b8a8,
-            &bytes,
-            8 * 4,
-        ));
-        // Rows 5..11 cross the grid line at 8.
-        let rect = graphene::Rect::new(4.0, 5.0, 20.0, 6.0);
-        let snapshot = gtk::Snapshot::new();
-        tile_texture(&snapshot, &rect, &t);
-        let node = snapshot.to_node().expect("a real rect renders");
-
-        let (w, h) = (32, 48);
-        let mut surface =
-            gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, w, h).unwrap();
-        {
-            let cr = gtk::cairo::Context::new(&surface).unwrap();
-            node.draw(&cr);
-        }
-        surface.flush();
-        let stride = surface.stride() as usize;
-        let data = surface.data().unwrap();
-        let alpha = |x: i32, y: i32| data[y as usize * stride + x as usize * 4 + 3];
-        let mut outside = Vec::new();
-        for y in 0..h {
-            for x in 0..w {
-                let inside = (4..24).contains(&x) && (5..11).contains(&y);
-                if inside {
-                    assert_eq!(alpha(x, y), 0xff, "the rect is painted at ({x}, {y})");
-                } else if alpha(x, y) != 0 {
-                    outside.push((x, y));
-                }
-            }
-        }
-        assert!(
-            outside.is_empty(),
-            "nothing is painted outside the rect; {} pixels were, first {:?}",
-            outside.len(),
-            outside.first()
-        );
-    }
-
-    /// **A corner-anchored scene lands in the corner the theme named, at its own size.**
-    ///
-    /// Driven through `paint_band_into` rather than `draw_scene_corner` directly, because
-    /// the thing worth pinning is the DISPATCH: a band whose theme states an anchor must
-    /// take the corner path, and one that states none must keep the fitted path. Asserted
-    /// on the produced texture node's bounds, which is where the placement actually
-    /// lands — the arithmetic itself is unit-tested display-free in `theme::value`.
-    ///
-    /// ⚠️ The unanchored control is the load-bearing half: without it, a painter that
-    /// pinned EVERY scene to a corner would satisfy all four corner assertions and break
-    /// every theme shipped before this key (TDD 18.2).
-    #[gtktest::test]
-    fn a_scene_takes_the_corner_its_anchor_names_and_none_without_one() {
-        use crate::theme::SceneAnchor;
-        use gtk::prelude::SnapshotExt;
-
-        // A COMPILED-IN sprite, so the pixels come from this binary rather than from a
-        // file an admission check would have to let through first — the same route the
-        // sink sweep takes for exactly that reason (`theme::tests::sinks`).
-        let sprite = crate::sprite::SpriteRef::Compiled("sprites/copper-plate.png");
-        let (sw, sh) = (24.0, 24.0); // copper-plate's own size; drawn at zoom 1.0
-        let rect = graphene::Rect::new(100.0, 200.0, 400.0, 40.0);
-        let bounds_for = |anchor: Option<SceneAnchor>| {
-            let decor = crate::theme::Band {
-                sprite: None,
-                scene: Some(&sprite),
-                scene_anchor: anchor,
-                gradient: None,
-                flat: None,
-            };
-            let snapshot = gtk::Snapshot::new();
-            paint_band_into(
-                &snapshot,
-                &rect,
-                &decor,
-                0.0,
-                1.0,
-                crate::animation::sprites::Frames::still(),
-            );
-            let node = snapshot.to_node().expect("a scene paints a node");
-            node.bounds()
-        };
-        for (anchor, want) in [
-            (SceneAnchor::TopLeft, (rect.x(), rect.y())),
-            (
-                SceneAnchor::TopRight,
-                (rect.x() + rect.width() - sw, rect.y()),
-            ),
-            (
-                SceneAnchor::BottomLeft,
-                (rect.x(), rect.y() + rect.height() - sh),
-            ),
-            (
-                SceneAnchor::BottomRight,
-                (rect.x() + rect.width() - sw, rect.y() + rect.height() - sh),
-            ),
-        ] {
-            let b = bounds_for(Some(anchor));
-            assert_eq!((b.x(), b.y()), want, "{anchor:?} landed at {b:?}");
-        }
-        // Unanchored: FITTED to the band's height, so the box is as tall as the rect —
-        // a different rendering, not a different position.
-        let fitted = bounds_for(None);
-        assert_eq!(
-            fitted.height(),
-            rect.height(),
-            "an unanchored scene is fitted to the band's height: {fitted:?}"
-        );
-    }
-}
+mod spritetests;

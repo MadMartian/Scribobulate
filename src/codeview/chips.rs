@@ -106,7 +106,13 @@ pub(super) fn draw(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
             // Through the SHARED resample-and-draw seam (the twin of
             // `tile_texture`).
             let sprite_drawn = chip_decor.sprite.is_some_and(|sprite| {
-                crate::widgets::draw_sprite_into(snapshot, &rect, sprite, ctx.frames())
+                crate::widgets::draw_sprite_into(
+                    snapshot,
+                    &rect,
+                    sprite,
+                    gtk::prelude::WidgetExt::scale_factor(view),
+                    ctx.frames(),
+                )
             });
             // A sprite that will not decode falls back to the flat fill —
             // degrading, not erasing.

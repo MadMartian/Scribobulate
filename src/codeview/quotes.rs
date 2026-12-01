@@ -119,7 +119,9 @@ pub(super) fn draw_panel(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
             // it — `tile_texture` anchors at the document, and its docs carry the
             // measurement. A panel tile that phased off the viewport would slide under
             // the quoted text as the reader scrolled.
-            Some(tex) => crate::widgets::tile_texture(snapshot, &rect, tex),
+            Some(tex) => {
+                crate::widgets::tile_texture(snapshot, &rect, tex, ctx.view.scale_factor())
+            }
             // Either the theme states no tile, or the one it states would not decode.
             // Both degrade to the flat fill, and a theme that stated only the tile gets
             // no panel at all rather than a guessed colour — `sdd/THEMING.md`'s
@@ -176,6 +178,7 @@ fn draw_panel_scene(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
             // rather than for this one moved.
             crate::theme::SceneAnchor::BottomRight,
             zoom,
+            gtk::prelude::WidgetExt::scale_factor(ctx.view),
             ctx.frames(),
         );
     }
@@ -282,7 +285,9 @@ pub(super) fn draw_accent_bar(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
             // (the panel fill, the flat bar) and wrong for the one that
             // carries a phase — same extent, one more consumer than it was
             // designed for.
-            Some(tex) => crate::widgets::tile_texture(snapshot, &rect, tex),
+            Some(tex) => {
+                crate::widgets::tile_texture(snapshot, &rect, tex, ctx.view.scale_factor())
+            }
             // Either the theme states no sprite, or the one it states
             // would not decode. Both degrade to the flat bar rather than
             // leaving a gap, which is `sdd/THEMING.md`'s inert-by-default

@@ -801,6 +801,10 @@ pub(crate) fn clear_cache() {
     SURFACES.with(|c| c.borrow_mut().clear());
     ANIMATION_BYTES.with(|c| c.borrow_mut().clear());
     INADMISSIBLE.with(|c| c.borrow_mut().clear());
+    // The painters' converted copies of these rasters (`widgets::surfacecache`). Without
+    // this they would wait for a miss to be pruned, and a switch to a theme with no
+    // sprites paints nothing that misses.
+    crate::widgets::surfacecache::clear();
 }
 
 /// How many decoded forms the caches currently hold, including memoised failures.
@@ -816,7 +820,10 @@ pub(crate) fn clear_cache() {
 /// see the biggest cache reports zero while the bytes are still held, which is the
 /// direction that reads as success. `clear_cache` has always cleared all four; only
 /// the measurement was short. It also counts the refusal memo, `INADMISSIBLE`, so a
-/// theme switch is seen to forget a refusal as well as a raster.
+/// theme switch is seen to forget a refusal as well as a raster, and the painters'
+/// converted copies in `widgets::surfacecache`, which outlive the texture they were
+/// made from: an oracle that watched only the textures finalize would pass while
+/// those copies stayed resident.
 #[cfg(test)]
 pub(crate) fn occupancy() -> usize {
     NATURAL.with(|c| c.borrow().len())
@@ -824,6 +831,7 @@ pub(crate) fn occupancy() -> usize {
         + SURFACES.with(|c| c.borrow().len())
         + ANIMATION_BYTES.with(|c| c.borrow().len())
         + INADMISSIBLE.with(|c| c.borrow().len())
+        + crate::widgets::surfacecache::occupancy().0
 }
 
 #[cfg(test)]
@@ -1561,18 +1569,26 @@ mod tests {
     /// TDD 18.58 — switching the active theme drops every decoded form, and
     /// selecting the sprite theme again still decodes. The occupancy going to
     /// zero is the cache half; the WeakRef test below is the GObject half.
+    ///
+    /// The painters' converted surface is among the forms: it is made here from the
+    /// resampled texture, which the switch then frees, and nothing is painted after
+    /// the switch — the System theme has no sprite to paint — so no miss would ever
+    /// prune it. Mutation check (killed): dropping `surfacecache::clear` from
+    /// `clear_cache` leaves that entry counted and fails the first zero.
     #[test]
     fn switching_the_active_theme_drops_decoded_sprites_and_they_reload() {
         clear_cache();
         let (key, _) = BUILTIN_SPRITES[0];
         let r = SpriteRef::Compiled(key);
         assert!(texture(&r).is_some());
-        assert!(scaled(&r, 8, 8).is_some());
+        let resampled = scaled(&r, 8, 8).expect("resamples");
         assert!(surface(&r).is_some());
+        assert!(crate::widgets::surfacecache::cached_surface(&resampled).is_some());
+        drop(resampled);
         let n = occupancy();
         assert!(
-            n >= 3,
-            "positive control: a decode of all three forms must occupy the cache, got {n}"
+            n >= 4,
+            "positive control: a decode of all four forms must occupy the caches, got {n}"
         );
 
         crate::theme::set_active(crate::theme::SYSTEM_ID);
