@@ -91,6 +91,12 @@ menus would stop showing the shortcuts.
 
 ## Recommendation
 
+> **Expect to revise this plan.** Keyboard layouts differ by country and by platform, and
+> many shortcut claims here can only be settled by testing on real layouts, not on
+> paper. When testing an iteration turns up a new obstacle or constraint, changing course
+> is expected: update this plan with the new decision and its reason, then continue.
+> Sticking to a choice that testing has disproved is the mistake, not the pivot.
+
 **Approach 1.** It is the only option that meets all three goals: customisation, each
 platform's own conventions, and a keymap a person can read whole. The three-file
 duplication is the price, and it is paid with a guard rather than with structure.
@@ -115,7 +121,8 @@ Shape of the work, in order:
 6. **User overlay**: load, merge, report problems.
 7. **Docs**: SCHEMA (file format and search path), TECH (module map), CAM (the Command
    CAM accelerator row now names the keymap), POLICY (the single-source-of-truth rule
-   now names the keymap files), and `tests/MANUAL-TEST.md`.
+   now names the keymap files), and `tests/MANUAL-TEST.md` (a check per platform that each
+   shipped shortcut fires, the owner of the shortcut-rule claims).
 
 Steps 1–3 and 5 change no behaviour, and the guards prove it. Steps 4 and 6 are the
 features.
@@ -155,14 +162,37 @@ features.
   - not on that platform's never-bind list (below);
   - no Alt on Linux or Windows (Alt+letter opens menus), no Option on macOS (Option
     composes characters first);
-  - no Shift on a digit or punctuation key: GTK's matcher only case-maps letters, so
-    Ctrl+Shift+1 or Ctrl+Shift+] never fires (GTK4Rs/AP-51);
+  - a punctuation shortcut names the character the reader types (`Ctrl+*`, `Ctrl+_`),
+    never Shift plus the key under it: GTK's matcher only case-maps letters, so
+    Ctrl+Shift+8 or Ctrl+Shift+] never fires, while Ctrl+* does (GTK4Rs/AP-51; Zoom In's
+    Ctrl++ and Help's Ctrl+? already work this way). A character that also has a keypad
+    key gets the keypad key as its alternate;
+  - an exception to these rules (Save All's Alt) is written in the keymap files and
+    nowhere else: the code that loads and applies keymaps has no per-command or
+    per-platform branches;
   - the same letter on every platform where possible, Ctrl on Linux and Windows and Cmd
     on macOS, so a reader moving between machines finds the same key.
   Commands whose current shortcut already meets the rules keep it (Focus Here Ctrl+J,
   the F8 and Shift+F8/F9 sidebar keys, Strikethrough, Superscript, Subscript, Insert
   Table, and Code Span everywhere but macOS, where Cmd+` switches windows). The rest get
   new ones, proposed in "Our own shortcuts" below.
+- **Every line says what it does, in a comment.** Each binding in the shipped files
+  ends with a comment naming the command as the menu shows it, so a person reading the
+  file sees what a shortcut does without knowing action names. It is for reading only:
+  the loader ignores it and nothing checks it. Steps 2–4 write it when they generate the
+  files.
+
+  ```toml
+  "win.save-all"            = ["Ctrl+Alt+S"]          # Save All
+  "win.view-mode::preview"  = ["Ctrl+*", "Ctrl+Num*"] # Preview
+  "win.format::hr"          = ["Ctrl+_"]              # Horizontal Bar
+  ```
+- **The shortcut rules are not checked by an automated test.** An exception is just a
+  different line in one platform's file, with its reason in a comment, and nothing in
+  code or tests names it. Whether each shipped shortcut actually fires on its platform
+  (the punctuation characters, the keypad alternate, Save All's Alt/Option chord) is
+  verified by hand from `tests/MANUAL-TEST.md` on each platform. The automated guards
+  above stay, as they need no exceptions.
 - **Windows Redo is Ctrl+Y only**, not Ctrl+Shift+Z beside it.
 - **At most two shortcuts per command.** A keymap entry is one keystroke, two, or
   none. The first is the one every surface shows; the second is an alternate that also
@@ -232,15 +262,16 @@ What changes against today, beyond the macOS spelling:
 For the commands with no convention, from the researcher under the rules in Decisions.
 One shortcut each, the same key on all three platforms (Ctrl on Linux and Windows, Cmd
 on macOS) unless noted. Unshifted punctuation (`'`, `/`, `\`) and function keys are
-used where a letter would collide; Shift on a function key is safe, Shift on a digit or
-punctuation key is not.
+used where a letter would collide, and shifted punctuation is named by its character
+(`*`, `_`); Shift on a function key is safe, Shift named on a digit or punctuation key
+is not.
 
 | Command | Shortcut | Why, and what else uses it |
 |---|---|---|
 | Edit | Ctrl+E | E for edit. Explorer's search focus; iA Writer (Windows) Library |
-| Preview | Ctrl+8 | Ctrl+P is Print. 8 sits past headings 1–6. Browsers' eighth tab |
+| Preview | Ctrl+\* (keypad \* as the alternate) | Named by the character, so Shift+8 on a US keyboard; the keypad key is a separate key and not every keyboard has one. Ctrl+P is Print |
 | Side by Side | Ctrl+\ | VS Code's Split Editor, the same job |
-| Save All | Ctrl+7 | S and Shift+S are taken. Weak mnemonic. Browsers' seventh tab |
+| Save All | Ctrl+Alt+S; Cmd+Option+S on macOS | S and Shift+S are taken. An exception to the no-Alt/no-Option rule, held only in the keymap files. Xcode's Save All; works on macOS because Save All is on the menu bar (GTK4Rs/AP-399) |
 | Copy Full Path | Shift+F2 | Beside Rename on F2 |
 | Move Tab to New Window | Ctrl+Shift+M | M for move. VS Code Problems panel |
 | Highlight | Ctrl+Shift+H | Ctrl+H stays Replace. VS Code replace-in-files |
@@ -249,7 +280,7 @@ punctuation key is not.
 | Bulleted List | Ctrl+Shift+L | L for list. VS Code select all occurrences |
 | Numbered List | Ctrl+Shift+O | O for ordered. VS Code Go to Symbol |
 | Task List | Ctrl+Shift+E | Y would sit on Windows Redo. VS Code Explorer |
-| Horizontal Rule | Ctrl+9 | Minus is Zoom Out. Browsers' last tab |
+| Horizontal Rule | Ctrl+\_ | Named by the character, so Shift+- on a US keyboard (French has `_` unshifted on the 8 key). Minus is Zoom Out |
 | Insert Image | Ctrl+Shift+I | Typora's image shortcut. Browser developer tools |
 | Comment | Ctrl+/ | iA Writer and VS Code comment. Shares the key with Ctrl+? (a different keystroke) |
 | Suggest Addition | Ctrl+Shift+A | GNOME lists it as Deselect All, which this app does not have |
@@ -265,10 +296,10 @@ Left unused on purpose: Ctrl+Shift+U (IBus Unicode entry), Ctrl+Shift+V (Paste
 Special), Ctrl+Shift+Y (beside Windows Redo), Ctrl+Shift+J (browser console),
 Ctrl+Shift+Q / Cmd+Shift+Q (log out).
 
-> **For review.** Ctrl+7/8/9 for Save All, Preview and Horizontal Rule are the weakest
-> picks: no mnemonic, chosen because the letters are taken. On macOS the view modes are
-> Cmd+Ctrl+1/2/3 today; this table moves them again to Cmd+E / Cmd+8 / Cmd+\ so all
-> three platforms match. Annotate anything you would change.
+On macOS the view modes are Cmd+Ctrl+1/2/3 today; this table moves them to Cmd+E /
+Cmd+\* / Cmd+\ so all three platforms match. On Windows, Ctrl+Alt is AltGr, and on
+some layouts (Polish, for one) AltGr+S types a letter, so Save All's Ctrl+Alt+S is lost
+there; a reader on such a layout rebinds it in their keymap.
 
 **Never bind** (each platform's reserved keys, summarised; full lists in the survey):
 - *Linux*: any Super chord; Alt as a shortcut modifier (Alt+letter is an access key);
@@ -283,6 +314,75 @@ Ctrl+Shift+Q / Cmd+Shift+Q (log out).
   GTK's matcher then fails it outright (see Technical details). Measured on GTK 4.22.4,
   Cmd+Option+Shift+F does fire, and so does an unshifted Option chord; the keymap's
   own rule (no Option at all) is stricter than GTK requires, for predictability.
+
+## Edge cases (open, for review)
+
+Each has a recommendation; annotate any you would change.
+
+### Reading the reader's file safely
+
+Anyone can write the reader's `keymap.toml`, and nothing in it is trusted.
+
+- **E1. Size.** Read at most 64 KiB, the rest refused with a notice (the shipped files are
+  about 4 KiB). Stops a huge or endless file from stalling startup.
+- **E2. Not a regular file.** Open only a regular file (after following a symlink). A
+  FIFO or device (`/dev/zero`, a named pipe) would block or never end; it is skipped
+  with a notice.
+- **E3. Encoding.** Must be UTF-8. A leading byte-order mark (old Windows Notepad) is
+  dropped, not an error. Anything else that is not UTF-8 means the whole file is unread
+  (Keymaps 5's second case).
+- **E4. Shape.** Only the expected shape is accepted: command name, then a list of up to
+  two strings. Other value types, nested tables and extra fields are that line's
+  mistake. The parser's own depth limit stops deep nesting; the 64 KiB cap bounds the
+  rest.
+- **E5. What gets echoed back.** A notice or log line that quotes the file (a bad
+  command name, a bad keystroke) shows at most 60 characters, with control characters,
+  newlines and right-to-left overrides escaped, and as plain text, never Pango markup.
+  Otherwise a crafted entry could forge log lines, reorder a notice's text, or inject
+  markup.
+- **E6. Number of notices.** At most one status bar notice in total ("3 keymap entries
+  were not applied, see the log"), with the details in the log, capped at 20 lines.
+- **E7. Keystroke text.** A keystroke string is at most 40 characters before it reaches
+  `gtk::accelerator_parse`, and only the modifier names in Decisions are recognised;
+  anything else is that line's mistake.
+
+### What a reader can bind
+
+- **E8. A bare key with no modifier** (`"A"`, `"Space"`) would take over typing in the
+  editor. Refused unless it is a function key or a dedicated key (F1–F12, Back,
+  Forward).
+- **E9. Widget keys** (Escape, Enter, Tab, Shift+Tab, arrows, Ctrl+Tab where Tab has a
+  job) are refused, so a reader cannot lock themselves out (Decisions: what a keymap
+  covers).
+- **E10. Keys the desktop takes** (Super chords on Linux, Cmd+Tab, Alt+F4) are accepted
+  and just never fire. The app does not keep each desktop's reserved list, and the
+  manual test covers the shipped files only.
+- **E11. One keystroke written two ways** (`ctrl+s`, `Control+S`, `Ctrl+=` and
+  `Ctrl+equal`) is normalised before the collision check, so it is caught as one key.
+  Letters ignore case; Shift is never implied by an upper-case letter.
+- **E12. The reader binds one keystroke to two commands in their own file.** Neither gets
+  it (no order to break the tie), and the reader is told.
+- **E13. Writing the keypad.** The reader writes the numeric keypad as `Num*`, `Num+`,
+  `Num1` and so on. The shipped files use the same names.
+
+### Across machines and versions
+
+- **E14. A command renamed or removed in a later version.** The old line becomes an
+  unknown-command mistake (Keymaps 5), and nothing else is lost. No alias table.
+- **E15. One file synced across Linux, Windows and Mac** (dotfiles). `Cmd` means Super on
+  Linux and Windows, where the desktop usually takes it. No per-platform sections (that
+  is the branching ruled out in approach 2); the reader keeps one file per machine.
+- **E16. Changing the file needs a restart**, and Scribobulate is one process for all
+  its windows, so every window must close. The Keyboard Shortcuts window says so beside
+  the file's path.
+
+### Keyboard layouts (to be measured, not assumed)
+
+- **E17. Non-Latin layouts** (Russian, Greek): whether Ctrl+S still fires is decided by
+  GTK's fallback matching across layout groups. Question for the researcher before step
+  4, then a `tests/MANUAL-TEST.md` check.
+- **E18. Characters behind AltGr** (`\` on a German layout is AltGr+ß): whether `Ctrl+\`
+  fires there is unknown. Same route as E17.
 
 ## Proposed TDD Rubrics
 
