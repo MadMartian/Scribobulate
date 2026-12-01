@@ -304,7 +304,7 @@ pub(crate) fn register_accelerators(app: &Application) {
 }
 
 /// Read the reader's keymap and put the merged keymap in force, then queue its one
-/// status-bar notice (if any) for the first window (PLAN.keymaps edge case E6).
+/// status-bar notice (if any) for the first window (SCHEMA § Keymap file).
 fn install_keymap(app: &Application) {
     let names = super::command_names();
     let known = |name: &str| names.iter().any(|n| n == name);

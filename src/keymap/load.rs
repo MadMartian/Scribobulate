@@ -1,6 +1,6 @@
 //! Reading the reader's `keymap.toml`, and putting the merged keymap in force at
-//! startup. The file is untrusted (PLAN.keymaps.md, "Reading the reader's file
-//! safely"): it is read only if it is a regular file within
+//! startup. The file is untrusted (SCHEMA § Keymap file,
+//! "Limits and refusals"): it is read only if it is a regular file within
 //! [`super::MAX_FILE_BYTES`], through the project's one admission test.
 
 use super::{FileError, Outcome};
@@ -20,7 +20,7 @@ pub(crate) fn user_keymap_path() -> Option<PathBuf> {
 /// one that cannot be used.
 ///
 /// The type test runs on the path first, so a FIFO or device is never opened (opening
-/// a FIFO for reading blocks until a writer appears, E2); then again on the open
+/// a FIFO for reading blocks until a writer appears); then again on the open
 /// handle, with the read bounded by `take`, so a file swapped or grown in between is
 /// still held to the limits. A FIFO swapped in after the first test still blocks the
 /// open; that needs write access to the reader's own configuration directory.
@@ -62,7 +62,7 @@ fn admit(meta: &std::fs::Metadata) -> Result<(), FileError> {
     })
 }
 
-/// The most problem lines written to the log for one startup (E6).
+/// The most problem lines written to the log for one startup.
 const MAX_LOGGED_PROBLEMS: usize = 20;
 
 /// Log what the merge found: the file error, or each problem up to

@@ -1,4 +1,4 @@
-//! Keymaps: which keystrokes invoke which command (sdd/PLAN.keymaps.md, TDD §Keymaps).
+//! Keymaps: which keystrokes invoke which command (TDD §28; the file format is SCHEMA § Keymap file).
 //!
 //! Three shipped files, `data/keymaps/{linux,windows,macos}.toml`, each bind every
 //! command in that platform's own terms; the build picks one by `cfg(target_os)`
@@ -24,12 +24,12 @@ mod tests;
 use crate::accel::Platform;
 use std::sync::OnceLock;
 
-/// The reader's keymap is refused above this size (edge case E1); the shipped files
+/// The reader's keymap is refused above this size; the shipped files
 /// are about 4 KiB.
 pub(crate) const MAX_FILE_BYTES: u64 = 64 * 1024;
 /// At most two shortcuts per command: the one every surface shows, and an alternate.
 pub(crate) const MAX_SHORTCUTS: usize = 2;
-/// How much of the reader's text a notice or log line quotes back (E5).
+/// How much of the reader's text a notice or log line quotes back.
 const MAX_ECHO_CHARS: usize = 60;
 
 const LINUX: &str = include_str!("../../data/keymaps/linux.toml");
@@ -84,16 +84,16 @@ impl Keymap {
 }
 
 /// Why the reader's keymap could not be read at all. Every command then keeps its
-/// usual shortcut (Keymaps 5, second case).
+/// usual shortcut (TDD 28.5, second case).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FileError {
-    /// Larger than [`MAX_FILE_BYTES`] (E1).
+    /// Larger than [`MAX_FILE_BYTES`].
     TooLarge,
-    /// A directory, pipe, socket or device (E2).
+    /// A directory, pipe, socket or device.
     NotARegularFile,
-    /// Not UTF-8 (E3).
+    /// Not UTF-8.
     NotUtf8,
-    /// Not TOML, or not a table of command names (E4). Carries the parser's message.
+    /// Not TOML, or not a table of command names Carries the parser's message.
     Syntax(String),
     /// The file exists and could not be read.
     Io(String),
@@ -111,14 +111,14 @@ impl std::fmt::Display for FileError {
     }
 }
 
-/// One entry of the reader's keymap that was not applied as written (Keymaps 5).
+/// One entry of the reader's keymap that was not applied as written (TDD 28.5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Problem {
-    /// No command has that name (E14: renamed or removed commands land here too).
+    /// No command has that name (renamed or removed commands land here too).
     UnknownCommand { command: String },
     /// A command name written without quotes, so TOML read its dots as nesting.
     Unquoted { name: String },
-    /// The value is not a list of keystroke strings (E4).
+    /// The value is not a list of keystroke strings.
     NotAList { command: String },
     /// More than [`MAX_SHORTCUTS`] keystrokes.
     TooMany { command: String },
@@ -129,7 +129,7 @@ pub(crate) enum Problem {
         why: spelling::KeystrokeError,
     },
     /// The reader gave one keystroke to several commands; none of those lines is
-    /// applied, so each command keeps its shipped shortcuts (E12).
+    /// applied, so each command keeps its shipped shortcuts.
     SharedInFile {
         keystroke: String,
         commands: Vec<String>,
@@ -202,7 +202,7 @@ impl std::fmt::Display for Problem {
     }
 }
 
-/// `text` made safe to quote in a notice or a log line (E5): at most
+/// `text` made safe to quote in a notice or a log line: at most
 /// [`MAX_ECHO_CHARS`] characters, with control characters, line breaks and the
 /// bidirectional overrides and isolates escaped, so a crafted entry can neither forge a
 /// log line nor reorder a notice's text. Callers show the result as plain text, never
@@ -259,7 +259,7 @@ fn parse(
     platform: Platform,
     known: &dyn Fn(&str) -> bool,
 ) -> Result<(Entries, Vec<Problem>), FileError> {
-    // Old Windows Notepad writes a byte-order mark; it is not part of the text (E3).
+    // Old Windows Notepad writes a byte-order mark; it is not part of the text.
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     // `toml::Table` is a sorted map, so entries come out in name order; nothing
     // depends on file order.
@@ -374,7 +374,7 @@ pub(crate) fn resolve(
         }
     };
 
-    // E12: one keystroke given to several commands in the reader's own file. There is
+    // One keystroke given to several commands in the reader's own file. There is
     // no order to break the tie, so none of them gets it.
     let mut shared: Vec<(String, Vec<String>)> = Vec::new();
     for (command, keys) in &entries {
@@ -422,7 +422,7 @@ pub(crate) fn resolve(
 /// The notice for a keymap that was not applied at all.
 pub(crate) const NOT_READ_NOTICE: &str = "Your keymap was not read; see the log.";
 
-/// The single status-bar sentence an outcome earns (E6), or `None` when there is
+/// The single status-bar sentence an outcome earns, or `None` when there is
 /// nothing to say. The details go to the log.
 pub(crate) fn notice(outcome: &Outcome) -> Option<String> {
     // Short: the info toast ellipsizes a long sentence (measured on Windows). The

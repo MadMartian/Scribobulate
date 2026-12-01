@@ -1,5 +1,5 @@
 //! The keymap model, display-free: spelling, merging, the reader-file safety rules,
-//! and the guards that keep the three shipped files honest (PLAN.keymaps.md, "Guards
+//! and the guards that keep the three shipped files honest (POLICY, "Choosing a shipped
 //! that keep three files honest"; TDD §Keymaps).
 
 use super::spelling::{to_gtk, KeystrokeError};
@@ -14,7 +14,7 @@ fn linux(text: &str) -> Result<String, KeystrokeError> {
     to_gtk(text, Platform::Linux)
 }
 
-// ── spelling (TDD Keymaps 3) ───────────────────────────────────────────────────
+// ── spelling (TDD 28.3) ───────────────────────────────────────────────────
 
 #[test]
 fn a_keystroke_is_written_the_way_people_say_it() {
@@ -45,7 +45,7 @@ fn punctuation_is_named_by_its_character() {
     assert_eq!(linux("Ctrl+ß").as_deref(), Ok("<Control>ssharp"));
 }
 
-/// E11: one keystroke written two ways is one string, so the collision checks see it.
+/// One keystroke written two ways is one string, so the collision checks see it.
 #[test]
 fn one_keystroke_written_two_ways_is_one_keystroke() {
     assert_eq!(linux("ctrl+s"), linux("Control+S"));
@@ -73,7 +73,7 @@ fn cmd_means_command_on_macos_and_super_elsewhere() {
     );
 }
 
-/// E8: a bare key would take over typing; only function keys and Back/Forward stand
+/// A bare key would take over typing; only function keys and Back/Forward stand
 /// alone. Shift alone does not make a typing key a shortcut.
 #[test]
 fn a_bare_typing_key_is_refused() {
@@ -85,7 +85,7 @@ fn a_bare_typing_key_is_refused() {
     }
 }
 
-/// E9: the widgets' own keys, whatever the modifiers.
+/// The widgets' own keys, whatever the modifiers.
 #[test]
 fn widget_keys_are_refused() {
     for text in [
@@ -148,7 +148,7 @@ fn a_key_gtk_cannot_read_back_is_refused() {
     assert_eq!(linux("Ctrl+EQUAL").as_deref(), Ok("<Control>equal"));
 }
 
-/// E7 and the unreadable cases: each is that line's mistake.
+/// Over-long text and the unreadable cases: each is that line's mistake.
 #[test]
 fn unreadable_keystrokes_are_refused() {
     assert_eq!(linux(""), Err(KeystrokeError::Empty));
@@ -159,7 +159,7 @@ fn unreadable_keystrokes_are_refused() {
     assert_eq!(linux(&long), Err(KeystrokeError::TooLong));
 }
 
-// ── echo (E5) ──────────────────────────────────────────────────────────────────
+// ── echo ──────────────────────────────────────────────────────────────────
 
 #[test]
 fn quoted_text_is_bounded_and_escaped() {
@@ -244,7 +244,7 @@ fn the_keymap_path_is_escaped_but_never_cut() {
     assert!(shown.contains(&"d".repeat(100)));
 }
 
-// ── merging the reader's keymap (Keymaps 2, 4, 5) ─────────────────────────────
+// ── merging the reader's keymap (TDD 28.2, 28.4, 28.5) ─────────────────────────────
 
 fn merge(text: &str) -> Outcome {
     resolve(
@@ -277,7 +277,7 @@ fn a_reader_binds_a_command_that_had_no_shortcut() {
     assert_eq!(out.keymap.primary("win.reload"), Some("<Control>r"));
 }
 
-/// Keymaps 4.
+/// TDD 28.4.
 #[test]
 fn an_empty_list_removes_a_shortcut() {
     let out = merge(r#""win.save" = []"#);
@@ -289,7 +289,7 @@ fn an_empty_list_removes_a_shortcut() {
         .any(|(c, k)| c == "win.save" && k.is_empty()));
 }
 
-/// Keymaps 5: each mistake costs only its own line, and is reported.
+/// TDD 28.5: each mistake costs only its own line, and is reported.
 #[test]
 fn a_mistake_costs_only_its_line() {
     let out = merge(
@@ -345,7 +345,7 @@ fn a_mistake_costs_only_its_line() {
     assert_eq!(n, "5 keymap entries not applied; see the log.");
 }
 
-/// Edge case E12: neither line is applied, so both commands keep their shipped keys.
+/// One keystroke on two commands in the reader's file: neither line is applied, so both commands keep their shipped keys.
 /// The owners have shipped bindings, so a fix that empties them instead is caught.
 #[test]
 fn one_keystroke_given_to_two_commands_goes_to_neither() {
@@ -404,7 +404,7 @@ fn an_unquoted_command_name_is_explained() {
     assert!(out.problems[0].to_string().contains("quotes"));
 }
 
-/// E3: a byte-order mark is not part of the text.
+/// A byte-order mark is not part of the text.
 #[test]
 fn a_byte_order_mark_is_dropped() {
     let out = merge("\u{FEFF}\"win.reload\" = [\"Ctrl+Alt+R\"]");
@@ -412,7 +412,7 @@ fn a_byte_order_mark_is_dropped() {
     assert_eq!(out.keymap.primary("win.reload"), Some("<Control><Alt>r"));
 }
 
-/// Keymaps 5, second case: a file that cannot be read leaves every command on its
+/// TDD 28.5, second case: a file that cannot be read leaves every command on its
 /// usual shortcut, and the reader is told.
 #[test]
 fn an_unreadable_file_leaves_every_shortcut_alone() {
@@ -438,7 +438,7 @@ fn an_unreadable_file_leaves_every_shortcut_alone() {
     assert_eq!(notice(&none), None);
 }
 
-// ── the reader's file on disk (E1–E3) ─────────────────────────────────────────
+// ── the reader's file on disk ─────────────────────────────────────────
 
 #[test]
 fn the_readers_file_is_read_only_within_the_limits() {
@@ -467,7 +467,7 @@ fn the_readers_file_is_read_only_within_the_limits() {
     );
 }
 
-/// E2: a FIFO is refused before it is opened, so startup cannot block on it. The
+/// A FIFO is refused before it is opened, so startup cannot block on it. The
 /// read runs on its own thread under a deadline, so a regression fails here instead of
 /// hanging the suite.
 #[test]
@@ -493,7 +493,7 @@ fn a_fifo_keymap_is_refused_without_blocking() {
         assert_eq!(result, Some(Err(FileError::NotARegularFile)));
     }
     #[cfg(not(unix))]
-    println!("SKIPPED [28.5 / E2]: this platform has no named pipes to create");
+    println!("SKIPPED [28.5 / FIFO]: this platform has no named pipes to create");
 }
 
 // ── guards over the shipped files ──────────────────────────────────────────────
@@ -537,6 +537,64 @@ fn no_two_shipped_commands_share_a_keystroke() {
                 }
                 seen.push((command, key));
             }
+        }
+    }
+}
+
+/// The macOS keymap leaves the keys macOS keeps for itself alone (POLICY, "Choosing a shipped shortcut"): the
+/// system takes them first, or GTK's Quartz backend binds Cmd+H and Cmd+Option+H to its
+/// own `gtkinternal.*` application actions, which win over any `win.*` action. Cmd+Q is
+/// Quit's alone. Keys the spelling refuses anyway (Cmd+Tab, Cmd+Option+Esc,
+/// Cmd+Shift+3/4/5) are not listed. Nor is an Option+Shift chord on a letter or digit
+/// without Cmd: Option composes a character first and GTK's matcher then misses it
+/// (GTK4Rs/AP-399).
+/// MUTATION-CHECKED: binding Cmd+H, Cmd+Shift+Q or Option+Shift+E in `macos.toml` fails it.
+#[test]
+fn the_macos_keymap_leaves_the_systems_keys_alone() {
+    const RESERVED: &[&str] = &[
+        "Cmd+H",
+        "Cmd+Option+H",
+        "Cmd+M",
+        "Cmd+Option+M",
+        "Cmd+Shift+Q",
+        "Cmd+Option+Shift+Q",
+        "Cmd+`",
+        "Cmd+Space",
+        "Cmd+Ctrl+F",
+        "Ctrl+Left",
+        "Ctrl+Right",
+        "Ctrl+Up",
+        "Ctrl+Down",
+        "Cmd+Option+W",
+        "Cmd+T",
+        "Cmd+U",
+        "Cmd+Option+T",
+    ];
+    let quit = to_gtk("Cmd+Q", Platform::Mac).expect("Cmd+Q spells");
+    let reserved: Vec<String> = RESERVED
+        .iter()
+        .map(|k| to_gtk(k, Platform::Mac).unwrap_or_else(|e| panic!("{k}: {e:?}")))
+        .collect();
+    for (command, keys) in shipped(Platform::Mac).entries() {
+        for key in keys {
+            assert!(
+                !reserved.contains(key),
+                "macos.toml binds {key}, reserved by macOS, to {command}"
+            );
+            assert!(
+                key != &quit || command == "app.quit",
+                "macos.toml binds Cmd+Q to {command}"
+            );
+            let bare = key.rsplit('>').next().unwrap_or(key);
+            let letter_or_digit =
+                bare.len() == 1 && bare.chars().all(|c| c.is_ascii_alphanumeric());
+            assert!(
+                !(key.contains("<Alt>")
+                    && key.contains("<Shift>")
+                    && !key.contains("<Meta>")
+                    && letter_or_digit),
+                "macos.toml binds {key} to {command}: an Option+Shift chord GTK cannot match"
+            );
         }
     }
 }

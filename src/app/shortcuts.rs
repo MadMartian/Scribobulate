@@ -24,7 +24,7 @@
 //! `gtk_integration_tests` below assert that every shipped keystroke parses and that
 //! what `register_accelerators` binds equals the keymap.
 //!
-//! The window also names the reader's keymap file (TDD Keymaps 6).
+//! The window also names the reader's keymap file (TDD 28.6).
 
 use crate::app::commands::FormatGroup;
 use crate::app::{EDITOR_KEYS, EDIT_CMDS, FILE_CMDS, FORMAT_CMDS, INLINE_ACCEL_CMDS, VIEW_CMDS};
@@ -236,11 +236,11 @@ fn group_rows(
     ]
 }
 
-/// The group that tells the reader where their keymap lives (TDD Keymaps 6).
+/// The group that tells the reader where their keymap lives (TDD 28.6).
 const KEYMAP_GROUP: &str = "Your Keymap";
 
-/// What the keymap row says beneath the file's location (edge case E16: one process
-/// serves every window, so the file is read again only once every window is closed).
+/// What the keymap row says beneath the file's location: one process serves
+/// every window, so the file is read again only once every window is closed.
 const KEYMAP_SUBTITLE: &str =
     "Change a shortcut there, then close every Scribobulate window and start it again";
 
@@ -448,7 +448,7 @@ mod tests {
     }
 
     /// The window names the reader's keymap file and how a change takes effect
-    /// (TDD Keymaps 6). MUTATION-CHECKED: dropping the keymap group from
+    /// (TDD 28.6). MUTATION-CHECKED: dropping the keymap group from
     /// `group_rows` fails it.
     #[test]
     fn the_window_names_the_keymap_file() {

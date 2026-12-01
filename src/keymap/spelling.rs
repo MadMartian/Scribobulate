@@ -1,6 +1,6 @@
 //! A keystroke as a person writes it (`Ctrl+Shift+S`, `Cmd+[`, `Num*`, `F2`), turned
 //! into the one GTK accelerator string it means on a given platform — the only place
-//! that translation exists (sdd/PLAN.keymaps.md, Decisions: Spelling).
+//! that translation exists (SCHEMA § Keymap file, "Keystroke spelling").
 //!
 //! Pure over plain data and free of `gtk::init`: the key name is resolved through
 //! `gdk_keyval_from_name`, the same table `gtk_accelerator_parse` consults for the key
@@ -9,13 +9,13 @@
 //!
 //! The output is **canonical**: modifiers in one fixed order, the key lower-cased, so
 //! two spellings of one keystroke (`ctrl+s`, `Control+S`; `Ctrl+=`, `Ctrl+equal`) come
-//! out as one string, and comparing strings is comparing keystrokes (edge case E11).
+//! out as one string, and comparing strings is comparing keystrokes.
 
 use crate::accel::Platform;
 use gtk::gdk;
 use gtk::glib::translate::{FromGlib, IntoGlib};
 
-/// The longest keystroke text read at all (edge case E7). Longer text is that line's
+/// The longest keystroke text read at all. Longer text is that line's
 /// mistake before anything parses it.
 pub(crate) const MAX_KEYSTROKE_CHARS: usize = 40;
 
@@ -58,9 +58,9 @@ pub(crate) enum KeystrokeError {
     TooLong,
     Empty,
     UnknownKey,
-    /// A key with no modifier (or Shift alone) would take over typing (E8).
+    /// A key with no modifier (or Shift alone) would take over typing.
     NeedsModifier,
-    /// Escape, Enter or Tab: the widgets' own keys (E9, Decisions: what a keymap covers).
+    /// Escape, Enter or Tab: the widgets' own keys, which a reader must not take away.
     ReservedKey,
     /// Shift named on a key whose character Shift changes (`Ctrl+Shift+/`). GTK
     /// matches the character Shift types, so the line would never fire, or would
@@ -179,7 +179,7 @@ fn keyval(text: &str) -> Option<gdk::Key> {
         .map(|k| k.to_lower())
 }
 
-/// Keys a widget owns whatever the modifiers (E9).
+/// Keys a widget owns whatever the modifiers.
 fn is_reserved(key: gdk::Key) -> bool {
     matches!(
         key,
@@ -204,7 +204,7 @@ fn is_shiftable_character(key: gdk::Key) -> bool {
         && !key.name().is_some_and(|n| n.starts_with("KP_"))
 }
 
-/// Keys that may stand alone: the function keys and the dedicated Back/Forward (E8).
+/// Keys that may stand alone: the function keys and the dedicated Back/Forward.
 fn may_stand_alone(key: gdk::Key) -> bool {
     (gdk::Key::F1.into_glib()..=gdk::Key::F35.into_glib()).contains(&key.into_glib())
         || key == gdk::Key::Back

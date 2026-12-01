@@ -745,3 +745,21 @@ Everything ignored or moved is logged (at most 20 problem lines) and summed up i
 status-bar notice on the first window, which quotes nothing from the file. Text the log
 quotes from the file is cut to 60 characters, and it and the file's path have control,
 line-separator and bidirectional-override characters escaped.
+
+### Across machines, versions and layouts
+
+- **Keys the desktop takes** (Super chords on Linux, Cmd+Tab, Alt+F4) are accepted and
+  never fire; the app keeps no desktop's reserved list.
+- **A command renamed or removed** in a later version turns its old line into an
+  unknown-command line. There is no alias table.
+- **One file synced across platforms** reads the same everywhere: `Cmd` means Super on
+  Linux and Windows, where the desktop usually takes it. There are no per-platform
+  sections.
+- **Non-Latin layouts.** A Ctrl-letter shortcut fires on the physical Latin key when a
+  Latin layout is installed beside Russian or Greek (X11, Windows), and not when the
+  non-Latin layout is the only one. On macOS a Control-letter shortcut misses under a
+  Russian input source; a Command shortcut on the menu bar still fires.
+- **AltGr characters.** `Ctrl+\` fires as Ctrl+AltGr+ß on a German layout on X11 and
+  Windows; on macOS a German `\` is Option+Shift+7 and `Cmd+\` cannot match, which is why
+  Side by Side ships `Ctrl+7` / `Cmd+7` as its alternate. `Ctrl+*` and `Ctrl+_` fire on
+  German as typed.

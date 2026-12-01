@@ -818,7 +818,7 @@ pub(crate) fn heading_command(level: u8) -> String {
 }
 
 /// Every command name a keymap may bind: each descriptor's detailed action name.
-/// A keymap line naming anything else is that line's mistake (Keymaps 5).
+/// A keymap line naming anything else is that line's mistake (TDD 28.5).
 pub(crate) fn command_names() -> Vec<String> {
     FILE_CMDS
         .iter()
