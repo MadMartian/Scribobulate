@@ -428,6 +428,27 @@ jobs:
           path: target/macos/*.dmg
           if-no-files-found: error
 
+      # A test child that crashes leaves only `killed by signal N` in the log; the stack that
+      # names the culprit is in the crash report macOS writes beside it, and a hosted runner
+      # is gone before anyone can read it. Kept on failure only, from this job's own window.
+      - name: Collect crash reports written during this run
+        if: failure()
+        run: |
+          mkdir -p crash-reports
+          find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports \
+              -type f -mmin -240 \( -name '*.ips' -o -name '*.crash' \) \
+              -exec cp {} crash-reports/ \; 2>/dev/null || true
+          ls -l crash-reports
+
+      - name: Upload the crash reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-reports-macos
+          path: crash-reports/
+          if-no-files-found: warn
+          retention-days: 30
+
   # --------------------------------------------------------------------------------------
   # execute (windows) — the platform with the measured history of executing wrongly.
   #

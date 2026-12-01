@@ -606,9 +606,10 @@ two platforms, two GTK lines (4.6.9 and 4.24.x), four unrelated `window::` tests
 change touching only the find bar, macOS execute job):
 `gtk_suite::window::lifecycle::tests::a_window_maximized_then_unmaximized_is_saved_plain_beside_a_full_screen_sibling`
 logged the same critical, then `FAILED (killed by signal 11)`; 929 others passed. A fifth
-unrelated `window::` test. The run uploaded no crash report: the pipeline collects none on
-macOS, so the "keep the child's crash report" step below cannot be met from CI until a step
-uploads `~/Library/Logs/DiagnosticReports` on failure.
+unrelated `window::` test. The run uploaded no crash report, since the pipeline collected none on
+macOS then. It does now: a failed macOS execute job uploads the crash reports written during
+the run as the `crash-reports-macos` artifact (kept 30 days), which is where the next
+sighting's culprit will be.
 
 **What is known**: the same tree passed macOS in push run 42966560560 minutes earlier and in
 42963000129 (the branch head it merged, identical tree) before that, so it is intermittent. A finalized-object
