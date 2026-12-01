@@ -12,7 +12,7 @@
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.41 |
 | 10 | Markdown formatting commands | 10.1 – 10.27 |
-| 11 | Find & replace | 11.1 – 11.19 |
+| 11 | Find & replace | 11.1 – 11.20 |
 | 12 | Document outline | 12.1 – 12.29 |
 | 13 | Preview zoom | 13.1 – 13.12 |
 | 14 | Show Unsafe Images | 14.1 – 14.10 |
@@ -2207,6 +2207,12 @@
 - **And when** the user moves to the other pane while the bar is open
 - **Then** the search moves with them at once: the count and highlights describe the new pane, the pane they left keeps no find highlight, and the replace row is available only while the editor is the pane searched
 - **Rationale** searching the editor while the user reads the preview gave a count and highlights for a pane they were not looking at, and stepping appeared to do nothing: the editor's scroll to each match was undone by the split scroll sync, which follows the pane the user is working in
+
+### 11.20 A selection within one line becomes the search term
+- **Given** text selected within one line in the pane Find searches — the editor, the preview, or a preview table cell
+- **When** the user opens Find or Find & Replace
+- **Then** the field opens holding that text and searches for it at once; with regular expressions on, the text is escaped so it finds itself
+- **And** a selection across lines leaves the field as it was, since that is what *in selection* confines the search to (11.16)
 
 ## 12. Document outline
 

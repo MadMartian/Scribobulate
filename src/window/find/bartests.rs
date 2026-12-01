@@ -1112,3 +1112,75 @@ fn a_scoped_replace_all_is_one_undo_step() {
     );
     win.destroy();
 }
+
+fn find_term(win: &ApplicationWindow) -> String {
+    crate::winstate::chrome(win)
+        .expect("chrome")
+        .find_entry
+        .text()
+        .to_string()
+}
+
+/// **A selection within one line seeds the find field** (TDD 11.20), from Find and from
+/// Find & Replace, in the editor, the preview body and a preview table cell; a passage
+/// leaves the field as it was, since it is what **in selection** confines to.
+#[gtktest::test]
+fn a_selection_within_one_line_seeds_the_find_field() {
+    const DOC: &str = "alpha beta\ngamma beta\n\n| Cell |\n|---|\n| delta |\n";
+    let app = test_app("com.extollit.scribobulate.integrationtest.findseed");
+    let win = crate::window::new_window(&app, "IT-findseed", DOC, None);
+
+    set_mode(&win, "edit");
+    select_range(&win, 6, 10);
+    gtk::gio::prelude::ActionGroupExt::activate_action(&win, "find", None);
+    assert_eq!(find_term(&win), "beta", "the editor's selection seeds Find");
+    crate::testpump::until(
+        crate::testpump::Clock::Idle,
+        "the seeded term to be searched",
+        || count(&win) == Some(2),
+    );
+
+    // A passage across lines is left to `in selection`; the field keeps its term.
+    select_range(&win, 0, 16);
+    gtk::gio::prelude::ActionGroupExt::activate_action(&win, "find-replace", None);
+    assert_eq!(find_term(&win), "beta");
+
+    set_mode(&win, "preview");
+    let st = state(&win).expect("a tab");
+    let super::FindTarget::Preview(view) = super::find_target(&win) else {
+        panic!("pure preview searches the preview");
+    };
+    let text = crate::saferizer::BufferText::of(&view.buffer()).into_string();
+    let at = text[..text.find("gamma").expect("rendered")]
+        .chars()
+        .count() as i32;
+    select_range(&win, at, at + 5);
+    gtk::gio::prelude::ActionGroupExt::activate_action(&win, "find-replace", None);
+    assert_eq!(
+        find_term(&win),
+        "gamma",
+        "the preview's selection seeds Find & Replace"
+    );
+    assert!(st.find_replace_mode.get());
+
+    // A table cell's selection, with the body's cleared.
+    view.buffer().place_cursor(&view.buffer().start_iter());
+    crate::testpump::until(crate::testpump::Clock::Frame, "the cell to lay out", || {
+        crate::preview::scrib_labels(&view)
+            .is_some_and(|l| l.borrow().iter().any(|c| c.text() == "delta"))
+    });
+    let cell = crate::preview::scrib_labels(&view)
+        .expect("the table registered its cells")
+        .borrow()
+        .iter()
+        .find(|c| c.text() == "delta")
+        .cloned()
+        .expect("the delta cell");
+    cell.select_region(1, 4);
+    gtk::gio::prelude::ActionGroupExt::activate_action(&win, "find", None);
+    assert_eq!(
+        find_term(&win),
+        "elt",
+        "a table cell's selection seeds Find"
+    );
+}
