@@ -602,6 +602,14 @@ logged the same `object_ref: assertion '!object_already_finalized' failed` and w
 passed in the plain (non-coverage) pass of that very run. So this is **not macOS-specific**:
 two platforms, two GTK lines (4.6.9 and 4.24.x), four unrelated `window::` tests.
 
+**Fourth sighting** (2026-12-01, push run 46554135343 on `feat/find-seed-selection`, a
+change touching only the find bar, macOS execute job):
+`gtk_suite::window::lifecycle::tests::a_window_maximized_then_unmaximized_is_saved_plain_beside_a_full_screen_sibling`
+logged the same critical, then `FAILED (killed by signal 11)`; 929 others passed. A fifth
+unrelated `window::` test. The run uploaded no crash report: the pipeline collects none on
+macOS, so the "keep the child's crash report" step below cannot be met from CI until a step
+uploads `~/Library/Logs/DiagnosticReports` on failure.
+
 **What is known**: the same tree passed macOS in push run 42966560560 minutes earlier and in
 42963000129 (the branch head it merged, identical tree) before that, so it is intermittent. A finalized-object
 `ref` followed by a segfault is a dangling GObject pointer, not a timing miss: something in the
