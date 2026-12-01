@@ -55,6 +55,11 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
                 let rr = &chrome.replace_row;
                 let mc = &chrome.match_count_label;
                 if let Some(st) = state(&w) {
+                    // A selection within one line in the pane being searched becomes
+                    // the term (TDD 11.20). Set first, so everything below reads it.
+                    if let Some(seed) = selection_seed(&w, &st) {
+                        fe.set_text(&seed);
+                    }
                     st.find_replace_mode.set(replace_mode);
                     rr.set_visible(replace_mode);
                     sync_replace_availability(&st);
@@ -574,6 +579,47 @@ pub(super) fn sync_history_buttons(st: &Rc<TabState>) {
         .set_sensitive(!st.replace_history.borrow().is_empty());
 }
 
+/// The term Find opens with when the reader has text selected in the pane it searches
+/// (TDD 11.20): the editor's selection in the editor, the preview's — in its body or in a
+/// table cell — in the preview. `None` when there is none to take.
+fn selection_seed(window: &ApplicationWindow, st: &Rc<TabState>) -> Option<String> {
+    let selected = match find_target(window) {
+        FindTarget::Editor => st.editor_buf.selection_bounds().map(|(a, b)| {
+            crate::saferizer::BufferText::of_range(&st.editor_buf, &a, &b).into_string()
+        }),
+        FindTarget::Preview(view) => crate::preview::annotate::selected_cell_label(&view)
+            .map(|(label, a, b)| {
+                let (a, b) = (a.min(b).max(0) as usize, a.max(b).max(0) as usize);
+                label.text().chars().skip(a).take(b - a).collect()
+            })
+            .or_else(|| {
+                let buf = view.buffer();
+                buf.selection_bounds().map(|(a, b)| {
+                    crate::saferizer::BufferText::of_range(&buf, &a, &b).into_string()
+                })
+            }),
+        FindTarget::PreviewUnresolved => None,
+    }?;
+    seed_term(&selected, st.find_options.get().regex)
+}
+
+/// What a selection seeds the find field with, or `None` to leave the field alone.
+///
+/// Only a selection within one line: a passage is what **in selection** confines the
+/// search to (TDD 11.16), and its text in a one-line field would be neither. Nor one
+/// holding an embedded object (a table or an image is one U+FFFC in the preview), or
+/// only whitespace. In regular-expression mode the text is escaped, so it finds itself.
+fn seed_term(selected: &str, regex: bool) -> Option<String> {
+    if selected.trim().is_empty() || selected.contains(['\n', '\r', '\u{FFFC}']) {
+        return None;
+    }
+    Some(if regex {
+        glib::Regex::escape_string(selected).to_string()
+    } else {
+        selected.to_string()
+    })
+}
+
 /// The `win.` action carrying **search in selection**.
 ///
 /// A named constant rather than a literal because four surfaces spell it — the action
@@ -954,5 +1000,34 @@ pub(crate) fn refresh_preview_find_highlight(window: &ApplicationWindow) {
     if let FindTarget::Preview(view) = find_target(window) {
         let query = chrome.find_entry.text();
         crate::window::find::carry_preview_cursor(window, &st, &view, query.as_str(), held);
+    }
+}
+
+#[cfg(test)]
+mod seed_tests {
+    use super::seed_term;
+
+    #[test]
+    fn a_selection_within_one_line_seeds_the_term() {
+        assert_eq!(seed_term("needle", false).as_deref(), Some("needle"));
+        assert_eq!(
+            seed_term(" two words ", false).as_deref(),
+            Some(" two words ")
+        );
+    }
+
+    #[test]
+    fn a_passage_an_embedded_object_or_blank_seeds_nothing() {
+        assert_eq!(seed_term("one\ntwo", false), None);
+        assert_eq!(seed_term("one\r\ntwo", false), None);
+        assert_eq!(seed_term("a\u{FFFC}b", false), None);
+        assert_eq!(seed_term("  ", false), None);
+        assert_eq!(seed_term("", false), None);
+    }
+
+    #[test]
+    fn in_regex_mode_the_seed_is_escaped_to_find_itself() {
+        assert_eq!(seed_term("a.b(c)", true).as_deref(), Some("a\\.b\\(c\\)"));
+        assert_eq!(seed_term("plain", true).as_deref(), Some("plain"));
     }
 }

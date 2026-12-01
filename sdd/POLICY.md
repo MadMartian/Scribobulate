@@ -68,6 +68,12 @@ Clean-up any leftover processes from test runs after testing is completed or bef
 - A workflow runs against the shared repository whichever branch it sits on, so its
   triggers are the operator's decision.
 - The remote Github pipeline is slow, do not rely upon it when targeted / surgical testing suffices for verification of a change mid-task.
+- Check on a pipeline run no more than once every five minutes, with one call per run.
+  Never use `gh run watch` at its default interval: it polls every 3 seconds, at several
+  API calls a poll. Never run one watcher per run in parallel. Use `--interval 300`, or a
+  single `gh run view` in a slow loop. Every seat and session shares one account's GitHub
+  API limit of 5,000 calls an hour; exhausting it blocks every `gh` command, for every
+  seat, until the hour resets (GEP-110).
 
 ## Third-party attribution
 
