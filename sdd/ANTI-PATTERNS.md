@@ -231,6 +231,7 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 **Symptom**: creating a cell annotation didn't show its amber highlight; removing the last cell annotation didn't clear it — both fixed only by an unrelated full re-render.
 **Scribobulate**: none — a discipline lesson with no implementation in this tree. (Stated, not omitted: an absent field and a dropped one look identical.)
 **See**: project-specific; the fix + rationale live in a code comment at the in-place annotation-refresh site (the anchored-child cell-label reconciliation).
+**Second case — everything the render attached to the label, not only its markup**: the reconciliation copied each cell's markup but kept the live label's old copy map. A suggested replacement in one cell changes that cell's text while the body buffer stays identical, so the fast path ran; the next replacement in a later cell of the same table then resolved one byte early, onto the space before its text (`{~~ ~>GP~~}P`). Reconciling a live label means carrying over every per-render datum the fresh render attached to it (`preview::cells::adopt_cell_copymap`).
 
 ## 114. An in-place live-buffer edit that skips the canonical source-of-truth vanishes on the next fresh render
 **Symptom**: an annotation created in preview-only mode vanished on a mode switch, then reappeared on the next toggle.

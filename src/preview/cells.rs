@@ -84,6 +84,22 @@ fn set_cell_copymap(label: &Label, tree: CopyTree) {
 // helper, used by BOTH `CodePreviewView::snapshot_layer` (marker chips) and
 // `scroll_to_cell_offset` (find's cell scroll-to-hit).
 
+/// Give the LIVE cell `live` the copymap a fresh render built for its counterpart
+/// `fresh`, or none when `fresh` has none — the in-place annotation refresh keeps the
+/// live labels, so their maps are the ones that must change. A suggestion in a cell
+/// changes the cell's text (the old side struck, the new side added) while the body
+/// buffer stays identical, so a live cell left with the previous render's map resolves
+/// every later selection in it, and in each cell after it, against offsets the edit
+/// moved.
+pub(super) fn adopt_cell_copymap(live: &Label, fresh: &Label) {
+    match CELL_COPYMAP.get(fresh) {
+        Some(tree) => CELL_COPYMAP.set(live, tree),
+        None => {
+            CELL_COPYMAP.steal(live);
+        }
+    }
+}
+
 /// Whether a marker whose cleaned range is `claim` belongs to the table cell whose
 /// cleaned extent (everything between its pipes) is `cell`.
 ///
