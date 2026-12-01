@@ -389,7 +389,11 @@ for oid in "${oids[@]}"; do
             exit 1
         }
     else
-        git -C "$tmp" checkout --detach --quiet --force "$oid" || {
+        # Without git's hook environment: git exports GIT_DIR to a hook run from a linked
+        # worktree, and `-C` does not override it, so this checkout would move the PUSHING
+        # worktree's HEAD and index onto "$oid" while writing the files into "$tmp".
+        env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+            git -C "$tmp" checkout --detach --quiet --force "$oid" || {
             echo "pre-push: could not check out $short; refusing to push unchecked." >&2
             exit 1
         }
