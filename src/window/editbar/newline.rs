@@ -413,7 +413,7 @@ mod gtk_integration_tests {
         )
     }
 
-    /// TDD 10.13: Enter just before a list marker the reader typed mid-item opens the
+    /// TDD 10.25: Enter just before a list marker the reader typed mid-item opens the
     /// next item without it, keeping a task box it carried, as one undo step.
     #[gtktest::test]
     fn enter_before_a_typed_marker_opens_the_item_without_it() {

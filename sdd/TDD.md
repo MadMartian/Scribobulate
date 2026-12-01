@@ -11,7 +11,7 @@
 | 7 | Window & layout | 7.0b – 7.25 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.41 |
-| 10 | Markdown formatting commands | 10.1 – 10.22 |
+| 10 | Markdown formatting commands | 10.1 – 10.27 |
 | 11 | Find & replace | 11.1 – 11.19 |
 | 12 | Document outline | 12.1 – 12.29 |
 | 13 | Preview zoom | 13.1 – 13.12 |
@@ -1829,7 +1829,7 @@
 ### 10.5 Block commands prefix, fence, or insert
 - **Given** a selection (or caret) in the editor
 - **When** the user invokes Quote, Code Block, Bulleted List, Numbered List, Task List, or Horizontal Bar
-- **Then** Quote prefixes each spanned line with `> `, Code Block fences the spanned lines with ```` ``` ```` lines, Bulleted List prefixes each spanned line with `- `, Numbered List prefixes each spanned line with a `1. `, `2. `, `3. `… number sequence (renumbered from 1), Task List prefixes each spanned line with a GFM task marker `- [ ] `, and Horizontal Bar inserts a `---` rule on its own line
+- **Then** Quote prefixes each spanned line with `> `, Code Block fences the spanned lines with ```` ``` ```` lines, Bulleted List prefixes each spanned line with `- `, Numbered List prefixes each spanned line with a `1. `, `2. `, `3. `… number sequence (renumbered from 1), Task List prefixes each spanned line with a GFM task marker, and Horizontal Bar inserts a `---` rule on its own line
 - **And** Quote, Code Block, Bulleted List, Numbered List, and Task List toggle **off** when re-applied to already-formatted text (accepting any bullet marker `- `/`* `/`+ ` or ordered delimiter `.`/`)` across a mixed run; Task List additionally requires a checkbox `[ ]`/`[x]`/`[X]` after the bullet, so a bare bullet is **not** treated as a task item)
 - **And** applying one list kind to lines that are already a list of **another** kind converts them in place, for every pairing of bulleted, numbered and task: the old marker is replaced, never kept beside the new one (`- a` + Task List → `- [ ] a`, not `- [ ] - a`; `- [x] a` + Bulleted List → `- a`; `- a` + Numbered List → `1. a`); a block un-listed by toggle-off loses every list marker it carries, whatever its kind
 - **And** the preview renders the Bulleted/Numbered result as a real list, and the Task List result as real (read-only) checkboxes
@@ -1932,13 +1932,11 @@
 - **Then** the caret formatting overlay appears over the selection in that window — exactly as it would have before the move
 
 ### 10.13 Lists and blockquotes auto-continue on Enter
-- **Given** the caret on a list-item or blockquote line in the editor (a bulleted `- `/`* `/`+ ` item, an ordered `1. `/`1) ` item, a task item, bulleted or numbered (`- [ ] `, `1. [x] `), a `>` blockquote — including a list nested in a quote like `> 1. x` or `> - [ ] x` — at or past the marker)
+- **Given** the caret on a list-item or blockquote line in the editor (a bulleted `- `/`* `/`+ ` item, an ordered `1. `/`1) ` item, a task item, bulleted or numbered (`- [ ] `, `1. [x] `), a `>` blockquote — including a list nested in a quote like `> 1. x` or `> - [ ] x` — at or past the marker), the line holding content after its marker
 - **When** the user presses Enter (Return, keypad or ISO Enter, with no modifiers — Shift/Ctrl+Enter is a plain line break)
-- **Then** if the line has content, a new line begins carrying the same continuation: the blockquote prefix repeated verbatim, the same bullet, the number incremented by one (same `.`/`)` delimiter), or a **fresh unchecked** task box after the item's own bullet or next number (continuing a `- [x] ` item still starts unchecked) — with leading indentation preserved and the caret placed after the new marker
-- **And** if the text after the caret begins with a list marker, that marker is dropped and the new item's marker takes its place (`- a ⁁- b` gives `- a` / `- b`, never `- - b`); a task box it carried is kept as written
-- **And** if the line is empty (only whitespace after the marker(s)), the marker is removed from the current line and **no** new line is added (the list/quote ends)
-- **And** each such Enter is a **single** undoable edit — one Ctrl+Z removes the whole inserted `\n<marker>` (or restores the cleared marker), and redo mirrors it
-- **And** a newline the user did **not** type never triggers any of this: a paste (Ctrl+V or middle-click PRIMARY), a drag-and-drop of text, an undo/redo replay and every programmatic edit are left to GTK untouched, landing **verbatim and complete** — every line of a pasted block arrives, including the last, whether or not the copied region carried syntax highlighting, and whether or not the destination line is itself a list item (GTK4Rs/AP-73: a same-app paste arrives as several `insert-text` emissions, one of which is a bare `\n`, so "the inserted text is a newline" is not a test for "the user pressed Enter")
+- **Then** a new line begins carrying the same continuation: the blockquote prefix repeated verbatim, the same bullet, the number incremented by one (same `.`/`)` delimiter), or a **fresh unchecked** task box after the item's own bullet or next number (continuing a `- [x] ` item still starts unchecked) — with leading indentation preserved and the caret placed after the new marker
+- **And** on a list item, spaces left at the end of the line the caret leaves are removed (not on a bare quote line, where two trailing spaces are a line break)
+- **And** the Enter is a **single** undoable edit — one Ctrl+Z removes the whole inserted `\n<marker>`, and redo mirrors it
 
 ### 10.14 A lone *opening* code fence auto-closes on Enter
 - **Given** the caret at or past a line that is a lone opening code fence — leading indentation, a run of three or more backticks, and nothing else (no language/info string) — where the document above is **not** already inside an open fenced block
@@ -2007,6 +2005,35 @@
 - **And** an item's children stay under it even when the new marker is wider or narrower than the old, whether or not the selection reaches them
 - **And** a numbered conversion counts each nested list from 1, apart from the list it sits in
 - **And** toggling a nested item off removes its marker but keeps its indentation
+
+### 10.23 A list item's marker is read whole
+- **Given** a list item whose marker is more than one bullet or number, or a number followed by a task box (e.g. `- 1. a`, `1. - a`, `1. [ ] a`)
+- **When** the user invokes Bulleted List, Numbered List or Task List on it
+- **Then** the whole run is one marker, replaced or removed whole, never partly left behind as text (`1. [ ] a` + Task List → `a`, not `- [ ] [ ] a`; `1. - a` + Bulleted List → `- a`, not `- - a`)
+- **And** the run's first marker says whether the item is bulleted or numbered, and a box after it makes it a task
+
+### 10.24 Task List keeps a numbered list's numbers
+- **Given** a numbered list
+- **When** the user invokes Task List on it
+- **Then** each item becomes a task and keeps its number (e.g. `1. a` → `1. [ ] a`), so the list's order survives
+
+### 10.25 Enter before a typed list marker starts the item without it
+- **Given** the caret inside a list item's text, just before a list marker the reader typed there (any run of bullets, numbers and a task box, after optional spaces)
+- **When** the user presses Enter (10.13)
+- **Then** the new item starts with its own marker only; the typed one is dropped rather than stacked after it (e.g. `- a ⁁- b` gives `- a` / `- b`, never `- - b`)
+- **And** a task box the typed marker carried is kept as written, tick included, so the new item is a task
+
+### 10.26 Enter on an empty list item or quote line ends it
+- **Given** the caret on a list-item or blockquote line holding nothing but its marker(s) and whitespace
+- **When** the user presses Enter (as in 10.13)
+- **Then** the marker is removed from the line and **no** new line is added — the list or quote ends there
+- **And** it is a **single** undoable edit: one Ctrl+Z restores the marker, and redo mirrors it
+
+### 10.27 A newline the user did not type is never continued
+- **Given** text holding a newline that arrives other than by the user pressing Enter — a paste (Ctrl+V or middle-click PRIMARY), a drag-and-drop, an undo/redo replay, or any programmatic edit — on or into list-item or blockquote lines
+- **When** it lands in the editor
+- **Then** none of 10.13, 10.25 or 10.26 acts on it: the text lands **verbatim and complete**, every line of a pasted block arriving, the last included, whether or not the copied region carried syntax highlighting and whether or not the destination line is itself a list item
+- **Rationale** a same-app paste arrives as several insertions, one of which is a bare newline, so "the inserted text is a newline" is not a test for "the user pressed Enter" (GTK4Rs/AP-73)
 
 ---
 

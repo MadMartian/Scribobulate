@@ -94,6 +94,9 @@ fn set_cell_copymap(label: &Label, tree: CopyTree) {
 /// the next pipe sits exactly at the cell's end, and one written first in a pipe-less
 /// row's cell exactly at its start. Neighbouring extents never touch — a pipe lies
 /// between them — so an inclusive end cannot claim the next cell's marker.
+///
+/// GEP-109: an empty range overlaps nothing, and a fixture with the comment inside the
+/// cell's padding cannot tell overlap from containment — the tests put it on each edge.
 pub(super) fn marker_in_cell(
     claim: &std::ops::Range<usize>,
     cell: &std::ops::Range<usize>,
