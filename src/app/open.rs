@@ -16,18 +16,40 @@ thread_local! {
     // live here as process-globals, back when there was a single shared app-level
     // menubar. With per-window menubars (GTK4Rs/AP-76) both are per-window:
     // `WindowChrome.format_insert_menu` / `WindowChrome.format_menu_kind`.
-    /// Last directory successfully visited by any Open / Save As / Browse dialog.
-    /// Seeded from the active window's doc dir when available; persists for the
-    /// session so the user doesn't have to re-navigate when working across files
-    /// in the same folder.
+    /// The folder of the last file picked in any Open, Save As, Export or Browse
+    /// dialog, restored from the session file at startup. Open, Save As and Export
+    /// start there (TDD 1.12).
     pub(crate) static LAST_DIALOG_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
-/// Return the best starting directory for a file-chooser dialog.
-/// Priority: active window's document directory → last remembered directory → None.
+/// Where Open, Save As and Export start (TDD 1.12): the folder of the last file
+/// picked in any file dialog, else the active document's folder, else the chooser's
+/// own default. The last pick wins over the document's folder, so a reader working
+/// through another folder is not sent back to the document's each time. A remembered
+/// folder that no longer exists (restored from the session file) is passed over.
 pub(crate) fn dialog_dir_for(window: Option<&ApplicationWindow>) -> Option<PathBuf> {
-    let from_win = window.and_then(state).and_then(|st| st.doc_dir());
-    from_win.or_else(|| LAST_DIALOG_DIR.with(|c| c.borrow().clone()))
+    starting_dir(last_dialog_dir().filter(|d| d.is_dir()), || {
+        window.and_then(state).and_then(|st| st.doc_dir())
+    })
+}
+
+/// The remembered folder, for the session file to save.
+pub(crate) fn last_dialog_dir() -> Option<PathBuf> {
+    LAST_DIALOG_DIR.with(|c| c.borrow().clone())
+}
+
+/// Put a folder restored from the session file back in force, at startup.
+pub(crate) fn restore_dialog_dir(dir: Option<PathBuf>) {
+    LAST_DIALOG_DIR.with(|c| *c.borrow_mut() = dir);
+}
+
+/// [`dialog_dir_for`]'s rule, display-free: the remembered folder first, then the
+/// document's (computed only when needed).
+fn starting_dir(
+    remembered: Option<PathBuf>,
+    document: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    remembered.or_else(document)
 }
 
 /// Record `path`'s parent as the new last dialog directory.
@@ -389,6 +411,19 @@ pub(crate) fn attach_file_backing(
 
 #[cfg(test)]
 mod tests {
+    /// TDD 1.12: the last folder picked wins over the document's; before any pick, the
+    /// document's folder is used. MUTATION-CHECKED: restoring the old order (document
+    /// first) fails the first assertion.
+    #[test]
+    fn the_last_folder_picked_wins_over_the_documents() {
+        use std::path::PathBuf;
+        let last = Some(PathBuf::from("/notes/elsewhere"));
+        let doc = || Some(PathBuf::from("/notes/current"));
+        assert_eq!(super::starting_dir(last.clone(), doc), last);
+        assert_eq!(super::starting_dir(None, doc), doc());
+        assert_eq!(super::starting_dir(None, || None), None);
+    }
+
     use super::paths_refer_to_same_file;
 
     #[test]

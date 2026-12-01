@@ -2,7 +2,7 @@
 
 | # | Functional area | Rubrics |
 |---|-----------------|---------|
-| 1 | Opening & displaying documents | 1.1 – 1.11a |
+| 1 | Opening & displaying documents | 1.1 – 1.12 |
 | 2 | Rendering fidelity | 2.1 – 2.27 |
 | 3 | Live reload (external edits) | 3.1 – 3.6 |
 | 4 | Editing & saving | 4.1 – 4.14 |
@@ -149,6 +149,12 @@
 - **And** every other text field in the application keeps the platform's own middle-click paste; this changes one view, not the process
 - *(Not verified on every platform: PRIMARY middle-click is an X11 convention that Quartz and Win32 do not share, so this rubric is exercised on Linux. The unaffected memory behaviour of selecting is GTK4Rs/AP-318's, not this rubric's.)*
 
+
+### 1.12 The file dialogs remember the last folder used
+- **Given** the reader has picked a file in an Open, Save As or Export dialog, in this run or an earlier one
+- **When** they next open any of those dialogs
+- **Then** it starts in the folder of the file last picked, even when the active document lives somewhere else
+- **And** when no file has been picked yet, or that folder no longer exists, it starts in the active document's folder
 ---
 
 ## 2. Rendering fidelity

@@ -142,6 +142,7 @@ impl From<LegacySession> for Session {
             // sections fall to the current default (file/edit/view shown;
             // format/split/zoom hidden).
             show_toolbar: l.show_toolbar,
+            last_dialog_dir: None,
             toolbar_sections: ToolbarSections::default(),
             windows: vec![WindowSession {
                 place: winplace::Place {

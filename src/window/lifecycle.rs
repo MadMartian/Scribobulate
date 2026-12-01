@@ -169,6 +169,8 @@ fn persist_all_windows_session(closing: &ApplicationWindow) {
         // window shares, so — like `preview_theme` above — there is exactly one
         // value and no "which window's?" question to answer.
         play_animations: crate::animation::policy::reader_choice(&app),
+        // App-wide, like the theme: one memory for every window (TDD 1.12).
+        last_dialog_dir: crate::app::last_dialog_dir(),
         windows,
     });
 }

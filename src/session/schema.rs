@@ -440,6 +440,12 @@ pub(crate) struct Session {
     /// [`ChromeSession`] for why the two could not be split across scopes. A v3/v4/v5
     /// file carries it per window instead; [`migrate_pre_v6_toolbar`] recovers it.
     pub show_toolbar: bool,
+    /// The folder of the last file picked in a file dialog (TDD 1.12), so Open, Save
+    /// As and Export start there after a restart too. App-wide: one memory for every
+    /// window, as in a running session. Absent in an older file, or never set, means
+    /// none; a folder that no longer exists is ignored where it is read
+    /// (`app::open::dialog_dir_for`). No version bump: the field is additive.
+    pub last_dialog_dir: Option<std::path::PathBuf>,
     /// Which toolbar sections are shown (`app.show-tbtn-<id>`), app-wide since v6.
     ///
     /// A SUB-TABLE, so it must stay below every scalar above and above `windows`
@@ -459,6 +465,7 @@ impl Default for Session {
             split_swap: false,
             split_vertical: false,
             show_toolbar: true,
+            last_dialog_dir: None,
             toolbar_sections: ToolbarSections::default(),
             windows: Vec::new(),
         }
@@ -479,6 +486,8 @@ pub(super) fn sample_session() -> Session {
         split_vertical: true,
         // App-wide too, and both non-default for the same reason.
         show_toolbar: false,
+        // Non-default, so a writer that drops it fails the round trip.
+        last_dialog_dir: Some(std::path::PathBuf::from("/notes/elsewhere")),
         toolbar_sections: ToolbarSections {
             file: true,
             edit: false,

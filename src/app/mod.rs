@@ -36,8 +36,8 @@ pub(crate) use menubar::{
 pub(crate) use menubar::{build_top_level_menus, TopLevelMenus};
 pub(crate) use mnemonics::{access_markup, access_shortcut, escape_mnemonic, mnem};
 pub(crate) use open::{
-    attach_file_backing, dialog_dir_for, find_open_tab_for_path, focus_tab, remember_dialog_dir,
-    LAST_DIALOG_DIR,
+    attach_file_backing, dialog_dir_for, find_open_tab_for_path, focus_tab, last_dialog_dir,
+    remember_dialog_dir, LAST_DIALOG_DIR,
 };
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use setup::register_accelerators;

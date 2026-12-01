@@ -163,6 +163,8 @@ fn on_startup(app: &Application) {
     #[cfg(windows)]
     crate::platform::win32::track_system_dark_mode();
     add_new_action(app);
+    // The file dialogs' remembered folder, from the last run (TDD 1.12).
+    super::open::restore_dialog_dir(crate::session::load().last_dialog_dir);
     add_open_action(app);
     add_quit_action(app);
     add_about_action(app);
