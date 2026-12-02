@@ -60,7 +60,8 @@ pub(crate) enum KeystrokeError {
     UnknownKey,
     /// A key with no modifier (or Shift alone) would take over typing.
     NeedsModifier,
-    /// Escape, Enter or Tab: the widgets' own keys, which a reader must not take away.
+    /// Escape, Enter, or Tab without Ctrl: the widgets' own keys, which a reader must
+    /// not take away.
     ReservedKey,
     /// Shift named on a key whose character Shift changes (`Ctrl+Shift+/`). GTK
     /// matches the character Shift types, so the line would never fire, or would
@@ -85,7 +86,7 @@ impl std::fmt::Display for KeystrokeError {
                  character Shift types instead, e.g. Ctrl+? rather than Ctrl+Shift+/"
             }
             Self::ReservedKey => {
-                "a key the widgets keep (Escape, Enter or Tab), so it cannot be bound"
+                "a key the widgets keep (Escape, Enter, or Tab without Ctrl), so it cannot be bound"
             }
         })
     }
@@ -179,18 +180,15 @@ fn keyval(text: &str) -> Option<gdk::Key> {
         .map(|k| k.to_lower())
 }
 
-/// Keys a widget owns whatever the modifiers.
-fn is_reserved(key: gdk::Key) -> bool {
-    matches!(
-        key,
-        gdk::Key::Escape
-            | gdk::Key::Return
-            | gdk::Key::KP_Enter
-            | gdk::Key::ISO_Enter
-            | gdk::Key::Tab
-            | gdk::Key::ISO_Left_Tab
-            | gdk::Key::KP_Tab
-    )
+/// Keys a widget owns. Escape and Enter are kept whatever the modifiers; Tab is kept
+/// unless Ctrl is held, so Ctrl+Tab and Ctrl+Shift+Tab can switch tabs as they did
+/// before the keymap files (manual check 15.5).
+fn is_reserved(key: gdk::Key, mods: Mods) -> bool {
+    match key {
+        gdk::Key::Escape | gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => true,
+        gdk::Key::Tab | gdk::Key::ISO_Left_Tab | gdk::Key::KP_Tab => !mods.control,
+        _ => false,
+    }
 }
 
 /// A key that types a character with no upper and lower case, off the keypad: Shift
@@ -245,7 +243,7 @@ pub(crate) fn to_gtk(text: &str, platform: Platform) -> Result<String, Keystroke
         return Err(KeystrokeError::Empty);
     }
     let key = keyval(rest).ok_or(KeystrokeError::UnknownKey)?;
-    if is_reserved(key) {
+    if is_reserved(key, mods) {
         return Err(KeystrokeError::ReservedKey);
     }
     if !mods.any_but_shift() && !may_stand_alone(key) {

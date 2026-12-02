@@ -135,10 +135,9 @@ fn group_xml(title: &str, rows: &str) -> String {
 
 /// Collect the `(title, accelerator)` rows for one group: every Cmd-table entry
 /// with a shortcut, then any [`crate::app::INLINE_ACCEL_CMDS`] tagged with this group
-/// that has one, then any [`POINTER_CMDS`] tagged with it. A command shows its first
-/// keystroke — the one the menu hint and tooltip show — while
-/// `register_accelerators` binds its alternate too, both from the keymap.
-fn rows_for(group: &str, cmd_rows: &[(&str, &str)]) -> Vec<String> {
+/// that has one, then any [`POINTER_CMDS`] tagged with it. A command shows every
+/// keystroke the keymap binds to it, the menu's first (TDD 16.2).
+fn rows_for(group: &str, cmd_rows: &[(&str, String)]) -> Vec<String> {
     let mut out = Vec::new();
     for (title, accel) in cmd_rows {
         if !accel.is_empty() {
@@ -147,7 +146,7 @@ fn rows_for(group: &str, cmd_rows: &[(&str, &str)]) -> Vec<String> {
     }
     for cmd in INLINE_ACCEL_CMDS.iter().filter(|c| c.group == group) {
         if !cmd.accel().is_empty() {
-            out.push(shortcut_xml(cmd.label, cmd.accel()));
+            out.push(shortcut_xml(cmd.label, &cmd.all_accels()));
         }
     }
     // Last in the group: a gesture is a footnote to the keys above it, not a peer.
@@ -185,9 +184,9 @@ const BUILD_MAX_HEIGHT: u32 = 1000;
 
 /// Every group's title and its shortcut rows, in display order.
 fn group_rows(
-    file: &[(&str, &str)],
-    edit: &[(&str, &str)],
-    view: &[(&str, &str)],
+    file: &[(&str, String)],
+    edit: &[(&str, String)],
+    view: &[(&str, String)],
     keymap_path: Option<&str>,
 ) -> Vec<(&'static str, Vec<String>)> {
     // The Format menu is split across four groups to respect MAX_GROUP_ROWS: text
@@ -202,7 +201,7 @@ fn group_rows(
         FORMAT_CMDS
             .iter()
             .filter(|c| !c.accel().is_empty() && c.group == group)
-            .map(|c| shortcut_xml(c.label, c.accel()))
+            .map(|c| shortcut_xml(c.label, &c.all_accels()))
             // After the group's accelerators: a key that works only in one place
             // is a footnote to them, like a pointer gesture.
             .chain(editor_keys.map(|k| subtitled_shortcut_xml(k.label, k.accel, k.context)))
@@ -211,8 +210,8 @@ fn group_rows(
     // The six headings are keymap commands with no FORMAT_CMDS row.
     let headings: Vec<String> = (1..=6u8)
         .filter_map(|n| {
-            let accel = crate::keymap::primary(&crate::app::heading_command(n));
-            (!accel.is_empty()).then(|| shortcut_xml(&format!("Heading {n}"), accel))
+            let accel = crate::keymap::all(&crate::app::heading_command(n));
+            (!accel.is_empty()).then(|| shortcut_xml(&format!("Heading {n}"), &accel))
         })
         .collect();
     vec![
@@ -263,9 +262,18 @@ fn keymap_rows(path: Option<&str>) -> Vec<String> {
 /// Build the interface XML for the whole shortcuts window.
 fn interface_xml() -> String {
     // File / Edit / View rows come straight off the Cmd tables (labels + accels).
-    let file: Vec<(&str, &str)> = FILE_CMDS.iter().map(|c| (c.label, c.accel())).collect();
-    let edit: Vec<(&str, &str)> = EDIT_CMDS.iter().map(|c| (c.label, c.accel())).collect();
-    let view: Vec<(&str, &str)> = VIEW_CMDS.iter().map(|c| (c.label, c.accel())).collect();
+    let file: Vec<(&str, String)> = FILE_CMDS
+        .iter()
+        .map(|c| (c.label, c.all_accels()))
+        .collect();
+    let edit: Vec<(&str, String)> = EDIT_CMDS
+        .iter()
+        .map(|c| (c.label, c.all_accels()))
+        .collect();
+    let view: Vec<(&str, String)> = VIEW_CMDS
+        .iter()
+        .map(|c| (c.label, c.all_accels()))
+        .collect();
     let path = crate::keymap::load::user_keymap_path()
         .map(|p| crate::keymap::escape(&p.display().to_string()));
     let mut groups = String::new();
@@ -326,9 +334,18 @@ mod tests {
     /// at 22 rows → 1095 px, switcher off a laptop screen).
     #[test]
     fn no_shortcut_group_is_taller_than_the_cap() {
-        let file: Vec<(&str, &str)> = FILE_CMDS.iter().map(|c| (c.label, c.accel())).collect();
-        let edit: Vec<(&str, &str)> = EDIT_CMDS.iter().map(|c| (c.label, c.accel())).collect();
-        let view: Vec<(&str, &str)> = VIEW_CMDS.iter().map(|c| (c.label, c.accel())).collect();
+        let file: Vec<(&str, String)> = FILE_CMDS
+            .iter()
+            .map(|c| (c.label, c.all_accels()))
+            .collect();
+        let edit: Vec<(&str, String)> = EDIT_CMDS
+            .iter()
+            .map(|c| (c.label, c.all_accels()))
+            .collect();
+        let view: Vec<(&str, String)> = VIEW_CMDS
+            .iter()
+            .map(|c| (c.label, c.all_accels()))
+            .collect();
         for (title, rows) in group_rows(&file, &edit, &view, Some("/home/u/keymap.toml")) {
             assert!(!rows.is_empty(), "shortcut group {title:?} is empty");
             assert!(
@@ -438,13 +455,30 @@ mod tests {
             if expected == 1 {
                 // The whole row, so `F7` cannot be satisfied by `<Shift>F7`.
                 assert!(
-                    xml.contains(&shortcut_xml(cmd.label, cmd.accel())),
-                    "INLINE_ACCEL_CMDS {:?} shortcut {:?} is not shown",
+                    xml.contains(&shortcut_xml(cmd.label, &cmd.all_accels())),
+                    "INLINE_ACCEL_CMDS {:?} shortcuts {:?} are not shown",
                     cmd.action,
-                    cmd.accel(),
+                    cmd.all_accels(),
                 );
             }
         }
+    }
+
+    /// A command with two keystrokes shows both, the menu's first (TDD 16.2).
+    /// MUTATION-CHECKED: showing only `accel()` for inline rows fails it.
+    #[test]
+    fn a_command_with_two_keystrokes_shows_both() {
+        let keys = crate::keymap::active().accels("win.next-tab");
+        assert_eq!(
+            keys.len(),
+            2,
+            "Next Tab has two keystrokes on every platform"
+        );
+        let xml = interface_xml();
+        assert!(
+            xml.contains(&shortcut_xml("Next Tab", &keys.join(" "))),
+            "Next Tab's row does not show both {keys:?}"
+        );
     }
 
     /// The window names the reader's keymap file and how a change takes effect

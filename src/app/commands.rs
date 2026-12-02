@@ -81,6 +81,11 @@ impl Cmd {
     pub(crate) fn accel(&self) -> &'static str {
         crate::keymap::primary(self.action)
     }
+
+    /// Every keystroke bound to this command, for the keyboard-shortcuts window.
+    pub(crate) fn all_accels(&self) -> String {
+        crate::keymap::all(self.action)
+    }
 }
 
 pub(crate) const FILE_CMDS: [Cmd; 9] = [
@@ -196,6 +201,11 @@ impl ViewCmd {
     /// The keystroke every surface shows for this mode, or `""`.
     pub(crate) fn accel(&self) -> &'static str {
         crate::keymap::primary(&self.command())
+    }
+
+    /// Every keystroke bound to this command, for the keyboard-shortcuts window.
+    pub(crate) fn all_accels(&self) -> String {
+        crate::keymap::all(&self.command())
     }
 }
 
@@ -440,6 +450,11 @@ impl FmtCmd {
     pub(crate) fn accel(&self) -> &'static str {
         crate::keymap::primary(&self.command())
     }
+
+    /// Every keystroke bound to this command, for the keyboard-shortcuts window.
+    pub(crate) fn all_accels(&self) -> String {
+        crate::keymap::all(&self.command())
+    }
 }
 
 pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
@@ -639,6 +654,11 @@ impl InlineCmd {
     /// The keystroke every surface shows for this command, or `""`.
     pub(crate) fn accel(&self) -> &'static str {
         crate::keymap::primary(self.action)
+    }
+
+    /// Every keystroke bound to this command, for the keyboard-shortcuts window.
+    pub(crate) fn all_accels(&self) -> String {
+        crate::keymap::all(self.action)
     }
 }
 

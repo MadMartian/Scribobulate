@@ -43,7 +43,7 @@
 
 # Edit
 "win.undo"          = ["Ctrl+Z"]                 # Undo
-"win.redo"          = ["Ctrl+Y"]                 # Redo
+"win.redo"          = ["Ctrl+Y", "Ctrl+Shift+Z"] # Redo
 "win.copy"          = ["Ctrl+C"]                 # Copy
 "win.copy-document" = ["Ctrl+Shift+C"]           # Copy Document
 "win.select-all"    = ["Ctrl+A"]                 # Select All
@@ -106,6 +106,6 @@
 
 # Windows & Tabs
 "win.move-tab-new-window" = ["Ctrl+Shift+M"]           # Move Tab to New Window
-"win.next-tab"            = ["Ctrl+Page Down"]         # Next Tab
-"win.previous-tab"        = ["Ctrl+Page Up"]           # Previous Tab
-"win.show-help-overlay"   = ["F1"]                     # Keyboard Shortcuts
+"win.next-tab"            = ["Ctrl+Page Down", "Ctrl+Tab"]         # Next Tab
+"win.previous-tab"        = ["Ctrl+Page Up", "Ctrl+Shift+Tab"]     # Previous Tab
+"win.show-help-overlay"   = ["F1", "Ctrl+?"]           # Keyboard Shortcuts

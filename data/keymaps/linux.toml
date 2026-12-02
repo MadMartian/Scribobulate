@@ -23,8 +23,8 @@
 # hand (tests/MANUAL-TEST.md §28).
 #
 # Never bind a key Linux keeps or that is left free on purpose:
-#   any Super chord; Alt+Tab, Alt+F4–F8, Alt+Space; F1 (the desktop's Help); F10;
-#   Ctrl+U; Ctrl+Tab where Tab has a job; Ctrl+Shift+U (IBus Unicode entry);
+#   any Super chord; Alt+Tab, Alt+F4–F8, Alt+Space; F10;
+#   Ctrl+U; Ctrl+Shift+U (IBus Unicode entry);
 #   Ctrl+Shift+V (Paste Special); Ctrl+Shift+J (browser console); Ctrl+Shift+Y;
 #   Ctrl+Shift+Q.
 
@@ -49,11 +49,11 @@
 "win.focus-here"    = ["Ctrl+J"]                 # Focus Here in the Other Pane
 "win.find"          = ["Ctrl+F"]                 # Find
 "win.find-replace"  = ["Ctrl+H"]                 # Find & Replace
-"win.find-next"     = ["Ctrl+G", "F3"]           # Find Next
+"win.find-next"     = ["F3"]                     # Find Next
 "win.find-previous" = ["Ctrl+Shift+G", "Shift+F3"] # Find Previous
 
 # Navigate
-"win.go-to-line"  = []                         # Go To Line — none: on GNOME Ctrl+G is Find Next
+"win.go-to-line"  = ["Ctrl+G"]                 # Go To Line
 "win.nav-back"    = ["Alt+Left", "Back"]       # Back
 "win.nav-forward" = ["Alt+Right", "Forward"]   # Forward
 
@@ -105,6 +105,6 @@
 
 # Windows & Tabs
 "win.move-tab-new-window" = ["Ctrl+Shift+M"]           # Move Tab to New Window
-"win.next-tab"            = ["Ctrl+Page Down"]         # Next Tab
-"win.previous-tab"        = ["Ctrl+Page Up"]           # Previous Tab
-"win.show-help-overlay"   = ["Ctrl+?"]                 # Keyboard Shortcuts — GNOME gives F1 to Help, a different command
+"win.next-tab"            = ["Ctrl+Page Down", "Ctrl+Tab"]         # Next Tab
+"win.previous-tab"        = ["Ctrl+Page Up", "Ctrl+Shift+Tab"]     # Previous Tab
+"win.show-help-overlay"   = ["F1", "Ctrl+?"]           # Keyboard Shortcuts

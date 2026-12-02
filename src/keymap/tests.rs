@@ -94,10 +94,14 @@ fn widget_keys_are_refused() {
         "Enter",
         "Ctrl+Return",
         "Tab",
-        "Ctrl+Tab",
         "Shift+Tab",
+        "Alt+Tab",
     ] {
         assert_eq!(linux(text), Err(KeystrokeError::ReservedKey), "{text}");
+    }
+    // Ctrl+Tab and Ctrl+Shift+Tab switched tabs before the keymap files existed.
+    for text in ["Ctrl+Tab", "Ctrl+Shift+Tab"] {
+        assert!(linux(text).is_ok(), "{text}");
     }
 }
 
@@ -382,8 +386,11 @@ fn a_readers_binding_takes_the_key_from_another_command() {
     let out = merge(r#""win.reload" = ["Ctrl+S"]"#);
     assert_eq!(out.keymap.primary("win.reload"), Some("<Control>s"));
     // A command losing one of two keys keeps the other.
-    let two = merge(r#""win.reload" = ["F3"]"#);
-    assert_eq!(two.keymap.accels("win.find-next"), ["<Control>g"]);
+    let two = merge(r#""win.reload" = ["Shift+F3"]"#);
+    assert_eq!(
+        two.keymap.accels("win.find-previous"),
+        ["<Control><Shift>g"]
+    );
     assert_eq!(out.keymap.primary("win.save"), None);
     assert!(matches!(
         out.problems.as_slice(),

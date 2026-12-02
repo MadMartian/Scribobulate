@@ -191,14 +191,14 @@
 
   <!-- ── environment row ────────────────────────────────────────────────── -->
   <rect class="note" x="26" y="672" width="304" height="60" rx="4" stroke-width="1"/>
-  <text class="t" x="36" y="688" font-size="10" font-weight="bold">config.toml — XDG_CONFIG_HOME</text>
-  <text class="lbl" x="36" y="702" font-size="9">Static user preferences, read once at startup.</text>
+  <text class="t" x="36" y="688" font-size="10" font-weight="bold">config.toml + keymap.toml — XDG_CONFIG_HOME</text>
+  <text class="lbl" x="36" y="702" font-size="9">Preferences and key bindings, read once at startup.</text>
   <text class="lbl" x="36" y="714" font-size="9">No hot-reload. Distinct from session state.</text>
   <text class="lbl" x="36" y="726" font-size="9">Must be read <tspan font-style="italic">before</tspan> the redirect below moves the path.</text>
 
   <rect class="note" x="346" y="672" width="304" height="60" rx="4" stroke-width="1"/>
   <text class="t" x="356" y="688" font-size="10" font-weight="bold">session.toml — XDG_STATE_HOME</text>
-  <text class="lbl" x="356" y="702" font-size="9">Windows, each one's place (<tspan class="mono">winplace</tspan>), tab paths, modes, zoom.</text>
+  <text class="lbl" x="356" y="702" font-size="9">Window places (<tspan class="mono">winplace</tspan>), tabs, modes, zoom, last folder.</text>
   <text class="lbl" x="356" y="714" font-size="9"><tspan font-weight="bold">No document text here</tspan> — paths only (but see swap, below);</text>
   <text class="lbl" x="356" y="726" font-size="9">restored at startup when no window exists yet.</text>
 

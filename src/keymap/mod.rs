@@ -497,3 +497,10 @@ pub(crate) fn install(keymap: Keymap) -> bool {
 pub(crate) fn primary(command: &str) -> &'static str {
     active().primary(command).unwrap_or("")
 }
+
+/// Every keystroke bound to `command`, space-separated as `GtkShortcutsShortcut`'s
+/// `accelerator` property takes them, or `""` when it has none. The keyboard-shortcuts
+/// window shows all of them (TDD 16.2); the menus show only [`primary`].
+pub(crate) fn all(command: &str) -> String {
+    active().accels(command).join(" ")
+}
