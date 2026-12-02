@@ -24,7 +24,7 @@
 | 20 | Annotations viewer | 20.1 – 20.25 |
 | 21 | Crash forensics | 21.1 – 21.12 |
 | 22 | Crash recovery (swap files) | 22.1 – 22.18 |
-| 23 | Back / Forward navigation history | 23.1 – 23.15 |
+| 23 | Back / Forward navigation history | 23.1 – 23.16 |
 | 24 | Renaming an open document | 24.1 – 24.14 |
 | 25 | Exporting a document | 25.1 – 25.26 |
 | 26 | Self-contained macOS bundle | 26.1 – 26.11 |
@@ -4360,7 +4360,7 @@ created by an act of navigation, and traversing history is not one of them.**
 - **When** the reader follows one of those links, or activates an outline row, while that document is already the active one
 - **Then** the preview scrolls to that heading **and** a history entry is recorded: Back becomes available even though the active document never changed, and the tab strip's selection never moves
 - **And** the same holds for the *arrival* of a cross-document fragment link (§19.10): the target document is recorded with the heading it was opened at, so Forward re-lands on the heading rather than on wherever that tab happened to be sitting
-- **And** the viewport movements that are **not** navigations record nothing — find-next, the split-pane scroll sync, and the reading-position restores of the [Reading-Position Preservation CAM](CAM.md#reading-position-preservation-cam--events-that-perturb-a-text-pane-viewport). An outline activation is a navigation in every view; 23.15 covers the editor-only view
+- **And** the viewport movements that are **not** navigations record nothing — the split-pane scroll sync, and the reading-position restores of the [Reading-Position Preservation CAM](CAM.md#reading-position-preservation-cam--events-that-perturb-a-text-pane-viewport). An outline activation is a navigation in every view; 23.15 covers the editor-only view. Find's jumps to a match are navigations (23.16)
 
 ### 23.12 Back returns to where the link was followed from
 - **Given** the reader followed such a link
@@ -4392,6 +4392,16 @@ created by an act of navigation, and traversing history is not one of them.**
 - **And** activating the heading the caret is already on adds no entry
 - **And** an entry is honoured in whichever view is showing when it is traversed: a heading entry lands on that heading; a position recorded in the editor opens the preview at the same place in the document, and a position recorded in the preview opens the editor at it — the carry-over a view switch already makes
 - **And** a heading the document no longer has is handled as in 23.14 in every view, judged in the editor-only view against the document's own text
+
+### 23.16 Each jump to a search match is a navigation
+- **Given** the reader is searching with Find or Find & Replace, in any view
+- **When** they move to a match with Find Next, Find Previous, Enter or Shift+Enter in the find field, or a replace that moves on to the next match
+- **Then** a history entry is recorded for that match, and Back returns to the previous match, or, from the first match, to where they were reading before the search
+- **And** Forward returns to the match Back left
+- **And** when Back or Forward lands on a match the find field still finds there, that match becomes Find's current one, marked as a step would mark it, so the next Find Next goes to the match after it and Find Previous to the one before; when the search has changed or the match is gone, Find carries on from where it was, and neither case records history (23.3)
+- **And** a jump that lands on the match the reader is already on adds no entry
+- **And** typing in the find field, which only highlights the matches, records nothing, and neither does Replace All
+- **And** a match's entry is a position in the document, so an edit between the jump and the Back press can shift where it lands by the edited amount, as a reading position does (Document-Reference CAM row 6)
 
 ## 24. Renaming an open document
 

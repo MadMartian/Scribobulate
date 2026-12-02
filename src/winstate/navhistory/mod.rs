@@ -68,7 +68,7 @@ mod maintain;
 mod place;
 mod record;
 
-pub(crate) use decide::{departure_stamp, traversal_to};
+pub(crate) use decide::{departure_stamp, find_departure_stamp, traversal_to};
 pub(crate) use place::{NavPlace, NavSpot};
 
 use super::TabId;

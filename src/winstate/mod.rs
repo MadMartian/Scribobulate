@@ -139,7 +139,9 @@ pub(crate) use folderwatch::{
 };
 pub(crate) use ids::{TabId, WindowId};
 pub(crate) use infotoast::InfoToast;
-pub(crate) use navhistory::{departure_stamp, traversal_to, NavDir, NavHistory, NavPlace, NavSpot};
+pub(crate) use navhistory::{
+    departure_stamp, find_departure_stamp, traversal_to, NavDir, NavHistory, NavPlace, NavSpot,
+};
 pub(crate) use registry::{
     add_tab, alloc_tab_id, chrome, nav_can, nav_current, nav_degrade_stale_headings, nav_hold,
     nav_record, nav_record_jump, nav_step, nav_suppress, register, rehome_tab, remove_tab,

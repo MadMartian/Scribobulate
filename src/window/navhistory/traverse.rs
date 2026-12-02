@@ -62,6 +62,12 @@ pub(super) fn traverse(window: &ApplicationWindow, dir: NavDir) {
         chrome.tabs.focus_page(&tab.content_box);
     }
     restore_place(&tab, plan.spot.as_ref());
+    // A match Find moved the reader to becomes Find's current match again, so the next
+    // Find Next or Previous continues from it (TDD 23.16). After the restore, which did
+    // the scrolling; the adoption only marks, and records nothing (TDD 23.3).
+    if let Some(NavSpot::Match(at)) = plan.spot.as_ref() {
+        crate::window::find::adopt_traversed_match(window, &tab, *at);
+    }
     refresh_nav_history_actions(window);
 }
 
@@ -101,6 +107,13 @@ pub(super) fn restore_place(tab: &Rc<TabState>, spot: Option<&NavSpot>) {
                 crate::window::panescroll::preview_to_line(tab, line);
             }
         }
+        // The line that renders the match, at the top: whichever pane Find found it
+        // in, the source position names it here (TDD 23.16).
+        NavSpot::Match(at) => {
+            if let Some(line) = preview_line_for_position(tab, *at) {
+                crate::window::panescroll::preview_to_line(tab, line);
+            }
+        }
     }
 }
 
@@ -133,6 +146,13 @@ fn restore_in_editor(tab: &Rc<TabState>, spot: &NavSpot) {
             place_caret(buf, *caret_line, *caret_col);
             crate::window::panescroll::editor_to_line(tab, *top);
         }
+        // The caret on the match's first character and its line at the top, as an
+        // outline activation lands on a heading (TDD 23.16).
+        NavSpot::Match(at) => {
+            let it = buf.iter_at_offset(crate::readingpos::to_editor_char(&text, *at));
+            place_caret(buf, it.line(), it.line_offset());
+            crate::window::panescroll::editor_to_line(tab, it.line());
+        }
     }
 }
 
@@ -162,6 +182,12 @@ fn place_caret(buf: &impl IsA<gtk::TextBuffer>, line: i32, col: i32) {
 fn preview_line_for_editor_line(tab: &TabState, line: i32) -> Option<i32> {
     let start = tab.editor_buf.iter_at_line(line)?.offset();
     let pos = crate::readingpos::from_editor_char(&tab.editor_text(), start);
+    preview_line_for_position(tab, pos)
+}
+
+/// The preview line rendering source position `pos`, by the same conversion. `None`
+/// when the preview carries no render yet.
+fn preview_line_for_position(tab: &TabState, pos: crate::readingpos::DocPosition) -> Option<i32> {
     let view = tab
         .split
         .preview_scroller()?

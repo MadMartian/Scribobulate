@@ -14,6 +14,12 @@
 //!   an arbitrary scroll position offers no stronger handle. They take the
 //!   Document-Reference CAM row 5 bargain: they can drift under an edit, and drift
 //!   mis-positions the viewport (and, for the editor, the caret) only.
+//! * [`NavSpot::Match`] is a search match Find moved the reader to (TDD 23.16): the
+//!   match's own place in the source, a reading position of the same strength and
+//!   bargain. Not the viewport Find left behind, because Find scrolls the match in
+//!   asynchronously — a viewport read straight after the step is the PRE-scroll one —
+//!   and because the match, unlike the viewport, is the same place every time Find
+//!   lands on it, which is what lets a repeat landing add no entry.
 //!
 //! **Every spot can be honoured in every view mode** (TDD 23.15), because the pane
 //! that recorded it may be gone by the time it is traversed: the editor-only view has
@@ -45,14 +51,20 @@ pub(crate) enum NavSpot {
         caret_line: i32,
         caret_col: i32,
     },
+    /// A search match Find moved the reader to, as the match start's position in the
+    /// source. Resolved at traversal time in whichever pane is showing: the editor puts
+    /// the caret on it, the preview the line that renders it.
+    Match(DocPosition),
 }
 
 impl NavSpot {
     /// The line at the top of the viewport this spot was read from, in that pane's
-    /// own buffer; `None` for a heading, which is not a reading position.
+    /// own buffer; `None` for a heading or a match, which were not read off a viewport.
     pub(crate) fn top_line(&self) -> Option<i32> {
         match self {
-            NavSpot::Heading(_) => None,
+            // Neither is a viewport reading: a heading is resolved by name, and a
+            // match is a place in the source, not a top line in any pane.
+            NavSpot::Heading(_) | NavSpot::Match(_) => None,
             NavSpot::Line(line, _) => Some(*line),
             NavSpot::Editor { top, .. } => Some(*top),
         }

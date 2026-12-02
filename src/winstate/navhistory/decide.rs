@@ -77,6 +77,34 @@ pub(crate) fn departure_stamp(
     Some(here)
 }
 
+/// Decide what to stamp onto the entry the reader is leaving when Find moves them to
+/// a match (TDD 23.16).
+///
+/// Leaving an entry that is itself a match in this document: **nothing** — that
+/// entry already names the match, and Back is to return to it (23.16's "Back
+/// returns to the previous match"). Stamping the live viewport instead would be
+/// wrong twice over: a reader who presses Next again before the previous step's
+/// scroll has finished would stamp the PRE-scroll viewport, sending Back to wherever
+/// they were before that match; and a stamped entry no longer equals the match, so
+/// stepping back onto it would no longer be recognised as the match already current.
+///
+/// Otherwise — the first match of a search, leaving a place the reader read or
+/// navigated to some other way — the ordinary in-document rule, [`departure_stamp`],
+/// whose live reading `here` is taken only in that branch.
+pub(crate) fn find_departure_stamp(
+    current: Option<&NavPlace>,
+    tab: TabId,
+    here: impl FnOnce() -> Option<NavSpot>,
+) -> Option<NavSpot> {
+    match current {
+        Some(NavPlace {
+            tab: current_tab,
+            spot: Some(NavSpot::Match(_)),
+        }) if *current_tab == tab => None,
+        _ => here(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,6 +292,54 @@ mod tests {
         assert_eq!(
             departure_stamp(Some(&on), tab(1), editor(9), resolver("intro", 7)),
             Some(editor(9))
+        );
+    }
+
+    fn at_match(t: u64, byte: usize) -> NavPlace {
+        NavPlace {
+            tab: tab(t),
+            spot: Some(NavSpot::Match(crate::readingpos::DocPosition::new(
+                crate::span::OriginalByteOffset::new(byte),
+            ))),
+        }
+    }
+
+    /// TDD 23.16 — stepping on from a match leaves its entry naming the match, and
+    /// never reads the viewport to decide so (the closure would panic if it did): the
+    /// viewport may still be on its way to the match.
+    ///
+    /// MUTATION-CHECKED: disabling the match arm of `find_departure_stamp` fails it.
+    #[test]
+    fn leaving_a_match_for_the_next_one_keeps_the_match() {
+        let here = || -> Option<NavSpot> { panic!("the viewport must not be read") };
+        assert_eq!(
+            find_departure_stamp(Some(&at_match(1, 40)), tab(1), here),
+            None
+        );
+    }
+
+    /// The first match of a search leaves wherever the reader was reading, so Back
+    /// returns there — the ordinary in-document stamp.
+    #[test]
+    fn the_first_match_of_a_search_stamps_where_the_reader_was() {
+        let place = NavPlace::whole(tab(1));
+        assert_eq!(
+            find_departure_stamp(Some(&place), tab(1), || Some(line(12))),
+            Some(line(12))
+        );
+        assert_eq!(
+            find_departure_stamp(None, tab(1), || Some(line(3))),
+            Some(line(3))
+        );
+    }
+
+    /// A match entry of ANOTHER document is not the one being left; the live reading
+    /// decides, as it would for any other place.
+    #[test]
+    fn a_match_in_another_document_is_not_kept() {
+        assert_eq!(
+            find_departure_stamp(Some(&at_match(2, 40)), tab(1), || Some(line(5))),
+            Some(line(5))
         );
     }
 }

@@ -30,6 +30,9 @@ mod hitanchor;
 /// The one matcher every preview text is searched with. GTK-free, and measured against
 /// the editor's engine by [`parity`].
 mod matcher;
+/// Each step to a match is a Back/Forward navigation (TDD 23.16).
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod navtests;
 /// The three match options, and the table naming the `win.` action that carries each.
 mod options;
 /// The two engines, compared against each other over the same fixtures. Test-only: it
@@ -1145,6 +1148,8 @@ fn preview_find_step(
         return;
     }
     let Some(st) = state(window) else { return };
+    // Before anything below selects or scrolls: the reader's place as the step began.
+    let departure = find_departure(window, &st);
     let scope = preview_scope_for(window, &st, view);
     let stepped =
         st.preview_find
@@ -1176,23 +1181,58 @@ fn preview_find_step(
                 } else {
                     cur % total + 1 // cur==0 ⇒ 1; cur==total ⇒ wrap to 1
                 };
-                land_on_hit(view, &st, targets, hits, (next - 1) as usize)
+                Some(land_on_hit(view, &st, targets, hits, (next - 1) as usize))
             });
 
     // Next/Prev do NOTHING for a pattern that does not compile (rubric 11.15). There is
     // no list to step through, and stepping a stale one would move the reader through
     // the last pattern's matches under this pattern's readout.
-    let reveal = match stepped {
-        Ok(reveal) => reveal,
+    let landing = match stepped {
+        Ok(landing) => landing,
         Err(e) => {
             set_invalid_pattern_label(&st.chrome().match_count_label, &e);
             return;
         }
     };
-    let Some((summary_off, resume_off, key)) = reveal else {
-        return;
-    };
-    reveal_and_resume(window, &st, view, summary_off, resume_off, key, text);
+    if let Some(landing) = landing {
+        follow_landing(window, &st, view, landing, departure, text);
+    }
+}
+
+/// What [`land_on_hit`] did: arrived at a match, or found it inside a collapsed block.
+enum Landing {
+    /// Marked and scrolled to the hit at this buffer char.
+    Arrived(i32),
+    /// The hit is inside a collapsed block.
+    Hidden(HiddenHit),
+}
+
+/// A hit inside a collapsed block: its summary line, where to resume from once it is
+/// open, and the block.
+struct HiddenHit {
+    summary_off: i32,
+    resume_off: i32,
+    key: crate::fold::FoldKey,
+}
+
+/// Finish a preview step after [`land_on_hit`]: record an arrival as a navigation
+/// (TDD 23.16), or open the block a hidden hit is in and resume there — carrying the
+/// departure read before the step began, so the entry left is stamped with where the
+/// reader was then, not with the block's summary the reveal scrolled to.
+fn follow_landing(
+    window: &ApplicationWindow,
+    st: &Rc<TabState>,
+    view: &CodePreviewView,
+    landing: Landing,
+    departure: super::FindDeparture,
+    text: &str,
+) {
+    match landing {
+        Landing::Arrived(at) => {
+            super::record_find_match_in_preview(window, st, view, departure, at);
+        }
+        Landing::Hidden(hidden) => reveal_and_resume(window, st, view, hidden, text, departure),
+    }
 }
 
 /// After a collapsed block has been expanded for find, land on the first match at or
@@ -1208,7 +1248,12 @@ fn preview_find_step(
 /// `min_off` is the expanded block's summary line, whose offset the expansion does not
 /// move — everything above it is unchanged — so "the first hit at or after it" is the
 /// first match inside the block that just opened.
-fn select_preview_hit_at_or_after(window: &ApplicationWindow, min_off: i32, text: &str) {
+fn select_preview_hit_at_or_after(
+    window: &ApplicationWindow,
+    min_off: i32,
+    text: &str,
+    departure: super::FindDeparture,
+) {
     let FindTarget::Preview(view) = find_target(window) else {
         // The re-render is asynchronous, so the mode may have changed under it. Not an
         // error: the reader moved on, and acting now would act on a pane they are not
@@ -1239,23 +1284,23 @@ fn select_preview_hit_at_or_after(window: &ApplicationWindow, min_off: i32, text
                 );
                 return None;
             };
-            land_on_hit(&view, &st, targets, hits, idx)
+            Some(land_on_hit(&view, &st, targets, hits, idx))
         },
     );
     // This is reached only by resuming inside a block the same pattern already matched
     // into, so a compile failure here means the options changed mid-reveal. Nothing to
     // resume onto; the readout was set by whoever changed them.
-    let Some((summary_off, resume_off, key)) = reveal.ok().flatten() else {
+    let Some(landing) = reveal.ok().flatten() else {
         return;
     };
-    reveal_and_resume(window, &st, &view, summary_off, resume_off, key, text);
+    follow_landing(window, &st, &view, landing, departure, text);
 }
 
 /// Mark `hits[idx]` (0-based) as the current match — highlights, scroll, cursor and
 /// count label, which must move TOGETHER or the find bar reports a position that is
 /// not the one highlighted.
 ///
-/// Returns `Some((summary_off, key))` instead when the hit is [`PreviewHit::Hidden`]:
+/// Returns [`Landing::Hidden`] instead when the hit is [`PreviewHit::Hidden`]:
 /// landing on a hidden hit is not an arrival, it is a REDIRECTION. The match is inside
 /// a collapsed block, so nothing is marked and the cursor is not set — expanding
 /// rebuilds this whole list (the hidden entry is replaced by the real match) and the
@@ -1275,14 +1320,18 @@ fn land_on_hit(
     targets: &[(i32, Label)],
     hits: &[PreviewHit],
     idx: usize,
-) -> Option<(i32, i32, crate::fold::FoldKey)> {
+) -> Landing {
     if let PreviewHit::Hidden {
         summary_off,
         resume_off,
         key,
     } = &hits[idx]
     {
-        return Some((*summary_off, *resume_off, *key));
+        return Landing::Hidden(HiddenHit {
+            summary_off: *summary_off,
+            resume_off: *resume_off,
+            key: *key,
+        });
     }
     let next = idx as i32 + 1;
     apply_preview_highlights(view, targets, hits, next as usize);
@@ -1292,7 +1341,7 @@ fn land_on_hit(
         at: hit_anchor(view, preview_hit_position(&hits[idx])),
     });
     set_match_label(&st.chrome().match_count_label, next, hits.len() as i32);
-    None
+    Landing::Arrived(preview_hit_position(&hits[idx]))
 }
 
 /// Anchor the preview buffer offset `buf_char` against `view`'s current source map.
@@ -1366,6 +1415,114 @@ pub(super) fn carry_preview_cursor(
     }
 }
 
+/// Make the match a Back or Forward press just landed `tab` on Find's current match
+/// (TDD 23.16), so the next Find Next or Previous steps on from it rather than from the
+/// match that was current before the press. Called by the traversal after it has
+/// positioned the pane, for a [`NavSpot::Match`](crate::winstate::NavSpot) entry only.
+///
+/// The match is marked exactly as a step marks it — selection or highlight, cursor and
+/// readout — but nothing scrolls, because the traversal already did, and nothing is
+/// recorded, because a traversal is not history (TDD 23.3).
+///
+/// Only the pane Find is aimed at is touched: that is the one the next step will search,
+/// and the tab carries one find cursor, not one per pane. Where the find field's search
+/// no longer finds a match starting at that place — the query changed, the match was
+/// edited away, the bar is closed — nothing changes, and Find carries on from where it
+/// was, as it did before this existed.
+pub(super) fn adopt_traversed_match(
+    window: &ApplicationWindow,
+    tab: &Rc<TabState>,
+    at: crate::readingpos::DocPosition,
+) {
+    let Some(st) = state(window) else { return };
+    if st.id != tab.id || !find_bar_open(&st) {
+        return;
+    }
+    match find_target(window) {
+        FindTarget::Editor => adopt_editor_match(&st, at),
+        FindTarget::Preview(view) => adopt_preview_match(window, &st, &view, at),
+        FindTarget::PreviewUnresolved => warn_preview_unresolved("adopting a traversed match"),
+    }
+}
+
+/// [`adopt_traversed_match`] in the editor: select the match starting at `at`, from the
+/// captured passage's list when one is captured, else from the engine. The selection is
+/// what [`do_find_next`] steps from, so selecting it is what makes the next step
+/// continue from here.
+fn adopt_editor_match(st: &Rc<TabState>, at: crate::readingpos::DocPosition) {
+    let buf = &st.editor_buf;
+    let start = crate::readingpos::to_editor_char(&st.editor_text(), at);
+    let found = match scoped_editor_matches(st) {
+        Some(matches) => matches
+            .iter()
+            .zip(1..)
+            .find(|((s, _), _)| *s == start)
+            .map(|((_, end), ordinal)| (*end, FindCursor::Editor(ordinal))),
+        // The engine's `forward` finds a match that begins AT the iter it is given (the
+        // reason `do_find_next` steps from the selection's end), so this asks exactly
+        // "does a match start here?".
+        None => st
+            .search_context
+            .forward(&buf.iter_at_offset(start))
+            .filter(|(ms, _, _)| ms.offset() == start)
+            .map(|(ms, me, _)| {
+                let cursor = editor_cursor_for(occurrence_index(&st.search_context, &ms, &me));
+                (me.offset(), cursor)
+            }),
+    };
+    let Some((end, cursor)) = found else { return };
+    buf.select_range(&buf.iter_at_offset(start), &buf.iter_at_offset(end));
+    st.find_cursor.set(cursor);
+    update_editor_readout(st, cursor.editor_index());
+}
+
+/// [`adopt_traversed_match`] in the preview: mark the hit whose source position is `at`
+/// as current. Compared in SOURCE positions, by the same conversion the entry was
+/// recorded with, so the comparison holds across a re-render that moved buffer offsets.
+/// A hit inside a collapsed block is never adopted: the entry was recorded on arrival,
+/// so the block was open then and a collapsed one is a change since.
+fn adopt_preview_match(
+    window: &ApplicationWindow,
+    st: &Rc<TabState>,
+    view: &CodePreviewView,
+    at: crate::readingpos::DocPosition,
+) {
+    let query = st.chrome().find_entry.text();
+    if query.is_empty() {
+        return;
+    }
+    let Some(rd) = crate::preview::scrib_render_data(view) else {
+        return;
+    };
+    // Borrowed per call and released before any GTK call below (GTK4Rs/AP-61).
+    let names_at = |buf_char: i32| {
+        let rd = rd.borrow();
+        crate::readingpos::from_preview_char(&rd.source_map, &rd.shifts, buf_char) == at
+    };
+    let scope = preview_scope_for(window, st, view);
+    let adopted = st.preview_find.with_hits(
+        view,
+        &query,
+        st.find_options.get(),
+        scope,
+        |targets, hits| {
+            let idx = hits.iter().position(|h| {
+                !matches!(h, PreviewHit::Hidden { .. }) && names_at(preview_hit_position(h))
+            })?;
+            let ordinal = idx as i32 + 1;
+            apply_preview_highlights(view, targets, hits, idx + 1);
+            set_match_label(&st.chrome().match_count_label, ordinal, hits.len() as i32);
+            Some(FindCursor::Preview {
+                ordinal,
+                at: hit_anchor(view, preview_hit_position(&hits[idx])),
+            })
+        },
+    );
+    if let Ok(Some(cursor)) = adopted {
+        st.find_cursor.set(cursor);
+    }
+}
+
 /// Expand the collapsed block [`land_on_hit`] redirected to, and resume the search
 /// inside it.
 ///
@@ -1376,10 +1533,13 @@ fn reveal_and_resume(
     window: &ApplicationWindow,
     st: &TabState,
     view: &CodePreviewView,
-    summary_off: i32,
-    resume_off: i32,
-    key: crate::fold::FoldKey,
+    HiddenHit {
+        summary_off,
+        resume_off,
+        key,
+    }: HiddenHit,
     text: &str,
+    departure: super::FindDeparture,
 ) {
     // Scroll to the LINE, resume from past its LABEL — two offsets because they answer
     // two questions. The reader is shown the block; the search starts below the text
@@ -1387,7 +1547,7 @@ fn reveal_and_resume(
     super::panescroll::preview_to_offset(st, view, summary_off);
     let text = text.to_string();
     super::foldreveal::reveal_folds(window, &[key], move |window, _tab| {
-        select_preview_hit_at_or_after(window, resume_off, &text);
+        select_preview_hit_at_or_after(window, resume_off, &text, departure);
     });
 }
 
@@ -1577,11 +1737,18 @@ pub(super) fn do_find_next(
     dir: SearchDir,
 ) {
     let Some(st) = state(window) else { return };
+    // Before anything below selects or scrolls: the reader's place as the step began.
+    let departure = find_departure(window, &st);
     // Confined to a passage: step through the list this application enumerated, because
     // the engine's own stepping knows nothing about the bound and would walk straight
     // out of it (and its wrap would wrap around the document rather than the passage).
-    if scoped_editor_step(&st, dir) {
-        return;
+    match scoped_editor_step(&st, dir) {
+        ScopedStep::Unscoped => {}
+        ScopedStep::Nothing => return,
+        ScopedStep::Landed(start) => {
+            super::record_find_match_in_editor(window, &st, departure, start);
+            return;
+        }
     }
     let buf = &st.editor_buf;
     // Step from the correct end of the current selection: forward from its END (to
@@ -1621,18 +1788,32 @@ pub(super) fn do_find_next(
         let cursor = editor_cursor_for(occurrence_index(sc, &ms, &me));
         st.find_cursor.set(cursor);
         update_editor_readout(&st, cursor.editor_index());
+        // A navigation (TDD 23.16): to the match itself, never to the viewport, whose
+        // scroll above has only been asked for.
+        super::record_find_match_in_editor(window, &st, departure, ms.offset());
     }
 }
-/// Step within the captured passage. `false` when there is no passage, which is the
-/// caller's signal to take the engine's own path.
+
+/// What [`scoped_editor_step`] did.
+enum ScopedStep {
+    /// No passage is captured: the engine's own stepping applies.
+    Unscoped,
+    /// A passage is captured and holds no match.
+    Nothing,
+    /// Landed on the in-passage match starting at this buffer char.
+    Landed(i32),
+}
+
+/// Step within the captured passage. [`ScopedStep::Unscoped`] when there is no passage,
+/// which is the caller's signal to take the engine's own path.
 ///
 /// Everything here that could be WRONG — which entry is current, which one "next"
 /// means, how it wraps — is `scope`'s, decided from three integers and tested without a
 /// display. What is left is the selection, the scroll and the readout, which must move
 /// TOGETHER or the bar reports a position that is not the one highlighted.
-fn scoped_editor_step(st: &Rc<TabState>, dir: SearchDir) -> bool {
+fn scoped_editor_step(st: &Rc<TabState>, dir: SearchDir) -> ScopedStep {
     let Some(matches) = scoped_editor_matches(st) else {
-        return false;
+        return ScopedStep::Unscoped;
     };
     let label = &st.chrome().match_count_label;
     let buf = &st.editor_buf;
@@ -1651,14 +1832,14 @@ fn scoped_editor_step(st: &Rc<TabState>, dir: SearchDir) -> bool {
     ) else {
         st.find_cursor.set(FindCursor::None);
         set_match_label(label, 0, 0);
-        return true;
+        return ScopedStep::Nothing;
     };
     let (start, end) = matches[(next - 1) as usize];
     buf.select_range(&buf.iter_at_offset(start), &buf.iter_at_offset(end));
     super::panescroll::editor_to_mark(st, &buf.get_insert(), FIND_PLACEMENT);
     st.find_cursor.set(FindCursor::Editor(next));
     set_match_label(label, next, total);
-    true
+    ScopedStep::Landed(start)
 }
 
 /// Whether the find bar is on screen. Every paint of a find highlight is gated on it,

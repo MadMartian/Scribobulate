@@ -43,7 +43,7 @@
 //! |---|---|
 //! | this one | the two `win.*` actions, their one sensitivity read, the mouse bindings, and the reconciliation that sits in front of that read |
 //! | [`traverse`] | turning a step's destination into an activated document and a positioned viewport |
-//! | [`record`] | the two recording choke points and the live observation each needs |
+//! | [`record`] | the recording choke points (a document switch, an in-document jump, Find's step to a match) and the live observation each needs |
 //!
 //! The *decisions* all three would otherwise take inline live in
 //! `winstate::navhistory::decide`, where they are decidable from plain data and
@@ -56,12 +56,16 @@ mod record;
 mod testkit;
 mod traverse;
 
-pub(crate) use record::{record_active_tab, record_in_document_jump};
+pub(crate) use record::{
+    find_departure, record_active_tab, record_find_match_in_editor, record_find_match_in_preview,
+    record_in_document_jump, FindDeparture,
+};
 
 use super::*;
 use crate::winstate::{
-    departure_stamp, nav_can, nav_current, nav_degrade_stale_headings, nav_record, nav_record_jump,
-    nav_step, nav_suppress, traversal_to, NavDir, NavSpot, TabId, TabState,
+    departure_stamp, find_departure_stamp, nav_can, nav_current, nav_degrade_stale_headings,
+    nav_record, nav_record_jump, nav_step, nav_suppress, traversal_to, NavDir, NavSpot, TabId,
+    TabState,
 };
 use std::rc::Rc;
 use traverse::traverse;

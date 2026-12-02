@@ -1,5 +1,6 @@
-//! The two recording choke points, and the observation each needs from the live
-//! view before it can hand the decision to the pure core.
+//! The recording choke points — a document switch, an in-document jump, and Find's
+//! step to a match — and the observation each needs from the live view before it can
+//! hand the decision to the pure core.
 
 use super::*;
 
@@ -18,11 +19,81 @@ pub(crate) fn record_active_tab(window: &ApplicationWindow, tab_id: TabId) {
 /// arrangement, for the same reason. Note the inverse enforcement problem though
 /// — this one is opt-**in** per call site, because unlike a page switch there is
 /// no single event that means "the viewport moved because the reader asked".
-/// Deliberately so: find-next and the scroll-sync move the viewport constantly
-/// and must never be history, so a choke point on *movement* would be wrong. The
-/// set of call sites is small and named in TDD 23.11.
+/// Deliberately so: the scroll sync and the reading-position restores move the
+/// viewport constantly and must never be history, so a choke point on *movement*
+/// would be wrong. The set of call sites is small and named in TDD 23.11; Find's
+/// steps to a match (23.16) record through [`record_find_match_in_editor`] and
+/// [`record_find_match_in_preview`], which differ only in how the departure is read
+/// and what the arrival names.
 pub(crate) fn record_in_document_jump(window: &ApplicationWindow, tab: &Rc<TabState>, to: NavSpot) {
     let from = departure_spot(window, tab);
+    record_jump(window, tab, from, to);
+}
+
+/// Where the reader stands as a Find step begins, taken BEFORE the step selects or
+/// scrolls anything (TDD 23.16). Only [`find_departure`] makes one, so a step cannot
+/// hand a recording a reading taken after its own scroll.
+pub(crate) struct FindDeparture(Option<NavSpot>);
+
+/// Read the departure for a Find step about to run in `tab`. The decision — keep a
+/// match entry as it is, otherwise stamp the live reading — is
+/// `winstate::find_departure_stamp`, unit-tested there; the live reading is taken only
+/// when that decision needs it.
+pub(crate) fn find_departure(window: &ApplicationWindow, tab: &Rc<TabState>) -> FindDeparture {
+    FindDeparture(find_departure_stamp(
+        nav_current(window).as_ref(),
+        tab.id,
+        || departure_spot(window, tab),
+    ))
+}
+
+/// Record a Find step that landed on the editor match starting at buffer char
+/// `match_start` (TDD 23.16): Find Next / Previous, Enter / Shift+Enter in the find
+/// field, and Replace's move on to the next match, which all land through
+/// `find::do_find_next`.
+///
+/// The entry is the match's own place in the source, never the viewport: the step's
+/// scroll is still to come. Landing on the match the reader is already on is the
+/// same place, so it adds no entry (`NavHistory::record_jump`'s already-current test).
+pub(crate) fn record_find_match_in_editor(
+    window: &ApplicationWindow,
+    tab: &Rc<TabState>,
+    FindDeparture(from): FindDeparture,
+    match_start: i32,
+) {
+    let to = NavSpot::Match(crate::readingpos::from_editor_char(
+        &tab.editor_text(),
+        match_start,
+    ));
+    record_jump(window, tab, from, to);
+}
+
+/// [`record_find_match_in_editor`] for a preview hit at buffer char `hit`, mapped to the
+/// source through the render that laid it out. Nothing is recorded when `view` carries
+/// no render: there is then no source position to name.
+pub(crate) fn record_find_match_in_preview(
+    window: &ApplicationWindow,
+    tab: &Rc<TabState>,
+    view: &crate::codeview::CodePreviewView,
+    FindDeparture(from): FindDeparture,
+    hit: i32,
+) {
+    let Some(rd) = crate::preview::scrib_render_data(view) else {
+        return;
+    };
+    let to = {
+        let rd = rd.borrow();
+        NavSpot::Match(crate::readingpos::from_preview_char(
+            &rd.source_map,
+            &rd.shifts,
+            hit,
+        ))
+    };
+    record_jump(window, tab, from, to);
+}
+
+/// The shared tail of every within-document recording.
+fn record_jump(window: &ApplicationWindow, tab: &Rc<TabState>, from: Option<NavSpot>, to: NavSpot) {
     nav_record_jump(window, tab.id, from, to);
     // TDD 23.5's "immediately after every event that can change it". Unlike a
     // document switch this fires NO switch-page callback — the active tab does
