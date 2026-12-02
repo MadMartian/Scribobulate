@@ -107,6 +107,6 @@
 
 # Windows & Tabs
 "win.move-tab-new-window" = ["Cmd+Shift+M"]            # Move Tab to New Window
-"win.next-tab"            = ["Ctrl+Page Down"]         # Next Tab — Control, not Command: GTK's own tab keys
-"win.previous-tab"        = ["Ctrl+Page Up"]           # Previous Tab — Control, not Command: GTK's own tab keys
+"win.next-tab"            = ["Cmd+}", "Ctrl+Page Down"]   # Next Tab — Cmd+} (Cmd+Shift+]) as in Safari and Terminal; Control+Page Down is GTK's own
+"win.previous-tab"        = ["Cmd+{", "Ctrl+Page Up"]     # Previous Tab — Cmd+{ (Cmd+Shift+[) as in Safari and Terminal; Control+Page Up is GTK's own
 "win.show-help-overlay"   = ["F1", "Cmd+?"]            # Keyboard Shortcuts — F1 first: macOS keeps Cmd+? for the Help menu's search, so the menu cannot show it, though it still works
