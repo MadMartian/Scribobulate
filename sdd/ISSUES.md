@@ -76,6 +76,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
 | P | Mac | Production | In macOS full screen, toolbar clicks hit the wrong button or none after a tooltip or the menu-bar reveal: the window stops receiving pointer motion | Medium |
 | Q | Mac | Production | Relaunching after quitting with several windows in native full screen restores only the first in full screen; on the operator's other Mac the rest came up black and unresponsive, and once the app aborted a second after restore | High |
+| R | Windows | Production | A window restored in full screen on Windows cannot leave full screen: the app offers no command for it and Win+Down does nothing, and quitting saves it full screen again | Medium |
 
 ## Closed issues
 
@@ -983,5 +984,22 @@ re-check pending).
 The quit-time `GDK_IS_MACOS_SURFACE` criticals do not reproduce with the fix
 (Cmd+Q with three full-screen windows, 5/5; the operator's runs started from the broken
 restore). Only issue I's critical remains, and holding a reference to the surface does not
-remove it (measured), so no change is made for it. Whether Windows has the
-fault (`windows` seat to measure).
+remove it (measured), so no change is made for it. Windows does not have the fault
+(`windows` seat, master, 3 windows full screen restored 5/5, no criticals).
+
+## R. A window restored in full screen on Windows cannot leave full screen
+
+**Severity**: Medium (the window stays full screen across restarts; rare, because only a
+session file can put it there).
+
+**Observed** (2026-12-03, `windows` seat, master, GTK 4.24.1, Windows 10): on Windows the
+app has no command or shortcut to enter or leave full screen, so a window arrives full
+screen only from a session file, such as one saved on macOS. Such a window has no way out.
+Measured: Win+Down changes nothing (still the whole monitor, no caption). Closing the
+window is the only escape. Quitting with it open saves it full screen again, so it comes
+back the same way.
+
+**Not checked**: Linux. A window manager may offer its own way out there.
+
+**Mitigation options**: a View ▸ Full Screen toggle with the platform's usual key (F11 on
+Windows and Linux). Or, on Windows only, restore a full-screen place as maximized.
