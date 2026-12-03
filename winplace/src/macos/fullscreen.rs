@@ -1,4 +1,4 @@
-//! macOS: windows restored in full screen, put there one at a time.
+//! macOS: windows restored in full screen, put there one at a time (GTK4Rs/AP-405).
 //!
 //! AppKit runs one enter-full-screen transition at a time. A window asked to go full
 //! screen while another window's transition is still running is left as it was:

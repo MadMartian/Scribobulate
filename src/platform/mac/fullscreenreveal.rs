@@ -1,5 +1,5 @@
 //! Keep the toolbar clickable in native full screen, where an invisible AppKit window
-//! sits over it.
+//! sits over it (GTK4Rs/AP-406).
 //!
 //! # The fault
 //!
