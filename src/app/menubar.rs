@@ -402,6 +402,14 @@ fn build_view_sections(themes: &crate::theme::Themes) -> ViewSections {
     split_section.append_item(&item("Swap Panes", "win.split-swap"));
     split_section.append_item(&item("Vertical Split", "win.split-orientation"));
 
+    // Full Screen (TDD 7.30) — the boolean `win.fullscreen` renders as a check item that
+    // tracks the window's real state. Last, in its own section, where a Mac application
+    // keeps it. On macOS this is the View menu's only full-screen item: AppKit's own
+    // "Enter Full Screen" is switched off before the menu is built
+    // (`platform::mac::fullscreenmenu`), so the two do not both appear.
+    let full_screen_section = Menu::new();
+    full_screen_section.append_item(&item("Full Screen", "win.fullscreen"));
+
     ViewSections {
         head: vec![nav_section, section, tabs_section],
         tail: vec![
@@ -410,6 +418,7 @@ fn build_view_sections(themes: &crate::theme::Themes) -> ViewSections {
             unsafe_images_section,
             zoom_section,
             split_section,
+            full_screen_section,
         ],
     }
 }

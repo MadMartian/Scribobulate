@@ -69,6 +69,7 @@
 "win.zoom-in"            = ["Ctrl++", "Ctrl+="]       # Zoom In
 "win.zoom-out"           = ["Ctrl+-"]                 # Zoom Out
 "win.zoom-reset"         = ["Ctrl+0"]                 # Reset Zoom
+"win.fullscreen"         = ["F11"]                    # Full Screen — the platform convention
 
 # Format
 "win.format::bold"          = ["Ctrl+B"]                 # Bold

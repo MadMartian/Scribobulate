@@ -727,6 +727,13 @@ pub(crate) const INLINE_ACCEL_CMDS: &[InlineCmd] = &[
         group: "View",
         label: "Jump to Comment",
     },
+    // View ▸ Full Screen (CAM.md, Uncommon commands; TDD 7.30): a menu item and each
+    // platform's own key, no toolbar button. Listed under View, beside the menu it is on.
+    InlineCmd {
+        action: "win.fullscreen",
+        group: "View",
+        label: "Full Screen",
+    },
     InlineCmd {
         action: "win.go-to-line",
         group: "Navigate",

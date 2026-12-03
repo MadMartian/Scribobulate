@@ -8,7 +8,7 @@
 | 4 | Editing & saving | 4.1 – 4.14 |
 | 5 | Reconciliation (conflict handling) | 5.1 – 5.4 |
 | 6 | Resource footprint (viability gate) | 6.1 – 6.10 |
-| 7 | Window & layout | 7.0b – 7.25 |
+| 7 | Window & layout | 7.0b – 7.30 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.41 |
 | 10 | Markdown formatting commands | 10.1 – 10.27 |
@@ -1278,6 +1278,12 @@
 - **Then** that button acts on the first click: never a click that does nothing, never the neighbouring button
 - **And** each button's tooltip follows the pointer, appearing for the button under it and hiding when the pointer leaves
 - **And** in full screen the window's own buttons work whenever its title bar is showing, and leaving full screen gives the window its normal title bar back
+
+### 7.30 A reader can always leave full screen
+- **Given** a document window in full screen, however it got there — the reader's own choice, a restored session, the operating system's own control, or the window manager
+- **When** the reader chooses View ▸ Full Screen, or presses its shortcut (the platform's usual one)
+- **Then** the window leaves full screen and returns to the size it had before, and choosing it again puts the window back in full screen
+- **And** the View menu shows whether the window is in full screen at that moment, whichever way it entered or left, and holds no second full-screen item beside it
 
 ## 8. Single-instance lifecycle
 

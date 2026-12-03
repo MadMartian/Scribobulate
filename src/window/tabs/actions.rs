@@ -1,5 +1,5 @@
 //! Window-scoped tab-lifecycle `win.*` action registration: Close Tab, New
-//! Window, Move Tab to New Window, Minimize,
+//! Window, Move Tab to New Window, Minimize, Full Screen,
 //! Previous/Next Tab, and the View ▸ Documents fast-switch radio, plus the
 //! wrap-around tab cycling those actions drive. Split out of the former
 //! monolithic `window/tabs.rs`.
@@ -8,7 +8,7 @@ use super::super::*;
 use super::*;
 
 /// Register the window-scoped tab-lifecycle `win.*` actions: Close Tab, New
-/// Window, Move Tab to New Window, Minimize, Previous/Next Tab.
+/// Window, Move Tab to New Window, Minimize, Full Screen, Previous/Next Tab.
 /// `app.new` (File ▸ New Document) is registered at the `Application` level
 /// (see `app.rs`) as the single `app.new` call site.
 pub(crate) fn register_tab_actions(window: &ApplicationWindow) {
@@ -58,6 +58,7 @@ pub(crate) fn register_tab_actions(window: &ApplicationWindow) {
         }
     ));
     window.add_action(&minimize_action);
+    window.add_action(&full_screen_action(window));
 
     let next_tab_action = SimpleAction::new("next-tab", None);
     next_tab_action.connect_activate(glib::clone!(
@@ -115,6 +116,39 @@ pub(crate) fn register_tab_actions(window: &ApplicationWindow) {
         },
     );
     window.add_action(&select_tab_action);
+}
+
+/// `win.fullscreen` (TDD 7.30): one boolean action on every platform whose state IS the
+/// window's `fullscreened` property, so the View menu's check mark is right however the
+/// window got there — this command, a restored session, macOS's green button, the window
+/// manager. Changing the state only ASKS: `change-state` calls `fullscreen()` or
+/// `unfullscreen()` and leaves the state alone, and the `notify::fullscreened` handler
+/// writes it once the window system answers, so a refused request leaves the check mark
+/// telling the truth. Activating it with no parameter toggles (GSimpleAction's default
+/// for a boolean state), which is what the menu item and the shortcut do. No platform
+/// branch: each keymap gives it that platform's key.
+fn full_screen_action(window: &ApplicationWindow) -> SimpleAction {
+    let action =
+        SimpleAction::new_stateful("fullscreen", None, &window.is_fullscreen().to_variant());
+    action.connect_change_state(glib::clone!(
+        #[weak(rename_to = w)]
+        window,
+        move |_, value| {
+            match value.and_then(|v| v.get::<bool>()) {
+                Some(true) => w.fullscreen(),
+                Some(false) => w.unfullscreen(),
+                None => {}
+            }
+        }
+    ));
+    // Weak: the window's action map owns the action, so a strong capture here would
+    // close window -> handler -> action -> window (GTK4Rs/AP-63).
+    window.connect_fullscreened_notify(glib::clone!(
+        #[weak]
+        action,
+        move |w| action.set_state(&w.is_fullscreen().to_variant())
+    ));
+    action
 }
 
 /// Move the active tab to the next (`delta = 1`) or previous (`delta = -1`)
@@ -184,6 +218,63 @@ mod gtk_integration_tests {
             minimized(),
             "win.minimize did not ask for the window to be minimized"
         );
+        window.destroy();
+    }
+
+    /// `win.fullscreen` exists, is enabled and carries a boolean state, and that state
+    /// follows the window's `fullscreened` property in both directions: when the command
+    /// changes it, and when something else does — a restored session, the window
+    /// manager, macOS's green button (TDD 7.30). Driven on an unmapped window, where
+    /// `gtk_window_fullscreen` and `gtk_window_unfullscreen` set the property and notify
+    /// at once (GTK 4.6.9 `gtkwindow.c:5492-5512`, `:5582-5600`) on every backend; on a
+    /// mapped one they only ask the window system, which the test display may not
+    /// answer. So nothing here needs skipping. That a mapped window really enters and
+    /// leaves full screen is MANUAL-TEST 7.30.
+    /// MUTATION-CHECKED: a `change-state` handler that does not call `fullscreen()` /
+    /// `unfullscreen()`, or dropping the `notify::fullscreened` handler, fails it.
+    #[gtktest::test]
+    fn full_screen_state_follows_the_window() {
+        let app = crate::window::testkit::test_app_suffixed("fullscreen");
+        let window = crate::window::new_window(&app, "IT", "# Alpha", None);
+        let action = window
+            .lookup_action("fullscreen")
+            .expect("win.fullscreen is registered on every window");
+        assert!(action.is_enabled(), "win.fullscreen is disabled");
+        let state = || {
+            action
+                .state()
+                .and_then(|v| v.get::<bool>())
+                .expect("win.fullscreen has a boolean state")
+        };
+        window.set_visible(false);
+        assert!(!window.is_fullscreen(), "the window starts full screen");
+        assert!(!state(), "the state says full screen before the command");
+
+        WidgetExt::activate_action(&window, "win.fullscreen", None).expect("win.fullscreen runs");
+        assert!(
+            window.is_fullscreen(),
+            "the command did not ask for full screen"
+        );
+        assert!(
+            state(),
+            "the state did not follow the window into full screen"
+        );
+
+        WidgetExt::activate_action(&window, "win.fullscreen", None).expect("win.fullscreen runs");
+        assert!(
+            !window.is_fullscreen(),
+            "the command did not leave full screen"
+        );
+        assert!(
+            !state(),
+            "the state did not follow the window out of full screen"
+        );
+
+        // Full screen entered and left by something other than the command.
+        window.fullscreen();
+        assert!(state(), "the state missed full screen entered elsewhere");
+        window.unfullscreen();
+        assert!(!state(), "the state missed full screen left elsewhere");
         window.destroy();
     }
 }

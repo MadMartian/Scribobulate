@@ -25,10 +25,11 @@
 # Never bind a key macOS keeps or that is left free on purpose:
 #   Cmd+H, Cmd+Option+H (GTK's own actions take these first), Cmd+M
 #   (Minimize's alone), Cmd+Option+M, Cmd+Q (Quit's alone), Cmd+Shift+Q,
-#   Cmd+Option+Shift+Q, Cmd+Tab, Cmd+`, Cmd+Space, Cmd+Option+Esc, Cmd+Ctrl+F,
-#   Ctrl+arrows, Cmd+Shift+3/4/5, Cmd+Option+W, Cmd+T, Cmd+U, Cmd+Option+T, and
-#   any Option+Shift chord on a letter or digit without Cmd, which GTK cannot
-#   match (GTK4Rs/AP-399). A test checks this list.
+#   Cmd+Option+Shift+Q, Cmd+Tab, Cmd+`, Cmd+Space, Cmd+Option+Esc,
+#   Cmd+Ctrl+F (Full Screen's alone), Ctrl+arrows, Cmd+Shift+3/4/5,
+#   Cmd+Option+W, Cmd+T, Cmd+U, Cmd+Option+T, and any Option+Shift chord on a
+#   letter or digit without Cmd, which GTK cannot match (GTK4Rs/AP-399). A test
+#   checks this list.
 
 # File
 "app.new"        = ["Cmd+N"]                  # New Document
@@ -70,6 +71,7 @@
 "win.zoom-in"            = ["Cmd++", "Cmd+="]         # Zoom In
 "win.zoom-out"           = ["Cmd+-"]                  # Zoom Out
 "win.zoom-reset"         = ["Cmd+0"]                  # Reset Zoom
+"win.fullscreen"         = ["Cmd+Ctrl+F"]             # Full Screen — the macOS convention; AppKit's own item for it is switched off, so this one is the only one
 
 # Format
 "win.format::bold"          = ["Cmd+B"]                  # Bold

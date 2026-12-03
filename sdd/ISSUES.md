@@ -74,9 +74,9 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | L | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
 | M | Windows | Test | `verify-licenses.ps1` run on an installed tree always flags the three files the installer itself adds (`scribobulate.ico`, `unins000.dat`, `unins000.exe`), so its result there needs reading by hand | Low |
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
-| P | Mac | Production | In macOS full screen, toolbar clicks hit the wrong button or none after a tooltip or the menu-bar reveal: the window stops receiving pointer motion | Medium |
+| P | Mac | Production | In macOS full screen, toolbar clicks hit the wrong button or none after a tooltip or the menu-bar reveal: the window stops receiving pointer motion | High |
 | Q | Mac | Production | Relaunching after quitting with several windows in native full screen restores only the first in full screen; on the operator's other Mac the rest came up black and unresponsive, and once the app aborted a second after restore | High |
-| R | Windows | Production | A window restored in full screen on Windows cannot leave full screen: the app offers no command for it and Win+Down does nothing, and quitting saves it full screen again | Medium |
+| R | Windows | Production | A window restored in full screen on Windows cannot leave full screen: the app offers no command for it and Win+Down does nothing, and quitting saves it full screen again | High |
 
 ## Closed issues
 
@@ -896,8 +896,8 @@ route appears that also covers composition.
 
 ## P. In macOS full screen, toolbar clicks hit the wrong button or none after a tooltip or the menu-bar reveal
 
-**Severity**: Medium (toolbar clicks are unreliable in full screen; a click can land on the
-neighbouring button).
+**Severity**: High (operator, 2026-12-04: toolbar clicks in full screen still miss, or land
+several buttons away; the full-screen experience is unusable).
 
 **Observed** (2026-12-01, operator and `mac` seat, master, GTK 4.24.1 Homebrew, Quartz,
 macOS 26): toolbar clicks do nothing or hit the adjacent button. **Measured**: windowed,
@@ -941,6 +941,12 @@ MANUAL-TEST 7.29m. **Keep this entry until the operator says it is fixed.**
   was reproduced in 55 clicks on either build.
 - After a Space round-trip the window might stay non-key (researcher, source-read, never
   reproduced).
+- **Still reproduces for the operator** (2026-12-04): the first click often misses, a second
+  click sometimes lands, and a first click often lands up to several buttons away.
+- **Native macOS tabs**: in full screen, opening a new window makes AppKit add it as a
+  native tab of the same full-screen window. After switching between two such tabs the
+  toolbar ignores every click, until the window is restored and maximized again. A window
+  made with View ▸ New Window or by moving a tab out behaves normally.
 - User workaround: the command's shortcut or menu item.
 
 ## Q. Restoring several full-screen windows on macOS leaves the rest windowed, black, or aborts
@@ -989,8 +995,8 @@ remove it (measured), so no change is made for it. Windows does not have the fau
 
 ## R. A window restored in full screen on Windows cannot leave full screen
 
-**Severity**: Medium (the window stays full screen across restarts; rare, because only a
-session file can put it there).
+**Severity**: High (operator: the full-screen experience is very bad; the window stays
+full screen across restarts).
 
 **Observed** (2026-12-03, `windows` seat, master, GTK 4.24.1, Windows 10): on Windows the
 app has no command or shortcut to enter or leave full screen, so a window arrives full
@@ -1003,3 +1009,12 @@ back the same way.
 
 **Mitigation options**: a View ▸ Full Screen toggle with the platform's usual key (F11 on
 Windows and Linux). Or, on Windows only, restore a full-screen place as maximized.
+
+**Fix under trial**: branch `fix/restore-fullscreen`, uncommitted (2026-12-03;
+`src/window/tabs/actions.rs`, `src/platform/mac/fullscreenmenu.rs`). Every window has a
+View ▸ Full Screen check item, F11 on Linux and Windows and ⌃⌘F on macOS; its check mark
+follows the window's real state however it entered full screen. On macOS, AppKit's own
+"Enter Full Screen" is switched off so the View menu holds one full-screen item. Linux:
+the GTK test and the keymap and menu tests pass. Not yet checked: MANUAL-TEST 7.30 on
+Windows (the reported case) and on macOS (one item in the View menu, ⌃⌘F, the green
+button). Checks: TDD 7.30, proposed.

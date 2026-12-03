@@ -9,6 +9,7 @@ pub(crate) mod bundle;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) mod frontmost;
 pub(crate) mod fullscreen;
+pub(crate) mod fullscreenmenu;
 pub(crate) mod fullscreenreveal;
 pub(crate) mod menubar;
 pub(crate) mod pasteboard;

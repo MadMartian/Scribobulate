@@ -551,12 +551,14 @@ fn no_two_shipped_commands_share_a_keystroke() {
 /// The macOS keymap leaves the keys macOS keeps for itself alone (the never-bind list in
 /// `macos.toml`'s header): the system takes them first, or GTK's Quartz backend binds Cmd+H and Cmd+Option+H to its
 /// own `gtkinternal.*` application actions, which win over any `win.*` action. Cmd+Q is
-/// Quit's alone, and Cmd+M is Minimize's alone (TDD 15.23). Keys the spelling refuses anyway (Cmd+Tab, Cmd+Option+Esc,
+/// Quit's alone, Cmd+M is Minimize's alone (TDD 15.23), and Cmd+Ctrl+F is Full Screen's
+/// alone (TDD 7.30), now that AppKit's own item for that key is switched off. Keys the spelling refuses anyway (Cmd+Tab, Cmd+Option+Esc,
 /// Cmd+Shift+3/4/5) are not listed. Nor is an Option+Shift chord on a letter or digit
 /// without Cmd: Option composes a character first and GTK's matcher then misses it
 /// (GTK4Rs/AP-399).
 /// MUTATION-CHECKED: binding Cmd+H, Cmd+Shift+Q or Option+Shift+E in `macos.toml` fails it,
-/// and so does moving Cmd+M from Minimize to Move Tab to New Window.
+/// and so does moving Cmd+M from Minimize to Move Tab to New Window, or Cmd+Ctrl+F from
+/// Full Screen to any other command.
 #[test]
 fn the_macos_keymap_leaves_the_systems_keys_alone() {
     const RESERVED: &[&str] = &[
@@ -567,7 +569,6 @@ fn the_macos_keymap_leaves_the_systems_keys_alone() {
         "Cmd+Option+Shift+Q",
         "Cmd+`",
         "Cmd+Space",
-        "Cmd+Ctrl+F",
         "Ctrl+Left",
         "Ctrl+Right",
         "Ctrl+Up",
@@ -579,6 +580,7 @@ fn the_macos_keymap_leaves_the_systems_keys_alone() {
     ];
     let quit = to_gtk("Cmd+Q", Platform::Mac).expect("Cmd+Q spells");
     let minimize = to_gtk("Cmd+M", Platform::Mac).expect("Cmd+M spells");
+    let full_screen = to_gtk("Cmd+Ctrl+F", Platform::Mac).expect("Cmd+Ctrl+F spells");
     let reserved: Vec<String> = RESERVED
         .iter()
         .map(|k| to_gtk(k, Platform::Mac).unwrap_or_else(|e| panic!("{k}: {e:?}")))
@@ -596,6 +598,10 @@ fn the_macos_keymap_leaves_the_systems_keys_alone() {
             assert!(
                 key != &minimize || command == "win.minimize",
                 "macos.toml binds Cmd+M to {command}"
+            );
+            assert!(
+                key != &full_screen || command == "win.fullscreen",
+                "macos.toml binds Cmd+Ctrl+F to {command}"
             );
             let bare = key.rsplit('>').next().unwrap_or(key);
             let letter_or_digit =
@@ -632,6 +638,31 @@ fn minimize_has_cmd_m_on_macos_and_no_shortcut_elsewhere() {
     assert!(
         crate::app::command_names().contains(&"win.minimize".to_string()),
         "Minimize is not a command a keymap may name"
+    );
+}
+
+/// Full Screen has each platform's own key: F11 on Linux and Windows, Cmd+Ctrl+F on
+/// macOS (TDD 7.30). The binding is a keymap line, so this is the whole of the platform
+/// difference: the action is the same everywhere. The expected spellings are pinned, not
+/// derived from the spelling code (GEP-18).
+/// MUTATION-CHECKED: `[]` in any of the three files, or `["F11"]` in `macos.toml`, fails it.
+#[test]
+fn full_screen_has_each_platforms_own_key() {
+    assert_eq!(
+        shipped(Platform::Mac).accels("win.fullscreen"),
+        ["<Control><Meta>f".to_string()],
+        "macOS"
+    );
+    for platform in [Platform::Linux, Platform::Windows] {
+        assert_eq!(
+            shipped(platform).accels("win.fullscreen"),
+            ["F11".to_string()],
+            "{platform:?}"
+        );
+    }
+    assert!(
+        crate::app::command_names().contains(&"win.fullscreen".to_string()),
+        "Full Screen is not a command a keymap may name"
     );
 }
 

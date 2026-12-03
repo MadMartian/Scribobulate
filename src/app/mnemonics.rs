@@ -325,6 +325,14 @@ mod tests {
         path.ends_with("▸ Reading Theme") || path.ends_with("▸ Documents")
     }
 
+    /// Items that carry no access key because every letter of their label is already
+    /// another item's key in the same popover, as `(popover path, label)`.
+    /// `View ▸ Full Screen` (TDD 7.30): the View popover holds 26 items and 25 of them
+    /// already use every letter but `q`, which no label contains. The guard below fails
+    /// if a letter of an exempted label comes free.
+    /// MUTATION-CHECKED: taking Forward's access key away frees `f`, and this fails.
+    const NO_FREE_LETTER: &[(&str, &str)] = &[("View", "Full Screen")];
+
     /// Access letters must be UNIQUE within each open popover — a duplicate makes
     /// GTK cycle focus between the clashes instead of activating.
     ///
@@ -424,6 +432,24 @@ mod tests {
             }
             let mut seen: Vec<(char, &str)> = Vec::new();
             for label in labels {
+                if NO_FREE_LETTER.contains(&(path.as_str(), label.as_str())) {
+                    // Pin the exemption, as for the dynamic popovers: the day a letter of
+                    // this label comes free in this popover, it must take it.
+                    let keys: Vec<char> =
+                        labels.iter().filter_map(|l| access_markup(l).0).collect();
+                    if let Some(free) = label
+                        .chars()
+                        .filter(char::is_ascii_alphabetic)
+                        .map(|c| c.to_ascii_lowercase())
+                        .find(|c| !keys.contains(c))
+                    {
+                        problems.push(format!(
+                            "{path} popover: {label:?} is exempted for having no free letter, \
+                             but {free:?} is free — give it that access key"
+                        ));
+                    }
+                    continue;
+                }
                 let Some(key) = access_markup(label).0 else {
                     problems.push(format!(
                         "{path} popover: {label:?} has no access key — missing mnem()?"

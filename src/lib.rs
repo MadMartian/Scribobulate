@@ -324,6 +324,12 @@ pub fn run() -> glib::ExitCode {
     // fatal-signal handlers), so everything below is covered by it.
     logging::init();
 
+    // Keep AppKit from adding its own "Enter Full Screen" to the View menu, which already
+    // has the application's Full Screen (TDD 7.30). Must precede GTK init, which creates
+    // the NSApplication whose menu AppKit fills; after logging, so a failure is heard.
+    #[cfg(target_os = "macos")]
+    platform::mac::fullscreenmenu::suppress_appkit_full_screen_item();
+
     // Snapshot the user config dir before anything touches XDG_CONFIG_HOME.
     //
     // The real constraint is stronger than "config must be read first": **no GLib
