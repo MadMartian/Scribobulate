@@ -38,6 +38,19 @@
 //! The restore half is for the native frame (`GTK_CSD=0`) only: under client-side
 //! decorations GTK owns the maximize button, so it keeps `gtk_window_maximize`. The size
 //! half applies under both, since the repair rewrites the default size under both.
+//!
+//! **Full screen is entered only once the window is shown at its size.** Leaving full
+//! screen returns to whatever rectangle the window had when full screen was applied:
+//! `gdk_win32_surface_fullscreen` snapshots `GetWindowRect` (GTK 4.24.1
+//! `gdksurface-win32.c:2406-2408`) and `gdk_win32_surface_unfullscreen` restores exactly
+//! that (`:2472-2478`); the placement's `rcNormalPosition` is not consulted, so setting it
+//! does not help. Asked before the first map, the snapshot is of the `HWND` at its
+//! `CW_USEDEFAULT` creation size, near the size of the screen; after leaving,
+//! `gdk_win32_toplevel_compute_size` trusts the `HWND` rectangle and writes it back as the
+//! default size (`:2773-2776`, `gtkwindow.c:4453`), so the next save records it and the
+//! place's size is lost for good. Presented first, the window is resized to its default
+//! size and shown normally, and the snapshot is that rectangle (`present`). Lines are
+//! 4.24.1's, as measured on the Windows seat, not the 4.6 floor's.
 
 use gtk::glib::translate::ToGlibPtr;
 use gtk::prelude::*;
@@ -128,10 +141,8 @@ pub(crate) fn watch(_window: &gtk::Window) {}
 /// is realized.
 ///
 /// A full-screen place is likewise presented windowed at its size and only then made full
-/// screen. GDK-Win32 keeps the rectangle leaving full screen returns to from the moment
-/// full screen is applied; asked before the window was ever shown at its size, it keeps a
-/// monitor-sized one, so the window left full screen the size of the screen, its title
-/// bar above the top edge, and the next save recorded that size in place of the place's.
+/// screen, in the same turn: asked earlier, GDK-Win32 would return the window from full
+/// screen to its creation size, not the place's (this module's header).
 pub(crate) fn present(
     window: &gtk::Window,
     place: &crate::Place,
