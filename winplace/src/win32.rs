@@ -126,6 +126,12 @@ pub(crate) fn watch(_window: &gtk::Window) {}
 /// maximized place is maximized through the OS once presented, never by
 /// `gtk_window_maximize` (this module's header); the frame is only known once the window
 /// is realized.
+///
+/// A full-screen place is likewise presented windowed at its size and only then made full
+/// screen. GDK-Win32 keeps the rectangle leaving full screen returns to from the moment
+/// full screen is applied; asked before the window was ever shown at its size, it keeps a
+/// monitor-sized one, so the window left full screen the size of the screen, its title
+/// bar above the top edge, and the next save recorded that size in place of the place's.
 pub(crate) fn present(
     window: &gtk::Window,
     place: &crate::Place,
@@ -135,13 +141,16 @@ pub(crate) fn present(
         WidgetExt::realize(window);
         native_frame(window)
     };
-    if !natively {
+    if !natively && !place.fullscreen {
         crate::request_state(window, place, monitor);
     }
     window.present();
     // In the same turn as the present, before any layout can run.
     if natively {
         maximize_natively(window);
+    }
+    if place.fullscreen {
+        crate::request_state(window, place, monitor);
     }
 }
 
