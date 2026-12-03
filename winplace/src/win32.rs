@@ -105,9 +105,55 @@ extern "system" {
     ) -> i32;
 }
 
+/// Correct GTK's reading where Windows misleads it: maximized, GTK's default size is the
+/// maximized size, not the one a restore returns to (this module's header); minimized,
+/// GTK no longer reads it as maximized.
+pub(crate) fn capture(window: &gtk::Window, place: &mut crate::Place) {
+    let ((width, height), maximized) = crate::geom::saved_state(
+        (place.width, place.height),
+        place.maximized,
+        placement(window),
+    );
+    place.width = width;
+    place.height = height;
+    place.maximized = maximized;
+}
+
+/// Nothing to follow: `capture` reads the OS's own placement instead.
+pub(crate) fn watch(_window: &gtk::Window) {}
+
+/// Put a sized `window` in `place`'s states and show it. With the native frame a
+/// maximized place is maximized through the OS once presented, never by
+/// `gtk_window_maximize` (this module's header); the frame is only known once the window
+/// is realized.
+pub(crate) fn present(
+    window: &gtk::Window,
+    place: &crate::Place,
+    monitor: Option<&gtk::gdk::Monitor>,
+) {
+    let natively = place.maximized && !place.fullscreen && {
+        WidgetExt::realize(window);
+        native_frame(window)
+    };
+    if !natively {
+        crate::request_state(window, place, monitor);
+    }
+    window.present();
+    // In the same turn as the present, before any layout can run.
+    if natively {
+        maximize_natively(window);
+    }
+}
+
+/// No window manager to stand in for here.
+#[cfg(feature = "test-support")]
+pub(crate) fn resize_behind_gtk(_window: &gtk::Window, _width: i32, _height: i32) -> bool {
+    false
+}
+
 /// Whether `window` wears the native Win32 frame rather than GTK's client-side
 /// decorations, which GTK marks with the `csd` style class once the window is realized.
-pub(crate) fn native_frame(window: &gtk::Window) -> bool {
+fn native_frame(window: &gtk::Window) -> bool {
     !window.has_css_class("csd")
 }
 
@@ -121,7 +167,7 @@ fn hwnd(window: &gtk::Window) -> Option<*mut c_void> {
 }
 
 /// Maximize a presented `window` the way its frame's maximize button does.
-pub(crate) fn maximize_natively(window: &gtk::Window) {
+fn maximize_natively(window: &gtk::Window) {
     if let Some(hwnd) = hwnd(window) {
         // SAFETY: `hwnd` is a live window owned by this thread.
         unsafe { ShowWindow(hwnd, SW_MAXIMIZE) };
@@ -129,10 +175,11 @@ pub(crate) fn maximize_natively(window: &gtk::Window) {
 }
 
 /// Restore `window` from maximized the way its frame's restore button does, for a
-/// test. `false` when it has no `HWND`.
+/// test. `false` when it has no `HWND`, or wears GTK's client-side decorations, which
+/// the OS draws no restore button for.
 #[cfg(feature = "test-support")]
 pub(crate) fn restore_natively(window: &gtk::Window) -> bool {
-    let Some(hwnd) = hwnd(window) else {
+    let Some(hwnd) = hwnd(window).filter(|_| native_frame(window)) else {
         return false;
     };
     // SAFETY: `hwnd` is a live window owned by this thread, so the message is handled
@@ -143,7 +190,7 @@ pub(crate) fn restore_natively(window: &gtk::Window) -> bool {
 
 /// `window`'s placement record, or `None` when Windows cannot say (no surface yet, or the
 /// call failed).
-pub(crate) fn placement(window: &gtk::Window) -> Option<crate::geom::Placement> {
+fn placement(window: &gtk::Window) -> Option<crate::geom::Placement> {
     let surface = window.surface()?;
     let hwnd = hwnd(window)?;
     let mut placement = WindowPlacement {

@@ -1277,7 +1277,7 @@
 - **When** the reader clicks a toolbar button, including right after a tooltip has shown, the menu bar has slid in, or another window has had the focus
 - **Then** that button acts on the first click: never a click that does nothing, never the neighbouring button
 - **And** each button's tooltip follows the pointer, appearing for the button under it and hiding when the pointer leaves
-- **And** leaving full screen gives the window its normal title bar and window buttons back
+- **And** in full screen the window's own buttons work whenever its title bar is showing, and leaving full screen gives the window its normal title bar back
 
 ## 8. Single-instance lifecycle
 

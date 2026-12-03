@@ -521,11 +521,22 @@ pub(crate) fn capture(window: &gtk::Window, place: &mut Place) {
     x11decode::decode(&raw, atoms.state_atoms(), monitor, place);
 }
 
+/// Nothing to follow: GDK reads every state correctly here.
+pub(crate) fn watch(_window: &gtk::Window) {}
+
+/// Put a sized `window` in `place`'s states and show it with its X11 parts. `monitor`
+/// is the saved monitor if it is still attached.
+pub(crate) fn present(window: &gtk::Window, place: &Place, monitor: Option<&gdk::Monitor>) {
+    crate::request_state(window, place, monitor);
+    WidgetExt::realize(window);
+    place_and_present(window, place, monitor.map(crate::rect_of));
+}
+
 /// Show `window` in `place`: the writes before, around and after `gtk_window_present`
 /// in the order this module's header gives. `monitor` is the saved monitor if it still
 /// exists. Falls back to a plain `present` when the display is not X11 or the place has
 /// no X11 parts.
-pub(crate) fn present(window: &gtk::Window, place: &Place, monitor: Option<Rect>) {
+fn place_and_present(window: &gtk::Window, place: &Place, monitor: Option<Rect>) {
     let Some(win) = Win::of(window).filter(|_| x11decode::has_x11_parts(place)) else {
         window.present();
         return;
@@ -702,4 +713,10 @@ pub(crate) fn resize_behind_gtk(window: &gtk::Window, width: i32, height: i32) -
     unsafe { XResizeWindow(win.xdisplay, win.xid, w, h) };
     win.flush();
     true
+}
+
+/// No frame of the platform's own draws a restore button here.
+#[cfg(feature = "test-support")]
+pub(crate) fn restore_natively(_window: &gtk::Window) -> bool {
+    false
 }

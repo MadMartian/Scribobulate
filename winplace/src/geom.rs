@@ -1,6 +1,6 @@
 //! The decisions behind a restore, over plain numbers and strings so they test without a
-//! display. Every GDK and X11 call lives in `lib.rs` and `x11.rs`; nothing here touches
-//! either.
+//! display. Every GDK, X11, AppKit and Win32 call lives in `lib.rs` and the platform
+//! units; nothing here touches any of them.
 
 #[cfg(any(test, all(unix, not(target_os = "macos"))))] // X11 only; tested everywhere.
 /// How much of the window has to stay on its monitor, in logical pixels, when the

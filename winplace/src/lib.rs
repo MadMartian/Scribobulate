@@ -21,15 +21,36 @@
 //! still listed; a monitor that is smaller pulls the window back
 //! until its title bar is reachable.
 //!
+//! **One unit per platform.** This file is the platform-neutral router: it holds the
+//! parts every platform shares (the saved monitor's lookup, the restored size, and
+//! `request_state`, the way most units put a window in its state) and hands
+//! the rest to the unit for the platform it was built for, imported as `platform`:
+//! `x11.rs` (Linux and the BSDs; X11, and Wayland with its X11 parts skipped),
+//! `macos.rs` and `win32.rs`. Each unit provides the same functions, so nothing here
+//! branches on the platform:
+//!
+//! - `capture(window, &mut Place)` corrects or completes a place read through GTK;
+//! - `watch(window)` follows a window for `capture`'s sake, where the platform needs it;
+//! - `present(window, place, monitor)` puts a sized window in its states and shows it;
+//! - with `test-support`, `resize_behind_gtk` and `restore_natively` for [`testing`].
+//!
+//! A fault one platform has is fixed in that platform's unit, never here.
+//!
 //! Knows nothing about the application that uses it.
 
 mod geom;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+use macos as platform;
 #[cfg(windows)]
 mod win32;
+#[cfg(windows)]
+use win32 as platform;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod x11;
+#[cfg(all(unix, not(target_os = "macos")))]
+use x11 as platform;
 #[cfg(any(test, all(unix, not(target_os = "macos"))))] // X11 only; tested everywhere.
 mod x11decode;
 
@@ -75,7 +96,7 @@ pub struct Place {
 pub fn capture(window: &impl IsA<gtk::Window>) -> Place {
     let window = window.upcast_ref::<gtk::Window>();
     let (dw, dh) = window.default_size();
-    let place = Place {
+    let mut place = Place {
         width: if dw > 0 { dw } else { window.width() },
         height: if dh > 0 { dh } else { window.height() },
         maximized: window.is_maximized(),
@@ -87,47 +108,16 @@ pub fn capture(window: &impl IsA<gtk::Window>) -> Place {
             .map(|c| c.to_string()),
         ..Place::default()
     };
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let place = {
-        let mut place = place;
-        x11::capture(window, &mut place);
-        place
-    };
-    // While another window's full-screen Space is current, GDK reads a zoomed window as
-    // not maximized (`macos.rs`'s header). Not for a full-screen window: AppKit calls
-    // that one zoomed in its own Space.
-    #[cfg(target_os = "macos")]
-    let place = Place {
-        maximized: place.maximized || (!place.fullscreen && macos::still_zoomed(window)),
-        ..place
-    };
-    // Maximized, GTK's default size is the maximized size here, not the one a restore
-    // returns to (`win32.rs`'s header); minimized, GTK no longer reads it as maximized.
-    #[cfg(windows)]
-    let place = {
-        let ((width, height), maximized) = geom::saved_state(
-            (place.width, place.height),
-            place.maximized,
-            win32::placement(window),
-        );
-        Place {
-            width,
-            height,
-            maximized,
-            ..place
-        }
-    };
+    platform::capture(window, &mut place);
     place
 }
 
 /// Follow `window` for the rest of its life so [`capture`] can read its states where the
 /// platform misreports them. Call once per window, restored or not — any window can be
-/// maximized before it is captured. Does nothing except on macOS (`macos.rs`).
+/// maximized before it is captured. Does nothing where the platform reads every state
+/// correctly.
 pub fn watch(window: &impl IsA<gtk::Window>) {
-    #[cfg(target_os = "macos")]
-    macos::watch(window.upcast_ref());
-    #[cfg(not(target_os = "macos"))]
-    let _ = window;
+    platform::watch(window.upcast_ref());
 }
 
 /// Show `window` in `place`, in place of `gtk_window_present`.
@@ -145,46 +135,31 @@ pub fn present(window: &impl IsA<gtk::Window>, place: &Place) {
             .find(|m| m.connector().as_deref() == Some(name))
             .cloned()
     });
-    let monitor_rect = monitor.as_ref().map(rect_of);
     // The one place a restored window's size is decided; the application's builder
     // sizes only windows with no place.
     if place.width > 0 && place.height > 0 {
         let listed: Vec<geom::Rect> = listed.iter().map(rect_of).collect();
-        let (w, h) = geom::fit_size((place.width, place.height), monitor_rect, &listed);
+        let (w, h) = geom::fit_size(
+            (place.width, place.height),
+            monitor.as_ref().map(rect_of),
+            &listed,
+        );
         window.set_default_size(w, h);
     }
-    // With the native frame on Windows a maximized place is maximized through the OS
-    // once presented, never by `gtk_window_maximize` (`win32.rs`'s header). The frame
-    // is only known once the window is realized.
-    #[cfg(windows)]
-    let natively = place.maximized && !place.fullscreen && {
-        WidgetExt::realize(window);
-        win32::native_frame(window)
-    };
-    #[cfg(not(windows))]
-    let natively = false;
+    platform::present(window, place, monitor.as_ref());
+}
+
+/// Ask GTK for `place`'s full screen (on `monitor`, if it is still attached), else for
+/// its maximized state: how a platform unit puts a window in its state before it is
+/// presented, unless the platform needs another way.
+fn request_state(window: &gtk::Window, place: &Place, monitor: Option<&gdk::Monitor>) {
     if place.fullscreen {
-        match &monitor {
+        match monitor {
             Some(m) => window.fullscreen_on_monitor(m),
             None => window.fullscreen(),
         }
-    } else if place.maximized && !natively {
+    } else if place.maximized {
         window.maximize();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        WidgetExt::realize(window);
-        x11::present(window, place, monitor_rect);
-    }
-    #[cfg(not(all(unix, not(target_os = "macos"))))]
-    {
-        let _ = monitor_rect;
-        window.present();
-        // In the same turn as the present, before any layout can run.
-        #[cfg(windows)]
-        if natively {
-            win32::maximize_natively(window);
-        }
     }
 }
 
@@ -198,29 +173,14 @@ pub mod testing {
     /// Returns `false` where this cannot be done (anything but X11), where the real
     /// window manager already does it.
     pub fn resize_behind_gtk(window: &impl IsA<gtk::Window>, width: i32, height: i32) -> bool {
-        #[cfg(all(unix, not(target_os = "macos")))]
-        return crate::x11::resize_behind_gtk(window.upcast_ref(), width, height);
-        #[cfg(not(all(unix, not(target_os = "macos"))))]
-        {
-            let _ = (window, width, height);
-            false
-        }
+        crate::platform::resize_behind_gtk(window.upcast_ref(), width, height)
     }
 
     /// Take a maximized `window` out of maximized the way its frame's restore button
     /// does. Returns `false` where the OS draws no such button for it: anything but
     /// Windows, and a client-decorated window there.
     pub fn restore_natively(window: &impl IsA<gtk::Window>) -> bool {
-        #[cfg(windows)]
-        {
-            let window = window.upcast_ref::<gtk::Window>();
-            crate::win32::native_frame(window) && crate::win32::restore_natively(window)
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = window;
-            false
-        }
+        crate::platform::restore_natively(window.upcast_ref())
     }
 }
 

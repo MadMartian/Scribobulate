@@ -75,6 +75,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | M | Windows | Test | `verify-licenses.ps1` run on an installed tree always flags the three files the installer itself adds (`scribobulate.ico`, `unins000.dat`, `unins000.exe`), so its result there needs reading by hand | Low |
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
 | P | Mac | Production | In macOS full screen, toolbar clicks hit the wrong button or none after a tooltip or the menu-bar reveal: the window stops receiving pointer motion | Medium |
+| Q | Mac | Production | Relaunching after quitting with several windows in native full screen restores only the first in full screen; on the operator's other Mac the rest came up black and unresponsive, and once the app aborted a second after restore | High |
 
 ## Closed issues
 
@@ -913,13 +914,20 @@ ignore mouse events alone fixes it 5/5; doing so on the tooltip window alone fix
 (0/5). An earlier diagnosis blaming the tooltip window was wrong.
 
 **Ruled out** (measured): making the revealed title bar transparent, untitled and
-buttonless does not restore clicks.
+buttonless does not restore clicks. No documented AppKit mode lets that window pass the mouse through
+everywhere except its buttons (researcher). The sourced workaround is to toggle
+`ignoresMouseEvents` from a local event monitor, so the window takes the mouse only
+while the pointer is over the buttons.
 
-**Fix under trial**: branch `fix/fullscreen-toolbar-clicks`, commit "Keep toolbar clicks
-landing in macOS full screen" (2026-12-01; `src/platform/mac/fullscreenreveal.rs`). On entering full screen it makes the title-bar window ignore the mouse and
-hides its three window buttons; leaving full screen restores them. Measured: first click on
-Search lost 5/5 before, worked 5/5 after; menu-bar path 3/3 over three enter/exit cycles.
-Checks: TDD 7.29, MANUAL-TEST 7.29m. **Keep this entry until the operator says it is fixed.**
+**Fix under trial**: branch `fix/restore-fullscreen`, commit "Keep the window buttons in
+macOS full screen, letting the pointer through only while the title bar is hidden"
+(2026-12-03; `src/platform/mac/fullscreenreveal.rs`). In full screen the title-bar window ignores the
+mouse only while hidden, and takes it while revealed, so its window buttons work. The
+switch follows the window's `alphaValue` through key-value observing, with no timer.
+Measured (`mac` seat): 7.29m (a) 5/5 and (b) 5/5; close and exit-full-screen buttons 3/3;
+New Document under the buttons 3/3 while hidden; all of it again after three exit and
+re-entry cycles. Minimise is greyed out in full screen by macOS itself. Checks: TDD 7.29,
+MANUAL-TEST 7.29m. **Keep this entry until the operator says it is fixed.**
 
 **Still open**:
 - The operator reports misses anywhere along the toolbar, shifted onto a neighbour, and
@@ -933,3 +941,47 @@ Checks: TDD 7.29, MANUAL-TEST 7.29m. **Keep this entry until the operator says i
 - After a Space round-trip the window might stay non-key (researcher, source-read, never
   reproduced).
 - User workaround: the command's shortcut or menu item.
+
+## Q. Restoring several full-screen windows on macOS leaves the rest windowed, black, or aborts
+
+**Severity**: High (a crash on launch, and windows that cannot be used, after an ordinary
+quit and relaunch).
+
+**Observed** (2026-12-03, operator's second Mac, master as of 2026-12-03, GTK 4.24.1
+bundle): quit with several windows in native full screen, then relaunch. Two or more
+restored windows came up full screen but entirely black and unresponsive. In another run
+the app hit SIGABRT a second after restoring two windows; no backtrace (the crash kit has
+none on macOS). The quit before it logged `_gdk_macos_surface_update_fullscreen_state` and
+`_configure` `GDK_IS_MACOS_SURFACE` criticals: AppKit's exit-full-screen callbacks arrived
+after the surface was destroyed.
+
+**Measured** (`mac` seat, master bundle of 2026-12-03, isolated state directory): with 2 or 3 windows
+saved `fullscreen = true`, `winplace::present` asks each one for full screen in a single
+burst. Only the first enters full screen; the rest stay windowed in the desktop Space, 4/4.
+The next save then writes `fullscreen = false` for them. The black windows did not
+reproduce there; suspected cause is timing, a second request landing during the first
+window's transition.
+
+**Cause** (researcher, GTK 4.24.1 source and AppKit reports): GDK's full-screen guard
+is per window, so it asks the second window while the first is still in its transition.
+AppKit does not coordinate across windows: the second request fails
+(`windowDidFailToEnterFullScreen:`). GDK neither retries nor reports it. At quit, the
+`NSWindow` keeps an unretained pointer to its destroyed GDK surface, and AppKit's
+exit-full-screen callbacks read it: that is the `GDK_IS_MACOS_SURFACE` critical, a read
+of freed memory. It aborts only under `G_DEBUG=fatal-criticals`, so the SIGABRT more
+likely has another cause (an uncaught AppKit exception is the sourced candidate).
+
+**Proposed**: on macOS, restore at most one window into full screen at a time. Present the
+rest windowed, and send each one to full screen only after the previous transition has
+finished.
+
+**Fix under trial**: branch `fix/restore-fullscreen` (`winplace/src/macos/fullscreen.rs`):
+3 windows restore full screen 5/5 (`mac` seat, before the per-platform restructure;
+re-check pending).
+
+**Still open**: the stack of the abort (macOS crash report requested from the operator).
+The quit-time `GDK_IS_MACOS_SURFACE` criticals do not reproduce with the fix
+(Cmd+Q with three full-screen windows, 5/5; the operator's runs started from the broken
+restore). Only issue I's critical remains, and holding a reference to the surface does not
+remove it (measured), so no change is made for it. Whether Windows has the
+fault (`windows` seat to measure).

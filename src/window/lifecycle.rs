@@ -545,7 +545,7 @@ mod tests {
 
     /// A maximized window and a full-screen sibling, restored together, both settled.
     /// On macOS the sibling's Space is then current, and GDK reads the maximized window
-    /// as not maximized while it still is (`winplace/src/macos.rs`).
+    /// as not maximized while it still is (`winplace/src/macos/zoom.rs`).
     fn maximized_beside_full_screen(
         app: &gtk::Application,
     ) -> (ApplicationWindow, ApplicationWindow) {
@@ -580,7 +580,7 @@ mod tests {
     /// another window's full-screen Space is current then.
     ///
     /// Only macOS misreports the maximized window here, so only there does this
-    /// exercise the correction (`winplace/src/macos.rs`), and there it first checks that
+    /// exercise the correction (`winplace/src/macos/zoom.rs`), and there it first checks that
     /// GDK did misreport — otherwise it would pass with the correction deleted. On
     /// every other platform GTK reads the window maximized itself and this is a no-op
     /// guard that capture does not lose that.
