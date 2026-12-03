@@ -329,6 +329,10 @@ pub fn run() -> glib::ExitCode {
     // the NSApplication whose menu AppKit fills; after logging, so a failure is heard.
     #[cfg(target_os = "macos")]
     platform::mac::fullscreenmenu::suppress_appkit_full_screen_item();
+    // Keep AppKit from turning a new window into a native tab of another, whose toolbar
+    // GDK then stops delivering clicks to. Process-wide; must precede the first window.
+    #[cfg(target_os = "macos")]
+    platform::mac::tabbing::disallow_native_window_tabs();
 
     // Snapshot the user config dir before anything touches XDG_CONFIG_HOME.
     //
