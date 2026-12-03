@@ -551,17 +551,17 @@ fn no_two_shipped_commands_share_a_keystroke() {
 /// The macOS keymap leaves the keys macOS keeps for itself alone (the never-bind list in
 /// `macos.toml`'s header): the system takes them first, or GTK's Quartz backend binds Cmd+H and Cmd+Option+H to its
 /// own `gtkinternal.*` application actions, which win over any `win.*` action. Cmd+Q is
-/// Quit's alone. Keys the spelling refuses anyway (Cmd+Tab, Cmd+Option+Esc,
+/// Quit's alone, and Cmd+M is Minimize's alone (TDD 15.23). Keys the spelling refuses anyway (Cmd+Tab, Cmd+Option+Esc,
 /// Cmd+Shift+3/4/5) are not listed. Nor is an Option+Shift chord on a letter or digit
 /// without Cmd: Option composes a character first and GTK's matcher then misses it
 /// (GTK4Rs/AP-399).
-/// MUTATION-CHECKED: binding Cmd+H, Cmd+Shift+Q or Option+Shift+E in `macos.toml` fails it.
+/// MUTATION-CHECKED: binding Cmd+H, Cmd+Shift+Q or Option+Shift+E in `macos.toml` fails it,
+/// and so does moving Cmd+M from Minimize to Move Tab to New Window.
 #[test]
 fn the_macos_keymap_leaves_the_systems_keys_alone() {
     const RESERVED: &[&str] = &[
         "Cmd+H",
         "Cmd+Option+H",
-        "Cmd+M",
         "Cmd+Option+M",
         "Cmd+Shift+Q",
         "Cmd+Option+Shift+Q",
@@ -578,6 +578,7 @@ fn the_macos_keymap_leaves_the_systems_keys_alone() {
         "Cmd+Option+T",
     ];
     let quit = to_gtk("Cmd+Q", Platform::Mac).expect("Cmd+Q spells");
+    let minimize = to_gtk("Cmd+M", Platform::Mac).expect("Cmd+M spells");
     let reserved: Vec<String> = RESERVED
         .iter()
         .map(|k| to_gtk(k, Platform::Mac).unwrap_or_else(|e| panic!("{k}: {e:?}")))
@@ -592,6 +593,10 @@ fn the_macos_keymap_leaves_the_systems_keys_alone() {
                 key != &quit || command == "app.quit",
                 "macos.toml binds Cmd+Q to {command}"
             );
+            assert!(
+                key != &minimize || command == "win.minimize",
+                "macos.toml binds Cmd+M to {command}"
+            );
             let bare = key.rsplit('>').next().unwrap_or(key);
             let letter_or_digit =
                 bare.len() == 1 && bare.chars().all(|c| c.is_ascii_alphanumeric());
@@ -604,6 +609,30 @@ fn the_macos_keymap_leaves_the_systems_keys_alone() {
             );
         }
     }
+}
+
+/// Minimize has Cmd+M on macOS, the system's own key for it, and no shortcut on Linux or
+/// Windows, which have no such convention (TDD 15.23). The binding is a keymap line, so
+/// this is the whole of the platform difference: the action is the same everywhere.
+/// The expected spelling is pinned, not derived from the spelling code (GEP-18).
+/// MUTATION-CHECKED: `[]` in `macos.toml`, or `["Ctrl+M"]` in `linux.toml`, fails it.
+#[test]
+fn minimize_has_cmd_m_on_macos_and_no_shortcut_elsewhere() {
+    assert_eq!(
+        shipped(Platform::Mac).accels("win.minimize"),
+        ["<Meta>m".to_string()],
+        "macOS"
+    );
+    for platform in [Platform::Linux, Platform::Windows] {
+        assert!(
+            shipped(platform).accels("win.minimize").is_empty(),
+            "{platform:?} binds Minimize"
+        );
+    }
+    assert!(
+        crate::app::command_names().contains(&"win.minimize".to_string()),
+        "Minimize is not a command a keymap may name"
+    );
 }
 
 /// Every command name the descriptors offer is unique, so a keymap line addresses

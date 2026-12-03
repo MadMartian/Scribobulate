@@ -105,6 +105,7 @@
 
 # Windows & Tabs
 "win.move-tab-new-window" = ["Ctrl+Shift+M"]           # Move Tab to New Window
+"win.minimize"            = []                         # Minimize
 "win.next-tab"            = ["Ctrl+Page Down", "Ctrl+Tab"]         # Next Tab
 "win.previous-tab"        = ["Ctrl+Page Up", "Ctrl+Shift+Tab"]     # Previous Tab
 "win.show-help-overlay"   = ["F1", "Ctrl+?"]           # Keyboard Shortcuts

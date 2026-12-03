@@ -144,16 +144,28 @@ fn rows_for(group: &str, cmd_rows: &[(&str, String)]) -> Vec<String> {
             out.push(shortcut_xml(title, accel));
         }
     }
-    for cmd in INLINE_ACCEL_CMDS.iter().filter(|c| c.group == group) {
-        if !cmd.accel().is_empty() {
-            out.push(shortcut_xml(cmd.label, &cmd.all_accels()));
-        }
-    }
+    out.extend(inline_rows(group, crate::keymap::active()));
     // Last in the group: a gesture is a footnote to the keys above it, not a peer.
     for cmd in POINTER_CMDS.iter().filter(|c| c.group == group) {
         out.push(pointer_shortcut_xml(cmd));
     }
     out
+}
+
+/// The rows `keymap` gives the [`crate::app::INLINE_ACCEL_CMDS`] tagged with `group`:
+/// one per command it binds, every keystroke shown, and none for a command it leaves
+/// without a shortcut. Takes the keymap rather than reading the one in force so a test
+/// can ask what another platform's window lists (Minimize, TDD 15.23, has a row on
+/// macOS only).
+fn inline_rows(group: &str, keymap: &crate::keymap::Keymap) -> Vec<String> {
+    INLINE_ACCEL_CMDS
+        .iter()
+        .filter(|c| c.group == group)
+        .filter_map(|cmd| {
+            let keys = keymap.accels(cmd.action);
+            (!keys.is_empty()).then(|| shortcut_xml(cmd.label, &keys.join(" ")))
+        })
+        .collect()
 }
 
 /// The most shortcuts one group may hold.
@@ -455,12 +467,48 @@ mod tests {
             if expected == 1 {
                 // The whole row, so `F7` cannot be satisfied by `<Shift>F7`.
                 assert!(
-                    xml.contains(&shortcut_xml(cmd.label, &cmd.all_accels())),
+                    xml.contains(&shortcut_xml(cmd.label, &crate::keymap::all(cmd.action))),
                     "INLINE_ACCEL_CMDS {:?} shortcuts {:?} are not shown",
                     cmd.action,
-                    cmd.all_accels(),
+                    crate::keymap::all(cmd.action),
                 );
             }
+        }
+    }
+
+    /// Minimize is listed under Windows & Tabs with ⌘M in the macOS window, and not at
+    /// all in the Linux or Windows one, where it has no shortcut (TDD 15.23). Read from
+    /// each platform's shipped keymap, so the macOS listing is checked on every host.
+    /// MUTATION-CHECKED: tagging Minimize's `INLINE_ACCEL_CMDS` row with a group the
+    /// window does not render, or `[]` for it in `macos.toml`, fails it.
+    #[test]
+    fn minimize_is_listed_on_macos_only() {
+        use crate::accel::Platform;
+        const GROUP: &str = "Windows & Tabs";
+        let rendered: Vec<&str> = group_rows(&[], &[], &[], None)
+            .into_iter()
+            .map(|(title, _)| title)
+            .collect();
+        assert!(
+            rendered.contains(&GROUP),
+            "{GROUP:?} is not a rendered group"
+        );
+        let minimize = |platform| {
+            let rows = inline_rows(GROUP, &crate::keymap::shipped(platform));
+            // Every row in the group, not just Minimize's: an empty group would make
+            // the "absent" half below pass for the wrong reason.
+            assert!(!rows.is_empty(), "{platform:?}: {GROUP:?} lists nothing");
+            rows.into_iter()
+                .filter(|r| r.contains("<property name=\"title\">Minimize</property>"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            minimize(Platform::Mac),
+            [shortcut_xml("Minimize", "<Meta>m")],
+            "macOS"
+        );
+        for platform in [Platform::Linux, Platform::Windows] {
+            assert!(minimize(platform).is_empty(), "{platform:?} lists Minimize");
         }
     }
 

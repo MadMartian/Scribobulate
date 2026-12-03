@@ -74,7 +74,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | L | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
 | M | Windows | Test | `verify-licenses.ps1` run on an installed tree always flags the three files the installer itself adds (`scribobulate.ico`, `unins000.dat`, `unins000.exe`), so its result there needs reading by hand | Low |
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
-| O | Mac | Production | ⌘M does not minimize the window on macOS, as it does in every Mac application; the window's own minimize button does | Low |
 | P | Mac | Production | In macOS full screen, toolbar clicks hit the wrong button or none after a tooltip or the menu-bar reveal: the window stops receiving pointer motion | Medium |
 
 ## Closed issues
@@ -892,22 +891,6 @@ group from a capture-phase key controller when a printable key arrives over a se
 and close it on an idle, holding the group open across a main-loop turn, and it would do
 nothing for input-method composition. Reopen only if GTK changes the behaviour, or if a
 route appears that also covers composition.
-
-## O. ⌘M does not minimize the window on macOS
-
-**Severity**: Low (the window's minimize button works; only the keyboard convention is missing).
-
-**Observed** (2026-11-30, `mac` seat, GTK 4.22.4, MANUAL-TEST 9.36b): ⌘M does nothing,
-while the window's own minimize button sets `AXMinimized`. The same on master before the
-keymap work, so it is not a regression of it. Linux and Windows have no such convention.
-Cause not traced: nothing in the app binds ⌘M, and GTK's Quartz backend evidently does not
-either.
-
-**Mitigation options**:
-- Add a Minimize command (`win.minimize`, calling the window's `minimize()`) and bind it
-  to ⌘M in `data/keymaps/macos.toml` only — a keymap line, no platform branch in code.
-  It would need a menu item on every platform (CAM), or an Uncommon-command entry.
-- Accept the limitation.
 
 ## P. In macOS full screen, toolbar clicks hit the wrong button or none after a tooltip or the menu-bar reveal
 

@@ -23,12 +23,12 @@
 # hand (tests/MANUAL-TEST.md §28).
 #
 # Never bind a key macOS keeps or that is left free on purpose:
-#   Cmd+H, Cmd+Option+H (GTK's own actions take these first), Cmd+M,
-#   Cmd+Option+M, Cmd+Q (Quit's alone), Cmd+Shift+Q, Cmd+Option+Shift+Q, Cmd+Tab,
-#   Cmd+`, Cmd+Space, Cmd+Option+Esc, Cmd+Ctrl+F, Ctrl+arrows, Cmd+Shift+3/4/5,
-#   Cmd+Option+W, Cmd+T, Cmd+U, Cmd+Option+T, and any Option+Shift chord on a
-#   letter or digit without Cmd, which GTK cannot match (GTK4Rs/AP-399). A test
-#   checks this list.
+#   Cmd+H, Cmd+Option+H (GTK's own actions take these first), Cmd+M
+#   (Minimize's alone), Cmd+Option+M, Cmd+Q (Quit's alone), Cmd+Shift+Q,
+#   Cmd+Option+Shift+Q, Cmd+Tab, Cmd+`, Cmd+Space, Cmd+Option+Esc, Cmd+Ctrl+F,
+#   Ctrl+arrows, Cmd+Shift+3/4/5, Cmd+Option+W, Cmd+T, Cmd+U, Cmd+Option+T, and
+#   any Option+Shift chord on a letter or digit without Cmd, which GTK cannot
+#   match (GTK4Rs/AP-399). A test checks this list.
 
 # File
 "app.new"        = ["Cmd+N"]                  # New Document
@@ -107,6 +107,7 @@
 
 # Windows & Tabs
 "win.move-tab-new-window" = ["Cmd+Shift+M"]            # Move Tab to New Window
+"win.minimize"            = ["Cmd+M"]                  # Minimize — the macOS convention
 "win.next-tab"            = ["Cmd+}", "Cmd+Page Down"]    # Next Tab — Cmd+} (Cmd+Shift+]) as in Safari and Terminal
 "win.previous-tab"        = ["Cmd+{", "Cmd+Page Up"]      # Previous Tab — Cmd+{ (Cmd+Shift+[) as in Safari and Terminal
 "win.show-help-overlay"   = ["F1", "Cmd+?"]            # Keyboard Shortcuts — F1 first: macOS keeps Cmd+? for the Help menu's search, so the menu cannot show it, though it still works

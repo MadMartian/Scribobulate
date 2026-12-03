@@ -16,7 +16,7 @@
 | 12 | Document outline | 12.1 – 12.29 |
 | 13 | Preview zoom | 13.1 – 13.12 |
 | 14 | Show Unsafe Images | 14.1 – 14.10 |
-| 15 | Tabbed documents | 15.1 – 15.22 |
+| 15 | Tabbed documents | 15.1 – 15.23 |
 | 16 | Keyboard-shortcuts help & status surfaces | 16.1 – 16.19 |
 | 17 | Annotation & review (CriticMarkup) | 17.1 – 17.77 |
 | 18 | Preview reading themes | 18.1 – 18.64 |
@@ -2762,6 +2762,13 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **And** Save is enabled, and saving over a truncated file writes at once — the blank file is not treated as an external change the save must warn about (5.2)
 - **And** the ⚠ clears when a Save or Save As writes the document, a Reload reads the file back, or the file reappears with exactly the content last loaded or saved (3.6) — the tab returning to its plain label, and the "save to restore it" notice withdrawn at the same moment rather than left to lapse
 - **And** closing that tab (its ×, Ctrl+W, Close Other Tabs) or its window prompts **Save / Discard / Cancel** first, exactly as an unsaved tab does — because the buffer holds the document's only remaining copy and closing without a Save would lose it — even though the buffer is byte-for-byte "clean" against a baseline whose file is gone; choosing Save re-creates the file and lets the close proceed
+
+### 15.23 Cmd+M minimizes the window on macOS
+- **Given** the application is running on macOS, with any window in front
+- **When** the user presses Cmd+M
+- **Then** that window is minimized to the Dock, as in any Mac application, its tabs and unsaved edits untouched, and every other window stays where it was
+- **And** the Keyboard Shortcuts window lists Minimize with ⌘M
+- **And** no menu on any platform has a Minimize item: a Mac application does not offer it from its own menus, and on Linux and Windows the window frame's own button is where it lives, so Minimize has no shortcut there either
 
 ## 16. Keyboard-shortcuts help & status surfaces
 

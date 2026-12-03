@@ -1,5 +1,5 @@
 //! Window-scoped tab-lifecycle `win.*` action registration: Close Tab, New
-//! Window, Move Tab to New Window,
+//! Window, Move Tab to New Window, Minimize,
 //! Previous/Next Tab, and the View ▸ Documents fast-switch radio, plus the
 //! wrap-around tab cycling those actions drive. Split out of the former
 //! monolithic `window/tabs.rs`.
@@ -8,7 +8,7 @@ use super::super::*;
 use super::*;
 
 /// Register the window-scoped tab-lifecycle `win.*` actions: Close Tab, New
-/// Window, Move Tab to New Window, Previous/Next Tab.
+/// Window, Move Tab to New Window, Minimize, Previous/Next Tab.
 /// `app.new` (File ▸ New Document) is registered at the `Application` level
 /// (see `app.rs`) as the single `app.new` call site.
 pub(crate) fn register_tab_actions(window: &ApplicationWindow) {
@@ -45,6 +45,19 @@ pub(crate) fn register_tab_actions(window: &ApplicationWindow) {
         }
     ));
     window.add_action(&move_tab_action);
+
+    // Minimize (TDD 15.23). One action on every platform; only macOS's keymap gives it
+    // a key (Cmd+M, the system convention GTK's Quartz backend does not bind itself),
+    // so the code holds no platform branch.
+    let minimize_action = SimpleAction::new("minimize", None);
+    minimize_action.connect_activate(glib::clone!(
+        #[weak(rename_to = w)]
+        window,
+        move |_, _| {
+            w.minimize();
+        }
+    ));
+    window.add_action(&minimize_action);
 
     let next_tab_action = SimpleAction::new("next-tab", None);
     next_tab_action.connect_activate(glib::clone!(
@@ -119,4 +132,58 @@ fn cycle_tab(window: &ApplicationWindow, delta: i32) {
     };
     let next = (cur as i32 + delta).rem_euclid(n as i32) as u32;
     chrome.tabs.set_current_page(Some(next));
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod gtk_integration_tests {
+    use gtk::prelude::*;
+
+    /// `win.minimize` exists, is enabled, and asks the window system to minimize its own
+    /// window (TDD 15.23). The request is read off the window's surface: GDK-X11 records
+    /// it as the `MINIMIZED` state at once when the window is realized but unmapped
+    /// (`gdk_x11_surface_minimize`, GTK 4.6.9 `gdksurface-x11.c:3321-3328`). On a mapped
+    /// window it would only send the request to a window manager, which the test display
+    /// does not run. `new_window` presents the window, so the test hides it first: hiding
+    /// unmaps the surface and keeps it realized. Other backends answer that
+    /// case their own way, so the effect half is X11-only and announced as skipped
+    /// elsewhere; the existence half runs everywhere. Whether Cmd+M reaches it on macOS
+    /// is MANUAL-TEST 15.23.
+    /// MUTATION-CHECKED: a handler that does not call `minimize()` fails it.
+    #[gtktest::test]
+    fn minimize_asks_the_window_system_to_minimize_its_window() {
+        let app = crate::window::testkit::test_app_suffixed("minimize");
+        let window = crate::window::new_window(&app, "IT", "# Alpha", None);
+        let action = window
+            .lookup_action("minimize")
+            .expect("win.minimize is registered on every window");
+        assert!(action.is_enabled(), "win.minimize is disabled");
+
+        let display = WidgetExt::display(&window);
+        let backend = display.type_().name();
+        if backend != "GdkX11Display" {
+            println!(
+                "SKIPPED [TDD 15.23]: the unmapped-minimize state is read on GDK-X11 only, \
+                 this display is {backend}"
+            );
+            window.destroy();
+            return;
+        }
+        window.set_visible(false);
+        let toplevel = window
+            .surface()
+            .and_downcast::<gtk::gdk::Toplevel>()
+            .expect("a presented window keeps its toplevel surface once hidden");
+        let minimized = || {
+            toplevel
+                .state()
+                .contains(gtk::gdk::ToplevelState::MINIMIZED)
+        };
+        assert!(!minimized(), "the window is minimized before the command");
+        WidgetExt::activate_action(&window, "win.minimize", None).expect("win.minimize runs");
+        assert!(
+            minimized(),
+            "win.minimize did not ask for the window to be minimized"
+        );
+        window.destroy();
+    }
 }

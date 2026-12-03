@@ -967,6 +967,11 @@ pub(crate) fn build_menubar() -> BuiltMenubar {
 mod tests {
     use super::*;
     use crate::app::commands::INLINE_ACCEL_CMDS;
+
+    /// Commands a keymap binds that are kept off every menu on purpose, each with its
+    /// reason. `win.minimize`: Cmd+M on macOS, where an application does not offer
+    /// Minimize from its own menus (TDD 15.23).
+    const SHORTCUT_ONLY: &[&str] = &["win.minimize"];
     use std::collections::BTreeSet;
 
     /// Every `action` a shipped menubar item drives, sections and submenus flattened.
@@ -1034,10 +1039,22 @@ mod tests {
                 in_menu.len()
             );
         }
+        // A shortcut-only command is kept off the menus on purpose, so it must not
+        // appear on one either: an entry that drifts onto a menu is no longer an
+        // exception and comes off this list.
+        for action in SHORTCUT_ONLY {
+            assert!(
+                !in_menu.contains(*action),
+                "{action:?} is shortcut-only yet on a menu"
+            );
+        }
         let mut missing: BTreeSet<String> = BTreeSet::new();
         for platform in crate::accel::Platform::ALL {
             for (command, keys) in crate::keymap::shipped(platform).entries() {
-                if !keys.is_empty() && !in_menu.contains(command) {
+                if !keys.is_empty()
+                    && !in_menu.contains(command)
+                    && !SHORTCUT_ONLY.contains(&command)
+                {
                     missing.insert(command.to_string());
                 }
             }
@@ -1092,14 +1109,14 @@ mod tests {
 
     /// Every inline command reaches the menu bar at all — a keyboard shortcut with no
     /// menu entry is one nobody discovers, and the Action CAM owes every command a
-    /// menu-bar surface.
+    /// menu-bar surface, save the [`SHORTCUT_ONLY`] exceptions.
     #[test]
     fn every_inline_command_has_a_menu_item() {
         let present: BTreeSet<String> = menu_actions().into_iter().collect();
         let missing: Vec<&str> = INLINE_ACCEL_CMDS
             .iter()
             .map(|c| c.action)
-            .filter(|a| !present.contains(*a))
+            .filter(|a| !present.contains(*a) && !SHORTCUT_ONLY.contains(a))
             .collect();
         assert!(
             missing.is_empty(),

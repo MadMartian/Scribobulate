@@ -655,11 +655,6 @@ impl InlineCmd {
     pub(crate) fn accel(&self) -> &'static str {
         crate::keymap::primary(self.action)
     }
-
-    /// Every keystroke bound to this command, for the keyboard-shortcuts window.
-    pub(crate) fn all_accels(&self) -> String {
-        crate::keymap::all(self.action)
-    }
 }
 
 pub(crate) const INLINE_ACCEL_CMDS: &[InlineCmd] = &[
@@ -801,6 +796,15 @@ pub(crate) const INLINE_ACCEL_CMDS: &[InlineCmd] = &[
         action: "win.move-tab-new-window",
         group: "Windows & Tabs",
         label: "Move Tab to New Window",
+    },
+    // Shortcut-only (CAM.md, Uncommon commands; TDD 15.23): Cmd+M on macOS, and on no
+    // menu, because a Mac application does not offer Minimize from its own menus. Only
+    // macOS's keymap binds it, so it is listed in the Keyboard Shortcuts window there
+    // alone.
+    InlineCmd {
+        action: "win.minimize",
+        group: "Windows & Tabs",
+        label: "Minimize",
     },
     InlineCmd {
         action: "win.previous-tab",
