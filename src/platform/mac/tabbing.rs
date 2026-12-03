@@ -14,7 +14,7 @@
 //! window opened from a window in full screen became a native tab of it, and after
 //! switching between the two tabs the toolbar ignored every click until the window left
 //! and re-entered full screen. GIMP hit the same "buttons cannot be clicked" fault with
-//! GTK on macOS (GIMP bug 776294) and fixed it this way (GIMP commit 7c35d75); Qt
+//! GTK on macOS (GIMP bug 776294) and fixed it this way; Qt
 //! instead sets each window's `tabbingMode` to disallowed (QTBUG-61707).
 //!
 //! ## What this supplies
