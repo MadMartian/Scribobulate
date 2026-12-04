@@ -32,8 +32,8 @@
 //! - `capture(window, &mut Place)` corrects or completes a place read through GTK;
 //! - `watch(window)` follows a window for `capture`'s sake, where the platform needs it;
 //! - `present(window, place, monitor)` puts a sized window in its states and shows it;
-//! - with `test-support`, `resize_behind_gtk`, `restore_natively` and
-//!   `remembered_frame_is_current` for [`testing`].
+//! - with `test-support`, `resize_behind_gtk`, `restore_natively`,
+//!   `remembered_frame_is_current` and `full_screen_entries` for [`testing`].
 //!
 //! A fault one platform has is fixed in that platform's unit, never here.
 //!
@@ -201,6 +201,14 @@ pub mod testing {
         MISREPORT.set(true);
         let _reset = Reset;
         crate::capture(window)
+    }
+
+    /// How many enter-full-screen transitions the platform has announced finished in
+    /// this process (macOS: `NSWindowDidEnterFullScreenNotification`, counted once a
+    /// window has been presented full screen). `None` where none is observed: everywhere
+    /// but macOS. An event to wait on where `is_fullscreen` turns true too early.
+    pub fn full_screen_entries() -> Option<u64> {
+        crate::platform::full_screen_entries()
     }
 
     /// Whether the frame remembered for `window` the last time the platform called it

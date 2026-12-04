@@ -197,6 +197,12 @@ fn maximize_natively(window: &gtk::Window) {
 /// Restore `window` from maximized the way its frame's restore button does, for a
 /// test. `false` when it has no `HWND`, or wears GTK's client-side decorations, which
 /// the OS draws no restore button for.
+/// No platform event marks the end of a full-screen transition here.
+#[cfg(feature = "test-support")]
+pub(crate) fn full_screen_entries() -> Option<u64> {
+    None
+}
+
 /// No zoomed frame is remembered here: the platform reads maximized correctly.
 #[cfg(feature = "test-support")]
 pub(crate) fn remembered_frame_is_current(_window: &gtk::Window) -> Option<bool> {

@@ -53,6 +53,12 @@ pub(crate) fn resize_behind_gtk(_window: &gtk::Window, _width: i32, _height: i32
     false
 }
 
+/// How many enter-full-screen transitions AppKit has finished (`fullscreen`).
+#[cfg(feature = "test-support")]
+pub(crate) fn full_screen_entries() -> Option<u64> {
+    Some(fullscreen::entered())
+}
+
 /// Whether `window`'s remembered zoomed frame is its frame now (`zoom`).
 #[cfg(feature = "test-support")]
 pub(crate) fn remembered_frame_is_current(window: &gtk::Window) -> Option<bool> {

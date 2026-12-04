@@ -527,6 +527,57 @@ mod tests {
         assert!(restored_state("placefull", place, |w| w.is_fullscreen()));
     }
 
+    /// TDD 15.10c: capture never makes a full-screen window maximized. AppKit calls a
+    /// full-screen window zoomed in its own Space, so the zoom correction must not reach
+    /// one (`winplace/src/macos.rs`, `capture`); that guard is pinned here.
+    ///
+    /// GTK itself reads this window as maximized once it is full screen (MEASURED, GTK
+    /// 4.24.1), so a plain capture keeps GTK's bit and never reaches the guard; the
+    /// guard is what keeps the misread seam's capture plain. There GTK's bit and
+    /// `isZoomed` read false, but the frame remembered when GTK called the window
+    /// maximized is still its frame, so without the guard it would be captured maximized.
+    #[cfg(target_os = "macos")]
+    #[gtktest::test]
+    fn a_full_screen_window_is_not_captured_maximized() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let app = crate::window::testkit::test_app_suffixed("placefullnotmax");
+            let entered = winplace::testing::full_screen_entries().expect("observed on macOS");
+            let window = window_in_place(
+                &app,
+                winplace::Place {
+                    fullscreen: true,
+                    ..place_640x480()
+                },
+            );
+            // `is_fullscreen` turns true before the transition ends (GTK4Rs/AP-405), and a
+            // full-screen window need not be its monitor's size (the notch's band is left
+            // out); AppKit's own end-of-transition notification is the event.
+            crate::testpump::until(
+                crate::testpump::Clock::Frame,
+                "AppKit to finish the enter-full-screen transition",
+                || winplace::testing::full_screen_entries() > Some(entered),
+            );
+            assert!(
+                window.is_fullscreen(),
+                "precondition: the window is full screen"
+            );
+            let place = winplace::capture(&window);
+            assert!(
+                place.fullscreen && place.maximized == window.is_maximized(),
+                "capture adds nothing to GTK's reading of a full-screen window \
+                 (is_maximized = {}): {place:?}",
+                window.is_maximized()
+            );
+            let misread = winplace::testing::capture_misread_as_not_maximized(&window);
+            assert!(
+                misread.fullscreen && !misread.maximized,
+                "under the misread seam the zoom correction does not reach a full-screen window: {misread:?}"
+            );
+            destroy_settled(&window);
+        });
+    }
+
     /// TDD 15.10b: a window restored in neither state comes back in neither, at its
     /// size.
     #[gtktest::test]

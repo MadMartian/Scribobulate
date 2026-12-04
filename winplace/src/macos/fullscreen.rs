@@ -81,6 +81,15 @@ thread_local! {
     /// Counts turns, so a watchdog or a deferred hand-on can tell whether its turn is
     /// still the running one.
     static TURN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Every `NSWindowDidEnterFullScreenNotification` seen, for a test to wait on.
+    #[cfg(feature = "test-support")]
+    static ENTERED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many enter transitions AppKit has finished since observing began.
+#[cfg(feature = "test-support")]
+pub(super) fn entered() -> u64 {
+    ENTERED.get()
 }
 
 /// How long a started transition may run before the next window is asked anyway.
@@ -266,6 +275,8 @@ extern "C" fn on_did_enter(
     _info: *const c_void,
 ) {
     let _ = std::panic::catch_unwind(|| {
+        #[cfg(feature = "test-support")]
+        ENTERED.set(ENTERED.get() + 1);
         if is_in_flight_native(object) {
             let turn = TURN.with(|t| t.get()) as usize;
             // SAFETY: the main queue is a process singleton; the context is the turn

@@ -716,6 +716,12 @@ pub(crate) fn resize_behind_gtk(window: &gtk::Window, width: i32, height: i32) -
 }
 
 /// No frame of the platform's own draws a restore button here.
+/// No platform event marks the end of a full-screen transition here.
+#[cfg(feature = "test-support")]
+pub(crate) fn full_screen_entries() -> Option<u64> {
+    None
+}
+
 /// No zoomed frame is remembered here: the platform reads maximized correctly.
 #[cfg(feature = "test-support")]
 pub(crate) fn remembered_frame_is_current(_window: &gtk::Window) -> Option<bool> {
