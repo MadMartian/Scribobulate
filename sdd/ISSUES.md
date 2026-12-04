@@ -72,6 +72,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | I | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | K | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
+| S | Any | Production | The preview's source map is named "copy map" (`copymap`, `CopyTree`) after its first use, though it now resolves every preview selection to source | Low |
 
 ## Monitored issues
 
@@ -682,6 +683,23 @@ macOS appearance notification is the path that misses the editor.
 - Find where the editor's style scheme is chosen and make it follow the same appearance
   signal the title bar does.
 
+
+## S. The preview's source map is named after only its first use
+
+**Severity**: Low (naming debt; no behaviour).
+
+The map from preview positions back to Markdown source was built for copy-as-Markdown and named
+for it (`copymap.rs`, `CopyTree`, the per-cell `CELL_COPYMAP`). Annotations, suggested edits and
+Focus Here now resolve preview selections through it too, so the name misleads.
+
+**Decided** (operator, 2026-12-04): rename it to **source map**, after the test-flake work lands,
+on its own branch, as one rename commit.
+
+**Blast radius**: ~330 code mentions in ~40 files, plus the module and its tests (a file move);
+the `src/copymap.rs` line in `scripts/coverage.scope` (the coverage gate breaks if it is missed);
+comments in the `xtask` lint; TECH.md's two rows; prose in eight ANTI-PATTERNS entries;
+MANUAL-TEST and one fixture's wording. Nothing user-visible, persisted or platform-specific;
+the pipeline alone ratifies it.
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
 **Status**: Closed (no public API at the GTK 4.6 floor makes the layout report a width the
