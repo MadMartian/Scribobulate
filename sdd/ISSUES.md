@@ -596,16 +596,21 @@ window-mode round trip (`round_trip(&window, "split")` — the split pane mounte
 four times) still holds a widget the previous trip finalised. Not reproduced anywhere else; no
 report from Linux or Windows CI.
 
-**Next step**: the Mac seat looped the `scrollsync` module ×40 and the `window::` group ×3
-under load with `G_DEBUG=fatal-criticals` and `MallocScribble=1`: 0 of 43; then the whole
-`gtk_suite` binary in CI's order under load with `MallocScribble=1` (2026-11-23, three
-passes, about 2.5 hours): 0 criticals, 0 crashes. A debugger attached to the suite sees only the parent, not
-the per-module children, so detection there is the critical's text in the log and the
-crash reports the children leave. Not reproducible locally, so next is CI itself: when it
-next fires there, keep the run's log and the child's crash report, which names the
-holder; if it points at a closure or idle captured across a
-window teardown, that is an application defect (CAM § handlers on continuously firing
-signals) and this entry becomes Production scope.
+**Tried** (before 2026-12-04): the Mac seat looped the `scrollsync` module ×40 and the
+`window::` group ×3 under load with `G_DEBUG=fatal-criticals` and `MallocScribble=1`, then
+the whole `gtk_suite` in CI's order three times (about 2.5 hours): 0 criticals, 0 crashes.
+Not reproducible locally.
+
+**Detection in place** (2026-12-04; no fix yet, so not Monitored): every `window::` test
+now ends with the teardown barrier (`src/window/testkit.rs`), which fails a test that leaves
+a window, tab, view or idle alive and names it; and a weekly memory-checker run of the GTK
+suite on Linux CI (`.github/workflows/memcheck.yml`) reports any read of freed memory with
+its stack.
+
+**Next step**: when it fires next (CI, the barrier, or the memory checker), keep the run's
+log and the child's crash report, which name the holder. If it points at a closure or idle
+captured across a window teardown, that is an application defect (CAM § handlers on
+continuously firing signals) and this entry becomes Production scope.
 
 ## L. The XInclude screen's linear-time test sometimes fails under coverage
 
