@@ -525,6 +525,13 @@ pub(crate) fn cleaned_of(raw: &str) -> String {
 /// directly, on a throwaway snapshot. 5.21 made the ref weak and clears the cache at
 /// dispose (upstream MR !438), so from 5.21 on none of this runs (GTK4Rs/AP-407).
 ///
+/// Either way the buffer is emptied first, on every GtkSourceView version. A buffer that
+/// has ever held a selection is never freed: GTK's selection content takes a ref on the
+/// buffer and drops the pointer without the unref (GTK4Rs/AP-318), so a closed tab whose
+/// editor ever had a selection keeps its buffer for the life of the process. That ref is
+/// GTK's and cannot be returned from here; what it pins can be made small, so the text and
+/// the undo history go (see [`empty_closed_buffer`]).
+///
 /// Deferred to an idle rather than run here: this drop runs inside the registry's
 /// `RefCell` borrow (`unregister`, `remove_tab`), and the removal can emit signals whose
 /// handlers resolve their window through that same registry (GTK4Rs/AP-61). The idle
@@ -539,6 +546,7 @@ impl Drop for TabState {
             if editor.parent().is_some() {
                 return;
             }
+            empty_closed_buffer(&editor.buffer());
             // 5.21 holds the view weakly from both the renderers and the gutter's lines
             // cache, and clears the cache at dispose: nothing to break, and removing the
             // renderers would only leave the view's own pointers to them dangling.
@@ -558,6 +566,31 @@ impl Drop for TabState {
             }
         });
     }
+}
+
+/// Empty a closed tab's editor buffer, so the ref GTK leaks on it (GTK4Rs/AP-318) pins an
+/// empty buffer rather than the document and its whole undo history.
+///
+/// Undo goes off FIRST: disabling it clears both of GTK's undo queues
+/// (`gtk_text_history_set_enabled`, GTK 4.6.9 `gtktexthistory.c:1073-1078`;
+/// GTK4Rs/AP-397), and with it off the deletion below is not recorded, so nothing re-fills
+/// them. Deleting the text collapses the selection, and the deletion's own clipboard update
+/// withdraws the buffer from PRIMARY if it still owned it (`gtktextbuffer.c:1971`,
+/// `:3807-3820`): a middle-click paste of a closed tab's selection no longer pastes it.
+/// The marks and tags this app adds carry no data beyond a position or a style, so they
+/// stay.
+///
+/// The deletion emits `delete-range`, `changed` and `mark-set` on a buffer whose handlers
+/// were wired for a live tab (dirty state, the crash-recovery snapshot, the split
+/// preview's re-render, the caret indicators), and none of them acts on it here: each
+/// resolves its tab through the registry, or its window through the tab's content box or
+/// the editor's own root, and by now the tab has left the registry, its content box is
+/// finalized (the tab held the last reference) and the editor is in no window. That is also why this runs from
+/// the drop's idle and never before the tab leaves the registry.
+fn empty_closed_buffer(buffer: &gtk::TextBuffer) {
+    use gtk::prelude::*;
+    buffer.set_enable_undo(false);
+    buffer.set_text("");
 }
 
 /// Drop the `GtkSourceGutterLines` a gutter keeps from its last frame, and with it that

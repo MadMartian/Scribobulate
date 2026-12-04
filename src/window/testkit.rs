@@ -71,7 +71,9 @@ const GTK_HELD: &[(&str, &str)] = &[(
      takes a ref on the buffer and has no finalize to drop it, and clearing the selection \
      nulls that pointer without the unref (GTK 4.6.9 `gtktextbuffer.c` \
      `gtk_text_buffer_content_new` :298 and `update_selection_clipboards` :3811; unchanged \
-     on GTK main). The editor view itself must still die.",
+     on GTK main). The editor view itself must still die, and the buffer must be EMPTY: a \
+     closed tab empties it (`winstate::tab`'s `empty_closed_buffer`), and one still holding \
+     text or undo history is described in words this line does not match.",
 )];
 
 /// One thing a closed window must not outlive, and what to call it if it does.
@@ -91,6 +93,18 @@ impl Watched {
     fn survivor(&self) -> Option<String> {
         match self {
             Watched::Object(label, weak) => weak.upgrade().map(|object| {
+                // A buffer GTK keeps (`GTK_HELD`) is allowed only once it is empty; one
+                // still carrying the document or its undo history is the app's retention.
+                if let Some(buffer) = object.downcast_ref::<gtk::TextBuffer>() {
+                    if buffer.char_count() > 0 || buffer.can_undo() || buffer.can_redo() {
+                        return format!(
+                            "{label} NOT EMPTIED: {} chars, can-undo {}, can-redo {}",
+                            buffer.char_count(),
+                            buffer.can_undo(),
+                            buffer.can_redo()
+                        );
+                    }
+                }
                 // Minus the one `upgrade` just took.
                 format!(
                     "{label} ({}, {} refs)",

@@ -811,3 +811,112 @@ mod mark_filter_tests {
         );
     }
 }
+
+/// A closed tab empties its editor buffer, because GTK keeps that buffer alive for the
+/// life of the process once it has held a selection (GTK4Rs/AP-318): the leak cannot be
+/// stopped from here, only made to pin an empty buffer instead of the document and its
+/// undo history (`winstate::tab`'s `empty_closed_buffer`).
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod closed_buffer_tests {
+    use super::close_tab_now;
+    use crate::testpump::{until, Clock};
+    use crate::window::actions::change_action_state;
+    use crate::window::testkit::test_app;
+    use crate::winstate;
+    use gtk::prelude::*;
+
+    /// Large enough that a retained buffer is worth emptying.
+    fn document() -> String {
+        (0..2000)
+            .map(|i| format!("Line {i} of a document long enough to matter.\n"))
+            .collect()
+    }
+
+    /// Open a tab on a substantial document in the editor, give it undo history (and, with
+    /// `select`, a selection), close it along the real close path, and wait until its
+    /// editor has been finalized, which is when the tab's drop idle has run. Returns a weak
+    /// ref to the closed tab's buffer.
+    fn close_edited_tab(
+        window: &gtk::ApplicationWindow,
+        select: bool,
+    ) -> gtk::glib::WeakRef<sourceview::Buffer> {
+        let id = super::create_tab_in_window(window, &document(), None, false, false)
+            .expect("the tab is created");
+        change_action_state(window, "view-mode", &"edit".to_variant());
+        let tab = winstate::tab_by_id(id).expect("the new tab");
+        let editor = tab.editor.clone();
+        // On screen, as a reader's editor is: realized, so the view has registered PRIMARY
+        // with the buffer and the selection below claims it, and drawn, so the close also
+        // takes the gutter path an on-screen editor takes.
+        until(Clock::Frame, "the editor to lay out", || {
+            editor.is_realized() && editor.height() > 0
+        });
+        let buf = tab.editor_buf.clone();
+        buf.insert(&mut buf.end_iter(), "an edit to undo\n");
+        assert!(buf.can_undo(), "precondition: the buffer has undo history");
+        if select {
+            buf.select_range(&buf.iter_at_offset(10), &buf.iter_at_offset(5000));
+            assert!(buf.has_selection(), "precondition: a selection");
+        }
+        let weak_buf = buf.downgrade();
+        let weak_editor = editor.downgrade();
+        let weak_box = tab.content_box.downgrade();
+        drop(editor);
+        drop(buf);
+        close_tab_now(window, &tab);
+        drop(tab);
+        until(
+            Clock::Idle,
+            "the closed tab's editor to be finalized",
+            || weak_editor.upgrade().is_none(),
+        );
+        // What makes the buffer's own handlers inert while it is emptied: each resolves
+        // its tab through the registry, or its window through this content box.
+        assert!(
+            winstate::tab_by_id(id).is_none() && weak_box.upgrade().is_none(),
+            "the closed tab must be out of the registry and its content box finalized \
+             before its buffer is emptied"
+        );
+        weak_buf
+    }
+
+    #[gtktest::test]
+    fn a_closed_tab_leaves_its_leaked_buffer_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
+            let app = test_app("com.extollit.scribobulate.integrationtest.closedbuffer");
+            let window = crate::window::new_window(&app, "IT", "# Kept\n", None);
+            window.present();
+
+            // The control (GTK4Rs/AP-318): with no selection the buffer is freed, so a
+            // survivor below is GTK's selection ref and not some holder of ours.
+            let unselected = close_edited_tab(&window, false);
+            assert!(
+                unselected.upgrade().is_none(),
+                "a closed tab whose editor never held a selection must free its buffer"
+            );
+
+            let selected = close_edited_tab(&window, true);
+            let buf = selected.upgrade().expect(
+                "precondition: GTK keeps a buffer that held a selection (GTK4Rs/AP-318); \
+                 if it is freed now, this test no longer covers anything",
+            );
+            assert_eq!(
+                buf.char_count(),
+                0,
+                "the closed tab's buffer must be emptied of the document"
+            );
+            assert!(
+                !buf.can_undo() && !buf.can_redo(),
+                "the closed tab's undo history must be gone"
+            );
+            // Not merely masked by undo being off: turned back on, there is nothing to undo.
+            buf.set_enable_undo(true);
+            assert!(
+                !buf.can_undo() && !buf.can_redo(),
+                "the closed tab's undo queues must have been freed, not just disabled"
+            );
+        });
+    }
+}
