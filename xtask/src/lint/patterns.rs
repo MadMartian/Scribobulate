@@ -243,11 +243,15 @@ pub fn entry_number_rx() -> &'static Regex {
     rx(&RX, r"^##[[:space:]]+([0-9]+)\.")
 }
 
-/// A table-of-contents row's leading `| N |` cell. Matched on the number cell only —
-/// matching the title too would make this a second place the title is written down.
+/// A table-of-contents row's leading number cell, bare (`| N |`) or linked to its entry
+/// (`| [N](#anchor) |`). Matched on the number cell only — matching the title too would
+/// make this a second place the title is written down.
 pub fn toc_row_rx() -> &'static Regex {
     static RX: OnceLock<Regex> = OnceLock::new();
-    rx(&RX, r"^\|[[:space:]]*([0-9]+)[[:space:]]*\|")
+    rx(
+        &RX,
+        r"^\|[[:space:]]*\[?([0-9]+)(\]\(#[^)]*\))?[[:space:]]*\|",
+    )
 }
 
 /// A `ScrAP-N` citation.

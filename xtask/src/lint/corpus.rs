@@ -23,7 +23,7 @@ use crate::lint::contract::{git_index, Contract, ScanSet};
 use crate::lint::patterns::{
     bare_ap_citations, commit_hash_citations, declares_whole_id, issues_rx,
     malformed_scrsec_citations, prose_prescriptions, reverse_dns_rx, scrsec_heading_rx, scrsec_rx,
-    scrsec_toc_row_rx, win_illegal_path,
+    scrsec_toc_row_rx, toc_row_rx, win_illegal_path,
 };
 use crate::lint::patterns::{marker_reason, parser_dispatch_wildcards};
 use std::path::{Path, PathBuf};
@@ -396,6 +396,15 @@ fn security_register_heading_row_and_citation_yield_the_number() {
         number(scrsec_toc_row_rx().captures("| [ScrSEC-12](#scrsec-12-x) | Patched |")),
         Some("12".into())
     );
+    assert_eq!(
+        number(toc_row_rx().captures("| 12 | A title |")),
+        Some("12".into())
+    );
+    assert_eq!(
+        number(toc_row_rx().captures("| [12](#12-a-title) | A title |")),
+        Some("12".into())
+    );
+    assert_eq!(number(toc_row_rx().captures("| 12 see | A title |")), None);
     assert_eq!(
         number(scrsec_rx().captures("see ScrSEC-12, below")),
         Some("12".into())

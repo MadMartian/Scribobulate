@@ -17,97 +17,97 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 
 | # | Anti-pattern | Disp |
 |---|--------------|------|
-| 4 | Using Pango `<a href>` markup in GtkLabel for standalone link widgets | C |
-| 6 | Using a horizontal rule to indicate a blockquote | D |
-| 7 | Placing the blockquote `DrawingArea` in an outer overlay outside the `ScrolledWindow` | D |
-| 9 | Duplicating action logic across context menu, main menu, and keyboard shortcut | C |
-| 10 | Walking the widget tree to re-discover anchor-embedded GtkLabel widgets | C |
-| 14 | Restoring `GtkTextView` scroll via adjustment manipulation after `set_buffer` | D |
-| 27 | Searching find-next from the caret after `select_range` (re-finds the current match) | C |
-| 36 | Letting the editor `GtkSourceSearchContext` `notify::occurrences-count` overwrite the preview buffer's `forward_search` count in preview mode | C |
-| 35 | Reading `st.source` for a programmatic preview re-render in split mode | C |
-| 45 | A `GtkNotebook` with `show-tabs` false cannot be a cross-window tab-drag drop target | D |
-| 51 | A `GtkSourceSearchContext` `occurrences-count` handler that strong-captures its own context is a permanent self-reference leak | C |
-| 58 | Reparenting a reused `GtkSourceView` across view-mode containers re-fires its gutter's never-unbound `vadjustment` binding → a use-after-free | C |
-| 62 | A custom tab/stack widget leaves its active-index model unset for the default-visible first page | C |
-| 66 | Relying on pulldown-cmark's native superscript/subscript for tight `E=mc^2^` / `H~2~O` | C |
-| 73 | Reconstructing character-precise copied Markdown from sparse parser waypoints, and mis-reading pulldown-cmark offset semantics | C |
-| 74 | Aligning char offsets with `GtkTextBuffer::get_text()` — it omits anchored children | C |
-| 75 | A hard tab in a GFM table breaks table recognition; normalise tabs — but length-preservingly | C |
-| 77 | UI-testing a formatter over the selectable read-only Preview pane | C |
-| 78 | `Options::all()` (or any enabled-but-unhandled pulldown-cmark extension) silently DROPS constructs instead of degrading to literal text | C |
-| 86 | Probing a broader Markdown marker before a narrower one that embeds it mis-parses the input — test narrowest-first | C |
-| 92 | A mutation path that edits the buffer but leans on a MODE-GATED live-preview refresh leaves the preview stale | C |
-| 93 | Anchoring positions by pulldown-cmark source offset against ALL events maps onto a block-structure event whose range spans the whole block | C |
-| 97 | Inferring "inline vs block" from non-empty source delimiter bytes engulfs whole paragraphs | C |
-| 111 | The in-place buffer-tag refresh can't repaint an anchored-child cell decoration — reconcile the cell labels in place, unconditionally | C |
-| 114 | An in-place live-buffer edit that skips the canonical source-of-truth vanishes on the next fresh render | C |
-| 115 | Highlighting a char range in an existing Pango-markup string via `find` wraps the wrong (first) occurrence | C |
-| 122 | Translating a stripped-then-parsed document's ranges back to original coordinates instead of per-position translation silently swallows the stripped bytes (the range-merge gotcha) | C |
-| 123 | A coverage ratchet's floor recorded as stale prose drifts from the real (climbing) figure, silently loosening the gate | C |
-| 130 | A hand-authored SVG that renders fine in Inkscape can be invalid XML that librsvg (and GTK) rejects outright | C |
-| 147 | Raw-HTML `<picture>`/`<img>` silently dropped — block HTML is emitted per-line, wrapped in `Tag::HtmlBlock` | C |
-| 148 | Splicing at an offset mapped OUT of a delimiter-stripped coordinate space | C |
-| 158 | A content-less list item still emits a full item (and task marker) — an unconditional per-item gutter decoration draws a stray marker | C |
-| 160 | syntect's bundled default syntax set has no TypeScript/TSX/TOML — a fence in one of those languages silently falls back to plain text and renders as one flat colour | C |
-| 163 | Switching a `GtkLabel` to `set_markup` silently makes every interpolated string a Pango-markup injection/breakage surface — an un-escaped filename metacharacter renders the label EMPTY, with no crash | C |
-| 187 | A byte range captured at build time and applied at click time is a bet, not a coordinate | C |
-| 194 | A shared per-line helper that hands out a RAW line makes every block transform blind to the container prefix — one rule, four copies to get wrong | C |
-| 195 | A decision driven off one parser's event stream cannot see the constructs a second tokeniser owns | C |
-| 196 | A fallback keyed on a symptom, not a cause, silently swallows the next cause that shares the symptom | C |
-| 200 | `GtkSourceIndenter` is unusable from gtk-rs — the subclass trampoline frees the caller's `GtkTextIter` | C |
-| 228 | A property implemented on one branch, documented as a property of the whole function | C |
-| 233 | Delegating a delimited format's unforgeable-terminator invariant to a third-party serialiser's escaping | C |
-| 250 | A widget swapped in for one feature's sake moves its text out of every text-walker's reach | C |
-| 255 | A construct whose glyphs are buffered at its `End` event is not opaque — it is char-precise in a coordinate space nobody wrote down | C |
-| 261 | A derived-state hook installed at the producer misses the rebuild shape the producer also has | C |
-| 282 | An operation counter is a complexity oracle only for operations you control | C |
-| 294 | Letting a coverage ratchet be satisfied by widening the exclusion instead of testing the code | C |
-| 298 | A TIGHT list item's content arrives as bare inline events with no `Tag::Paragraph` wrapper | C |
-| 306 | A chooser's `set_current_folder` is best-effort and its failure is unobservable | C |
-| 309 | A cancelled export destroys the destination, and the wreckage is a valid file | C |
-| 311 | Which of two same-key bindings wins is a property of the BACKEND, not of the toolkit | C |
-| 312 | Repairing the editor buffer when the defect is in the source string — the preview never reads the buffer | C |
-| 314 | Instantiating ANY `sourceview::Buffer` subclass corrupts the heap — and the backtrace is innocent | C |
-| 315 | Laying a table out with tab characters — a tab ladder cannot express a column | C |
-| 316 | A repair handler on `insert-text` is also a handler on the UNDO machinery, and the divergence it causes is silent | C |
-| 324 | A compiled-in asset resolved against a runtime directory is absent everywhere that directory isn't | C |
-| 329 | A gate read through a pipe reports the pipe's last stage, not the gate | t |
-| 334 | A repaint failure that also happens in an unrelated application is upstream, and the platform seam it invites is the wrong response | C |
-| 338 | A settle wait pointed at a value the code records SYNCHRONOUSLY ahead of the work it waits for — it observes a constant, reports converged on the first turns, and leaves fixed drains doing the real waiting | C |
-| 340 | Splicing a region whose rendered content was written by an event ABOVE that region | C |
-| 343 | Enlarging a decoded `GdkTexture` to display a VECTOR image at a larger size | C |
-| 345 | Judging a theme change against a machine that has ever run `install.sh` — the installed `themes.toml` overrides the built-in PER KEY | C |
-| 346 | Assuming every `U+FFFC` in the preview buffer is an anchored child | C |
-| 347 | A legibility gate measuring an ink against a surface its level can never show | C |
-| 349 | Judging whether a cursor took from a screenshot — and letting an uncontrolled variable name the defect | C |
-| 350 | A comment that tells you NOT to do something — load-bearing in the direction nothing checks | C |
-| 351 | A gdk-pixbuf loader module that retains every decode — invisible to refcount assertions, visible only as slope | C |
-| 352 | `GdkTexture::from_file`/`from_bytes` reach a pixbuf module's INCREMENTAL path, not its one-shot `load` | C |
-| 354 | A reachability probe whose PRECONDITION names an asset that does not resolve — the key reads as reaching nothing | C |
-| 355 | Solving a themed fill against the surface it is MIXED from rather than the page it is READ on | C |
-| 356 | Deriving a text run's own fill from the PAGE when the preview draws a surface behind it | C |
-| 359 | A pixel test that counts an exact colour over antialiased text — a glyph fringe can forge it | C |
-| 360 | Assuming two libraries' renames end in the same Windows call — `std::fs::rename` is not `MoveFileExW` | C |
-| 361 | A command that scrolls the split pane the reader is NOT in — the scroll sync puts it straight back | C |
-| 362 | An emoji with a variation selector, or newer than Emoji 12, in a theme symbol — Windows draws a missing-glyph box | C |
-| 363 | A strong `TabState` capture in a widget the tab bar owns — the tab reaches the bar, so it is a cycle | C |
-| 364 | An open card that re-points only on scroll — a render in place moves its annotation under it | C |
-| 365 | A pasted fence that never closes re-pairs the document's own fences — each mask check then finds one comment more | C |
-| 366 | Comparing pdftotext output line for line — builds differ in where the page-break form feed lands | C |
-| 367 | Piping a GTK test or app run into `tail` — a portal D-Bus-activated during the run holds the pipe, and the command never returns | C |
-| 368 | A `dbus-run-session` rig on the operator's desktop — the accessibility bus is per user, not per session bus | C |
-| 369 | Reinstalling right after `Start-Process unins000.exe -Wait` — Inno's uninstaller is still running from its `%TEMP%` copy | C |
-| 370 | Expecting macOS "Open Anyway" to keep working — the System Settings entry lapses after some hours | C |
-| 371 | A boolean "dismissed" flag, and a timed acknowledgement, outliving the condition they answered | C |
-| 372 | Naming a descriptor-driven control with a helper that drops its declared accelerator | C |
-| 373 | A window-shared widget mirroring per-tab state with no per-tab owner | C |
-| 374 | Persisting tabs in registry order instead of the strip's order | C |
-| 375 | Recording a tour that returns home with the lossy navigation `follow` | C |
-| 376 | Merging a user theme key before validating it — a refused value shadows the good one | C |
-| 377 | Reducing a synthetic construct's source span as Markdown | C |
-| 378 | Each annotation surface carrying its own "is an annotation" test and its own claim quoting | C |
-| 379 | Proving a multi-process fix with a renamed copy of the binary — the liveness check matches the process name | C |
+| [4](#4-using-pango-a-href-markup-in-gtklabel-for-standalone-link-widgets) | Using Pango `<a href>` markup in GtkLabel for standalone link widgets | C |
+| [6](#6-using-a-horizontal-rule-to-indicate-a-blockquote) | Using a horizontal rule to indicate a blockquote | D |
+| [7](#7-placing-the-blockquote-drawingarea-in-an-outer-overlay-outside-the-scrolledwindow) | Placing the blockquote `DrawingArea` in an outer overlay outside the `ScrolledWindow` | D |
+| [9](#9-duplicating-action-logic-across-context-menu-main-menu-and-keyboard-shortcut) | Duplicating action logic across context menu, main menu, and keyboard shortcut | C |
+| [10](#10-walking-the-widget-tree-to-re-discover-anchor-embedded-gtklabel-widgets) | Walking the widget tree to re-discover anchor-embedded GtkLabel widgets | C |
+| [14](#14-restoring-gtktextview-scroll-via-adjustment-manipulation-after-set_buffer) | Restoring `GtkTextView` scroll via adjustment manipulation after `set_buffer` | D |
+| [27](#27-searching-find-next-from-the-caret-after-select_range-re-finds-the-current-match) | Searching find-next from the caret after `select_range` (re-finds the current match) | C |
+| [36](#36-letting-the-editor-gtksourcesearchcontext-notifyoccurrences-count-overwrite-the-preview-buffers-forward_search-count-in-preview-mode) | Letting the editor `GtkSourceSearchContext` `notify::occurrences-count` overwrite the preview buffer's `forward_search` count in preview mode | C |
+| [35](#35-reading-stsource-for-a-programmatic-preview-re-render-in-split-mode) | Reading `st.source` for a programmatic preview re-render in split mode | C |
+| [45](#45-a-gtknotebook-with-show-tabs-false-cannot-be-a-cross-window-tab-drag-drop-target) | A `GtkNotebook` with `show-tabs` false cannot be a cross-window tab-drag drop target | D |
+| [51](#51-a-gtksourcesearchcontext-occurrences-count-handler-that-strong-captures-its-own-context-is-a-permanent-self-reference-leak) | A `GtkSourceSearchContext` `occurrences-count` handler that strong-captures its own context is a permanent self-reference leak | C |
+| [58](#58-reparenting-a-reused-gtksourceview-across-view-mode-containers-re-fires-its-gutters-never-unbound-vadjustment-binding--a-use-after-free) | Reparenting a reused `GtkSourceView` across view-mode containers re-fires its gutter's never-unbound `vadjustment` binding → a use-after-free | C |
+| [62](#62-a-custom-tabstack-widget-leaves-its-active-index-model-unset-for-the-default-visible-first-page) | A custom tab/stack widget leaves its active-index model unset for the default-visible first page | C |
+| [66](#66-relying-on-pulldown-cmarks-native-superscriptsubscript-for-tight-emc2--h2o) | Relying on pulldown-cmark's native superscript/subscript for tight `E=mc^2^` / `H~2~O` | C |
+| [73](#73-reconstructing-character-precise-copied-markdown-from-sparse-parser-waypoints-and-mis-reading-pulldown-cmark-offset-semantics) | Reconstructing character-precise copied Markdown from sparse parser waypoints, and mis-reading pulldown-cmark offset semantics | C |
+| [74](#74-aligning-char-offsets-with-gtktextbufferget_text--it-omits-anchored-children) | Aligning char offsets with `GtkTextBuffer::get_text()` — it omits anchored children | C |
+| [75](#75-a-hard-tab-in-a-gfm-table-breaks-table-recognition-normalise-tabs--but-length-preservingly) | A hard tab in a GFM table breaks table recognition; normalise tabs — but length-preservingly | C |
+| [77](#77-ui-testing-a-formatter-over-the-selectable-read-only-preview-pane) | UI-testing a formatter over the selectable read-only Preview pane | C |
+| [78](#78-optionsall-or-any-enabled-but-unhandled-pulldown-cmark-extension-silently-drops-constructs-instead-of-degrading-to-literal-text) | `Options::all()` (or any enabled-but-unhandled pulldown-cmark extension) silently DROPS constructs instead of degrading to literal text | C |
+| [86](#86-probing-a-broader-markdown-marker-before-a-narrower-one-that-embeds-it-mis-parses-the-input--test-narrowest-first) | Probing a broader Markdown marker before a narrower one that embeds it mis-parses the input — test narrowest-first | C |
+| [92](#92-a-mutation-path-that-edits-the-buffer-but-leans-on-a-mode-gated-live-preview-refresh-leaves-the-preview-stale) | A mutation path that edits the buffer but leans on a MODE-GATED live-preview refresh leaves the preview stale | C |
+| [93](#93-anchoring-positions-by-pulldown-cmark-source-offset-against-all-events-maps-onto-a-block-structure-event-whose-range-spans-the-whole-block) | Anchoring positions by pulldown-cmark source offset against ALL events maps onto a block-structure event whose range spans the whole block | C |
+| [97](#97-inferring-inline-vs-block-from-non-empty-source-delimiter-bytes-engulfs-whole-paragraphs) | Inferring "inline vs block" from non-empty source delimiter bytes engulfs whole paragraphs | C |
+| [111](#111-the-in-place-buffer-tag-refresh-cant-repaint-an-anchored-child-cell-decoration--reconcile-the-cell-labels-in-place-unconditionally) | The in-place buffer-tag refresh can't repaint an anchored-child cell decoration — reconcile the cell labels in place, unconditionally | C |
+| [114](#114-an-in-place-live-buffer-edit-that-skips-the-canonical-source-of-truth-vanishes-on-the-next-fresh-render) | An in-place live-buffer edit that skips the canonical source-of-truth vanishes on the next fresh render | C |
+| [115](#115-highlighting-a-char-range-in-an-existing-pango-markup-string-via-find-wraps-the-wrong-first-occurrence) | Highlighting a char range in an existing Pango-markup string via `find` wraps the wrong (first) occurrence | C |
+| [122](#122-translating-a-stripped-then-parsed-documents-ranges-back-to-original-coordinates-instead-of-per-position-translation-silently-swallows-the-stripped-bytes-the-range-merge-gotcha) | Translating a stripped-then-parsed document's ranges back to original coordinates instead of per-position translation silently swallows the stripped bytes (the range-merge gotcha) | C |
+| [123](#123-a-coverage-ratchets-floor-recorded-as-stale-prose-drifts-from-the-real-climbing-figure-silently-loosening-the-gate) | A coverage ratchet's floor recorded as stale prose drifts from the real (climbing) figure, silently loosening the gate | C |
+| [130](#130-a-hand-authored-svg-that-renders-fine-in-inkscape-can-be-invalid-xml-that-librsvg-and-gtk-rejects-outright) | A hand-authored SVG that renders fine in Inkscape can be invalid XML that librsvg (and GTK) rejects outright | C |
+| [147](#147-raw-html-pictureimg-silently-dropped--block-html-is-emitted-per-line-wrapped-in-taghtmlblock) | Raw-HTML `<picture>`/`<img>` silently dropped — block HTML is emitted per-line, wrapped in `Tag::HtmlBlock` | C |
+| [148](#148-splicing-at-an-offset-mapped-out-of-a-delimiter-stripped-coordinate-space) | Splicing at an offset mapped OUT of a delimiter-stripped coordinate space | C |
+| [158](#158-a-content-less-list-item-still-emits-a-full-item-and-task-marker--an-unconditional-per-item-gutter-decoration-draws-a-stray-marker) | A content-less list item still emits a full item (and task marker) — an unconditional per-item gutter decoration draws a stray marker | C |
+| [160](#160-syntects-bundled-default-syntax-set-has-no-typescripttsxtoml--a-fence-in-one-of-those-languages-silently-falls-back-to-plain-text-and-renders-as-one-flat-colour) | syntect's bundled default syntax set has no TypeScript/TSX/TOML — a fence in one of those languages silently falls back to plain text and renders as one flat colour | C |
+| [163](#163-switching-a-gtklabel-to-set_markup-silently-makes-every-interpolated-string-a-pango-markup-injectionbreakage-surface--an-un-escaped-filename-metacharacter-renders-the-label-empty-with-no-crash) | Switching a `GtkLabel` to `set_markup` silently makes every interpolated string a Pango-markup injection/breakage surface — an un-escaped filename metacharacter renders the label EMPTY, with no crash | C |
+| [187](#187-a-byte-range-captured-at-build-time-and-applied-at-click-time-is-a-bet-not-a-coordinate) | A byte range captured at build time and applied at click time is a bet, not a coordinate | C |
+| [194](#194-a-shared-per-line-helper-that-hands-out-a-raw-line-makes-every-block-transform-blind-to-the-container-prefix--one-rule-four-copies-to-get-wrong) | A shared per-line helper that hands out a RAW line makes every block transform blind to the container prefix — one rule, four copies to get wrong | C |
+| [195](#195-a-decision-driven-off-one-parsers-event-stream-cannot-see-the-constructs-a-second-tokeniser-owns) | A decision driven off one parser's event stream cannot see the constructs a second tokeniser owns | C |
+| [196](#196-a-fallback-keyed-on-a-symptom-not-a-cause-silently-swallows-the-next-cause-that-shares-the-symptom) | A fallback keyed on a symptom, not a cause, silently swallows the next cause that shares the symptom | C |
+| [200](#200-gtksourceindenter-is-unusable-from-gtk-rs--the-subclass-trampoline-frees-the-callers-gtktextiter) | `GtkSourceIndenter` is unusable from gtk-rs — the subclass trampoline frees the caller's `GtkTextIter` | C |
+| [228](#228-a-property-implemented-on-one-branch-documented-as-a-property-of-the-whole-function) | A property implemented on one branch, documented as a property of the whole function | C |
+| [233](#233-delegating-a-delimited-formats-unforgeable-terminator-invariant-to-a-third-party-serialisers-escaping) | Delegating a delimited format's unforgeable-terminator invariant to a third-party serialiser's escaping | C |
+| [250](#250-a-widget-swapped-in-for-one-features-sake-moves-its-text-out-of-every-text-walkers-reach) | A widget swapped in for one feature's sake moves its text out of every text-walker's reach | C |
+| [255](#255-a-construct-whose-glyphs-are-buffered-at-its-end-event-is-not-opaque--it-is-char-precise-in-a-coordinate-space-nobody-wrote-down) | A construct whose glyphs are buffered at its `End` event is not opaque — it is char-precise in a coordinate space nobody wrote down | C |
+| [261](#261-a-derived-state-hook-installed-at-the-producer-misses-the-rebuild-shape-the-producer-also-has) | A derived-state hook installed at the producer misses the rebuild shape the producer also has | C |
+| [282](#282-an-operation-counter-is-a-complexity-oracle-only-for-operations-you-control) | An operation counter is a complexity oracle only for operations you control | C |
+| [294](#294-letting-a-coverage-ratchet-be-satisfied-by-widening-the-exclusion-instead-of-testing-the-code) | Letting a coverage ratchet be satisfied by widening the exclusion instead of testing the code | C |
+| [298](#298-a-tight-list-items-content-arrives-as-bare-inline-events-with-no-tagparagraph-wrapper) | A TIGHT list item's content arrives as bare inline events with no `Tag::Paragraph` wrapper | C |
+| [306](#306-a-choosers-set_current_folder-is-best-effort-and-its-failure-is-unobservable) | A chooser's `set_current_folder` is best-effort and its failure is unobservable | C |
+| [309](#309-a-cancelled-export-destroys-the-destination-and-the-wreckage-is-a-valid-file) | A cancelled export destroys the destination, and the wreckage is a valid file | C |
+| [311](#311-which-of-two-same-key-bindings-wins-is-a-property-of-the-backend-not-of-the-toolkit) | Which of two same-key bindings wins is a property of the BACKEND, not of the toolkit | C |
+| [312](#312-repairing-the-editor-buffer-when-the-defect-is-in-the-source-string--the-preview-never-reads-the-buffer) | Repairing the editor buffer when the defect is in the source string — the preview never reads the buffer | C |
+| [314](#314-instantiating-any-sourceviewbuffer-subclass-corrupts-the-heap--and-the-backtrace-is-innocent) | Instantiating ANY `sourceview::Buffer` subclass corrupts the heap — and the backtrace is innocent | C |
+| [315](#315-laying-a-table-out-with-tab-characters--a-tab-ladder-cannot-express-a-column) | Laying a table out with tab characters — a tab ladder cannot express a column | C |
+| [316](#316-a-repair-handler-on-insert-text-is-also-a-handler-on-the-undo-machinery-and-the-divergence-it-causes-is-silent) | A repair handler on `insert-text` is also a handler on the UNDO machinery, and the divergence it causes is silent | C |
+| [324](#324-a-compiled-in-asset-resolved-against-a-runtime-directory-is-absent-everywhere-that-directory-isnt) | A compiled-in asset resolved against a runtime directory is absent everywhere that directory isn't | C |
+| [329](#329-a-gate-read-through-a-pipe-reports-the-pipes-last-stage-not-the-gate) | A gate read through a pipe reports the pipe's last stage, not the gate | t |
+| [334](#334-a-repaint-failure-that-also-happens-in-an-unrelated-application-is-upstream-and-the-platform-seam-it-invites-is-the-wrong-response) | A repaint failure that also happens in an unrelated application is upstream, and the platform seam it invites is the wrong response | C |
+| [338](#338-a-settle-wait-pointed-at-a-value-the-code-records-synchronously-ahead-of-the-work-it-waits-for--it-observes-a-constant-reports-converged-on-the-first-turns-and-leaves-fixed-drains-doing-the-real-waiting) | A settle wait pointed at a value the code records SYNCHRONOUSLY ahead of the work it waits for — it observes a constant, reports converged on the first turns, and leaves fixed drains doing the real waiting | C |
+| [340](#340-splicing-a-region-whose-rendered-content-was-written-by-an-event-above-that-region) | Splicing a region whose rendered content was written by an event ABOVE that region | C |
+| [343](#343-enlarging-a-decoded-gdktexture-to-display-a-vector-image-at-a-larger-size) | Enlarging a decoded `GdkTexture` to display a VECTOR image at a larger size | C |
+| [345](#345-judging-a-theme-change-on-a-machine-that-has-ever-run-installsh) | Judging a theme change against a machine that has ever run `install.sh` — the installed `themes.toml` overrides the built-in PER KEY | C |
+| [346](#346-assuming-every-ufffc-in-the-preview-buffer-is-an-anchored-child) | Assuming every `U+FFFC` in the preview buffer is an anchored child | C |
+| [347](#347-a-legibility-gate-measuring-an-ink-against-a-surface-its-level-can-never-show) | A legibility gate measuring an ink against a surface its level can never show | C |
+| [349](#349-judging-whether-a-cursor-took-from-a-screenshot--and-letting-an-uncontrolled-variable-name-the-defect) | Judging whether a cursor took from a screenshot — and letting an uncontrolled variable name the defect | C |
+| [350](#350-a-comment-that-tells-you-not-to-do-something--load-bearing-in-the-direction-nothing-checks) | A comment that tells you NOT to do something — load-bearing in the direction nothing checks | C |
+| [351](#351-a-gdk-pixbuf-loader-module-that-retains-every-decode--invisible-to-refcount-assertions-visible-only-as-slope) | A gdk-pixbuf loader module that retains every decode — invisible to refcount assertions, visible only as slope | C |
+| [352](#352-gdktexturefrom_filefrom_bytes-reach-a-pixbuf-modules-incremental-path-not-its-one-shot-load) | `GdkTexture::from_file`/`from_bytes` reach a pixbuf module's INCREMENTAL path, not its one-shot `load` | C |
+| [354](#354-a-reachability-probe-whose-precondition-names-an-asset-that-does-not-resolve--the-key-reads-as-reaching-nothing) | A reachability probe whose PRECONDITION names an asset that does not resolve — the key reads as reaching nothing | C |
+| [355](#355-solving-a-themed-fill-against-the-surface-it-is-mixed-from-rather-than-the-page-it-is-read-on) | Solving a themed fill against the surface it is MIXED from rather than the page it is READ on | C |
+| [356](#356-deriving-a-text-runs-own-fill-from-the-page-when-the-preview-draws-a-surface-behind-it) | Deriving a text run's own fill from the PAGE when the preview draws a surface behind it | C |
+| [359](#359-a-pixel-test-that-counts-an-exact-colour-over-antialiased-text--a-glyph-fringe-can-forge-it) | A pixel test that counts an exact colour over antialiased text — a glyph fringe can forge it | C |
+| [360](#360-assuming-two-libraries-renames-end-in-the-same-windows-call--stdfsrename-is-not-movefileexw) | Assuming two libraries' renames end in the same Windows call — `std::fs::rename` is not `MoveFileExW` | C |
+| [361](#361-a-command-that-scrolls-the-split-pane-the-reader-is-not-in--the-scroll-sync-puts-it-straight-back) | A command that scrolls the split pane the reader is NOT in — the scroll sync puts it straight back | C |
+| [362](#362-an-emoji-with-a-variation-selector-or-newer-than-emoji-12-in-a-theme-symbol--windows-draws-a-missing-glyph-box) | An emoji with a variation selector, or newer than Emoji 12, in a theme symbol — Windows draws a missing-glyph box | C |
+| [363](#363-a-strong-tabstate-capture-in-a-widget-the-tab-bar-owns--the-tab-reaches-the-bar-so-it-is-a-cycle) | A strong `TabState` capture in a widget the tab bar owns — the tab reaches the bar, so it is a cycle | C |
+| [364](#364-an-open-card-that-re-points-only-on-scroll--a-render-in-place-moves-its-annotation-under-it) | An open card that re-points only on scroll — a render in place moves its annotation under it | C |
+| [365](#365-a-pasted-fence-that-never-closes-re-pairs-the-documents-own-fences--each-mask-check-then-finds-one-comment-more) | A pasted fence that never closes re-pairs the document's own fences — each mask check then finds one comment more | C |
+| [366](#366-comparing-pdftotext-output-line-for-line--builds-differ-in-where-the-page-break-form-feed-lands) | Comparing pdftotext output line for line — builds differ in where the page-break form feed lands | C |
+| [367](#367-piping-a-gtk-test-or-app-run-into-tail--a-portal-d-bus-activated-during-the-run-holds-the-pipe-and-the-command-never-returns) | Piping a GTK test or app run into `tail` — a portal D-Bus-activated during the run holds the pipe, and the command never returns | C |
+| [368](#368-a-dbus-run-session-rig-on-the-operators-desktop--the-accessibility-bus-is-per-user-not-per-session-bus) | A `dbus-run-session` rig on the operator's desktop — the accessibility bus is per user, not per session bus | C |
+| [369](#369-reinstalling-right-after-start-process-unins000exe--wait--innos-uninstaller-is-still-running-from-its-temp-copy) | Reinstalling right after `Start-Process unins000.exe -Wait` — Inno's uninstaller is still running from its `%TEMP%` copy | C |
+| [370](#370-expecting-macos-open-anyway-to-keep-working--the-system-settings-entry-lapses-after-some-hours) | Expecting macOS "Open Anyway" to keep working — the System Settings entry lapses after some hours | C |
+| [371](#371-a-boolean-dismissed-flag-and-a-timed-acknowledgement-outliving-the-condition-they-answered) | A boolean "dismissed" flag, and a timed acknowledgement, outliving the condition they answered | C |
+| [372](#372-naming-a-descriptor-driven-control-with-a-helper-that-drops-its-declared-accelerator) | Naming a descriptor-driven control with a helper that drops its declared accelerator | C |
+| [373](#373-a-window-shared-widget-mirroring-per-tab-state-with-no-per-tab-owner) | A window-shared widget mirroring per-tab state with no per-tab owner | C |
+| [374](#374-persisting-tabs-in-registry-order-instead-of-the-strips-order) | Persisting tabs in registry order instead of the strip's order | C |
+| [375](#375-recording-a-tour-that-returns-home-with-the-lossy-navigation-follow) | Recording a tour that returns home with the lossy navigation `follow` | C |
+| [376](#376-merging-a-user-theme-key-before-validating-it--a-refused-value-shadows-the-good-one) | Merging a user theme key before validating it — a refused value shadows the good one | C |
+| [377](#377-reducing-a-synthetic-constructs-source-span-as-markdown) | Reducing a synthetic construct's source span as Markdown | C |
+| [378](#378-each-annotation-surface-carrying-its-own-is-an-annotation-test-and-its-own-claim-quoting) | Each annotation surface carrying its own "is an annotation" test and its own claim quoting | C |
+| [379](#379-proving-a-multi-process-fix-with-a-renamed-copy-of-the-binary--the-liveness-check-matches-the-process-name) | Proving a multi-process fix with a renamed copy of the binary — the liveness check matches the process name | C |
 
 ---
 
