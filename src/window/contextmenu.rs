@@ -1,6 +1,7 @@
 //! The right-click context menu attached to the preview/editor text views.
 
 use super::*;
+use std::time::Instant;
 /// Dismiss the per-invocation context popover from inside a child button's `clicked`
 /// handler — but DEFERRED to a one-shot idle. The popover is `set_parent`/`popup`'d
 /// per right-click and `unparent`s itself on `closed`; calling `popdown()` (→ `closed`
@@ -100,13 +101,163 @@ impl ContextMenu {
         popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
         install_menu_body(&popover, body);
         popover.add_controller(keys);
+        let witness = CloseWitness::arm(&popover, parent.as_ref());
         popover.connect_closed(move |p| {
+            if let Some(witness) = &witness {
+                witness.report(p);
+            }
             on_closed(p);
             release_after_close(p);
         });
         popover.popup();
         popover
     }
+}
+
+/// Why a right-click menu closed, logged at debug when it does: how long after `popup()`,
+/// when the popover widget mapped and when its surface did, and the last press seen on
+/// the menu and on its window.
+///
+/// Exists for a macOS report of a menu that vanished on a click meant for one of its
+/// rows. The widget maps before its surface is on screen, so both are recorded: a menu
+/// closed by a press that came before its surface mapped, or that landed on the window
+/// rather than on the menu, is a press the reader aimed at a menu not yet there.
+///
+/// Armed only when debug is enabled for this module, so a normal run gains no controller
+/// and no handler: `RUST_LOG=scribobulate::window::contextmenu=debug`.
+struct CloseWitness {
+    opened: Instant,
+    widget_mapped: Rc<Cell<Option<Instant>>>,
+    surface_mapped: Rc<Cell<Option<Instant>>>,
+    on_menu: Rc<RefCell<Option<Press>>>,
+    on_window: Rc<RefCell<Option<Press>>>,
+    window: glib::WeakRef<gtk::Widget>,
+    window_observer: glib::WeakRef<gtk::EventControllerLegacy>,
+}
+
+/// One observed button press: when, which button, and the type of the widget under it.
+struct Press(Instant, u32, String);
+
+impl CloseWitness {
+    fn arm(popover: &gtk::Popover, parent: &gtk::Widget) -> Option<Self> {
+        if !log::log_enabled!(log::Level::Debug) {
+            return None;
+        }
+        let widget_mapped = Rc::new(Cell::new(None));
+        let surface_mapped = Rc::new(Cell::new(None));
+        popover.connect_map({
+            let widget_mapped = widget_mapped.clone();
+            let surface_mapped = surface_mapped.clone();
+            move |popover| {
+                if widget_mapped.get().is_none() {
+                    widget_mapped.set(Some(Instant::now()));
+                }
+                let Some(surface) = popover.native().and_then(|n| n.surface()) else {
+                    return;
+                };
+                if surface.is_mapped() {
+                    surface_mapped.set(Some(Instant::now()));
+                    return;
+                }
+                let surface_mapped = surface_mapped.clone();
+                surface.connect_notify_local(Some("mapped"), move |surface, _| {
+                    if surface.is_mapped() && surface_mapped.get().is_none() {
+                        surface_mapped.set(Some(Instant::now()));
+                    }
+                });
+            }
+        });
+        // Observers only: each records and lets the event proceed. A press on the menu's
+        // own surface goes to the popover, so the window's observer sees only presses
+        // outside the menu. The popover's dies with it; the window's is removed on close.
+        let (_, on_menu) = observe_presses(popover.upcast_ref());
+        let window = parent.root().map(|root| root.upcast::<gtk::Widget>());
+        let (window_observer, on_window) = match &window {
+            Some(window) => observe_presses(window),
+            None => (gtk::EventControllerLegacy::new(), Rc::default()),
+        };
+        Some(Self {
+            opened: Instant::now(),
+            widget_mapped,
+            surface_mapped,
+            on_menu,
+            on_window,
+            window: window.as_ref().map(|w| w.downgrade()).unwrap_or_default(),
+            window_observer: window_observer.downgrade(),
+        })
+    }
+
+    fn report(&self, popover: &gtk::Popover) {
+        let ms = |at: Instant| at.saturating_duration_since(self.opened).as_millis();
+        let mapped = |what: &str, at: Option<Instant>| match at {
+            Some(at) => format!("{what} mapped at {} ms", ms(at)),
+            None => format!("{what} NEVER mapped"),
+        };
+        let press = |place: &str, press: &Option<Press>| match press {
+            Some(Press(at, button, picked)) => {
+                format!(
+                    "last press {place}: button {button} on {picked} at {} ms",
+                    ms(*at)
+                )
+            }
+            None => format!("no press {place}"),
+        };
+        let host = popover
+            .parent()
+            .map_or_else(|| "no host".to_owned(), |p| p.type_().name().to_owned());
+        log::debug!(
+            "context menu on {host} closed {} ms after popup; {}; {}; {}; {}",
+            self.opened.elapsed().as_millis(),
+            mapped("widget", self.widget_mapped.get()),
+            mapped("surface", self.surface_mapped.get()),
+            press("on the menu", &self.on_menu.borrow()),
+            press("on its window", &self.on_window.borrow()),
+        );
+        // Removed after the emission, which a press may still be dispatching (GTK4Rs/AP-30).
+        let (window, observer) = (self.window.clone(), self.window_observer.clone());
+        glib::idle_add_local_once(move || {
+            if let (Some(window), Some(observer)) = (window.upgrade(), observer.upgrade()) {
+                window.remove_controller(&observer);
+            }
+        });
+    }
+}
+
+/// Add a capture-phase observer to `widget` that records the last button press it sees,
+/// for [`CloseWitness`].
+fn observe_presses(
+    widget: &gtk::Widget,
+) -> (gtk::EventControllerLegacy, Rc<RefCell<Option<Press>>>) {
+    let last = Rc::new(RefCell::new(None));
+    let observer = gtk::EventControllerLegacy::new();
+    observer.set_propagation_phase(gtk::PropagationPhase::Capture);
+    observer.connect_event({
+        let last = last.clone();
+        move |observer, event| {
+            if event.event_type() == gdk::EventType::ButtonPress {
+                let button = event
+                    .downcast_ref::<gdk::ButtonEvent>()
+                    .map_or(0, |b| b.button());
+                let picked = observer
+                    .widget()
+                    .and_then(|w| picked_at(&w, event))
+                    .unwrap_or_else(|| "nothing".to_owned());
+                *last.borrow_mut() = Some(Press(Instant::now(), button, picked));
+            }
+            glib::Propagation::Proceed
+        }
+    });
+    widget.add_controller(observer.clone());
+    (observer, last)
+}
+
+/// The type of the widget under `event` in `widget`'s surface, for [`CloseWitness`].
+fn picked_at(widget: &gtk::Widget, event: &gdk::Event) -> Option<String> {
+    let (x, y) = event.position()?;
+    let (dx, dy) = widget.native()?.surface_transform();
+    widget
+        .pick(x - dx, y - dy, gtk::PickFlags::DEFAULT)
+        .map(|w| w.type_().name().to_owned())
 }
 
 /// Unparent a closed menu later, never inside its `closed` emission. Every right-click
