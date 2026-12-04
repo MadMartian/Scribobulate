@@ -10,9 +10,12 @@
 //! the proof of "termination unchanged" (TDD 21.4, GEP-35): the unarmed child is the
 //! control, so the expected code is measured rather than written down from memory. The
 //! code each test also names is a second, independent pin — it fails if Windows itself
-//! ever starts ending one of these deaths differently. One death is exempt from the
-//! agreement, because Windows itself does not end it the same way every time: see
-//! [`a_stack_overflow_on_a_thread_rust_did_not_start_is_reported`].
+//! ever starts ending one of these deaths differently.
+//!
+//! **One child does not die**: a stack overflow on a thread Rust did not start is not
+//! provoked for real, because Windows' own dispatch runs first in what stack is left and
+//! decides whether the filter runs at all. The child measures the filter's stack instead:
+//! see [`the_report_fits_the_stack_a_raw_thread_has_left_when_it_overflows`].
 //!
 //! **The exit code alone does not prove WER still gets the crash**, and that was
 //! measured, not reasoned: a filter mutated to end the process itself
@@ -50,6 +53,12 @@ const PROBE_ARMED: &str = "SCRIBOBULATE_CRASH_PROBE_ARMED";
 const REACHED: &str = "scribobulate crash probe: about to die of ";
 /// Printed by the handled-exceptions child, followed by the vectored-handler count.
 const FIRST_CHANCE: &str = "scribobulate crash probe: first-chance exceptions seen: ";
+/// Printed by the filter-stack child, followed by the bytes the filter used.
+const FILTER_STACK: &str = "scribobulate crash probe: filter stack high water: ";
+/// Printed by the filter-stack child instead, followed by why the measurement is void.
+const FILTER_STACK_UNTRUSTED: &str = "scribobulate crash probe: filter stack not measured: ";
+/// The stack the report must fit in: `src/platform/win32/crash.rs`'s claim.
+const FILTER_STACK_BUDGET: usize = 8 * 1024;
 /// The breadcrumb the child records, so a report's breadcrumbs are checkable.
 const CRUMB: &str = "scribobulate::probe: the crash probe is about to fault";
 /// The identity block the child arms with.
@@ -67,7 +76,7 @@ enum Fault {
     IllegalInstruction,
     Breakpoint,
     StackOverflow,
-    RawThreadStackOverflow,
+    RawThreadFilterStack,
     RawThreadAccessViolation,
     AccessViolationInGlib,
     Abort,
@@ -81,7 +90,7 @@ impl Fault {
         Fault::IllegalInstruction,
         Fault::Breakpoint,
         Fault::StackOverflow,
-        Fault::RawThreadStackOverflow,
+        Fault::RawThreadFilterStack,
         Fault::RawThreadAccessViolation,
         Fault::AccessViolationInGlib,
         Fault::Abort,
@@ -95,7 +104,7 @@ impl Fault {
             Fault::IllegalInstruction => "illegal-instruction",
             Fault::Breakpoint => "breakpoint",
             Fault::StackOverflow => "stack-overflow",
-            Fault::RawThreadStackOverflow => "raw-thread-stack-overflow",
+            Fault::RawThreadFilterStack => "raw-thread-filter-stack",
             Fault::RawThreadAccessViolation => "raw-thread-access-violation",
             Fault::AccessViolationInGlib => "access-violation-in-glib",
             Fault::Abort => "abort",
@@ -108,7 +117,7 @@ impl Fault {
         Self::ALL.into_iter().find(|fault| fault.name() == name)
     }
 
-    /// Die. Returns only for [`Fault::Handled`].
+    /// Die. Returns only for [`Fault::Handled`] and [`Fault::RawThreadFilterStack`].
     fn provoke(self) {
         match self {
             Fault::AccessViolation => write_to_address_eight(),
@@ -118,9 +127,13 @@ impl Fault {
             Fault::StackOverflow => {
                 recurse(0);
             }
-            Fault::RawThreadStackOverflow => provoke::on_a_raw_thread(|| {
-                recurse(0);
-            }),
+            Fault::RawThreadFilterStack => match provoke::filter_stack_on_a_raw_thread() {
+                Ok(measured) => eprintln!(
+                    "{FILTER_STACK}{} (filter returned {})",
+                    measured.high_water, measured.verdict
+                ),
+                Err(why) => eprintln!("{FILTER_STACK_UNTRUSTED}{why}"),
+            },
             Fault::RawThreadAccessViolation => provoke::on_a_raw_thread(write_to_address_eight),
             // `g_utf8_strlen` walks its argument to the NUL, so a pointer to address 1
             // faults INSIDE glib-2.0-0.dll: a third-party module, not ours.
@@ -179,7 +192,7 @@ fn the_crash_probe_child() {
     }
     eprintln!("{REACHED}{name}");
     fault.provoke();
-    if !matches!(fault, Fault::Handled) {
+    if !matches!(fault, Fault::Handled | Fault::RawThreadFilterStack) {
         unreachable!("{name} returned instead of killing the process");
     }
 }
@@ -241,9 +254,6 @@ fn die(fault: Fault, armed: bool, report: &Path) -> Death {
 /// What a test expects of one death.
 struct Expect {
     code: u32,
-    /// A second code Windows itself may end this death with, in either child on its own.
-    /// When set, each child must die of one of the two and the two need not agree.
-    also: Option<u32>,
     /// Lines the report must contain, beyond the ones every report carries.
     lines: &'static [&'static str],
     /// A module the instruction pointer, or for `abort()` some backtrace frame, falls in;
@@ -271,32 +281,18 @@ fn assert_a_reported_death(fault: Fault, expect: Expect) -> String {
             death.stderr
         );
     }
-    if let Some(also) = expect.also {
-        for (which, death) in [("control", &control), ("armed", &armed)] {
-            assert!(
-                death.code == expect.code || death.code == also,
-                "{name}: the {which} child exited {:#010x}; Windows ends this death with \
-                 {:#010x} or {also:#010x}",
-                death.code,
-                expect.code
-            );
-        }
-    } else {
-        assert_eq!(
-            armed.code, control.code,
-            "{name}: arming the handler changed how the process dies — armed exited \
-             {:#010x}, unarmed {:#010x}",
-            armed.code, control.code
-        );
-        assert_eq!(
-            control.code, expect.code,
-            "{name}: Windows ends this death differently than this test was written against"
-        );
-    }
+    assert_eq!(
+        armed.code, control.code,
+        "{name}: arming the handler changed how the process dies — armed exited \
+         {:#010x}, unarmed {:#010x}",
+        armed.code, control.code
+    );
+    assert_eq!(
+        control.code, expect.code,
+        "{name}: Windows ends this death differently than this test was written against"
+    );
     assert!(control.report.is_none(), "an unarmed child wrote a report");
 
-    // The exit codes say where a missing report was lost: a raw-thread overflow that
-    // faults again inside Windows' own exception dispatch dies before any filter runs.
     let text = armed.report.unwrap_or_else(|| {
         panic!(
             "{name}: the armed child died and wrote no report (armed exited {:#010x}, \
@@ -304,7 +300,13 @@ fn assert_a_reported_death(fault: Fault, expect: Expect) -> String {
             armed.code, control.code, armed.stderr
         )
     });
+    assert_a_complete_report(name, &text, &expect, &armed_path, &state);
+    text
+}
 
+/// Hold one report against `expect`: every section, in order, the fault located in a
+/// mapped module, and owner-only on disk.
+fn assert_a_complete_report(name: &str, text: &str, expect: &Expect, path: &Path, state: &Path) {
     let mut required = vec![
         "=== scribobulate crash report ===",
         "crashed: ",
@@ -361,10 +363,9 @@ fn assert_a_reported_death(fault: Fault, expect: Expect) -> String {
 
     // TDD 21.12: the report is owner-only. Windows has no mode bits, so the containing
     // directory carries it, and the report must hold exactly what it inherited from there.
-    if let Err(why) = crate::platform::win32::inherits_only_from(&armed_path, &state) {
+    if let Err(why) = crate::platform::win32::inherits_only_from(path, state) {
         panic!("{name}: the report is not owner-only: {why}");
     }
-    text
 }
 
 #[test]
@@ -373,7 +374,6 @@ fn an_access_violation_is_reported_and_still_kills_the_process() {
         Fault::AccessViolation,
         Expect {
             code: 0xC000_0005,
-            also: None,
             lines: &[
                 "exception: EXCEPTION_ACCESS_VIOLATION (0xc0000005)",
                 "kind: exception",
@@ -391,7 +391,6 @@ fn an_illegal_instruction_is_reported_and_still_kills_the_process() {
         Fault::IllegalInstruction,
         Expect {
             code: 0xC000_001D,
-            also: None,
             lines: &["exception: EXCEPTION_ILLEGAL_INSTRUCTION (0xc000001d)"],
             module: None,
         },
@@ -404,7 +403,6 @@ fn a_breakpoint_is_reported_and_still_kills_the_process() {
         Fault::Breakpoint,
         Expect {
             code: 0x8000_0003,
-            also: None,
             lines: &["exception: EXCEPTION_BREAKPOINT (0x80000003)"],
             module: None,
         },
@@ -418,7 +416,6 @@ fn a_stack_overflow_is_reported_and_still_kills_the_process() {
         Fault::StackOverflow,
         Expect {
             code: 0xC000_00FD,
-            also: None,
             lines: &["exception: EXCEPTION_STACK_OVERFLOW (0xc00000fd)"],
             module: None,
         },
@@ -428,26 +425,69 @@ fn a_stack_overflow_is_reported_and_still_kills_the_process() {
 /// The case the report's stack budget is set by: a thread with no guarantee beyond the
 /// system's own, as GLib's workers are. MEASURED ~11.7 KiB free when the filter runs.
 ///
-/// **Either child may die of an access violation instead**, so the two codes are not
-/// compared. Once the stack has overflowed, Windows' own dispatch and unhandled-exception
-/// path run in what little stack the thread has left; a second fault there ends the
-/// process with `0xc0000005`. Seen once on CI, in the UNARMED control. MEASURED on
-/// 19045 (debug build): that path has ~5.5 KiB to spare, and taking ~6 KiB of it flips
-/// the death to `0xc0000005` whether WER runs or not. `recurse`'s frames are ~1.1 KiB,
-/// so the recursion cannot skip the guard page; touching every page would change nothing.
-/// Inferred, not measured: our filter has returned before Windows' path goes on, so it
-/// cannot take that stack. The report checks carry this test instead: a filter that ran
-/// out of stack mid-report leaves an incomplete report and fails them.
+/// **Measured, not provoked.** A real overflow here was flaky by construction: Windows'
+/// own dispatch and unhandled-exception path run first in what little stack is left, and
+/// a second fault there ends the process with `0xc0000005` before any filter runs. Seen on
+/// CI in the UNARMED control too, so the variation is Windows', not ours. MEASURED on 19045
+/// (debug build): that path has ~5.5 KiB to spare. So the child proves our part directly:
+/// on a raw `CreateThread` thread it paints the stack below its frame with a canary,
+/// calls the armed filter with a synthetic `EXCEPTION_STACK_OVERFLOW` and the thread's
+/// real registers, and reports the deepest byte the filter overwrote. The same build gives
+/// the same number every run. **No longer covered:** a real overflow on such a thread, end
+/// to end; Windows decides whether the filter runs at all there. The real dispatch is
+/// still proved on a thread Rust started, by the test above.
+///
+/// The report must also be complete: a filter that ran out of stack would stop mid-report,
+/// and the backtrace — written last — must climb to the thread's start in `kernel32`.
 #[test]
-fn a_stack_overflow_on_a_thread_rust_did_not_start_is_reported() {
-    assert_a_reported_death(
-        Fault::RawThreadStackOverflow,
-        Expect {
-            code: 0xC000_00FD,
-            also: Some(0xC000_0005),
-            lines: &["exception: EXCEPTION_STACK_OVERFLOW (0xc00000fd)"],
-            module: None,
-        },
+fn the_report_fits_the_stack_a_raw_thread_has_left_when_it_overflows() {
+    let fault = Fault::RawThreadFilterStack;
+    let name = fault.name();
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    crate::platform::win32::create_private_directory(&state).expect("a private state dir");
+    let path = state.join("crash-armed.log");
+    let child = die(fault, true, &path);
+
+    assert!(
+        child.stderr.contains(&format!("{REACHED}{name}")),
+        "the {name} child never reached its measurement (exit {:#010x}):\n{}",
+        child.code,
+        child.stderr
+    );
+    assert_eq!(
+        child.code, 0,
+        "{name}: the child died instead of returning from the filter:\n{}",
+        child.stderr
+    );
+    if let Some(at) = child.stderr.find(FILTER_STACK_UNTRUSTED) {
+        panic!("{name}: {}", &child.stderr[at..]);
+    }
+    let measured = child
+        .stderr
+        .split_once(FILTER_STACK)
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .and_then(|bytes| bytes.parse::<usize>().ok())
+        .unwrap_or_else(|| panic!("{name}: no measurement in:\n{}", child.stderr));
+    eprintln!("{name}: the filter used {measured} bytes of stack (budget {FILTER_STACK_BUDGET})");
+    assert!(
+        measured <= FILTER_STACK_BUDGET,
+        "{name}: the filter used {measured} bytes of stack; crash.rs promises the report \
+         fits in {FILTER_STACK_BUDGET}"
+    );
+
+    let text = child
+        .report
+        .unwrap_or_else(|| panic!("{name}: the filter wrote no report:\n{}", child.stderr));
+    let expect = Expect {
+        code: 0,
+        lines: &["exception: EXCEPTION_STACK_OVERFLOW (0xc00000fd)"],
+        module: None,
+    };
+    assert_a_complete_report(name, &text, &expect, &path, &state);
+    assert!(
+        text.to_ascii_lowercase().contains("(kernel32.dll+0x"),
+        "{name}: the backtrace never reached the thread's start:\n{text}"
     );
 }
 
@@ -457,7 +497,6 @@ fn a_fault_on_a_thread_rust_did_not_start_is_reported() {
         Fault::RawThreadAccessViolation,
         Expect {
             code: 0xC000_0005,
-            also: None,
             lines: &["exception: EXCEPTION_ACCESS_VIOLATION (0xc0000005)"],
             module: None,
         },
@@ -477,7 +516,6 @@ fn a_fault_inside_a_gtk_stack_dll_is_reported_against_that_dll() {
         Fault::AccessViolationInGlib,
         Expect {
             code: 0xC000_0005,
-            also: None,
             lines: &[
                 "exception: EXCEPTION_ACCESS_VIOLATION (0xc0000005)",
                 "access: read",
@@ -494,7 +532,6 @@ fn abort_is_reported_and_still_fails_fast() {
         Fault::Abort,
         Expect {
             code: FAST_FAIL,
-            also: None,
             lines: &["signal: SIGABRT (22), from abort()", "kind: signal"],
             module: Some("ucrtbase.dll"),
         },
@@ -511,7 +548,6 @@ fn a_glib_fatal_message_is_reported_and_still_fails_fast() {
         Fault::GlibFatalMessage,
         Expect {
             code: FAST_FAIL,
-            also: None,
             lines: &["signal: SIGABRT (22), from abort()"],
             module: Some("glib-2.0-0.dll"),
         },

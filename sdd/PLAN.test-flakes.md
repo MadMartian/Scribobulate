@@ -128,7 +128,7 @@ integration-test build, so the release binary carries none of it.
 - **Validation:** per the [validation policy](#validation-policy). Mutation: make `still_zoomed` return `apple_says_zoomed` only. The pure test and the wiring test
   both go red; the pure one goes red on Linux and Windows as well, with no seat needed.
 
-### Raw-thread stack-overflow report (Windows)
+### ✅ Raw-thread stack-overflow report (Windows) (implemented; awaiting weeks of CI)
 
 - **Mechanism (partly measured):** `assert_a_reported_death` (`src/forensics/exception/tests.rs`)
   needs a report from a child process whose overflow leaves whatever stack Windows' own dispatch did
@@ -149,6 +149,15 @@ integration-test build, so the release binary carries none of it.
   the painter); no production change. **No longer covers:** a real overflow on a thread with no
   guarantee, end to end. Our code cannot make that reliable, since Windows decides whether the filter
   runs at all.
+- **Built:** `the_report_fits_the_stack_a_raw_thread_has_left_when_it_overflows`
+  (`src/forensics/exception/tests.rs`) runs the probe child in its `raw-thread-filter-stack`
+  mode. The painter and the filter call are `provoke::filter_stack_on_a_raw_thread` in
+  `src/platform/win32/crash.rs`, test-only beside the other provokers, because they reach the
+  filter's private entry point. It paints 64 KiB below the measuring frame, checks the canary
+  is there (all but the top 4 KiB, where the check's own calls land), calls the filter, and
+  reports the deepest overwritten byte. The test asserts it is at most 8 KiB, the report
+  complete and owner-only, and the backtrace at `kernel32`. MEASURED on Windows 10 19045, debug
+  test build: 5000 bytes, the same on both runs.
 
 **Decided** (operator, 2026-12-04): the coverage loss is accepted, and the unreported raw-thread
 overflow does not become a production issue of its own.

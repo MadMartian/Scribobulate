@@ -63,8 +63,9 @@
 //! * **A stack overflow with less room than the report needs.** MEASURED: the filter runs
 //!   with ~24 KiB to spare on a thread Rust started (std reserves it with
 //!   `SetThreadStackGuarantee`) and ~11.7 KiB on a raw `CreateThread` thread, as GLib's
-//!   are. The report is written in under 8 KiB of stack — a test overflows a raw thread
-//!   to hold that. A thread that already ate its guarantee writes nothing.
+//!   are. The report is written in under 8 KiB of stack — a test paints a raw thread's
+//!   stack, calls the filter on it, and holds the deepest byte the filter overwrote to
+//!   that. A thread that already ate its guarantee writes nothing.
 //! * **A fault while writing the report.** What is on disk stays (TDD 21.6), and the
 //!   process then dies of the *second* fault's code, not the first.
 //!
@@ -910,6 +911,128 @@ pub(crate) mod provoke {
             RemoveVectoredExceptionHandler(handler);
         }
         FIRST_CHANCE.load(Ordering::SeqCst)
+    }
+
+    /// How far below the measuring frame's stack pointer the canary reaches: far past the
+    /// 8 KiB budget, so a filter that blows it still reads as a number, not as "off the end".
+    const PAINTED: usize = 64 * 1024;
+    /// The top of the painted region the "canary present" check does not read. The check's
+    /// own calls (a debug build's iterator frames) land there before the filter runs.
+    const CHECK_SKIPS: usize = 4 * 1024;
+    const CANARY: u8 = 0xA5;
+    /// `EXCEPTION_STACK_OVERFLOW`.
+    const STACK_OVERFLOW: u32 = 0xC000_00FD;
+
+    /// What [`filter_stack_on_a_raw_thread`] saw.
+    pub(crate) struct FilterStack {
+        /// How many bytes below the caller's stack pointer the filter's deepest write
+        /// landed. Includes the call's own return address, and whatever filter ours hands on to.
+        pub(crate) high_water: usize,
+        /// What the filter returned.
+        pub(crate) verdict: i32,
+    }
+
+    static MEASURED: std::sync::Mutex<Option<Result<FilterStack, String>>> =
+        std::sync::Mutex::new(None);
+
+    /// Call the armed filter with a synthetic `EXCEPTION_STACK_OVERFLOW` on a thread Rust
+    /// did not start, and measure the stack it used by the deepest byte it overwrote.
+    ///
+    /// The real overflow is not used because Windows' own dispatch runs first in whatever
+    /// stack the thread has left, and decides whether the filter runs at all; which way it
+    /// goes varies from machine to machine. This measures our part, the claim in this
+    /// module's docs, and it is the same number on every run of one build.
+    ///
+    /// `Err` names a measurement that cannot be trusted: the canary was not there before
+    /// the call, or the filter wrote nothing, or it wrote past the painted region.
+    pub(crate) fn filter_stack_on_a_raw_thread() -> Result<FilterStack, String> {
+        *MEASURED.lock().unwrap() = None;
+        on_a_raw_thread(|| {
+            // SAFETY: see `measure`; this is the top of a fresh raw thread.
+            let result = unsafe { measure() };
+            *MEASURED.lock().unwrap() = Some(result);
+        });
+        MEASURED
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_else(|| Err("the raw thread recorded nothing".to_owned()))
+    }
+
+    /// Commit the stack pages below the caller. Painting writes upward from the bottom of
+    /// the region, so it would land on a reserved page before it reached the guard page.
+    #[inline(never)]
+    fn commit_stack() {
+        std::hint::black_box([0u8; PAINTED + 16 * 1024]);
+    }
+
+    /// # Safety
+    /// Runs on a thread with at least `PAINTED` plus a margin of reserved stack below the
+    /// caller, and writes all of it. Windows x64 has no red zone, so nothing lives there.
+    #[inline(never)]
+    unsafe fn measure() -> Result<FilterStack, String> {
+        use super::{Context, ExceptionRecord, RtlCaptureContext, CONTEXT_RSP};
+
+        commit_stack();
+        // The thread's real registers, captured in THIS frame, which stays live while the
+        // filter unwinds from it — so the backtrace climbs to the thread's start as a real
+        // one does. Off the stack: the measured region must hold the filter's use only.
+        let mut context = Box::new(Context::ZEROED);
+        RtlCaptureContext(&mut *context);
+        let mut record = ExceptionRecord {
+            code: STACK_OVERFLOW,
+            flags: 0,
+            nested: std::ptr::null_mut(),
+            address: context.instruction_pointer() as *mut c_void,
+            parameter_count: 2,
+            parameters: [0; 15],
+        };
+        record.parameters[1] = context.register(CONTEXT_RSP) as usize;
+        let mut pointers = ExceptionPointers {
+            record: &mut record,
+            context: (&mut *context as *mut Context).cast(),
+        };
+
+        // Paint [rsp - PAINTED, rsp). One block, so the stack pointer it reads is the one
+        // it paints below; x64 Windows code does not move rsp outside a prologue, so it is
+        // also the one the filter call below starts from.
+        let top: usize;
+        std::arch::asm!(
+            "mov {top}, rsp",
+            "mov rdi, rsp",
+            "sub rdi, {painted}",
+            "rep stosb",
+            top = out(reg) top,
+            painted = in(reg) PAINTED,
+            inout("rcx") PAINTED => _,
+            in("rax") u64::from(CANARY),
+            out("rdi") _,
+            options(nostack),
+        );
+        let bottom = top - PAINTED;
+        let at = |offset: usize| (bottom as *const u8).add(offset).read_volatile();
+
+        // The positive control: a painter that painted nothing measures nothing.
+        if let Some(offset) = (0..PAINTED - CHECK_SKIPS).find(|&offset| at(offset) != CANARY) {
+            return Err(format!(
+                "the canary is not present {} bytes below the stack pointer before the \
+                 filter ran, so nothing below measures the filter",
+                PAINTED - offset
+            ));
+        }
+
+        let verdict = super::on_unhandled(&mut pointers);
+
+        match (0..PAINTED).find(|&offset| at(offset) != CANARY) {
+            None => Err("the filter call overwrote no byte of the canary".to_owned()),
+            Some(0) => Err(format!(
+                "the filter wrote to the bottom of the painted region, {PAINTED} bytes down"
+            )),
+            Some(offset) => Ok(FilterStack {
+                high_water: PAINTED - offset,
+                verdict,
+            }),
+        }
     }
 }
 
