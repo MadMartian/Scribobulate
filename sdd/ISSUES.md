@@ -63,12 +63,9 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [A](#a-no-screen-reader-on-windows-or-macos-can-read-the-apps-accessible-names) | Windows, Mac | Production | No screen reader on Windows or macOS can read the app's accessible names: our GTK builds leave GTK's AccessKit accessibility backend off, so neither platform gets a tree to carry them. Linux/AT-SPI reads them | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
 | [C](#c-the-annotate-bubble-covers-the-line-above-a-selection-and-takes-a-click-meant-for-it) | Any | Production | The preview's Annotate bubble sits over the line above a selection, so a click there lands on the bubble: the first click of a double- or triple-click opens the comment card, the next press closes it, and the reader gets a single click | Low |
-| [D](#d-a-raw-thread-stack-overflow-sometimes-leaves-no-crash-report-on-windows-ci) | Windows | Test | `forensics::exception::tests::a_stack_overflow_on_a_thread_rust_did_not_start_is_reported` intermittently fails on Windows CI: the armed child dies of the overflow (`0xc00000fd`) but writes no crash report; green on a re-run of the failed job | Medium |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect still open upstream | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which predates the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | High |
-| [G](#g-split-mode-live-reload-tests-sometimes-find-the-editor-short-of-where-they-parked-it-on-windows-ci) | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
-| [J](#j-a-macos-lifecycle-tests-positive-control-sometimes-reads-the-zoomed-window-as-maximized) | Mac | Test | A macOS lifecycle test's positive control (`a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen`) intermittently finds GDK already reading the zoomed window as maximized — twice on CI on 2026-11-26, once locally on 2026-11-28, once on CI on 2026-11-30; green on re-run | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
 | [N](#n-the-editors-syntax-colours-do-not-follow-a-live-macos-appearance-switch) | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
@@ -81,6 +78,9 @@ and record each qualifying observation in its tally.
 
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
+| [D](#d-a-raw-thread-stack-overflow-sometimes-leaves-no-crash-report-on-windows-ci) | Windows | Test | `forensics::exception::tests::a_stack_overflow_on_a_thread_rust_did_not_start_is_reported` intermittently fails on Windows CI: the armed child dies of the overflow (`0xc00000fd`) but writes no crash report; green on a re-run of the failed job | Medium |
+| [G](#g-split-mode-live-reload-tests-sometimes-find-the-editor-short-of-where-they-parked-it-on-windows-ci) | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
+| [J](#j-a-macos-lifecycle-tests-positive-control-sometimes-reads-the-zoomed-window-as-maximized) | Mac | Test | A macOS lifecycle test's positive control (`a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen`) intermittently finds GDK already reading the zoomed window as maximized — twice on CI on 2026-11-26, once locally on 2026-11-28, once on CI on 2026-11-30; green on re-run | Low |
 | [L](#l-the-xinclude-screens-linear-time-test-sometimes-fails-under-coverage) | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
 
 ## Closed issues
@@ -317,46 +317,30 @@ margin or below the selection), which changes a placement other features and tes
 
 ## D. A raw-thread stack overflow sometimes leaves no crash report on Windows CI
 
-**Severity**: Medium (test-only as seen, but the test guards the crash reporter: a real
-overflow on a thread Rust did not start may sometimes go unreported).
+**Severity**: Medium (the old test guarded the crash reporter on a thread Rust did not start).
 
-**Symptom**: on Windows CI, `forensics::exception::tests::a_stack_overflow_on_a_thread_rust_did_not_start_is_reported`
-fails at `src/forensics/exception/tests.rs` (`assert_a_reported_death`) with
-`raw-thread-stack-overflow: the armed child died and wrote no report (armed exited
-0xc00000fd, control 0xc0000005)`. The child printed its "about to die" probe line, so it
-reached the overflow armed. Seen once, on 2026-11-26 (run 45792812827, branch
-`feat/add-follow-up`, which touches no forensics code); the failed job passed on re-run.
-Linux and macOS passed the same run, and master's run on the same day passed on all three.
+The end-to-end test `a_stack_overflow_on_a_thread_rust_did_not_start_is_reported` failed twice
+on Windows CI (runs 45792812827 and 45876597815, 2026-11-26), about 2 in 113 runs: the child
+died before the filter ran, never reproduced in 1,100 local runs. Windows' own exception
+dispatch re-faulting on the exhausted stack is the likeliest cause, which no test can make
+deterministic.
 
-**Second sighting** (2026-11-26, run 45876597815, the merge of two v1.0.1 fixes onto
-master, neither touching forensics): same test, same assertion, but with the exit codes
-the other way round — `armed exited 0xc0000005, control 0xc00000fd`. Passed on re-run.
+**Candidate fix**: commit "Measure the crash filter's stack on a raw thread instead of overflowing one" (on
+`fix/test-flakes`, 2026-12-04). The end-to-end test is gone; in its place
+`the_report_fits_the_stack_a_raw_thread_has_left_when_it_overflows` measures the report's
+real stack use on a raw thread (5,000 bytes against the 8 KiB the reporter claims), and a
+deliberately oversized report goes red.
 
-**What is known**:
-- Two sightings in one day, on unrelated trees.
-- In both, the armed child's stderr ends at the probe line and **no report file exists at
-  all**, not a partial one. The filter's first action opens the report, so the child died
-  before the filter ran, not while it wrote.
-- In the first sighting the *control* child, which has no filter armed, died
-  `0xc0000005` rather than `0xc00000fd`. That is Windows' own exception dispatch
-  re-faulting on the overflowed stack, which is the likeliest way the armed child dies
-  before reaching the filter.
-- Not reproduced on the `windows` seat (Win10 Pro 19045, GTK 4.24.1 / GLib 2.90.1,
-  rustc 1.95.0 MSVC):
-  - the test alone, 300 runs idle and 300 under load;
-  - the whole `forensics::exception` module at default parallelism, 100 runs under load;
-  - the two children driven directly with their exit codes recorded, 400 runs. Every
-    run gave `0xc00000fd` for both children and a complete report.
-- Suspected (inferred, not probed): the CI runner image (`windows-latest`, a Server
-  build) leaves less stack headroom for exception dispatch than Win10 19045.
+**Trigger**: any pipeline run on CI completes.
 
-**Next step**: measure on CI itself. Run the two children directly in a loop on a
-`windows-latest` job, recording both exit codes and whether a report exists, to get the
-rate there. Candidate fixes, each to be weighed against that rate:
-- Give the probe thread a fixed stack size and a fixed frame size, so the guard page is
-  hit at a known depth.
-- Let the test tell "Windows died before the filter" from a filter failure. This needs a
-  crash-safe "filter entered" signal, and the test would accept the first case only.
+**Counts**: runs whose Windows `execute` job ran the forensics tests to completion.
+
+**Fixed when**: 170 consecutive qualifying passes. **Review by**: 2026-12-20.
+
+**Falsified when**: the new test fails, or its measured stack use exceeds 8 KiB.
+
+**Tally**:
+- run 47266381854 (`fix/test-flakes`): pass
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -431,43 +415,31 @@ base URL (the loader is fed a stream with none) is read from librsvg's design.
 
 ## G. Split-mode live-reload tests sometimes find the editor short of where they parked it on Windows CI
 
-**Severity**: Low (test-only; the run passes on a re-run of the failed job).
+**Severity**: Low (test-only; passed on a re-run of the failed job).
 
-**Symptom**: on Windows CI only, `window::outline_reload_tests` fails in split mode:
-- `a_live_reload_keeps_a_heading_at_the_top_of_the_split_preview` (List case):
-  `assert_preview_top_is_the_heading` finds editor top line 0, preview top line 0, heading 445.
-- `a_live_reload_keeps_the_caret_and_the_filtered_outline_in_split`: the precondition
-  `before_top > 100` fails at top line 70. Earlier, the same test failed with editor top 0.
+`window::outline_reload_tests` failed in split mode on Windows CI (run 38311458383 and once
+before; editor top 0 or 70 where about 444 was parked) and three times in full macOS
+pipelines (top 441 where 442 was expected). The tests waited for the views to go quiet,
+which is not the same as the restore having landed.
 
-Seen on CI runs 38311458383 (both tests in one run, in the same test thread) and once before
-that. The failed job passed on re-run each time.
+**Candidate fix**: commit "Wait for the reload's restore to land instead of for the views
+to go quiet, and turn animations off across the GTK suite" (on `fix/test-flakes`,
+2026-12-04). Setup waits for the exact parked line; the check waits for a test-only count
+of landed restores (`preview::restore_generation`). Windows passed the module 3 of 3.
+Unconfirmed suspect in the app itself: the restore's `notify::upper` step can accept an
+early clamp, and only the kick-off idle running after it lands the position.
 
-**What is known**: both failures are in setup or settling, not in the reload under test. The
-editor never reached the parked line, or did not stay there. Linux: 0 of 20 runs of the module,
-on both the old and the new code, unloaded. Mac: green on every CI run; one local failure in a
-full macOS pipeline (2026-10-27, Paragraph case, editor top 441 where 442 was expected: an
-off-by-one, not the Windows "top 0" shape), and 5 of 5 module reruns passed; a second sighting
-of that same Paragraph 441/442 shape in a full pipeline on 2026-10-29, again with 5 of 5 module
-reruns passing and the pipeline green on re-run; a third, 2026-11-28, in
-`handing_the_split_driver_to_the_editor_keeps_a_heading_at_the_top_of_the_preview`
-(441 where 442 was expected), passing 2 of 2 alone. Not reproduced locally on Windows.
+**Trigger**: any pipeline run on CI completes.
 
-**Suspects, unmeasured**: the editor's scroll to the park line is an animated `scroll_to_mark`
-that lands in stages (GTK4Rs/AP-14, GTK4Rs/AP-115), and the helpers' settle may time out on a
-slow runner before it has finished; the two failures in one thread may also mean one test left
-state behind for the next.
+**Counts**: runs whose Windows and macOS `execute` jobs both ran the GTK suite to completion.
 
-**Local soak, not reproduced** (2026-11-23, `windows` seat, GTK 4.24.1, debug, instrumented):
-20 module runs, 200 of 200 cases passed — 10 under two busy processes, 10 more with the
-suite pinned to one CPU (about a third of a core). The settle helper never timed out (420
-settles, slowest 1.09 s), and no split-mode settle ever saw the editor top below 100, the
-shape CI reports. The editor reaches its park in about 200 ms. Heavier local load is ruled
-out by the operator's cap on that machine.
+**Fixed when**: 170 consecutive qualifying passes. **Review by**: 2026-12-20.
 
-**Next step**: catch it on CI itself. When it next fails there, keep the run's log and add
-to the two tests a log line on failure of the editor's vadjustment value, upper and page
-size and the settle helper's outcome, so one CI failure says whether the park was never
-reached, was undone, or the settle gave up.
+**Falsified when**: any `outline_reload_tests` failure, in particular a watchdog waiting on
+`restore_generation` (that one also confirms the suspect above).
+
+**Tally**:
+- run 47266381854 (`fix/test-flakes`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -501,42 +473,28 @@ the reader's and is stored.
 
 ## J. A macOS lifecycle test's positive control sometimes reads the zoomed window as maximized
 
-**Severity**: Low (test-only; the run passes on a re-run of the failed job).
+**Severity**: Low (test-only; passed on a re-run of the failed job).
 
-**Symptom**: on macOS CI, packaging run 45803820136 (2026-11-26, the `release/1.0.1` head of that day's
-second fix round, runner GTK 4.24.2), the GTK suite's
-`window::lifecycle::tests::a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen`
-failed its **positive control** at `src/window/lifecycle.rs` ("GDK reads the zoomed window as
-not maximized while the sibling's Space is current"), with `GDK_IS_MACOS_SURFACE` criticals
-logged; 891 others passed. The same commit passed macOS in its push run (45798764638), and the
-failed job passed on re-run. `lifecycle.rs` is unchanged since v1.0.0.
+`a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen` failed its positive
+control five times (three on macOS CI, about 3 in 113 runs, and two local): it raced AppKit's
+Space transition.
 
-**Second sighting** (2026-11-26, run 45917977540, the no-change merge of the release
-branch onto master): same test, same positive-control panic at `lifecycle.rs`, with
-`gdk_frame_timings_presented() called on skipped frame` just before; 898 others passed,
-master's own run on the identical tree had passed, and the failed job passed on re-run.
+**Candidate fix**: commit "Prove the macOS zoom correction by driving the misread, not by racing AppKit for it" (on `fix/test-flakes`, 2026-12-04). The decision is
+`winplace::geom::zoomed_at_capture`, unit-tested on every platform; the GTK test
+`a_maximized_window_is_saved_maximized_when_the_platform_misreports_it` fakes the misreport
+through a test-only seam, so no CI test waits on a Space; the real misreport is MANUAL-TEST
+15.10m.
 
-**Third sighting** (2026-11-28, `mac` seat, a local full step-5 run on the 2026-11-28 master): same
-test, same positive-control panic at `lifecycle.rs`; it passed in that seat's previous run
-and 2 of 2 alone. The first sighting off CI, so a slow runner is not required.
+**Trigger**: any pipeline run on CI completes.
 
-**Fourth sighting** (2026-11-30, run 46352910774, the merge of `feature/focus-here` onto
-master, macOS CI): same test, same positive-control panic; the failed job passed on re-run.
+**Counts**: runs whose macOS `execute` job ran the GTK suite to completion.
 
-**Fifth sighting** (2026-11-30, `mac` seat, local step 5 on `feature/keymaps`, GTK 4.24.1):
-same test, same positive-control panic, then `Gdk-CRITICAL gdk_surface_request_layout`
-`'frame_clock'`; 927 of 928 passed, the test passed 2 of 2 alone, and the seat's previous
-run on the same box passed.
+**Fixed when**: 115 consecutive qualifying passes. **Review by**: 2026-12-20.
 
-**What is known**: five sightings, three on CI and two local, each on a tree that
-passed elsewhere. The control asserts what GDK reports while a sibling
-window's full-screen Space is current, which depends on AppKit's Space transition having
-finished; a slow runner may read it before or after.
+**Falsified when**: either lifecycle test about a zoomed or full-screen window fails.
 
-**Mitigation options**:
-- Wait for the Space transition (or poll the control's reading with a bound) before
-  asserting it, so the control measures the state rather than the race.
-- Accept: re-run on failure, and look again if it recurs.
+**Tally**:
+- run 47266381854 (`fix/test-flakes`): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -668,6 +626,7 @@ runs and runs that stopped before coverage do not count.
 
 **Tally**:
 - run 47258540657 (`fix/test-flakes`): pass
+- run 47266381854 (`fix/test-flakes`): pass
 
 ## N. The editor's syntax colours do not follow a live macOS appearance switch
 
