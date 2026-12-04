@@ -656,11 +656,11 @@ the cap, 12.272114128s at the cap` (about 10.9×); the plain test pass in the sa
 unevenly and shares the runner with the rest of the suite. A real quadratic regression
 would fail the plain pass as well, and it did not.
 
-**Mitigation options**:
-- Run the ratio check only outside coverage (it is a performance claim, and instrumented
-  timings are not the product's), keeping the absolute 120 s bound in both.
-- Take the best of a few timings for each size, so one stall on a shared runner cannot
-  decide it.
+**Fix under trial** (branch `fix/test-flakes`, 2026-12-04): the timing test is replaced by
+`cap_sized_runs_of_declarations_are_screened_in_linear_work`, which counts the byte positions the
+screen examines instead of timing it, so its verdict is exact and no clock is involved. Each of
+the four historical quadratics turns it red. **Keep this entry until weeks of CI show no
+recurrence; record every CI failure of the new test here.**
 
 ## N. The editor's syntax colours do not follow a live macOS appearance switch
 
