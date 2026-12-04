@@ -73,7 +73,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | K | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
 | L | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
-| R | Windows | Production | A window restored in full screen on Windows cannot leave full screen: the app offers no command for it and Win+Down does nothing, and quitting saves it full screen again | High |
 
 ## Closed issues
 
@@ -876,29 +875,3 @@ group from a capture-phase key controller when a printable key arrives over a se
 and close it on an idle, holding the group open across a main-loop turn, and it would do
 nothing for input-method composition. Reopen only if GTK changes the behaviour, or if a
 route appears that also covers composition.
-
-## R. A window restored in full screen on Windows cannot leave full screen
-
-**Severity**: High (operator: the full-screen experience is very bad; the window stays
-full screen across restarts).
-
-**Observed** (2026-12-03, `windows` seat, master, GTK 4.24.1, Windows 10): on Windows the
-app has no command or shortcut to enter or leave full screen, so a window arrives full
-screen only from a session file, such as one saved on macOS. Such a window has no way out.
-Measured: Win+Down changes nothing (still the whole monitor, no caption). Closing the
-window is the only escape. Quitting with it open saves it full screen again, so it comes
-back the same way.
-
-**Not checked**: Linux. A window manager may offer its own way out there.
-
-**Mitigation options**: a View ▸ Full Screen toggle with the platform's usual key (F11 on
-Windows and Linux). Or, on Windows only, restore a full-screen place as maximized.
-
-**Fix under trial**: branch `fix/restore-fullscreen`, uncommitted (2026-12-03;
-`src/window/tabs/actions.rs`, `src/platform/mac/fullscreenmenu.rs`). Every window has a
-View ▸ Full Screen check item, F11 on Linux and Windows and ⌃⌘F on macOS; its check mark
-follows the window's real state however it entered full screen. On macOS, AppKit's own
-"Enter Full Screen" is switched off so the View menu holds one full-screen item. Linux:
-the GTK test and the keymap and menu tests pass. Not yet checked: MANUAL-TEST 7.30 on
-Windows (the reported case) and on macOS (one item in the View menu, ⌃⌘F, the green
-button). Checks: TDD 7.30, proposed.
