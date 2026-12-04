@@ -663,8 +663,27 @@ popover is mapped, and autohide closes it. From about 8 ms on, 38 of 38 toggled.
 cannot click that fast on an idle machine, so the likely cause is a delayed map on a busy
 main loop. The reporting instance was the installed 1.1.0, running about 27 hours. Unverified.
 
-**Not yet checked**: Linux and Windows; whether it follows a busy moment (a large document,
-a reload, a Space switch); whether it persists in a fresh launch.
+Not a busy moment: the operator's machine was idle when it happened.
+
+**Ruled out** (2026-12-04, `mac` seat, synthetic clicks, 3 runs each): the menu opening under a
+held right button. GTK 4.24.1 treats a press on an autohide popup whose pointer has not
+entered it as an outside click: it hides the popup and drops the press before any widget
+sees it (`gdk/gdksurface.c`, `check_autohide`; `has_pointer` is set only by an enter, and
+GDK-macOS drops crossings during the right button's implicit grab). That matched the report,
+but held-open-then-click toggled 6 of 6. Synthetic events may not exercise AppKit's tracking
+areas as a real mouse does, so it cannot be reproduced by the seat.
+
+**Evidence wanted**: the operator runs a diagnostic build from branch
+`fix/toolbar-menu-dismiss`, launched with
+`RUST_LOG=warn,scribobulate::window::contextmenu=debug` and stderr to a file. Each menu close
+logs its time since popup, when its surface mapped, and the last press on the menu and on
+its window. A swallowed click shows as "no press on the menu; no press on its window".
+
+**Mitigation options** (from the cause above, unproven against this report): open the menu
+on the right button's release, not its press; or make the menu non-autohide and close it on
+outside presses ourselves (more code, loses the popover's grab).
+
+**Not yet checked**: Linux and Windows.
 
 
 ## N. The editor's syntax colours do not follow a live macOS appearance switch
