@@ -1,0 +1,98 @@
+# The GTK integration suite under Valgrind memcheck, weekly and on demand.
+#
+# WHAT IT IS FOR. A use-after-free in the GTK suite (a deferred callback touching an
+# object its window's teardown already finalized) shows on ordinary runs only when the
+# freed memory happens to have been reused, so it fails some unrelated later case, now and
+# then. Under memcheck the first touch of a freed block is an error with both stacks, the
+# one that touched it and the one that freed it, every time it happens.
+#
+# WHY NOT IN pipeline.yml. Memcheck makes the suite 20 to 50 times slower, hours instead of
+# minutes, so it runs on a schedule and never per push. It is not a step of
+# scripts/pipeline.steps either: that contract is the per-push pipeline, and every runner
+# derives its step list from it. Nothing compares workflow jobs with the contract, so this
+# file needs no entry there.
+#
+# IT RUNS THE PIPELINE'S SUITE THROUGH THE PIPELINE'S RUNNER. scripts/memcheck.sh runs the
+# `gtk_suite` target through scripts/gtk-run.sh (private Xvfb, private session bus,
+# criticals fatal), with Valgrind as Cargo's target runner. Run it locally on one filter:
+# `scripts/memcheck.sh <filter>`. Its header says what fails the run and what does not.
+#
+# TWO SHARDS, so each fits a hosted job's six-hour limit. They use one predicate, a case
+# name containing `window::`, once as the filter and once as `--skip`, so together they
+# are the whole suite and never overlap. If a shard reaches its timeout, split it further
+# the same way rather than raising the per-case cap.
+#
+# TRIGGERS ARE THE OPERATOR'S DECISION (POLICY § Continuous integration): weekly, and by
+# hand with `gh workflow run memcheck.yml --ref <branch>`. A schedule runs on the default
+# branch only.
+name: memcheck
+
+on:
+  schedule:
+    # Sunday 03:17 UTC: off the hour, when hosted runners are least contended.
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: memcheck-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  memcheck:
+    name: memcheck (${{ matrix.shard.name }})
+    # The same Ubuntu release as pipeline.yml's Linux jobs, so the GTK under test is the
+    # one the per-push suite passes on.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: window
+            args: "window::"
+          - name: rest
+            args: "--skip window::"
+    env:
+      RUST_BACKTRACE: "1"
+      SCRIB_MEMCHECK_LOGDIR: ${{ github.workspace }}/memcheck-logs
+      # Below the job timeout less a cold build, so gtk-run.sh reports a wedge itself and
+      # the logs still upload.
+      SCRIB_MEMCHECK_BUDGET: "19200"
+    steps:
+      - uses: actions/checkout@v4
+
+      # pipeline.yml's Linux install list, plus valgrind. librsvg2-common is provisioning
+      # there for the SVG loader; it is here so the same cases run.
+      - name: Install GTK4, GtkSourceView 5 and Valgrind
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libgtk-4-dev libgtksourceview-5-dev librsvg2-common \
+            xvfb fonts-dejavu-core valgrind
+          valgrind --version
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: memcheck-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: memcheck-${{ runner.os }}-
+
+      - name: GTK suite under memcheck
+        run: scripts/memcheck.sh ${{ matrix.shard.args }}
+
+      # Every process's log, clean ones included: a clean log is the evidence that the
+      # process ran under memcheck at all.
+      - name: Upload the memcheck logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: memcheck-logs-${{ matrix.shard.name }}
+          path: memcheck-logs/
+          if-no-files-found: warn
+          retention-days: 30

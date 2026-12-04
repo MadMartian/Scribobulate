@@ -1,0 +1,37 @@
+# Valgrind memcheck suppressions for scripts/memcheck.sh.
+#
+# START MINIMAL AND STAY MINIMAL. memcheck.sh runs with `--leak-check=no` and
+# `--undef-value-errors=no`, so the classes that usually fill a GTK suppression file —
+# GTK's, GLib's and fontconfig's process-lifetime allocations reported as leaks, and
+# uninitialised bytes inside pixman, cairo and Xlib — are never reported and need no
+# entry here. What is left is addressability: reads and writes of freed or unallocated
+# memory, and bad frees. Those are exactly what the run is for, so an entry here hides
+# the defect it would have found.
+#
+# EVERY ENTRY carries, in the comment above it:
+#   - the library the error occurs in;
+#   - why it is benign (a deliberate read past a block by an optimised routine, a
+#     library's own allocator, ...), with a source or a measurement;
+#   - which run first showed it (date and the filter, never a commit hash).
+# An entry whose frames name this tree's code (`scribobulate::`, `gtk_suite::`) is not
+# benign by default: fix the code instead.
+#
+# memcheck.sh passes `--gen-suppressions=all`, so a failing run's log already holds the
+# stanza for each error. Trim its frames to the shortest stack that names the library's
+# own function, and use `...` only between frames of that library.
+
+# glibc's dynamic loader (ld.so), `is_dst` in dl-load.c, scanning an RPATH/RUNPATH entry
+# for `$ORIGIN`-style tokens while `dlopen` loads a library's dependencies. Its `strncmp`
+# is the word-at-a-time assembly version, which reads whole aligned 8-byte words and so
+# reads up to 7 bytes past the end of a short heap string. An aligned word never crosses
+# a page, and the extra bytes never decide the result, so the read cannot fault or
+# change behaviour. Memcheck replaces libc's string functions with checked ones but not
+# ld.so's private copy, hence the report. Reached here from libEGL_mesa's driver load
+# inside `gdk_display_prepare_gl`, at `gtk_init`, before any case runs: every child of
+# every run reports it (2026-12-03, `focusrelease`, glibc 2.35, Valgrind 3.18.1).
+{
+   glibc-ld.so-strncmp-word-overread-in-is_dst
+   Memcheck:Addr8
+   fun:strncmp
+   fun:is_dst
+}
