@@ -53,6 +53,9 @@ Read all of the above, plus:
   decoration geometry or zoom.
 - [`sdd/ISSUES.md`](sdd/ISSUES.md) — known unresolved issues. A register: scan its table of
   contents the moment you hit a bug, and read its header before picking work off it.
+  **Exception:** read its Monitored issues table and every entry in it at the start of every
+  session, whatever the task; each asks you to record observations (such as a CI run's result)
+  when its trigger fires during your work.
 - [`sdd/CVE.md`](sdd/CVE.md) — security vulnerabilities patched or worked around, each with the
   leaks later found in its workaround and what upstream must deliver to retire it. A register:
   read its table of contents, then the matching entry. (Open vulnerabilities are ISSUES.)

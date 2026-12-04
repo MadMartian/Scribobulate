@@ -71,8 +71,16 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | J | Mac | Test | A macOS lifecycle test's positive control (`a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen`) intermittently finds GDK already reading the zoomed window as maximized — twice on CI on 2026-11-26, once locally on 2026-11-28, once on CI on 2026-11-30; green on re-run | Low |
 | I | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | K | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
-| L | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
+
+## Monitored issues
+
+Fix landed; confirm by observation. Read every entry below every session, body included,
+and record each qualifying observation in its tally.
+
+| ID | Platform | Scope | Issue | Severity |
+|----|----------|-------|-------|----------|
+| L | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
 
 ## Closed issues
 
@@ -635,32 +643,29 @@ signals) and this entry becomes Production scope.
 
 ## L. The XInclude screen's linear-time test sometimes fails under coverage
 
-**Severity**: Low (test-only; passes on re-run and in the plain test pass).
+**Severity**: Low (test-only; passed on re-run and in the plain test pass).
 
-**Symptom**: on Linux CI, run 45862532313 (2026-11-26, a fix branch touching no image code),
-the coverage pass's `imagedecode::xinclude::tests::cap_sized_runs_of_declarations_are_screened_in_bounded_time`
-failed: `xml declarations with no '?>': 2.408747649s at a quarter of the cap, 25.362460429s at
-the cap — grows faster than linear`. The test allows `quarter × 9 + 0.5 s`; this was about
-10.5×. The failed job passed on re-run. Coverage runs on Linux only (`scripts/pipeline.steps`
-declares it non-applicable on Windows), so whether macOS would show it is unknowable today.
+The old guard timed the screen at a quarter of the cap and at the cap and compared the two.
+Under coverage instrumentation it failed three times (two CI runs of 113 completed between
+2026-11-26 and 2026-12-04, plus one local pipeline run), reading about 11× where it allows
+9×. A real quadratic would have failed the plain pass as well, and never did.
 
-A second sighting, on the reference Linux host's local pipeline (2026-11-27, a branch adding
-toolbar icons and touching no image code): `758.892249ms at a quarter of the cap,
-8.31901741s at the cap`, about 11×. So it is not a property of CI's shared runners alone.
+**Candidate fix**: commit "Prove the XInclude screen linear by counting the positions it
+examines, not by timing it" (2026-12-04). The guard is now
+`imagedecode::xinclude::tests::cap_sized_runs_of_declarations_are_screened_in_linear_work`,
+which counts examined byte positions instead of timing, so its verdict cannot depend on load.
 
-A third sighting, on Linux CI (run 46569425668, 2026-12-01, `feature/keymaps`, touching no
-image code), the coverage pass: `declarations sharing one '?>': 1.130758982s at a quarter of
-the cap, 12.272114128s at the cap` (about 10.9×); the plain test pass in the same run passed.
+**Trigger**: any pipeline run on CI completes, on any branch.
 
-**What is known**: three sightings, all inside coverage instrumentation, which slows the code
-unevenly and shares the runner with the rest of the suite. A real quadratic regression
-would fail the plain pass as well, and it did not.
+**Counts**: only runs whose Linux `execute` job ran the coverage step to completion; cancelled
+runs and runs that stopped before coverage do not count.
 
-**Fix under trial** (branch `fix/test-flakes`, 2026-12-04): the timing test is replaced by
-`cap_sized_runs_of_declarations_are_screened_in_linear_work`, which counts the byte positions the
-screen examines instead of timing it, so its verdict is exact and no clock is involved. Each of
-the four historical quadratics turns it red. **Keep this entry until weeks of CI show no
-recurrence; record every CI failure of the new test here.**
+**Fixed when**: 170 consecutive qualifying passes (three times the 1-in-57 baseline).
+**Review by**: 2026-12-20 (about 14 runs a day).
+
+**Falsified when**: the new test fails on code that has not changed the screen's scans.
+
+**Tally**:
 
 ## N. The editor's syntax colours do not follow a live macOS appearance switch
 
