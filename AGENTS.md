@@ -64,6 +64,8 @@ Read all of the above, plus:
   channel (Homebrew, winget, Flathub, a package repository) or a step that feeds one.
 - [`sdd/PLAN.profiling.md`](sdd/PLAN.profiling.md) — before profiling, proposing a
   performance gate, or reaching for a GTK debug channel.
+- [`sdd/PLAN.test-flakes.md`](sdd/PLAN.test-flakes.md) — before touching a flaky test, adding a
+  wait to a GTK test, or using `testpump::until_stable`.
 
 ## Task triggers
 
