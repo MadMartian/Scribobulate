@@ -319,8 +319,11 @@ would have mattered most.
 ## What this gate does NOT cover, and why a PASS is narrower than it looks
 
 **`verify-licenses.ps1` enumerates the staged tree. The installer is the staged
-tree PLUS files compiled into `setup.exe`**, and no condition can see those. Two
-third-party binaries are in that gap:
+tree PLUS files compiled into `setup.exe`**, and no condition can see those. Run on
+an *installed* tree, the script sets aside the files the installer writes itself
+(`unins000.exe`, `unins000.dat`, and `scribobulate.iss`'s non-staged `[Files]` entries)
+rather than judge them, and says so in its output. Two third-party binaries are in that
+gap:
 
 - **Inno Setup's own code**, in `setup.exe` and the `unins000.exe` it writes.
   MEASURED against `license.txt` shipped with Inno Setup 6: clause 2 requires

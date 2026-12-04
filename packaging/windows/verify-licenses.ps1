@@ -38,8 +38,24 @@
 
     Exit code 0 when the staged tree and the table agree, 1 otherwise.
 
+    STAGED OR INSTALLED. The same check runs on an INSTALLED tree (release gate 6
+    reads the installed artefact), which is the staged tree plus files the
+    installer writes itself: the uninstaller pair (unins000.exe, unins000.dat)
+    and any [Files] entry in scribobulate.iss that does not come from the staged
+    tree (scribobulate.ico). None of those has a row, so on an installed tree
+    condition 1 used to name all three on every run and the result had to be read
+    by hand. The script now decides which kind of tree it was given BY EVIDENCE --
+    an uninstaller at the tree's root -- and on an installed tree sets aside
+    exactly those files, by exact path. It is not an allow-list: on a staged tree
+    nothing is set aside, so a stray scribobulate.ico there is still flagged, and
+    on an installed tree any other unlisted file still is. The extra [Files]
+    entries are read out of scribobulate.iss rather than repeated here, so adding
+    one to the installer cannot leave this script a step behind. The kind of tree
+    judged, and what was set aside, are printed with the result.
+
 .PARAMETER StageDir
-    The staged tree to check. Defaults to what stage.ps1 writes.
+    The tree to check: a staged tree (the default, what stage.ps1 writes) or an
+    installed one (e.g. "$env:LOCALAPPDATA\Programs\Scribobulate").
 
 .PARAMETER GtkPrefix
     The gvsbuild prefix that "prefix:" Sources resolve against. Same resolution
@@ -50,7 +66,8 @@
     at where things stand without gating anything on it.
 
 .PARAMETER SelfTest
-    Prove the four conditions can fail, then exit. See the block at the bottom.
+    Prove the four conditions can fail, and that the installed-tree set-aside
+    hides only the installer's own files, then exit. See the block at the bottom.
 
 .EXAMPLE
     .\packaging\windows\verify-licenses.ps1
@@ -207,6 +224,101 @@ function New-SourceReader {
 }
 
 # ---------------------------------------------------------------------------
+# The installer's own files, read out of scribobulate.iss. Returns anchored,
+# case-insensitive regexes over tree-relative paths (NTFS paths are
+# case-insensitive, and so is -match).
+#
+#   - Every [Files] entry that lands in {app} and does NOT come from the staged
+#     tree. {#StageDir} entries are the staged tree itself, already judged row by
+#     row; dontcopy entries are never written to {app}. Each one becomes ONE exact
+#     path. A wildcard Source here throws: it would set aside a set of files this
+#     function cannot name, which is the blanket allow-list this must not become.
+#   - The uninstaller pair Inno writes unless Uninstallable=no. It is implied by
+#     Inno, not listed in the .iss, so it is the one thing stated here. The number
+#     is Inno's (000 unless another app shares the directory), hence \d{3}. It is
+#     placed in UninstallFilesDir, default {app}; any other value throws rather
+#     than guess.
+#
+# Kept free of the filesystem, like the evaluator, so the self-test drives it.
+# ---------------------------------------------------------------------------
+function Get-InstallerOwnFile {
+    param([Parameter(Mandatory)] [AllowEmptyString()] [string] $IssText)
+
+    # Inno's line continuation is a trailing backslash; fold them first.
+    $lines = ($IssText -replace '\\\r?\n\s*', ' ') -split '\r?\n'
+
+    $section = ''
+    $setup = @{}
+    $own = @()
+    foreach ($raw in $lines) {
+        $line = $raw.Trim()
+        if ($line -eq '' -or $line.StartsWith(';')) { continue }
+        if ($line -match '^\[(\w+)\]$') { $section = $Matches[1]; continue }
+
+        if ($section -eq 'Setup' -and $line -match '^(\w+)\s*=\s*(.*)$') {
+            $setup[$Matches[1]] = $Matches[2].Trim()
+            continue
+        }
+        if ($section -ne 'Files') { continue }
+
+        $p = @{}
+        foreach ($m in [regex]::Matches($line, '(\w+):\s*(?:"([^"]*)"|([^;]*))')) {
+            $v = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { $m.Groups[3].Value.Trim() }
+            $p[$m.Groups[1].Value] = $v
+        }
+        if (-not $p.ContainsKey('Source')) { continue }
+        if ($p.Source -like '{#StageDir}*') { continue }
+        if ($p.Flags -match '(^|\s)dontcopy(\s|$)') { continue }
+        if ($p.DestDir -notmatch '^\{app\}(\\.*)?$') {
+            throw "scribobulate.iss [Files] entry lands outside {app}; teach Get-InstallerOwnFile where: $line"
+        }
+        $leaf = if ($p.DestName) { $p.DestName } else { Split-Path -Leaf $p.Source }
+        if ($leaf -match '[*?]') {
+            throw "scribobulate.iss [Files] entry is a wildcard outside the staged tree; it cannot be named exactly: $line"
+        }
+        $sub = $p.DestDir.Substring(5).Trim('\')
+        $rel = if ($sub) { "$sub\$leaf" } else { $leaf }
+        $own += '^' + [regex]::Escape($rel) + '$'
+    }
+
+    $uninstallable = -not ($setup.Uninstallable -and $setup.Uninstallable -match '^(no|false|0)$')
+    if ($uninstallable) {
+        $dir = if ($setup.UninstallFilesDir) { $setup.UninstallFilesDir } else { '{app}' }
+        if ($dir -ne '{app}') {
+            throw "scribobulate.iss sets UninstallFilesDir=$dir; teach Get-InstallerOwnFile where that lands"
+        }
+        $own += '^unins\d{3}\.(exe|dat)$'
+    }
+    return [string[]]$own
+}
+
+# Which kind of tree, and which of its files are the installer's own. EVIDENCE,
+# not a parameter: a tree is installed when an uninstaller sits at its root, and
+# only then is anything set aside. Returns Kind, Evidence, Judged (what the table
+# is checked against) and SetAside.
+function Split-InstallerOwnFile {
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $Files,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $OwnPatterns
+    )
+    $evidence = @($Files | Where-Object { $_ -match '^unins\d{3}\.exe$' })
+    if ($evidence.Count -eq 0) {
+        return [pscustomobject]@{ Kind = 'staged'; Evidence = ''; Judged = [string[]]@($Files); SetAside = [string[]]@() }
+    }
+    $aside  = @()
+    $judged = @()
+    foreach ($f in $Files) {
+        $isOwn = $false
+        foreach ($pat in $OwnPatterns) { if ($f -match $pat) { $isOwn = $true; break } }
+        if ($isOwn) { $aside += $f } else { $judged += $f }
+    }
+    return [pscustomobject]@{
+        Kind = 'installed'; Evidence = ($evidence -join ', ')
+        Judged = [string[]]$judged; SetAside = [string[]]$aside
+    }
+}
+
+# ---------------------------------------------------------------------------
 if ($SelfTest) {
     # WHAT THIS ASSERTS. Not that the checker runs -- that it can say NO, once
     # per condition, and that it says yes when it should. A gate is only worth
@@ -287,6 +399,74 @@ if ($SelfTest) {
             Write-Host "   FAIL: condition $($c.N) did not fire for $($c.Why)" -ForegroundColor Red
             $bad++
         }
+    }
+
+    # STAGED OR INSTALLED. Each case drives Get-InstallerOwnFile and
+    # Split-InstallerOwnFile, the functions the real run calls. The set-aside is
+    # the dangerous direction -- a file it wrongly hides is a file no condition
+    # sees -- so most of these assert what must STILL be judged.
+    $issFixture = @"
+[Setup]
+AppName=Demo
+[Files]
+Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: recursesubdirs
+Source: "{#SourcePath}\art.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourcePath}\x.txt"; DestDir: "{app}\doc"; \
+    DestName: "readme.txt"
+Source: "{#RedistFile}"; Flags: dontcopy
+[Icons]
+Name: "{group}\Demo"; Filename: "{app}\bin\demo.exe"
+"@
+    $fx = @(Get-InstallerOwnFile -IssText $issFixture)
+    $tree = Split-InstallerOwnFile -OwnPatterns $fx -Files @(
+        'unins000.exe', 'unins000.dat', 'art.ico', 'doc\readme.txt', 'bin\demo.dll',
+        'stray.dll', 'bin\art.ico', 'bin\unins000.exe', 'doc\x.txt')
+    $want = @('art.ico', 'doc\readme.txt', 'unins000.dat', 'unins000.exe')
+    $got  = @($tree.SetAside | Sort-Object)
+    if ($tree.Kind -ne 'installed' -or (Compare-Object $want $got)) {
+        Write-Host "   FAIL: installed fixture judged '$($tree.Kind)', set aside [$($got -join ', ')], expected [$($want -join ', ')]" -ForegroundColor Red
+        $bad++
+    }
+    # A stray file, and a file of an own name in the wrong place, stay judged,
+    # and so reach condition 1 through the evaluator itself.
+    $p = @(Get-LicenseTableProblem -Rows @($goodRow) -Staged $tree.Judged -ReadSource $reader)
+    foreach ($s in 'stray.dll', 'bin\art.ico', 'bin\unins000.exe', 'doc\x.txt') {
+        if (-not @($p | Where-Object { $_.Condition -eq 1 -and $_.Detail.EndsWith(": $s") }).Count) {
+            Write-Host "   FAIL: an installed tree did not flag the unlisted file $s" -ForegroundColor Red
+            $bad++
+        }
+    }
+    # No uninstaller at the root: a staged tree, and nothing is set aside -- not
+    # even a file with an installer-own name.
+    $tree = Split-InstallerOwnFile -OwnPatterns $fx -Files @('bin\demo.dll', 'art.ico', 'unins000.dat')
+    if ($tree.Kind -ne 'staged' -or @($tree.SetAside).Count -ne 0 -or @($tree.Judged).Count -ne 3) {
+        Write-Host "   FAIL: a tree with no uninstaller was judged '$($tree.Kind)' and set aside [$(@($tree.SetAside) -join ', ')]" -ForegroundColor Red
+        $bad++
+    }
+    # Uninstallable=no: no uninstaller pair to set aside.
+    if (@(Get-InstallerOwnFile -IssText "[Setup]`nUninstallable=no`n[Files]") | Where-Object { 'unins000.exe' -match $_ }) {
+        Write-Host '   FAIL: Uninstallable=no still set aside the uninstaller' -ForegroundColor Red
+        $bad++
+    }
+    # A wildcard outside the staged tree cannot be named exactly, so it must throw.
+    $threw = $false
+    try { [void](Get-InstallerOwnFile -IssText "[Files]`nSource: `"{#SourcePath}\*.ico`"; DestDir: `"{app}`"") } catch { $threw = $true }
+    if (-not $threw) {
+        Write-Host '   FAIL: a wildcard [Files] entry outside the staged tree was accepted' -ForegroundColor Red
+        $bad++
+    }
+    # The real installer: its own files are exactly the uninstaller pair and the
+    # loose document icon. A new [Files] entry changes this on purpose; update it.
+    try {
+        $real = @(Get-InstallerOwnFile -IssText (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'scribobulate.iss') -Raw))
+        $want = @('^scribobulate\.ico$', '^unins\d{3}\.(exe|dat)$')
+        if (Compare-Object $want $real) {
+            Write-Host "   FAIL: scribobulate.iss gave installer-own patterns [$($real -join ', ')], expected [$($want -join ', ')]" -ForegroundColor Red
+            $bad++
+        }
+    } catch {
+        Write-Host "   FAIL: scribobulate.iss did not parse: $_" -ForegroundColor Red
+        $bad++
     }
 
     # The table that ships must parse and have unique Ids, checked here so a
@@ -371,10 +551,20 @@ $rows   = Import-LicenseTable -Path (Join-Path $PSScriptRoot 'licenses.psd1')
 # same file, a different pair of APIs -- one member was caught and the other
 # shipped. Prefer one API for any two paths that will be compared or sliced.
 $root   = (Get-Item -LiteralPath $StageDir).FullName
-$staged = @(Get-ChildItem -LiteralPath $root -Recurse -File |
+$all    = @(Get-ChildItem -LiteralPath $root -Recurse -File |
             ForEach-Object { $_.FullName.Substring($root.Length + 1) })
 
-Write-Host ("Checking {0} staged files against {1} rows" -f $staged.Count, $rows.Count)
+$own    = @(Get-InstallerOwnFile -IssText (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'scribobulate.iss') -Raw))
+$tree   = Split-InstallerOwnFile -Files $all -OwnPatterns $own
+$staged = @($tree.Judged)
+
+if ($tree.Kind -eq 'installed') {
+    Write-Host ("Tree: installed (evidence: {0} at its root) -- {1}" -f $tree.Evidence, $root)
+    Write-Host ("   Set aside as the installer's own, not judged: {0}" -f (@($tree.SetAside) -join ', ')) -ForegroundColor DarkGray
+} else {
+    Write-Host ("Tree: staged (no uninstaller at its root) -- {0}" -f $root)
+}
+Write-Host ("Checking {0} files against {1} rows" -f $staged.Count, $rows.Count)
 
 $problems = @(Get-LicenseTableProblem -Rows $rows -Staged $staged `
                                       -ReadSource (New-SourceReader -Prefix $GtkPrefix -Repo $RepoRoot))
@@ -397,9 +587,9 @@ if ($problems.Count -eq 0) {
     # A bare PASS reads as "everything in the artefact is accounted for", which
     # is true of the tree and not of the installer -- so the qualification has to
     # travel with the result rather than wait to be looked up.
-    Write-Host '   Scope: the staged tree only. The installer additionally carries' -ForegroundColor DarkGray
-    Write-Host '   Inno Setup''s own code and vc_redist.x64.exe, neither of which is' -ForegroundColor DarkGray
-    Write-Host '   staged and neither of which any condition above can see.' -ForegroundColor DarkGray
+    Write-Host ("   Scope: the {0} tree's files, less any set aside above. The installer" -f $tree.Kind) -ForegroundColor DarkGray
+    Write-Host '   additionally carries Inno Setup''s own code (setup.exe, unins000.exe)' -ForegroundColor DarkGray
+    Write-Host '   and vc_redist.x64.exe, none of which any condition above can see.' -ForegroundColor DarkGray
     Write-Host '   See packaging\windows\licenses\PROVENANCE.md.' -ForegroundColor DarkGray
     exit 0
 }
@@ -409,7 +599,7 @@ foreach ($n in 1, 2, 3, 4) {
     $these = @($problems | Where-Object { $_.Condition -eq $n })
     if ($these.Count -eq 0) { continue }
     $title = switch ($n) {
-        1 { 'staged files with no licence entry' }
+        1 { 'files with no licence entry' }
         2 { 'licence entries with no staged file' }
         3 { 'licence entries whose text is missing' }
         4 { 'licence entries whose text is not the licence they name' }

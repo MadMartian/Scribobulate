@@ -316,7 +316,9 @@ Every published artefact carries the notices its dependencies require (POLICY
   is this layer's proof; run the script by hand only to read its output.
 - **Bundled runtimes.** macOS and Windows redistribute GTK and its dependencies.
   `packaging/macos/verify-licenses.sh` and `packaging/windows/verify-licenses.ps1` prove
-  the notices are *staged*; they do not and cannot prove *which licence covers which
+  the notices are *staged* (the Windows script also takes an installed tree, says which
+  kind it judged, and sets aside only the installer's own files, read from
+  `scribobulate.iss`); they do not and cannot prove *which licence covers which
   binary* — the manifests mark every row NOT-GATE-ENFORCED for that reason. At release a
   person reads each manifest row (`packaging/macos/license-anchors.txt`,
   `packaging/windows/licenses.psd1`) and confirms the election is still right for the
