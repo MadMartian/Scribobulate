@@ -667,6 +667,7 @@ runs and runs that stopped before coverage do not count.
 **Falsified when**: the new test fails on code that has not changed the screen's scans.
 
 **Tally**:
+- run 47258540657 (`fix/test-flakes`): pass
 
 ## N. The editor's syntax colours do not follow a live macOS appearance switch
 
