@@ -644,8 +644,18 @@ toggles. Twice. With the pointer directly over the check box, the click toggles 
 Intermittent: the operator reproduced it only once more in later attempts.
 Menu built in `src/window/toolbarmenu.rs`.
 
-**Not yet checked**: other check items in the same menu; other context menus; Linux and
-Windows. The `mac` seat is investigating the cause.
+**Measured** (2026-12-04, `mac` seat, debug build, idle machine, synthetic clicks through
+the HID path). The menu is a plain `GtkPopover` of `GtkCheckButton`s, and each button's own
+click gesture covers its label, so label and box are one target: 49 of 49 label presses
+toggled. Pointer drift of up to 40 pt between press and release still toggled (12 of 12).
+A left press arriving **0 ms** after the right-click's release closed the menu without
+toggling, 5 of 5, which matches the report: the press reaches the main window before the
+popover is mapped, and autohide closes it. From about 8 ms on, 38 of 38 toggled. A human
+cannot click that fast on an idle machine, so the likely cause is a delayed map on a busy
+main loop. The reporting instance was the installed 1.1.0, running about 27 hours. Unverified.
+
+**Not yet checked**: Linux and Windows; whether it follows a busy moment (a large document,
+a reload, a Space switch); whether it persists in a fresh launch.
 
 
 ## N. The editor's syntax colours do not follow a live macOS appearance switch
