@@ -68,6 +68,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
+| [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works | Medium |
 | [N](#n-the-editors-syntax-colours-do-not-follow-a-live-macos-appearance-switch) | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
 | [S](#s-the-previews-source-map-is-named-after-only-its-first-use) | Any | Production | The preview's source map is named "copy map" (`copymap`, `CopyTree`) after its first use, though it now resolves every preview selection to source | Low |
 
@@ -631,6 +632,20 @@ runs and runs that stopped before coverage do not count.
 - run 47258540657 (`fix/test-flakes`): pass
 - run 47266381854 (`fix/test-flakes`): pass
 - run 47287860410 (`fix/test-flakes`): pass
+
+## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
+
+**Severity**: Medium (the setting can still be toggled by clicking the box; the label, the
+larger target, silently fails).
+
+**Observed** (2026-12-04, operator, macOS, GTK 4.24.1, not full screen): right-click the
+button toolbar, click the **Split** check item on its label: the menu closes and nothing
+toggles. Twice. With the pointer directly over the check box, the click toggles Split on.
+Menu built in `src/window/toolbarmenu.rs`.
+
+**Not yet checked**: other check items in the same menu; other context menus; Linux and
+Windows. The `mac` seat is investigating the cause.
+
 
 ## N. The editor's syntax colours do not follow a live macOS appearance switch
 
