@@ -42,6 +42,7 @@ pub(super) fn header(doc_id: DocId, path: Option<&std::path::Path>, baseline: &[
 fn a_snapshot_is_recovered_into_the_tab_that_was_restored_for_it() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec1");
         let win = new_window(&app, "IT", "on disk", None);
@@ -85,6 +86,7 @@ fn a_snapshot_is_recovered_into_the_tab_that_was_restored_for_it() {
 fn recovery_repairs_the_derived_source_and_not_only_the_editor_buffer() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.reccr");
         let win = new_window(&app, "IT", "on disk", None);
@@ -154,6 +156,7 @@ fn swaps_left(state_home: &std::path::Path, stem: &str) -> Vec<std::path::PathBu
 fn a_snapshot_identical_to_the_file_is_removed_not_recovered() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec13");
         let restored_doc = dir.path().join("restored.md");
@@ -225,6 +228,7 @@ fn a_snapshot_identical_to_the_file_is_removed_not_recovered() {
 fn a_recovery_that_leaves_the_tab_clean_removes_its_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec14");
         let doc = dir.path().join("notes.md");
@@ -271,6 +275,7 @@ fn a_recovery_that_leaves_the_tab_clean_removes_its_snapshot() {
 fn a_clean_recovery_on_a_stale_baseline_raises_no_conflict() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec14s");
         let doc = dir.path().join("notes.md");
@@ -308,6 +313,7 @@ fn a_recovery_is_a_load_that_undo_cannot_revert() {
     use gtk::prelude::TextBufferExt;
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.recundo");
         let doc = dir.path().join("notes.md");
@@ -351,6 +357,7 @@ fn a_recovery_is_a_load_that_undo_cannot_revert() {
 fn a_snapshot_no_restored_tab_claims_is_still_recovered() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec2");
         let win = new_window(&app, "IT", "unrelated", None);
@@ -385,6 +392,7 @@ fn a_snapshot_no_restored_tab_claims_is_still_recovered() {
 fn revealing_a_recovered_document_leaves_no_history() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec23_9");
         let win = new_window(&app, "IT", "", None);
@@ -425,6 +433,7 @@ fn revealing_a_recovered_document_leaves_no_history() {
 fn reopening_the_crashed_document_by_path_recovers_into_the_tab_already_showing_it() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec11");
         let doc = dir.path().join("notes.md");
@@ -487,6 +496,7 @@ fn reopening_the_crashed_document_by_path_recovers_into_the_tab_already_showing_
 fn a_second_snapshot_for_one_path_gets_its_own_tab_rather_than_overwriting_the_first() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec12");
         let doc = dir.path().join("contended.md");
@@ -587,6 +597,7 @@ fn each_snapshot_gets_its_own_tab_when_the_session_restored_one_of_them(
 
 #[gtktest::test]
 fn both_snapshots_get_tabs_when_the_session_restored_the_first_ones_identity() {
+    let _teardown = crate::window::testkit::Teardown::new();
     each_snapshot_gets_its_own_tab_when_the_session_restored_one_of_them(
         "com.extollit.scribobulate.it.rec15a",
         true,
@@ -595,6 +606,7 @@ fn both_snapshots_get_tabs_when_the_session_restored_the_first_ones_identity() {
 
 #[gtktest::test]
 fn both_snapshots_get_tabs_when_the_session_restored_the_second_ones_identity() {
+    let _teardown = crate::window::testkit::Teardown::new();
     each_snapshot_gets_its_own_tab_when_the_session_restored_one_of_them(
         "com.extollit.scribobulate.it.rec15b",
         false,
@@ -619,6 +631,7 @@ fn both_snapshots_get_tabs_when_the_session_restored_the_second_ones_identity() 
 fn each_snapshot_opens_its_own_tab_when_no_session_restored_the_file() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec15c");
         let doc = dir.path().join("shared.md");
@@ -670,6 +683,7 @@ fn each_snapshot_opens_its_own_tab_when_no_session_restored_the_file() {
 fn a_foreign_file_is_left_exactly_as_it_was_found() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec3");
         let win = new_window(&app, "IT", "unrelated", None);
@@ -701,6 +715,7 @@ fn a_foreign_file_is_left_exactly_as_it_was_found() {
 fn a_snapshot_left_by_our_own_pid_is_still_recovered() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec4");
         let win = new_window(&app, "IT", "unrelated", None);
@@ -738,6 +753,7 @@ fn a_snapshot_left_by_our_own_pid_is_still_recovered() {
 fn discarding_a_recovery_reverts_the_tab_and_clears_its_recovery_data() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let file = dir.path().join("notes.md");
         std::fs::write(&file, "on disk").unwrap();
 
@@ -810,6 +826,7 @@ fn discarding_a_recovery_reverts_the_tab_and_clears_its_recovery_data() {
 fn saving_a_recovered_tab_retires_its_recovery_notice() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let file = dir.path().join("notes.md");
         std::fs::write(&file, "on disk").unwrap();
 
@@ -857,6 +874,7 @@ fn saving_a_recovered_tab_retires_its_recovery_notice() {
 fn the_recovery_notice_follows_the_active_tab() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec7");
         let win = new_window(&app, "IT", "first", None);
@@ -900,6 +918,7 @@ fn the_recovery_notice_follows_the_active_tab() {
 fn a_recovered_background_tab_shows_its_unsaved_dot_without_being_selected() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec24");
         let win = new_window(&app, "IT", "first", None);
@@ -959,6 +978,7 @@ fn a_recovered_background_tab_shows_its_unsaved_dot_without_being_selected() {
 fn a_recovery_reaches_the_derived_views_not_only_the_editor_buffer() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.rec8");
         let win = new_window(&app, "IT", "on disk", None);
@@ -1008,6 +1028,7 @@ fn a_recovery_reaches_the_derived_views_not_only_the_editor_buffer() {
 fn the_sweep_removes_our_stray_temps_and_leaves_everything_else_alone() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let swap_dir = dir.path().join("scribobulate").join("swap");
         std::fs::create_dir_all(&swap_dir).unwrap();
 
@@ -1061,6 +1082,7 @@ fn the_sweep_removes_our_stray_temps_and_leaves_everything_else_alone() {
 fn a_launch_with_a_file_argument_still_recovers() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let file = dir.path().join("opened.md");
         std::fs::write(&file, "on disk").unwrap();
         // A snapshot left by a previous, crashed run — belonging to a document the
@@ -1128,6 +1150,7 @@ fn a_launch_with_a_file_argument_still_recovers() {
 fn a_snapshot_failure_notifies_once_and_retracts_on_recovery() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapfail");
         let win = new_window(&app, "IT", "content", None);
@@ -1184,6 +1207,7 @@ fn a_snapshot_failure_notifies_once_and_retracts_on_recovery() {
 fn a_failure_notice_does_not_outlive_its_document() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.failleak");
 

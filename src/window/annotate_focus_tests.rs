@@ -72,6 +72,7 @@ fn annotate_and_commit_with_enter(win: &ApplicationWindow, comment: &str) {
 fn committing_the_editor_card_with_enter_returns_the_focus_to_the_editor() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (win, _preview) = document_window("cardfocuseditor", "# Heading\n\nbody text\n");
         crate::window::change_action_state(&win, "view-mode", &"edit".to_variant());
         let st = state(&win).expect("state");
@@ -100,7 +101,6 @@ fn committing_the_editor_card_with_enter_returns_the_focus_to_the_editor() {
              it is on {}",
             focus_name(&win)
         );
-        win.destroy();
     });
 }
 
@@ -109,6 +109,7 @@ fn committing_the_editor_card_with_enter_returns_the_focus_to_the_editor() {
 fn committing_the_preview_card_with_enter_returns_the_focus_to_the_preview() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (win, view) = document_window("cardfocuspreview", "# Heading\n\nbody text\n");
         view.grab_focus();
         until(Clock::Frame, "the preview to take focus", || {
@@ -131,6 +132,5 @@ fn committing_the_preview_card_with_enter_returns_the_focus_to_the_preview() {
              it is on {}",
             focus_name(&win)
         );
-        win.destroy();
     });
 }

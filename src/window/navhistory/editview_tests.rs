@@ -102,6 +102,7 @@ fn activate_section(window: &ApplicationWindow, n: i32) {
 /// the viewport would leave it, and the outline's highlight, on the heading.
 #[gtktest::test]
 fn an_outline_jump_in_the_editor_only_view_walks_back_and_forward() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let (window, st) = windowed(
         "com.extollit.scribobulate.integrationtest.nav.editjump",
         "edit",
@@ -140,14 +141,13 @@ fn an_outline_jump_in_the_editor_only_view_walks_back_and_forward() {
         departure,
         "one Back to leave a heading re-activated in place, not two",
     );
-
-    window.destroy();
 }
 
 /// GEP-53 in the editor: a departure from the very top of the document is a place to
 /// return to, not "already at the top, nothing to do".
 #[gtktest::test]
 fn back_from_the_top_of_the_document_in_the_editor_returns_to_the_top() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let (window, st) = windowed(
         "com.extollit.scribobulate.integrationtest.nav.edittop",
         "edit",
@@ -159,14 +159,13 @@ fn back_from_the_top_of_the_document_in_the_editor_returns_to_the_top() {
     WidgetExt::activate_action(&window, "win.nav-back", None).expect("activates");
     until_editor_top(&st, 0, "Back to scroll back up to the top");
     assert_eq!(caret(&st), (0, 0));
-
-    window.destroy();
 }
 
 /// An entry recorded in the editor-only view is honoured in the preview: Back opens
 /// the preview at the place the reader left the editor from.
 #[gtktest::test]
 fn an_editor_entry_is_honoured_in_the_preview() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let (window, st) = windowed(
         "com.extollit.scribobulate.integrationtest.nav.editthenpreview",
         "edit",
@@ -188,14 +187,13 @@ fn an_editor_entry_is_honoured_in_the_preview() {
         "Back to open the preview on the section the editor was left from",
         || view.reading_line() == line_of(&sw, "section-6"),
     );
-
-    window.destroy();
 }
 
 /// …and the converse: an entry recorded in the preview is honoured in the editor-only
 /// view, through the source position captured while the preview still existed.
 #[gtktest::test]
 fn a_preview_entry_is_honoured_in_the_editor() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let (window, st) = windowed(
         "com.extollit.scribobulate.integrationtest.nav.previewthenedit",
         "preview",
@@ -220,8 +218,6 @@ fn a_preview_entry_is_honoured_in_the_editor() {
         heading_line(6),
         "Back to open the editor on the section the preview was left from",
     );
-
-    window.destroy();
 }
 
 /// TDD 23.14 in the editor-only view: with no preview to ask, the source's own
@@ -234,6 +230,7 @@ fn a_preview_entry_is_honoured_in_the_editor() {
 /// `reconcile_nav_history_headings` leaves Back enabled at the end.
 #[gtktest::test]
 fn headings_deleted_in_the_editor_stop_being_stops() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let (window, st) = windowed(
         "com.extollit.scribobulate.integrationtest.nav.editstale",
         "edit",
@@ -264,6 +261,4 @@ fn headings_deleted_in_the_editor_stop_being_stops() {
         !enabled(&window, "nav-back"),
         "nothing is behind the departure once both headings are gone"
     );
-
-    window.destroy();
 }

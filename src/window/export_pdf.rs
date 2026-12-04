@@ -200,6 +200,7 @@ mod export_destination_tests {
     /// test fails, which is the positive control below.
     #[gtktest::test]
     fn a_cancelled_export_leaves_the_previous_pdf_byte_identical() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let dir = tempfile::tempdir().expect("temp dir");
         let dest = dir.path().join("keepme.pdf");
 
@@ -239,6 +240,7 @@ mod export_destination_tests {
     /// re-deriving.
     #[gtktest::test]
     fn pointing_a_cancelled_export_at_the_destination_does_destroy_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let dir = tempfile::tempdir().expect("temp dir");
         let dest = dir.path().join("victim.pdf");
         write_pdf(&dest, 8, None);
@@ -275,6 +277,7 @@ mod export_destination_tests {
     /// the tally now moves only on a `PageDrawn`, which only `draw_page` can produce.
     #[gtktest::test]
     fn a_run_that_draws_nothing_is_discarded_rather_than_promoted() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("nothing.pdf");
         let op = PrintOperation::new();
@@ -315,6 +318,7 @@ mod export_destination_tests {
     /// cannot see ink that lands below the media box.
     #[gtktest::test]
     fn a_table_row_taller_than_a_page_exports_every_word_of_its_cell() {
+        let _teardown = crate::window::testkit::Teardown::new();
         const WORDS: usize = 900;
         let Some(pdftotext) = pdftotext() else {
             println!("SKIPPED [TDD 25.16]: no `pdftotext` on this host to read the text layer");
@@ -374,6 +378,7 @@ mod export_destination_tests {
     /// whose layout has been dropped turns this red with exactly the U+FB0x forms.
     #[gtktest::test]
     fn a_table_cell_with_ligatures_extracts_byte_exact_like_body_text() {
+        let _teardown = crate::window::testkit::Teardown::new();
         const CELL: &str = "office fifty | waffle flow";
         let Some(pdftotext) = pdftotext() else {
             println!("SKIPPED [TDD 25.18]: no `pdftotext` on this host to read the text layer");
@@ -427,6 +432,7 @@ mod export_destination_tests {
     /// `pangospan::code`, the block's from this sink.
     #[gtktest::test]
     fn hangul_exports_in_a_face_that_draws_it_rather_than_as_tofu() {
+        let _teardown = crate::window::testkit::Teardown::new();
         const KOREAN: &str = "한국어 텍스트입니다";
         // Both scripts the fixture carries: a host with a Korean face and no Japanese one
         // would fail on the kanji, which is not what this asks.
@@ -526,6 +532,7 @@ mod export_destination_tests {
     /// of the same shape.
     #[gtktest::test]
     fn a_combining_mark_prints_on_its_letter_and_extracts_uncomposed() {
+        let _teardown = crate::window::testkit::Teardown::new();
         const LINE: &str = "Espan\u{303}a, cafe\u{301}";
         let md = format!("# Man\u{303}ana\n\n{LINE}\n\nq\u{323}\n");
         let dir = tempfile::tempdir().expect("temp dir");

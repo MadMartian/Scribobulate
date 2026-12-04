@@ -64,6 +64,7 @@ fn step(win: &ApplicationWindow, dir: SearchDir) {
 /// it too, because the expansion moves every offset below the block.
 #[gtktest::test]
 fn expanding_a_fold_above_the_current_match_keeps_find_next_in_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = test_app("com.extollit.scribobulate.integrationtest.findcursorfold");
     let win = crate::window::new_window(&app, "IT-findcursorfold", MD, None);
     win.change_action_state("view-mode", &"preview".to_variant());
@@ -135,5 +136,4 @@ fn expanding_a_fold_above_the_current_match_keeps_find_next_in_place() {
         Some(offset_of(&view, "note at the very end")),
         "Find Next must land on the next match in the document"
     );
-    win.destroy();
 }

@@ -404,6 +404,7 @@ mod gtk_integration_tests {
     /// ellipsizing, the longer notice asks for about three times the width.
     #[gtktest::test]
     fn a_long_info_notice_stops_growing_at_the_cap() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let toast = make_info_toast();
         let natural = |text: &str| {
             toast.show(Icon::DialogWarning.name(), text, Duration::from_secs(60));

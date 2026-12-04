@@ -1200,7 +1200,9 @@ rule.
   enabled-state source (`focushere::update_state`), the two directed actions and the
   either one share a single implementation per direction, and its shortcut reaches the
   menu hint, the toolbar tooltip and the Keyboard Shortcuts window from the keymap.
-  The context-menu rows carry no shortcut hint: they are not `win.focus-here`.
+  The context-menu row shows `win.focus-here`'s shortcut hint (**operator, 2026-12-04**):
+  right-clicking a pane focuses it, so from there the shortcut goes the same way as the row,
+  and a row without the hint hid a working shortcut that the menu's other rows would show.
 
 - **No toolbar button for the "no state to show" command family** — **GRANTED
   (operator, 2026-08-15).** The Action CAMs' "Other action" column requires a toolbar

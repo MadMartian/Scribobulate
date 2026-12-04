@@ -2334,6 +2334,7 @@ mod gtk_integration_tests {
     /// count was always right; it was the tint that was said to be absent.
     #[gtktest::test]
     fn an_annotated_match_carries_the_same_search_highlight_as_a_plain_one() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.annotfind"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -2385,7 +2386,6 @@ mod gtk_integration_tests {
              match {plain_term} — a match that is counted but not visibly marked \
              reads to the user as 'find ignores annotated text'"
         );
-        window.destroy();
     }
 
     /// A body mention of "cell" plus a one-row table whose cell also says "cell", so
@@ -2406,6 +2406,7 @@ mod gtk_integration_tests {
     /// is a direct-child `GtkLabel` now; this pins that a link-only cell stays one.
     #[gtktest::test]
     fn find_matches_a_pure_link_cell_caption() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let view = view_of(crate::preview::render(
             None,
             MD_LINK_CELL,
@@ -2443,6 +2444,7 @@ mod gtk_integration_tests {
     /// findable at all: they are, everywhere but the pure-link cell that was fixed.
     #[gtktest::test]
     fn find_matches_link_text_outside_a_table() {
+        let _teardown = crate::window::testkit::Teardown::new();
         const MD_LINKS: &str = "# See the [Handbook](https://example.com/1)\n\n\
              A paragraph with the [Handbook](https://example.com/2) in it.\n\n\
              - a list item linking the [Handbook](https://example.com/3)\n\n\
@@ -2492,6 +2494,7 @@ mod gtk_integration_tests {
     /// transient `<span>` wrapper — the two-step revert the repaint force relies on).
     #[gtktest::test]
     fn clearing_find_highlight_is_in_place_and_leaves_cells_clean() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let view = view_of(crate::preview::render(
             None,
             MD,
@@ -2596,6 +2599,7 @@ mod gtk_integration_tests {
     /// the previous render's offsets and cell labels).
     #[gtktest::test]
     fn the_preview_hit_list_is_built_once_per_buffer_and_query() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let pane = crate::preview::render(
             None,
             MD,
@@ -2713,6 +2717,7 @@ mod gtk_integration_tests {
     /// `view_serial` fails this (serves the stale MD1 hits again).
     #[gtktest::test]
     fn stale_generation_collision_serves_old_hits_after_fresh_preview_widget_reload() {
+        let _teardown = crate::window::testkit::Teardown::new();
         const MD1: &str = "Zone alpha here.\n\n| Head |\n|---|\n| alpha token cell |\n";
         const MD2: &str = "Extra prelude line shifts every offset.\n\n\
              Zone beta moved elsewhere.\n\n| Head |\n|---|\n| beta swapped cell |\n";
@@ -2824,6 +2829,7 @@ mod gtk_integration_tests {
     /// tests above, not by this one.
     #[gtktest::test]
     fn the_editor_find_cursor_names_the_occurrence_it_landed_on() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.findcursor"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -2899,8 +2905,6 @@ mod gtk_integration_tests {
         // …and wraps back to the first, still by the engine's numbering.
         super::do_find_next(&window, sc, super::SearchDir::Forward);
         assert_eq!(st.find_cursor.get(), super::FindCursor::Editor(1));
-
-        window.destroy();
     }
 
     /// Whether `buf` carries the all-matches highlight tag anywhere.
@@ -2930,6 +2934,7 @@ mod gtk_integration_tests {
     /// `re_render_all_windows` leaves the re-rendered buffer untagged and fails this.
     #[gtktest::test]
     fn theme_re_render_preserves_preview_find_highlights() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.findtheme"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -2968,8 +2973,6 @@ mod gtk_integration_tests {
             "the find highlights must survive a theme re-render — the boundary must re-apply \
              them (GTK4Rs/AP-47), not leave the pane bare until the user cycles matches"
         );
-
-        window.destroy();
     }
 
     /// A **view-mode switch** (preview → edit → preview) must NOT erase the preview
@@ -2979,6 +2982,7 @@ mod gtk_integration_tests {
     /// re-apply them. Mutation check: removing that call from `viewactions.rs` fails this.
     #[gtktest::test]
     fn mode_switch_preserves_preview_find_highlights() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.findmode"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -3004,8 +3008,6 @@ mod gtk_integration_tests {
             "the find highlights must survive a mode switch — the view-mode boundary must \
              re-apply them (GTK4Rs/AP-47)"
         );
-
-        window.destroy();
     }
     /// A document whose only occurrence of "needle" is inside a COLLAPSED disclosure.
     ///
@@ -3028,6 +3030,7 @@ mod gtk_integration_tests {
     /// TDD 11.8 already names as worse than not acting.
     #[gtktest::test]
     fn find_counts_a_match_inside_a_collapsed_disclosure() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = crate::window::testkit::test_app(
             "com.extollit.scribobulate.integrationtest.findhidden",
         );
@@ -3047,7 +3050,6 @@ mod gtk_integration_tests {
             1,
             "a match the reader cannot see is still a match in the document"
         );
-        window.destroy();
     }
 
     /// **A term the SHORT preview happens to show is still counted exactly once.**
@@ -3061,6 +3063,7 @@ mod gtk_integration_tests {
     /// the preview's limit specifically so this interaction never arises there.
     #[gtktest::test]
     fn a_match_inside_the_body_preview_is_not_double_counted() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let md = concat!(
             "<details>\n<summary>Closed block</summary>\n\n",
             "a short needle body\n\n",
@@ -3089,13 +3092,13 @@ mod gtk_integration_tests {
             "one real occurrence must count once, whether or not it happens to sit \
              inside the shown preview fragment"
         );
-        window.destroy();
     }
 
     /// The other half: stepping onto that match EXPANDS the block and lands on the
     /// real occurrence, which is then an ordinary highlighted body hit.
     #[gtktest::test]
     fn stepping_onto_a_hidden_match_expands_the_block_and_lands_on_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = crate::window::testkit::test_app(
             "com.extollit.scribobulate.integrationtest.findhiddenstep",
         );
@@ -3136,7 +3139,6 @@ mod gtk_integration_tests {
             ),
             "the cursor names the match, not the hidden placeholder it replaced"
         );
-        window.destroy();
     }
 
     /// **F-AP-B-104: the resume must start BELOW the summary's own text.**
@@ -3151,6 +3153,7 @@ mod gtk_integration_tests {
     /// against the unfixed code.
     #[gtktest::test]
     fn a_query_matching_the_summary_too_still_resumes_inside_the_block() {
+        let _teardown = crate::window::testkit::Teardown::new();
         const MD_BOTH: &str = concat!(
             "Visible prose with no match.\n\n",
             "<details>\n<summary>A needle in the summary</summary>\n\n",
@@ -3199,7 +3202,6 @@ mod gtk_integration_tests {
             "the reader was resumed BELOW the summary line, not back onto it — the \
              summary's own match is above the cursor: {above:?}"
         );
-        window.destroy();
     }
 
     /// A match inside a disclosure nested in ANOTHER collapsed disclosure. Expanding
@@ -3207,6 +3209,7 @@ mod gtk_integration_tests {
     /// enough — the resume re-enters until the match is genuinely on the page.
     #[gtktest::test]
     fn a_match_two_collapsed_levels_deep_is_reached_in_one_step() {
+        let _teardown = crate::window::testkit::Teardown::new();
         const MD_NESTED: &str = concat!(
             "<details>\n<summary>Outer</summary>\n\n",
             "<details>\n<summary>Inner</summary>\n\n",
@@ -3244,7 +3247,6 @@ mod gtk_integration_tests {
                     .contains("needle")
             },
         );
-        window.destroy();
     }
 
     /// Two collapsed blocks: find's target sits in the first, the reader's click
@@ -3266,6 +3268,7 @@ mod gtk_integration_tests {
     /// expand. Drives that exact order through the production paths.
     #[gtktest::test]
     fn a_disclosure_still_expands_after_reload_theme_switch_and_find_step() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let logs = crate::testlog::capture();
         let app = crate::window::testkit::test_app(
             "com.extollit.scribobulate.integrationtest.reloadthemefind",
@@ -3340,13 +3343,13 @@ mod gtk_integration_tests {
             expanded,
             "the second block must expand when its control is activated"
         );
-        window.destroy();
     }
 
     /// Variant: the reader COLLAPSES the block find just revealed, then tries to
     /// expand it again — the transition pair the report describes.
     #[gtktest::test]
     fn the_find_revealed_block_can_be_collapsed_and_expanded_again() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let logs = crate::testlog::capture();
         let app = crate::window::testkit::test_app(
             "com.extollit.scribobulate.integrationtest.reloadthemefind2",
@@ -3396,7 +3399,6 @@ mod gtk_integration_tests {
             reopened,
             "the block must expand again when its control is activated"
         );
-        window.destroy();
     }
 
     /// Activate the `nth` disclosure control in the live preview, as a click does.
@@ -3430,6 +3432,7 @@ mod gtk_integration_tests {
     /// resolve to the wrong control, or to none.
     #[gtktest::test]
     fn the_summary_line_map_survives_reload_theme_switch_and_find() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = crate::window::testkit::test_app(
             "com.extollit.scribobulate.integrationtest.reloadthemefind3",
         );
@@ -3472,13 +3475,13 @@ mod gtk_integration_tests {
             texts.iter().any(|t| t.contains("Second closed block")),
             "the map must name the second summary's OWN line: {texts:?}"
         );
-        window.destroy();
     }
 
     /// The same sequence in SPLIT mode, where the editor buffer is the authoritative
     /// source and the live-preview debounce owns the fold epoch.
     #[gtktest::test]
     fn a_disclosure_still_expands_in_split_mode_after_reload_theme_and_find() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let logs = crate::testlog::capture();
         let app = crate::window::testkit::test_app(
             "com.extollit.scribobulate.integrationtest.reloadthemefind4",
@@ -3522,6 +3525,5 @@ mod gtk_integration_tests {
         );
         assert!(expanded, "the second block must expand in split mode too");
         let _ = st;
-        window.destroy();
     }
 }

@@ -510,6 +510,7 @@ mod gtk_integration_tests {
     /// pre-existing `show-unsafe-images` line in this same function).
     #[gtktest::test]
     fn switching_tabs_flips_both_toggle_mirrors_to_the_newly_active_tabs_values() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.switch"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -553,8 +554,6 @@ mod gtk_integration_tests {
             bool_action_state(&window, "show-unsafe-images", false),
             "same requirement for the pre-existing show-unsafe-images toggle"
         );
-
-        window.destroy();
     }
 
     /// The replace field is one widget shared by every tab, so it must be re-derived
@@ -564,6 +563,7 @@ mod gtk_integration_tests {
     /// `resync_find_bar_for_tab` fails the second assertion.
     #[gtktest::test]
     fn each_tab_keeps_its_own_replace_text() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.replacetext"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -588,8 +588,6 @@ mod gtk_integration_tests {
         chrome.tabs.focus_page(&tab_a.content_box);
         assert_eq!(chrome.replace_entry.text(), "alpha-replacement");
         assert_eq!(*tab_a.replace_text.borrow(), "alpha-replacement");
-
-        window.destroy();
     }
 
     /// Read the live `win.view-mode` action's string state.
@@ -616,6 +614,7 @@ mod gtk_integration_tests {
     /// one too); the `view-mode` ACTION state is what proves the replay ran.
     #[gtktest::test]
     fn a_deferred_split_tab_replays_its_layout_on_first_activation() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.deferredsplit"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -674,8 +673,6 @@ mod gtk_integration_tests {
             !chrome.tabs.tab_busy(&tab_b.content_box),
             "the busy spinner must be cleared once the tab has materialized"
         );
-
-        window.destroy();
     }
 
     /// The background pre-render pump warms a PLAIN-preview deferred tab but
@@ -686,6 +683,7 @@ mod gtk_integration_tests {
     /// tab and it would replay Split onto whatever tab is ACTIVE, corrupting it.
     #[gtktest::test]
     fn the_prerender_pump_warms_preview_tabs_but_skips_non_default_ones() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.pumpgate"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -742,7 +740,5 @@ mod gtk_integration_tests {
             !chrome.tabs.tab_busy(&tab_s.content_box),
             "a tab the pump leaves for activation must not keep spinning"
         );
-
-        window.destroy();
     }
 }

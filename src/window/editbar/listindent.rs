@@ -170,6 +170,7 @@ mod gtk_integration_tests {
 
     #[gtktest::test]
     fn tab_nests_a_list_item_and_shift_tab_lifts_it_in_one_undo_step_each() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (buf, view) = editor("- a\n- b");
         buf.place_cursor(&buf.end_iter());
         assert!(press(&view, gdk::Key::Tab, gdk::ModifierType::empty()));
@@ -197,6 +198,7 @@ mod gtk_integration_tests {
     /// exactly those keys, each for the command it is listed under.
     #[gtktest::test]
     fn the_handler_takes_the_keys_the_shortcuts_window_shows() {
+        let _teardown = crate::window::testkit::Teardown::new();
         for k in crate::app::EDITOR_KEYS.iter() {
             let (keyval, mods) = gtk::accelerator_parse(k.accel).expect("parseable");
             let want = match k.target {
@@ -210,6 +212,7 @@ mod gtk_integration_tests {
 
     #[gtktest::test]
     fn tab_off_a_list_item_is_left_to_the_editor() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (buf, view) = editor("plain");
         buf.place_cursor(&buf.end_iter());
         assert!(!press(&view, gdk::Key::Tab, gdk::ModifierType::empty()));
@@ -218,6 +221,7 @@ mod gtk_integration_tests {
 
     #[gtktest::test]
     fn tab_on_an_item_that_cannot_move_is_claimed_and_changes_nothing() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (buf, view) = editor("- a");
         buf.place_cursor(&buf.end_iter());
         assert!(press(&view, gdk::Key::Tab, gdk::ModifierType::empty()));
@@ -227,6 +231,7 @@ mod gtk_integration_tests {
 
     #[gtktest::test]
     fn a_read_only_editor_keeps_its_tab() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (buf, view) = editor("- a\n- b");
         view.set_editable(false);
         buf.place_cursor(&buf.end_iter());

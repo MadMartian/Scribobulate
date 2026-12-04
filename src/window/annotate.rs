@@ -425,6 +425,7 @@ mod gtk_integration_tests {
     /// a change inside, and straddling, multi-byte runs.
     #[gtktest::test]
     fn splice_minimal_is_char_exact_across_multibyte_runs() {
+        let _teardown = crate::window::testkit::Teardown::new();
         for (old, new) in [
             // Change entirely inside a run of multi-byte chars.
             ("café ☕ déjà vu", "café 🍵 déjà vu"),
@@ -472,6 +473,7 @@ mod gtk_integration_tests {
     /// create arm of `apply_annotation_edit` past the landing module and its half fails.
     #[gtktest::test]
     fn no_annotation_is_ever_written_into_front_matter() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let fm = "---\ntitle: Hello\n---\n\nBody.\n";
         let after = "---\ntitle: Hello\n---\n{>>note<<}\n\nBody.\n";
 
@@ -536,6 +538,7 @@ mod gtk_integration_tests {
     /// post-edit count stays 1.
     #[gtktest::test]
     fn annotating_in_preview_only_mode_refreshes_the_sidebar_viewer() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use gtk::prelude::*;
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.previewannrefresh"),
@@ -568,14 +571,13 @@ mod gtk_integration_tests {
             "annotating in preview-only mode must refresh the sidebar viewer immediately \
              (TDD 20.17 / Derived-view CAM), not leave it stale at 1"
         );
-
-        window.destroy();
     }
 
     /// TDD 17.55: Next/Previous Annotation are enabled iff the document has an
     /// annotation, and follow it as annotations come and go (annotate, undo, redo).
     #[gtktest::test]
     fn annotation_walk_is_enabled_only_while_the_document_has_an_annotation() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use gtk::prelude::*;
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.annotationwalkgate"),
@@ -599,7 +601,7 @@ mod gtk_integration_tests {
             walk_enabled(&annotated),
             "a document opened with an annotation enables the walk"
         );
-        annotated.destroy();
+        crate::window::testkit::teardown([annotated], ());
 
         let window = crate::window::new_window(&app, "IT", "alpha beta", None);
         let st = state(&window).expect("state after new_window");
@@ -621,12 +623,11 @@ mod gtk_integration_tests {
         );
         window.lookup_action("redo").unwrap().activate(None);
         assert!(walk_enabled(&window), "redoing it enables the walk again");
-
-        window.destroy();
     }
 
     #[gtktest::test]
     fn undo_redo_are_enabled_in_preview_mode_after_annotating() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use gtk::prelude::*;
         // A window opens in Preview mode (editor not visible). Annotations are the
         // one document mutation reachable there (preview selection → Annotate), so
@@ -662,8 +663,6 @@ mod gtk_integration_tests {
             action_enabled(&window, "redo"),
             "redo must be enabled in preview mode after undoing the annotation"
         );
-
-        window.destroy();
     }
 
     /// A preview-only window over a 400-paragraph document with the editor caret parked
@@ -753,6 +752,7 @@ mod gtk_integration_tests {
     /// fallback) fails here.
     #[gtktest::test]
     fn undoing_an_annotation_in_preview_mode_reveals_the_annotation_not_the_caret() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use gtk::prelude::*;
         let (window, st) = annotated_mid_document_with_the_caret_at_the_end("offscreen");
         let preview = preview_of(&st);
@@ -778,7 +778,6 @@ mod gtk_integration_tests {
             "undo must reveal the undone annotation (preview line {line}); \
              lines {top}..={bottom} are on screen"
         );
-        window.destroy();
     }
 
     /// The reported scenario of 9.16c: the reader annotates a paragraph ON SCREEN, so
@@ -786,6 +785,7 @@ mod gtk_integration_tests {
     /// than jumping to the document's end where the editor caret sits.
     #[gtktest::test]
     fn undoing_an_on_screen_annotation_in_preview_mode_holds_the_preview() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use gtk::prelude::*;
         let (window, st) = annotated_mid_document_with_the_caret_at_the_end("onscreen");
         let preview = preview_of(&st);
@@ -818,11 +818,11 @@ mod gtk_integration_tests {
             "the undone annotation was on screen, so the preview must hold; its top line \
              went from {top} to {now_top}"
         );
-        window.destroy();
     }
 
     #[gtktest::test]
     fn redo_then_new_annotation_are_two_independent_undo_steps() {
+        let _teardown = crate::window::testkit::Teardown::new();
         // Repro of the reported bug: annotate, undo, redo, annotate again — then a
         // single Undo must revert ONLY the second annotation, not both.
         let b = undo_enabled_buf("alpha beta");
@@ -859,6 +859,7 @@ mod gtk_integration_tests {
 
     #[gtktest::test]
     fn an_annotation_edit_is_a_single_undoable_step() {
+        let _teardown = crate::window::testkit::Teardown::new();
         // Mirror the real editor buffer: undo enabled, initial text loaded as an
         // irreversible baseline (as build_tab_editor does), so only the annotation
         // edit is on the stack.
@@ -898,6 +899,7 @@ mod gtk_integration_tests {
     /// the one after.
     #[gtktest::test]
     fn adjacent_insertions_undo_one_at_a_time() {
+        let _teardown = crate::window::testkit::Teardown::new();
         for (text, first, second) in [
             (
                 "A {==c==} x",
@@ -927,6 +929,7 @@ mod gtk_integration_tests {
 
     #[gtktest::test]
     fn create_highlight_wraps_the_selected_source_range() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let b = buf_with("the earth is flat here");
         apply_annotation_edit(&b, highlight_in(&text_of(&b), 13..17, "citation needed"));
         assert_eq!(
@@ -943,6 +946,7 @@ mod gtk_integration_tests {
     /// first `the` gets the comment.
     #[gtktest::test]
     fn a_comment_whose_target_lost_its_neighbours_writes_nothing() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let b = buf_with("the cat. the dog.");
         let edit = highlight_in(&text_of(&b), 9..12, "which one?");
         b.set_text("the cat. the cow.");
@@ -970,6 +974,7 @@ mod gtk_integration_tests {
 
     #[gtktest::test]
     fn remove_then_edit_round_trip_via_the_buffer() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let b = buf_with("a {==claim==}{>>old note<<} b");
         let cur = text_of(&b);
         let (construct, _) = anchored(&cur);
@@ -1008,6 +1013,7 @@ mod gtk_integration_tests {
     /// and the CriticMarkup left half-open.
     #[gtktest::test]
     fn remove_after_an_edit_elsewhere_still_removes_the_right_construct() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let b = buf_with("alpha {==beta==}{>>note<<} gamma");
         // The card captures the construct as it stands now.
         let (construct, keep) = anchored(&text_of(&b));
@@ -1033,6 +1039,7 @@ mod gtk_integration_tests {
     /// clean no-op — the buffer must be left exactly as it was.
     #[gtktest::test]
     fn remove_whose_construct_is_gone_is_a_no_op_not_a_panic() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let b = buf_with("alpha {==beta==}{>>note<<} gamma");
         let (construct, keep) = anchored(&text_of(&b));
         // Someone deletes the annotation by hand (or an undo takes it away).
@@ -1056,6 +1063,7 @@ mod gtk_integration_tests {
     /// occurs all over a real document and could not be re-located on its own.
     #[gtktest::test]
     fn edit_after_an_edit_elsewhere_still_targets_the_right_comment() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let b = buf_with("alpha {==beta==}{>>note<<} gamma {>>note<<}");
         let cur = text_of(&b);
         let at = cur.find("{==").unwrap()..cur.find("<<}").unwrap() + 3;
@@ -1084,6 +1092,7 @@ mod gtk_integration_tests {
     /// `say {==hello {++==}{>>c<<}there++} now`.
     #[gtktest::test]
     fn a_claim_ending_where_an_insertion_begins_never_splits_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let src = "say hello {++there++} now";
         let buf = undo_enabled_buf(src);
         let range = src.find("hello").unwrap()..src.find("there").unwrap();
@@ -1099,6 +1108,7 @@ mod gtk_integration_tests {
     /// appears (the pump below times out).
     #[gtktest::test]
     fn annotating_inside_a_comment_is_refused_with_a_notice() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use gtk::prelude::*;
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.annotateincomment"),
@@ -1148,6 +1158,5 @@ mod gtk_integration_tests {
             src,
             "nothing is written"
         );
-        window.destroy();
     }
 }

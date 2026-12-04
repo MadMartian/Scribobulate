@@ -36,6 +36,7 @@ fn drive_save_as(window: &ApplicationWindow, st: &Rc<TabState>, path: std::path:
 fn save_as_titles_the_window_by_the_one_shared_formula() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("saveastitle");
         let window = crate::window::new_window(&app, "IT", "content\n", None);
         let st = state(&window).expect("state");
@@ -47,7 +48,6 @@ fn save_as_titles_the_window_by_the_one_shared_formula() {
             Some(winstate::window_title_for_tabs(1, Some("saved-as.md")).as_str()),
             "Save As must produce the same title the open/restore/link paths do"
         );
-        window.destroy();
     });
 }
 
@@ -68,6 +68,7 @@ fn save_as_titles_the_window_by_the_one_shared_formula() {
 fn save_as_in_a_multi_tab_window_keeps_the_count_title() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("saveasmultitab");
         let window = crate::window::new_window(&app, "IT", "content\n", None);
         let first = state(&window).expect("state");
@@ -104,7 +105,6 @@ fn save_as_in_a_multi_tab_window_keeps_the_count_title() {
             "the sibling count must survive a Save As, got {:?}",
             window.title()
         );
-        window.destroy();
     });
 }
 
@@ -131,6 +131,7 @@ fn save_as_in_a_multi_tab_window_keeps_the_count_title() {
 fn a_modal_confirmation_carries_a_window_title() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("dialogtitle");
         let window = crate::window::new_window(&app, "IT", "content\n", None);
 
@@ -161,9 +162,6 @@ fn a_modal_confirmation_carries_a_window_title() {
             "a confirmation built with no title renders as a lone '.' on the \
              native Win32 frame"
         );
-
-        opened[0].destroy();
-        window.destroy();
     });
 }
 
@@ -192,6 +190,7 @@ fn modal_transients_of(window: &ApplicationWindow) -> Vec<gtk::Window> {
 fn a_second_save_while_one_is_in_flight_is_dropped_not_raced() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let doc = dir.path().join("busy.md");
         std::fs::write(&doc, "start\n").unwrap();
         let app = gtk::Application::new(
@@ -221,7 +220,6 @@ fn a_second_save_while_one_is_in_flight_is_dropped_not_raced() {
              text — two writes allowed to race can disagree, and the application \
              then believes it saved something it did not (C1)"
         );
-        window.destroy();
     });
 }
 
@@ -251,6 +249,7 @@ fn a_second_save_while_one_is_in_flight_is_dropped_not_raced() {
 fn a_guard_read_our_own_save_overtook_is_re_read_not_challenged() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let doc = dir.path().join("overtaken.md");
         std::fs::write(&doc, "start\n").unwrap();
         let app = test_app("saveovertaken");
@@ -301,7 +300,6 @@ fn a_guard_read_our_own_save_overtook_is_re_read_not_challenged() {
             "the guard's second read agreed with the baseline, so the text the user \
              pressed Save on is what reached disk"
         );
-        window.destroy();
     });
 }
 
@@ -322,6 +320,7 @@ fn a_guard_read_our_own_save_overtook_is_re_read_not_challenged() {
 fn a_save_lands_even_while_the_watcher_keeps_claiming() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let doc = dir.path().join("churn.md");
         std::fs::write(&doc, "start\n").unwrap();
         let app = gtk::Application::new(
@@ -358,7 +357,6 @@ fn a_save_lands_even_while_the_watcher_keeps_claiming() {
             std::fs::read_to_string(&doc).unwrap(),
             "written despite the churn\n"
         );
-        window.destroy();
     });
 }
 
@@ -380,6 +378,7 @@ fn a_save_lands_even_while_the_watcher_keeps_claiming() {
 fn a_completed_save_supersedes_a_read_that_was_already_in_flight() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let doc = dir.path().join("raced.md");
         std::fs::write(&doc, "on disk before the save\n").unwrap();
 
@@ -414,8 +413,6 @@ fn a_completed_save_supersedes_a_read_that_was_already_in_flight() {
              buffer AND records it as clean, so the tab reads clean while \
              differing from its own file"
         );
-
-        window.destroy();
     });
 }
 
@@ -433,6 +430,7 @@ fn a_completed_save_supersedes_a_read_that_was_already_in_flight() {
 fn the_close_prompt_save_path_writes_and_reports_back() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let doc = dir.path().join("closing.md");
         std::fs::write(&doc, "before\n").unwrap();
 
@@ -463,8 +461,6 @@ fn the_close_prompt_save_path_writes_and_reports_back() {
         );
         assert_eq!(std::fs::read_to_string(&doc).unwrap(), "after\n");
         assert!(!st.is_dirty(), "the tab is clean once the write lands");
-
-        window.destroy();
     });
 }
 
@@ -484,6 +480,7 @@ fn the_close_prompt_save_path_writes_and_reports_back() {
 fn a_save_reaches_disk_retires_the_snapshot_and_reopens_the_gate() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let doc = dir.path().join("doc.md");
         std::fs::write(&doc, "original\n").unwrap();
 
@@ -563,8 +560,6 @@ fn a_save_reaches_disk_retires_the_snapshot_and_reopens_the_gate() {
             "a saved document is clean, so its crash-recovery snapshot must go: \
              leaving it resurrects already-saved work as unsaved after a crash"
         );
-
-        window.destroy();
     });
 }
 
@@ -575,6 +570,7 @@ fn a_save_reaches_disk_retires_the_snapshot_and_reopens_the_gate() {
 fn save_all_saves_every_dirty_titled_tab_and_tracks_any_dirty() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let a_path = dir.path().join("a.md");
         let b_path = dir.path().join("b.md");
         std::fs::write(&a_path, "a0\n").unwrap();
@@ -621,8 +617,6 @@ fn save_all_saves_every_dirty_titled_tab_and_tracks_any_dirty() {
                 .is_some_and(|a| !a.is_enabled()),
             "Save All disabled when every tab is clean"
         );
-
-        window.destroy();
     });
 }
 
@@ -652,6 +646,7 @@ fn tooltips_under(widget: &gtk::Widget, out: &mut Vec<String>) {
 fn save_as_into_another_folder_re_resolves_the_previews_images() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (from, to) = (dir.path().join("from"), dir.path().join("to"));
         std::fs::create_dir_all(&from).unwrap();
         std::fs::create_dir_all(&to).unwrap();
@@ -691,6 +686,5 @@ fn save_as_into_another_folder_re_resolves_the_previews_images() {
              the old folder's picture: {:?}",
             placeholders()
         );
-        window.destroy();
     });
 }

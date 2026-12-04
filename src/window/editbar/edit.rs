@@ -112,6 +112,7 @@ mod gtk_integration_tests {
     /// which is exactly why this survived.
     #[gtktest::test]
     fn redo_then_format_edit_are_two_independent_undo_steps() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let b = undo_enabled_source_buf("alpha beta");
         let base = text_of(&b);
 
@@ -223,6 +224,7 @@ mod line_ending_tests {
 
     #[gtktest::test]
     fn every_block_command_on_a_crlf_document_matches_its_lf_twin() {
+        let _teardown = crate::window::testkit::Teardown::new();
         for lf in LF_DOCS {
             let crlf = lf.replace('\n', "\r\n");
             for cmd in BLOCK_CMDS {
@@ -239,6 +241,7 @@ mod line_ending_tests {
     /// through the same insert hook, restore each side exactly.
     #[gtktest::test]
     fn heading_on_a_crlf_line_keeps_its_crlf_and_adds_no_blank_line() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let doc = "first line\r\nsecond line here\r\nthird\r\nfourth\r\n";
         let want = "first line\r\n# second line here\r\nthird\r\nfourth\r\n";
         assert_eq!(run(doc, FormatCmd::Heading(1), 1, 0), want);
@@ -255,6 +258,7 @@ mod line_ending_tests {
     /// CRLF line stays CRLF and the LF lines stay LF.
     #[gtktest::test]
     fn a_block_command_on_a_mixed_document_keeps_each_lines_ending() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let doc = "one\ntwo\r\nthree\n";
         for cmd in &BLOCK_CMDS[..6] {
             let out = run(doc, *cmd, 1, 0);
@@ -287,6 +291,7 @@ mod line_ending_tests {
     /// `quote line` — not a phantom empty line the next line-targeted command hits.
     #[gtktest::test]
     fn heading_with_the_caret_on_a_crlf_line_adds_no_phantom_buffer_line() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let doc = "head line\r\n\r\nquote line\r\n\r\nbullet a\r\nbullet b\r\n";
         let buf = armed_buf(doc);
         let lines = buf.line_count();
@@ -309,6 +314,7 @@ mod line_ending_tests {
     /// replay through the same insertion path.
     #[gtktest::test]
     fn no_block_command_on_a_crlf_document_leaves_a_phantom_buffer_line() {
+        let _teardown = crate::window::testkit::Teardown::new();
         for lf in LF_DOCS {
             let crlf = lf.replace('\n', "\r\n");
             for cmd in BLOCK_CMDS {
@@ -331,6 +337,7 @@ mod line_ending_tests {
     /// it as one line ending, as the file will.
     #[gtktest::test]
     fn a_paste_ending_in_cr_before_a_lf_adds_no_phantom_buffer_line() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let buf = armed_buf("one\ntwo\n");
         buf.place_cursor(&buf.iter_at_offset(3));
         buf.insert_at_cursor("x\r");

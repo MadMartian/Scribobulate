@@ -673,6 +673,7 @@ mod assembly_tests {
     /// ASSEMBLY, one assertion per wire, so a mutation names which line died.
     #[gtktest::test]
     fn every_editor_this_application_builds_arrives_fully_wired() {
+        let _teardown = crate::window::testkit::Teardown::new();
         // A lone CR and a CRLF in one document: the repair must eat the first and spare
         // the second, which is the whole of the line-ending contract in one fixture.
         let (buf, view) = build_tab_editor("alpha\rbeta\r\ngamma");
@@ -747,6 +748,7 @@ mod mark_filter_tests {
 
     #[gtktest::test]
     fn a_mark_other_than_the_caret_or_selection_bound_does_not_run_the_caret_handlers() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.markfilter");
         let window = crate::window::new_window(&app, "IT", "# A\n\none\ntwo\nthree\n", None);
         change_action_state(&window, "view-mode", &"edit".to_variant());
@@ -781,7 +783,6 @@ mod mark_filter_tests {
             "Ln 3, Col 1",
             "a caret move must still run them"
         );
-        window.destroy();
     }
 
     /// **TDD 9.21 — the Ln/Col indicator follows a caret that an edit carries along.**
@@ -791,6 +792,7 @@ mod mark_filter_tests {
     /// `changed` handler and this fails.
     #[gtktest::test]
     fn typing_moves_the_line_column_indicator() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.typedcaret");
         let window = crate::window::new_window(&app, "IT", "# A\n\none\n", None);
         change_action_state(&window, "view-mode", &"edit".to_variant());
@@ -807,6 +809,5 @@ mod mark_filter_tests {
             "Ln 3, Col 3",
             "the indicator must follow a caret moved by an edit"
         );
-        window.destroy();
     }
 }

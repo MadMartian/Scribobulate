@@ -9,7 +9,7 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 2. General engineering discipline that survives deleting every Scribobulate noun? → route it to `general-engineering-principles` and cite `GEP-N` at the site. **Nothing here** either — the `**Routed**` tombstones were retired 2026-09-24 the same way as the gtk4-rs stubs.
 3. Neither — Scribobulate internals, or a non-gtk4-rs dependency (Pango, GtkSourceView, pulldown-cmark, librsvg, syntect, serde/toml, the toolchain)? → it stays here, **in ≤ 6 lines**: Symptom · Root cause · Resolution · Lesson · Scribobulate · See. Extend an existing entry rather than minting a sibling for the same root cause. Route a Pango lesson on whose API *contract* it is about, and raise it before routing.
 
-**Numbers are frozen** (check 9): never renumbered, never reused; a retired entry keeps its `## N.` heading as a landing spot. Reserved gaps — do not fill: **176–179** (Windows port; holder gone, held pending operator resolution), **186** (`feat/spelling`, inbound), **276–289** (unmerged branches). **Next free number: 380**+ (358 is in use on an unmerged branch on the `improving` remote) — check this table and announce the range you claim; never derive it from the highest heading below. (It read 354 while 354 and 355 both had bodies, so a writer who obeyed it minted a duplicate — and the same sentence forbids the one check a reader would otherwise make. Check 9 can only see a duplicate after it exists. **Check 21 now asserts the one relation the header must satisfy whatever the reserved gaps are — strictly above the highest heading present** — so this line is no longer guarded by prose alone; move it in the same change that mints.)
+**Numbers are frozen** (check 9): never renumbered, never reused; a retired entry keeps its `## N.` heading as a landing spot. Reserved gaps — do not fill: **176–179** (Windows port; holder gone, held pending operator resolution), **186** (`feat/spelling`, inbound), **276–289** (unmerged branches). **Next free number: 381**+ (358 is in use on an unmerged branch on the `improving` remote) — check this table and announce the range you claim; never derive it from the highest heading below. (It read 354 while 354 and 355 both had bodies, so a writer who obeyed it minted a duplicate — and the same sentence forbids the one check a reader would otherwise make. Check 9 can only see a duplicate after it exists. **Check 21 now asserts the one relation the header must satisfy whatever the reserved gaps are — strictly above the highest heading present** — so this line is no longer guarded by prose alone; move it in the same change that mints.)
 
 **Growth** is gated in bytes (check 11). The ratchet only tightens; consolidate in the change that trips it.
 
@@ -108,6 +108,7 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 | [377](#377-reducing-a-synthetic-constructs-source-span-as-markdown) | Reducing a synthetic construct's source span as Markdown | C |
 | [378](#378-each-annotation-surface-carrying-its-own-is-an-annotation-test-and-its-own-claim-quoting) | Each annotation surface carrying its own "is an annotation" test and its own claim quoting | C |
 | [379](#379-proving-a-multi-process-fix-with-a-renamed-copy-of-the-binary--the-liveness-check-matches-the-process-name) | Proving a multi-process fix with a renamed copy of the binary — the liveness check matches the process name | C |
+| [380](#380-trusting-a-closed-tabs-gtksourceview-to-finalize-once-its-line-renderer-is-gone--the-gutters-last-frame-cache-still-holds-it) | Trusting a closed tab's `GtkSourceView` to finalize once its line renderer is gone — the gutter's last-frame cache still holds it | C |
 
 ---
 
@@ -680,3 +681,10 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 **Resolution**: copy the build into a directory under its real name, never under a different file name.
 **Lesson**: any rig that runs a second build side by side keeps the executable's name; the app identifies its own processes by it.
 **Scribobulate**: `src/window/swaprecovery.rs`, `src/swapfile/recovery.rs` (`claim_doc_id`), `src/window/swap.rs`; TDD 22.20.
+
+## 380. Trusting a closed tab's `GtkSourceView` to finalize once its line renderer is gone — the gutter's last-frame cache still holds it
+**Symptom**: the window-teardown barrier found the editor `GtkSourceView` alive (1 ref) after every window close in which the editor had been drawn; a never-drawn editor died.
+**Root cause**: `GtkSourceGutter` keeps the last frame's `GtkSourceGutterLines`, which refs the view, until its next snapshot (`gtksourcegutter.c` `gtk_source_gutter_snapshot`, 5.4.1 and master); a closed tab is never drawn again, so view → gutter → lines → view. Found by a gdb heap scan for the view's address, then read in the source.
+**Resolution**: after removing every renderer, call the gutter's own `snapshot` vfunc once on a throwaway `GtkSnapshot`; with no renderers it clears the cache and returns.
+**Lesson**: removing the line renderer (GTK4Rs/AP-386) breaks one cycle of two; prove a release with a weak ref on the object, not by reading the fix.
+**Scribobulate**: `src/winstate/tab.rs` (`TabState`'s `Drop`, `release_gutter_lines`); `src/window/testkit.rs` (`teardown`).

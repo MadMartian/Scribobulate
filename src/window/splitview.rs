@@ -836,7 +836,8 @@ mod gtk_integration_tests {
     /// matching half; dropping the repeat halves the count.
     #[gtktest::test]
     fn a_range_or_position_change_relinks_the_scrollbar_twice() {
-        let (window, scroller, toggles) = scroller_with_counter();
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_window, scroller, toggles) = scroller_with_counter();
         let adj = scroller.vadjustment();
 
         let before = toggles.get();
@@ -863,7 +864,6 @@ mod gtk_integration_tests {
             scroller.vscrollbar().is_visible(),
             "the scrollbar ends visible"
         );
-        window.destroy();
     }
 
     /// While a button is held on the scrollbar, the repair must not hide it: unmapping
@@ -877,7 +877,8 @@ mod gtk_integration_tests {
     /// `release` fails the second.
     #[gtktest::test]
     fn a_held_scrollbar_is_not_relinked_until_the_release() {
-        let (window, scroller, toggles, gate) = scroller_with_gate();
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_window, scroller, toggles, gate) = scroller_with_gate();
         let adj = scroller.vadjustment();
 
         gate.pressed.set(true);
@@ -897,7 +898,6 @@ mod gtk_integration_tests {
             scroller.vscrollbar().is_visible(),
             "the scrollbar ends visible"
         );
-        window.destroy();
     }
 
     /// A press whose release never reaches the bar (it was unmapped mid-press) must
@@ -906,7 +906,8 @@ mod gtk_integration_tests {
     /// Mutation: drop the `connect_unmap` in `RelinkGate::install` and the press stays.
     #[gtktest::test]
     fn unmapping_the_bar_ends_a_press_whose_release_never_came() {
-        let (window, scroller, _toggles, gate) = scroller_with_gate();
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_window, scroller, _toggles, gate) = scroller_with_gate();
         gate.pressed.set(true);
         let bar = scroller.vscrollbar();
         bar.set_visible(false);
@@ -915,6 +916,5 @@ mod gtk_integration_tests {
             !gate.pressed.get(),
             "the press must end when the bar unmaps"
         );
-        window.destroy();
     }
 }

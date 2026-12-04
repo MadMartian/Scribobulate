@@ -300,11 +300,11 @@ mod gtk_integration_tests {
     /// check: dropping the `lead` call from `preview_to_heading` fails here.
     #[gtktest::test]
     fn a_heading_scroll_makes_the_preview_lead() {
-        let (window, st) = split_tab_with_the_editor_leading("panescroll.heading");
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_window, st) = split_tab_with_the_editor_leading("panescroll.heading");
         let hidden_by = preview_to_heading(&st, 1);
         assert!(hidden_by.is_empty(), "nothing hides the heading");
         assert_eq!(st.scroll.driver.get(), ScrollDriver::Preview);
-        window.destroy();
     }
 
     /// Back/Forward's route to a line makes the preview lead (ScrAP-361). Mutation
@@ -312,9 +312,9 @@ mod gtk_integration_tests {
     /// `navhistory::traverse`'s split-mode walk.
     #[gtktest::test]
     fn a_line_scroll_makes_the_preview_lead() {
-        let (window, st) = split_tab_with_the_editor_leading("panescroll.line");
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_window, st) = split_tab_with_the_editor_leading("panescroll.line");
         assert!(preview_to_line(&st, 4), "the split tab has a preview");
         assert_eq!(st.scroll.driver.get(), ScrollDriver::Preview);
-        window.destroy();
     }
 }

@@ -185,6 +185,21 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
         let Some(view) = view_weak.upgrade() else {
             return;
         };
+        // A right-click puts the reader in this pane. GTK's own press handler grabs the
+        // view's focus on every button (`gtktextview.c` `gtk_text_view_click_gesture_pressed`,
+        // 4.6.9), and claiming the press here in capture keeps that handler from running,
+        // so the grab is done here instead. The window's focus tracking
+        // (`editbar::focusgate`) then makes this the split's focused pane, which is what
+        // `win.focus-here` (Ctrl+J) leaves, so the shortcut the Focus Here row shows goes
+        // the row's way (TDD 9.41). Skipped while the focus is already inside the view —
+        // a table cell holding its own selection keeps it.
+        let focus_inside = view
+            .root()
+            .and_then(|r| r.focus())
+            .is_some_and(|f| f == *view.upcast_ref::<gtk::Widget>() || f.is_ancestor(&view));
+        if !focus_inside {
+            view.grab_focus();
+        }
 
         // Read table labels from qdata at click time so the list stays current
         // after re_render() swaps the buffer without recreating the view widget.
@@ -374,7 +389,12 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
             .into_iter()
             .find(|f| f.from_preview == on_preview)
             .map(|f| {
-                let btn = keyed_btn(&crate::app::mnem(f.label), "", "main");
+                // `win.focus-here`'s shortcut, from the keymap in force like every other
+                // row's (SSOT): opening this menu made this pane the focused one, so the
+                // shortcut leads the same way as the row (sdd/CAM.md, Focus Here grant).
+                let hint = crate::app::accel_hint(crate::app::FOCUS_HERE_TOOLBAR.accel())
+                    .unwrap_or_default();
+                let btn = keyed_btn(&crate::app::mnem(f.label), &hint, "main");
                 // Bound by NAME, so GTK drives sensitivity and activation from the one
                 // action (POLICY SSOT / ScrAP-9); the click only dismisses the menu.
                 btn.set_action_name(Some(f.action));
@@ -740,6 +760,7 @@ mod gtk_integration_tests {
     fn closing_the_window_with_the_document_menu_open_releases_the_menu() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let (win, view) = document_window("docmenuclose", "# H\n\ntext\n");
             let menu = open_document_menu(&win, &view);
             drop(view);
@@ -760,6 +781,7 @@ mod gtk_integration_tests {
     fn closing_the_document_menu_frees_its_body() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let (win, view) = document_window("docmenufree", "# H\n\ntext\n");
             let (menu, stack) = {
                 let menu = open_document_menu(&win, &view);
@@ -794,7 +816,6 @@ mod gtk_integration_tests {
                 "the document menu's body outlived the menu: something it owns holds it"
             );
             drop(view);
-            win.destroy();
         });
     }
 
@@ -812,6 +833,7 @@ mod gtk_integration_tests {
     fn the_document_menus_change_case_row_follows_the_change_case_actions() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let (win, view) = document_window("docmenucase", "# H\n\ntext\n");
             let menu = open_document_menu(&win, &view);
             let row = || {
@@ -834,7 +856,6 @@ mod gtk_integration_tests {
             menu.popdown();
             drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
             drop(view);
-            win.destroy();
         });
     }
 
@@ -859,6 +880,7 @@ mod gtk_integration_tests {
     fn each_panes_menu_offers_its_own_focus_here_beneath_select_all() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let (win, view) = document_window("docmenufocus", "# H\n\ntext\n");
             crate::window::change_action_state(&win, "view-mode", &"split".to_variant());
             let view = crate::window::zoom::get_preview_view(&win).unwrap_or(view);
@@ -891,7 +913,112 @@ mod gtk_integration_tests {
                 drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
             }
             drop(view);
-            win.destroy();
+        });
+    }
+
+    /// TDD 9.41 / sdd/CAM.md's Focus Here grant: the menu's Focus Here row shows
+    /// `win.focus-here`'s shortcut, and that hint is honest — with a selection in BOTH
+    /// panes of a split, opening the menu on a pane makes it the pane `win.focus-here`
+    /// (Ctrl+J) leaves, so the shortcut goes the row's way. Each half starts with the
+    /// keyboard in the OTHER pane, so a right-click that left the focused pane alone
+    /// would send the shortcut the opposite way.
+    ///
+    /// Mutation checks: an empty hint fails the hint assertion; dropping the right-click's
+    /// focus of its pane (`attach_context_menu`) fails the direction assertion.
+    #[gtktest::test]
+    fn the_focus_here_rows_shortcut_hint_goes_the_rows_way() {
+        use crate::winstate::FocusedPane;
+        const DOC: &str = "# H\n\nalpha beta gamma\n";
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
+            let (win, view) = document_window("docmenufocushint", DOC);
+            crate::window::change_action_state(&win, "view-mode", &"split".to_variant());
+            let view = crate::window::zoom::get_preview_view(&win).unwrap_or(view);
+            let st = crate::winstate::state(&win).expect("a tab");
+            let chrome = crate::winstate::chrome(&win).expect("chrome");
+            let hint = crate::app::accel_hint(crate::app::FOCUS_HERE_TOOLBAR.accel())
+                .expect("win.focus-here has a shortcut in the keymap");
+            assert!(!hint.is_empty(), "an empty shortcut hint");
+
+            let select = |buf: &gtk::TextBuffer, needle: &str| {
+                let text = buf.slice(&buf.start_iter(), &buf.end_iter(), true);
+                let at = text[..text.find(needle).expect("needle")].chars().count() as i32;
+                let end = at + needle.chars().count() as i32;
+                buf.select_range(&buf.iter_at_offset(at), &buf.iter_at_offset(end));
+            };
+            let selected = |buf: &gtk::TextBuffer| {
+                buf.selection_bounds()
+                    .map(|(a, b)| buf.slice(&a, &b, true).to_string())
+                    .unwrap_or_default()
+            };
+            let editor_buf: gtk::TextBuffer = st.editor_buf.clone().upcast();
+            let enabled = |name: &str| win.lookup_action(name).is_some_and(|a| a.is_enabled());
+
+            // Both panes' buffers publish to the one PRIMARY clipboard, and claiming it
+            // collapses the previous owner's selection (`gtk_text_buffer_content_detach`,
+            // GTK 4.6.9 `gtktextbuffer.c`; measured here: selecting in the preview emptied
+            // the editor's selection). The preview's publication is withdrawn for the
+            // test so the two selections can coexist, and restored at the end.
+            let primary = view.primary_clipboard();
+            view.buffer().remove_selection_clipboard(&primary);
+
+            // (pane right-clicked, pane holding the keyboard before, its row, the pane
+            //  `win.focus-here` must lead to)
+            let editor_w: gtk::Widget = st.editor.clone().upcast();
+            let preview_w: gtk::Widget = view.clone().upcast();
+            for (pane, before, row, lands_in_editor) in [
+                (&preview_w, &editor_w, "Focus Here in Editor", true),
+                (&editor_w, &preview_w, "Focus Here in Preview", false),
+            ] {
+                select(&editor_buf, "beta");
+                select(&view.buffer(), "gamma");
+                crate::window::update_annotate_action_state(&win);
+                assert!(
+                    enabled(crate::window::focushere::TO_EDITOR)
+                        && enabled(crate::window::focushere::TO_PREVIEW),
+                    "precondition: a selection in both panes"
+                );
+                before.grab_focus();
+                let before_pane = if lands_in_editor {
+                    FocusedPane::Editor
+                } else {
+                    FocusedPane::Preview
+                };
+                until(
+                    Clock::Frame,
+                    "the keyboard to sit in the other pane",
+                    || chrome.focused_pane.get() == before_pane,
+                );
+
+                let menu = open_document_menu(&win, pane);
+                let texts = texts_in_order(menu.upcast_ref());
+                let at = texts
+                    .iter()
+                    .position(|t| t == row)
+                    .expect("the Focus Here row");
+                assert_eq!(texts.get(at + 1), Some(&hint), "{row}'s shortcut hint");
+
+                // What Ctrl+J would do now, with the menu open on `pane`.
+                WidgetExt::activate_action(&win, "win.focus-here", None).unwrap();
+                if lands_in_editor {
+                    assert_eq!(
+                        selected(&editor_buf),
+                        "gamma",
+                        "{row}: Ctrl+J went to the editor"
+                    );
+                } else {
+                    assert_eq!(
+                        selected(&view.buffer()),
+                        "beta",
+                        "{row}: Ctrl+J went to the preview"
+                    );
+                }
+                menu.popdown();
+                drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+            }
+            view.buffer().add_selection_clipboard(&primary);
+            drop(view);
         });
     }
 
@@ -978,6 +1105,7 @@ mod gtk_integration_tests {
     fn the_context_menu_annotate_raises_the_editor_card() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let (win, _preview) = document_window("ctxannotateeditor", "# Heading\n\nbody text\n");
             crate::window::change_action_state(&win, "view-mode", &"edit".to_variant());
             let st = state(&win).expect("state");
@@ -999,7 +1127,6 @@ mod gtk_integration_tests {
                 buf.has_selection(),
                 "the selection is still there to annotate"
             );
-            win.destroy();
         });
     }
 
@@ -1009,6 +1136,7 @@ mod gtk_integration_tests {
     fn the_context_menu_annotate_raises_the_preview_card() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let (win, view) = document_window("ctxannotatepreview", "# Heading\n\nbody text\n");
             view.grab_focus();
             until(Clock::Frame, "the preview to take focus", || {
@@ -1020,7 +1148,6 @@ mod gtk_integration_tests {
                 annotate_from_the_context_menu(&win, &view),
                 "the context menu's Annotate must raise the preview's comment card and keep it"
             );
-            win.destroy();
         });
     }
 
@@ -1058,6 +1185,7 @@ mod gtk_integration_tests {
     ///   its content) holds on every GTK and is asserted everywhere.
     #[gtktest::test]
     fn a_context_menu_taller_than_the_screen_still_opens() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let window = gtk::Window::new();
         window.set_default_size(400, 300);
         // Something must hold focus, as it always does in the app: a popover opened
@@ -1143,6 +1271,5 @@ mod gtk_integration_tests {
             monitor.geometry().height()
         );
         close(&menu);
-        window.destroy();
     }
 }

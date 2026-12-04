@@ -864,6 +864,7 @@ mod gtk_integration_tests {
     /// where the defect is worst.
     #[gtktest::test]
     fn repeated_view_mode_round_trips_do_not_walk_the_reading_position() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (window, st) = windowed("com.extollit.scribobulate.integrationtest.driftsplit");
         let sw = st.split.preview_scroller().expect("preview mounted");
         let adj = sw.vadjustment();
@@ -1019,6 +1020,7 @@ mod gtk_integration_tests {
     /// reader lands far from where it started.
     #[gtktest::test]
     fn switching_back_before_the_editor_restore_lands_keeps_the_reading_position() {
+        let _teardown = crate::window::testkit::Teardown::new();
         // The subject is an ANIMATED restore still in flight: opt back in to the motion
         // the suite turns off, or the restore lands synchronously and nothing is in flight.
         let _motion = crate::testmotion::AnimatedScrolls::pin();
@@ -1042,7 +1044,6 @@ mod gtk_integration_tests {
             (back - start).abs() <= FIXTURE_LINES_PER_SECTION,
             "the reader started on line {start} and came back on line {back}"
         );
-        window.destroy();
     }
 
     /// The same guarantee for the edit round trip, which drifted the OPPOSITE way
@@ -1050,6 +1051,7 @@ mod gtk_integration_tests {
     /// this one further rather than fixing it.
     #[gtktest::test]
     fn repeated_edit_round_trips_do_not_walk_the_reading_position_either() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (window, st) = windowed("com.extollit.scribobulate.integrationtest.driftedit");
         let sw = st.split.preview_scroller().expect("preview mounted");
         let adj = sw.vadjustment();
@@ -1087,6 +1089,7 @@ mod gtk_integration_tests {
     /// the tab now in front, whose own generation counter can carry the same number.
     #[gtktest::test]
     fn a_toggle_hold_is_released_on_its_own_tab_after_a_tab_switch() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.splitholdtab"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -1125,7 +1128,6 @@ mod gtk_integration_tests {
             Some(other_hold),
             "the tab in front lost a hold that was not the one released"
         );
-        window.destroy();
     }
 
     /// A projection onto a follower that has no allocation yet writes nothing.
@@ -1137,6 +1139,7 @@ mod gtk_integration_tests {
     /// state, which is why the test needs no menu bar and no display of a particular size.
     #[gtktest::test]
     fn a_projection_onto_an_unallocated_follower_writes_nothing() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.projectunallocated"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -1175,7 +1178,6 @@ mod gtk_integration_tests {
             adj.value(),
             adj.upper()
         );
-        window.destroy();
     }
 }
 

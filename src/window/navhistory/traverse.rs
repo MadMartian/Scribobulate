@@ -215,6 +215,7 @@ mod gtk_integration_tests {
     /// navigations, Back, Forward, with sensitivity correct at each stop.
     #[gtktest::test]
     fn back_and_forward_walk_the_windows_documents_through_the_actions() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.walk");
         let window = new_window(&app, "IT", "# One\n", None);
         let first = state(&window).expect("the window has a tab").id;
@@ -253,8 +254,6 @@ mod gtk_integration_tests {
             Some(second),
             "Forward is Back's exact inverse over an unchanged history"
         );
-
-        window.destroy();
     }
 
     /// TDD 23.3 — traversal does not become history, asserted through the real
@@ -269,6 +268,7 @@ mod gtk_integration_tests {
     /// restored it passes.
     #[gtktest::test]
     fn traversing_does_not_itself_become_history() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.traversal");
         let window = new_window(&app, "IT", "# One\n", None);
         let first = state(&window).expect("a tab").id;
@@ -285,14 +285,13 @@ mod gtk_integration_tests {
              there — if traversal recorded itself this would be oscillating instead"
         );
         assert!(!enabled(&window, "nav-back"));
-
-        window.destroy();
     }
 
     /// TDD 23.7 — two windows keep separate histories, and a traversal in one
     /// never reaches into the other.
     #[gtktest::test]
     fn history_is_per_window() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.perwindow");
         let a = new_window(&app, "A", "# A1\n", None);
         let a_first = state(&a).expect("a tab").id;
@@ -316,9 +315,6 @@ mod gtk_integration_tests {
             Some(b_first),
             "traversing in A left B's active document alone"
         );
-
-        a.destroy();
-        b.destroy();
     }
 
     /// TDD 23.10/23.9 — a **restored** window starts with no history, holding only
@@ -336,6 +332,7 @@ mod gtk_integration_tests {
     fn a_restored_window_starts_with_no_history() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             // Three untitled tabs, the LAST one active — so the tab restore
             // selects is not the one the window is constructed with, which is what
             // makes the two possible answers distinguishable.
@@ -394,8 +391,6 @@ mod gtk_integration_tests {
                 "Back returns to the restored document, not to whichever tab the \
                  window happened to be built with"
             );
-
-            window.destroy();
         });
     }
 
@@ -404,6 +399,7 @@ mod gtk_integration_tests {
     /// where the reader left it.
     #[gtktest::test]
     fn traversing_between_documents_still_disturbs_no_scroll_position() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.undisturbed");
         let window = new_window(&app, "IT", TOC_DOC, None);
         let (_, first_view) = preview_of(&window);
@@ -430,6 +426,7 @@ mod gtk_integration_tests {
     /// into one.
     #[gtktest::test]
     fn a_walk_through_several_sections_retraces_every_stop_in_both_directions() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.walkdeep");
         let window = new_window(&app, "IT", LONG_TOC_DOC, None);
         let (sw, view) = preview_of(&window);
@@ -475,8 +472,6 @@ mod gtk_integration_tests {
             );
         }
         assert!(!enabled(&window, "nav-forward"));
-
-        window.destroy();
     }
 
     /// The arrival-side mirror of GEP-53: a heading that is the **first thing
@@ -487,6 +482,7 @@ mod gtk_integration_tests {
     /// not grow a guard of its own.
     #[gtktest::test]
     fn a_link_to_a_heading_at_the_very_start_of_the_document_walks_both_ways() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.toptarget");
         let window = new_window(&app, "IT", TOP_TARGET_DOC, None);
         let (sw, view) = preview_of(&window);
@@ -513,8 +509,6 @@ mod gtk_integration_tests {
             0,
             "Forward onto a heading at offset 0 must scroll to the top, not decline"
         );
-
-        window.destroy();
     }
 
     /// The far end of the same boundary: a departure recorded on the document's
@@ -534,6 +528,7 @@ mod gtk_integration_tests {
     /// range one line short fails this body alone with "one short of it".
     #[gtktest::test]
     fn a_departure_on_the_last_line_of_the_document_is_restored_exactly() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.lastline");
         let window = new_window(&app, "IT", LONG_TOC_DOC, None);
         let (sw, view) = preview_of(&window);
@@ -549,8 +544,6 @@ mod gtk_integration_tests {
             last,
             "Back must land on the exact line departed from, not one short of it"
         );
-
-        window.destroy();
     }
 
     /// Split mode: `restore_place` sets the preview as scroll driver before it
@@ -560,6 +553,7 @@ mod gtk_integration_tests {
     /// exercises it.
     #[gtktest::test]
     fn back_and_forward_traverse_within_a_document_in_split_mode() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.split");
         let window = new_window(&app, "IT", LONG_TOC_DOC, None);
         change_action_state(&window, "view-mode", &"split".to_variant());
@@ -591,8 +585,6 @@ mod gtk_integration_tests {
 
         WidgetExt::activate_action(&window, "win.nav-forward", None).expect("activates");
         assert_eq!(view.reading_line(), line_of(&sw, "section-two"));
-
-        window.destroy();
     }
 
     /// A link into a split tab whose editor leads: the fragment scroll takes the lead,
@@ -600,6 +592,7 @@ mod gtk_integration_tests {
     /// precondition pins the editor leading, so the assertion is not met by default.
     #[gtktest::test]
     fn a_fragment_scroll_makes_the_preview_lead() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.fragmentlead");
         let window = new_window(&app, "IT", LONG_TOC_DOC, None);
         change_action_state(&window, "view-mode", &"split".to_variant());
@@ -614,6 +607,5 @@ mod gtk_integration_tests {
             st.scroll.driver.get(),
             crate::winstate::ScrollDriver::Preview
         );
-        window.destroy();
     }
 }

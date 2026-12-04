@@ -86,6 +86,7 @@ fn set_mode(win: &ApplicationWindow, mode: &str) {
 /// stays green — which is exactly the half-wired shape this exists to catch.
 #[gtktest::test]
 fn a_match_option_counts_the_same_in_either_pane() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = test_app("com.extollit.scribobulate.integrationtest.findoptions");
     let win = crate::window::new_window(&app, "IT-findoptions", MD, None);
 
@@ -120,7 +121,6 @@ fn a_match_option_counts_the_same_in_either_pane() {
             "{mode}: unticking an option must restore the count it changed"
         );
     }
-    win.destroy();
 }
 
 /// A regular expression reaches both panes, and reaches the two preview paths that are
@@ -131,6 +131,7 @@ fn a_match_option_counts_the_same_in_either_pane() {
 /// count says something about the pattern rather than only about the option being read.
 #[gtktest::test]
 fn a_regular_expression_reaches_both_panes() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = test_app("com.extollit.scribobulate.integrationtest.findregex");
     let win = crate::window::new_window(&app, "IT-findregex", MD, None);
 
@@ -163,7 +164,6 @@ fn a_regular_expression_reaches_both_panes() {
         "an alternation must match something; it counted {:?}",
         editor.1
     );
-    win.destroy();
 }
 
 /// **A pattern that does not compile is reported, not answered** (TDD 11.15).
@@ -177,6 +177,7 @@ fn a_regular_expression_reaches_both_panes() {
 /// not what the readout describes.
 #[gtktest::test]
 fn a_malformed_pattern_is_reported_rather_than_counted_as_zero() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = test_app("com.extollit.scribobulate.integrationtest.findbadregex");
     let win = crate::window::new_window(&app, "IT-findbadregex", MD, None);
 
@@ -222,7 +223,6 @@ fn a_malformed_pattern_is_reported_rather_than_counted_as_zero() {
         );
         set_option(&win, "find-regex", false);
     }
-    win.destroy();
 }
 
 /// A tab's options travel with it, and every control that shows them follows (TDD
@@ -234,6 +234,7 @@ fn a_malformed_pattern_is_reported_rather_than_counted_as_zero() {
 /// `show-unsafe-images` lying-mirror defect's shape, in a second place.
 #[gtktest::test]
 fn a_tab_keeps_its_own_match_options() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = test_app("com.extollit.scribobulate.integrationtest.findtabopts");
     let win = crate::window::new_window(&app, "IT-findtabopts", MD, None);
     set_mode(&win, "preview");
@@ -280,7 +281,6 @@ fn a_tab_keeps_its_own_match_options() {
         "…and the control that shows them must say so too"
     );
     let _ = second;
-    win.destroy();
 }
 
 /// The current state of one option `GAction`, read through the action map the toggle
@@ -323,6 +323,7 @@ fn action_enabled(window: &ApplicationWindow, name: &str) -> bool {
 /// second one reaches text outside the selection.
 #[gtktest::test]
 fn search_in_selection_confines_the_editor_search_and_its_replacements() {
+    let _teardown = crate::window::testkit::Teardown::new();
     const DOC: &str = "one target\ntwo target\nthree target\nfour target\n";
     let app = test_app("com.extollit.scribobulate.integrationtest.findscope");
     let win = crate::window::new_window(&app, "IT-findscope", DOC, None);
@@ -384,7 +385,6 @@ fn search_in_selection_confines_the_editor_search_and_its_replacements() {
         Some(2),
         "the scope must still cover the same passage after its length changed"
     );
-    win.destroy();
 }
 
 /// Every character the editor lights while a passage confines the search, and nothing
@@ -414,6 +414,7 @@ fn highlighted_offsets(st: &std::rc::Rc<crate::winstate::TabState>) -> Vec<i32> 
 /// screenshot cannot tell a confined highlight from an unconfined one.
 #[gtktest::test]
 fn the_editor_lights_only_the_matches_inside_the_passage() {
+    let _teardown = crate::window::testkit::Teardown::new();
     const DOC: &str = "one target\ntwo target\nthree target\nfour target\n";
     let app = test_app("com.extollit.scribobulate.integrationtest.findscopehl");
     let win = crate::window::new_window(&app, "IT-findscopehl", DOC, None);
@@ -465,7 +466,6 @@ fn the_editor_lights_only_the_matches_inside_the_passage() {
         st.search_context.is_highlight(),
         "and the engine takes its own highlight back"
     );
-    win.destroy();
 }
 
 /// Replace acts on the match the reader is LOOKING at (TDD 11.17; ScrAP-27).
@@ -475,6 +475,7 @@ fn the_editor_lights_only_the_matches_inside_the_passage() {
 /// the highlighted match, and the whole point is the case where it does not.
 #[gtktest::test]
 fn replace_acts_on_the_current_match_and_then_advances() {
+    let _teardown = crate::window::testkit::Teardown::new();
     const DOC: &str = "aaa target bbb target ccc target\n";
     let app = test_app("com.extollit.scribobulate.integrationtest.findreplacecur");
     let win = crate::window::new_window(&app, "IT-findreplacecur", DOC, None);
@@ -513,7 +514,6 @@ fn replace_acts_on_the_current_match_and_then_advances() {
         sel_start.offset() > "aaa target bbb DONE".len() as i32,
         "…the next one FORWARD, not back to the first"
     );
-    win.destroy();
 }
 
 /// **A preview scope that no longer resolves makes the holder re-derive** (TDD 11.16).
@@ -524,6 +524,7 @@ fn replace_acts_on_the_current_match_and_then_advances() {
 /// — the arm the retired `fold_epoch` got wrong and `PreviewFindCache` got right.
 #[gtktest::test]
 fn a_preview_scope_that_no_longer_resolves_turns_itself_off() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = test_app("com.extollit.scribobulate.integrationtest.findscopepreview");
     let win = crate::window::new_window(&app, "IT-findscopepreview", MD, None);
     set_mode(&win, "preview");
@@ -559,7 +560,6 @@ fn a_preview_scope_that_no_longer_resolves_turns_itself_off() {
         state(&win).expect("a tab").find_scope.borrow().is_none(),
         "the bound itself must be released, not merely ignored"
     );
-    win.destroy();
 }
 
 /// A collapsed disclosure ABOVE a passage, so expanding it splices text in above the
@@ -590,6 +590,7 @@ const FOLD_MD: &str = "note before the fold\n\n<details>\n<summary>Hidden sectio
 /// search itself is what repaired it.
 #[gtktest::test]
 fn expanding_a_fold_above_a_passage_releases_the_passage() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = test_app("com.extollit.scribobulate.integrationtest.findscopesplice");
     let win = crate::window::new_window(&app, "IT-findscopesplice", FOLD_MD, None);
     set_mode(&win, "preview");
@@ -653,13 +654,13 @@ fn expanding_a_fold_above_a_passage_releases_the_passage() {
          touching the search — a count that only corrects itself on the next \
          keystroke is the inconsistency this guards"
     );
-    win.destroy();
 }
 
 /// With nothing selected and nothing captured, the control is unavailable and says why
 /// (TDD 11.16).
 #[gtktest::test]
 fn the_in_selection_control_is_unavailable_with_nothing_to_confine() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = test_app("com.extollit.scribobulate.integrationtest.findscopesens");
     let win = crate::window::new_window(&app, "IT-findscopesens", MD, None);
     set_mode(&win, "edit");
@@ -679,7 +680,6 @@ fn the_in_selection_control_is_unavailable_with_nothing_to_confine() {
         action_enabled(&win, name),
         "a captured bound must stay releasable after the selection that made it is gone"
     );
-    win.destroy();
 }
 
 /// **The find bar's boundary refresh describes the pane in front of the reader, not
@@ -713,6 +713,7 @@ fn the_in_selection_control_is_unavailable_with_nothing_to_confine() {
 /// landed.
 #[gtktest::test]
 fn the_boundary_refresh_recounts_for_whichever_pane_is_visible() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = test_app("com.extollit.scribobulate.integrationtest.findmodereadout");
     let win = crate::window::new_window(&app, "IT-findmodereadout", MD, None);
 
@@ -746,7 +747,6 @@ fn the_boundary_refresh_recounts_for_whichever_pane_is_visible() {
              a readout nothing corrects"
         );
     }
-    win.destroy();
 }
 
 /// **Whole word bounds an alternation as one group, in the editor too** (TDD 11.14).
@@ -761,6 +761,7 @@ fn the_boundary_refresh_recounts_for_whichever_pane_is_visible() {
 /// `SearchSettings` of its own would measure an engine the application never drives.
 #[gtktest::test]
 fn whole_word_bounds_an_alternation_the_same_way_in_both_panes() {
+    let _teardown = crate::window::testkit::Teardown::new();
     const SPANNING: &str = "note notebook book\n";
     let app = test_app("com.extollit.scribobulate.integrationtest.findwordalt");
     let win = crate::window::new_window(&app, "IT-findwordalt", SPANNING, None);
@@ -778,7 +779,6 @@ fn whole_word_bounds_an_alternation_the_same_way_in_both_panes() {
         set_option(&win, "find-whole-word", false);
         set_option(&win, "find-regex", false);
     }
-    win.destroy();
 }
 
 /// **A passage captured in one pane is released when the search moves to the other**
@@ -791,6 +791,7 @@ fn whole_word_bounds_an_alternation_the_same_way_in_both_panes() {
 /// count. Found by the macOS seat, Preview → Side by Side.
 #[gtktest::test]
 fn a_scope_is_released_when_the_search_moves_to_the_other_pane() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let name = super::super::findbar::FIND_IN_SELECTION;
     let app = test_app("com.extollit.scribobulate.integrationtest.findscopepane");
     let win = crate::window::new_window(&app, "IT-findscopepane", MD, None);
@@ -821,7 +822,6 @@ fn a_scope_is_released_when_the_search_moves_to_the_other_pane() {
         state(&win).expect("a tab").find_scope.borrow().is_none(),
         "the bound itself must be released, not merely unused"
     );
-    win.destroy();
 }
 
 /// The entries a field's drop-down would offer, in order, read through the menu model
@@ -862,6 +862,7 @@ fn history_rows(win: &ApplicationWindow, btn: &gtk::MenuButton) -> Vec<String> {
 /// TDD 11.18.
 #[gtktest::test]
 fn each_field_offers_that_tabs_own_recent_entries() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = test_app("com.extollit.scribobulate.integrationtest.findhistory");
     let win = crate::window::new_window(&app, "IT-findhistory", MD, None);
     set_mode(&win, "edit");
@@ -919,7 +920,6 @@ fn each_field_offers_that_tabs_own_recent_entries() {
         "a fresh tab's drop-down offers its own history, never the previous tab's"
     );
     assert!(!st2.chrome().find_history_btn.is_sensitive());
-    win.destroy();
 }
 
 /// **The find field is selected BEFORE it is focused, never after** (TDD 11.1).
@@ -943,6 +943,7 @@ fn each_field_offers_that_tabs_own_recent_entries() {
 /// over an empty field, all came back clean.
 #[gtktest::test]
 fn the_find_field_is_selected_before_it_takes_focus() {
+    let _teardown = crate::window::testkit::Teardown::new();
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -989,7 +990,6 @@ fn the_find_field_is_selected_before_it_takes_focus() {
         focus.contains_focus(),
         "…and the field is the one focused, which is what made the moment observable"
     );
-    win.destroy();
 }
 
 /// The passage a capture holds, as the two marks themselves.
@@ -1007,6 +1007,7 @@ fn scope_marks(st: &crate::winstate::TabState) -> (gtk::TextMark, gtk::TextMark)
 /// Mutation: make `OwnedMark::drop` a no-op and both marks stay live.
 #[gtktest::test]
 fn releasing_a_captured_passage_deletes_its_marks() {
+    let _teardown = crate::window::testkit::Teardown::new();
     const DOC: &str = "one target\ntwo target\nthree target\n";
     let app = test_app("com.extollit.scribobulate.integrationtest.findscopemarks");
     let win = crate::window::new_window(&app, "IT-findscopemarks", DOC, None);
@@ -1027,7 +1028,6 @@ fn releasing_a_captured_passage_deletes_its_marks() {
             "releasing the passage must delete both marks from the buffer"
         );
     }
-    win.destroy();
 }
 
 /// A closed find bar leaves the editor undecorated, whatever reaches the find code
@@ -1039,6 +1039,7 @@ fn releasing_a_captured_passage_deletes_its_marks() {
 /// second does.
 #[gtktest::test]
 fn a_closed_find_bar_paints_no_match_highlight() {
+    let _teardown = crate::window::testkit::Teardown::new();
     const DOC: &str = "one target\ntwo target\nthree target\nfour target\n";
     let app = test_app("com.extollit.scribobulate.integrationtest.findclosedhl");
     let win = crate::window::new_window(&app, "IT-findclosedhl", DOC, None);
@@ -1081,7 +1082,6 @@ fn a_closed_find_bar_paints_no_match_highlight() {
         highlighted_offsets(&st).is_empty(),
         "an edit inside the passage must not repaint it while the bar is closed"
     );
-    win.destroy();
 }
 
 /// A Replace All confined to a passage is one undo step, like the unconfined one, so
@@ -1091,6 +1091,7 @@ fn a_closed_find_bar_paints_no_match_highlight() {
 /// the last replacement.
 #[gtktest::test]
 fn a_scoped_replace_all_is_one_undo_step() {
+    let _teardown = crate::window::testkit::Teardown::new();
     const DOC: &str = "one target\ntwo target\nthree target\nfour target\n";
     let app = test_app("com.extollit.scribobulate.integrationtest.findscopeundo");
     let win = crate::window::new_window(&app, "IT-findscopeundo", DOC, None);
@@ -1110,7 +1111,6 @@ fn a_scoped_replace_all_is_one_undo_step() {
         undone, DOC,
         "one Undo must restore every replacement the command made"
     );
-    win.destroy();
 }
 
 fn find_term(win: &ApplicationWindow) -> String {
@@ -1126,6 +1126,7 @@ fn find_term(win: &ApplicationWindow) -> String {
 /// leaves the field as it was, since it is what **in selection** confines to.
 #[gtktest::test]
 fn a_selection_within_one_line_seeds_the_find_field() {
+    let _teardown = crate::window::testkit::Teardown::new();
     const DOC: &str = "alpha beta\ngamma beta\n\n| Cell |\n|---|\n| delta |\n";
     let app = test_app("com.extollit.scribobulate.integrationtest.findseed");
     let win = crate::window::new_window(&app, "IT-findseed", DOC, None);
@@ -1190,6 +1191,7 @@ fn a_selection_within_one_line_seeds_the_find_field() {
 /// MUTATION-CHECKED: dropping either `set_action_name` in `chrome.rs` fails it.
 #[gtktest::test]
 fn the_bars_step_buttons_are_the_find_commands() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = test_app("com.extollit.scribobulate.integrationtest.findbuttons");
     let win = crate::window::new_window(&app, "IT-findbuttons", MD, None);
     let chrome = crate::winstate::chrome(&win).expect("chrome");
@@ -1213,7 +1215,6 @@ fn the_bars_step_buttons_are_the_find_commands() {
             "no find-bar button runs {want}: {actions:?}"
         );
     }
-    win.destroy();
 }
 
 /// In Find & Replace with nothing typed yet, Find Next has nothing to step to: it puts
@@ -1221,6 +1222,7 @@ fn the_bars_step_buttons_are_the_find_commands() {
 /// MUTATION-CHECKED: calling `open_find_bar(false)` there instead fails it.
 #[gtktest::test]
 fn find_next_with_an_empty_query_keeps_the_replace_row() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = test_app("com.extollit.scribobulate.integrationtest.findnextempty");
     let win = crate::window::new_window(&app, "IT-findnextempty", MD, None);
     set_mode(&win, "edit");
@@ -1243,5 +1245,4 @@ fn find_next_with_an_empty_query_keeps_the_replace_row() {
         chrome.replace_row.is_visible(),
         "Find Next with an empty query collapsed the replace row"
     );
-    win.destroy();
 }

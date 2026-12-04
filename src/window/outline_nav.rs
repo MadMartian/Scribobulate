@@ -1012,6 +1012,7 @@ mod collapse_all_tests {
     /// recursive collapse leaves exactly that row.
     #[gtktest::test]
     fn collapse_all_leaves_only_the_root_row() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.collapseall");
         let doc = nested_doc();
         let window = crate::window::new_window(&app, "IT", &doc, None);
@@ -1092,8 +1093,6 @@ mod collapse_all_tests {
             "the ListView must show exactly the root row after collapse \
              (GTK4Rs/AP-143); saw: {shown:?}"
         );
-
-        window.destroy();
     }
 
     /// Whether flat list position `pos` overlaps the scroller's vertical viewport,
@@ -1119,6 +1118,7 @@ mod collapse_all_tests {
     /// scroller is parked at the top — the tab-switch failure mode.
     #[gtktest::test]
     fn reveal_selected_row_brings_far_outline_selection_into_view() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.outlinereveal");
         let mut doc = String::from("# Root\n\n");
         for i in 0..80 {
@@ -1177,8 +1177,6 @@ mod collapse_all_tests {
                 estimated_row_in_view(&v, selected_pos, n_items)
             },
         );
-
-        window.destroy();
     }
 
     /// The post-`wire_scroll_spy` idle (the path every tab switch takes via
@@ -1192,6 +1190,7 @@ mod collapse_all_tests {
     /// the earlier "scroll preview to end" setup in the full suite.
     #[gtktest::test]
     fn wire_scroll_spy_idle_reveals_selected_outline_row() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.outlinerevealspy");
         let mut doc = String::from("# Root\n\n");
         for i in 0..80 {
@@ -1260,8 +1259,6 @@ mod collapse_all_tests {
                 sel.selected() == selected_pos && estimated_row_in_view(&v, selected_pos, n_items)
             },
         );
-
-        window.destroy();
     }
 }
 
@@ -1301,6 +1298,7 @@ mod disclosure_reveal_tests {
     /// accident.
     #[gtktest::test]
     fn activating_a_hidden_heading_opens_the_disclosure_that_hides_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.foldreveal");
         let window = new_window(&app, "IT-FOLD", MD, None);
         crate::testpump::until(crate::testpump::Clock::Idle, "the first render", || {
@@ -1328,8 +1326,6 @@ mod disclosure_reveal_tests {
             "the disclosure to expand and the heading to appear",
             || preview_text(&window).contains("Hidden"),
         );
-
-        window.destroy();
     }
 
     /// **A tab switch before the reveal's idle leaves both documents alone.**
@@ -1344,6 +1340,7 @@ mod disclosure_reveal_tests {
     /// fails here.
     #[gtktest::test]
     fn a_tab_switch_before_the_reveal_runs_drops_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.foldrevealtab");
         let window = new_window(&app, "IT-FOLDTAB", MD, None);
         // Its siblings set a size; this one took the display's, so how many viewports
@@ -1419,8 +1416,6 @@ mod disclosure_reveal_tests {
             "the reveal on the still-active tab to open the block",
             || preview_text(&window).contains("Hidden"),
         );
-
-        window.destroy();
     }
 
     /// **The reading position survives a disclosure toggle.**
@@ -1437,6 +1432,7 @@ mod disclosure_reveal_tests {
     /// legitimately moving down, which is the correct behaviour and not the defect.
     #[gtktest::test]
     fn opening_a_disclosure_above_the_reader_does_not_move_the_reader() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.foldscroll");
         // A collapsed block at the very top, then enough prose to scroll through, so
         // the reader can sit WELL BELOW the block being opened — the case a line
@@ -1496,8 +1492,6 @@ mod disclosure_reveal_tests {
             before,
             "opening a block above the reader must not move the reader"
         );
-
-        window.destroy();
     }
 
     /// The other half of the same defect: activating a heading AFTER the collapsed
@@ -1508,6 +1502,7 @@ mod disclosure_reveal_tests {
     /// scrolled nowhere at all, while `doc_index` 1 scrolled to "B".
     #[gtktest::test]
     fn activating_a_heading_after_a_collapsed_block_lands_on_that_heading() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.foldindex");
         let window = new_window(&app, "IT-FOLDIDX", MD, None);
         crate::testpump::until(crate::testpump::Clock::Idle, "the first render", || {
@@ -1542,8 +1537,6 @@ mod disclosure_reveal_tests {
         let mut end = iter;
         end.forward_char();
         assert_eq!(buf.slice(&iter, &end, true).as_str(), "B");
-
-        window.destroy();
     }
     /// **Rubric 2.26a, end to end.** Activating the control makes the body appear, and
     /// activating it again makes it go.
@@ -1555,6 +1548,7 @@ mod disclosure_reveal_tests {
     /// nothing, and that is exactly how this construct has failed before.
     #[gtktest::test]
     fn activating_the_control_shows_and_hides_the_body() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.foldend");
         // "the body text" sits well past the summary's body-opening PREVIEW's
         // character limit (item 3 / TDD 2.26) — a short body starting with it would
@@ -1602,7 +1596,6 @@ mod disclosure_reveal_tests {
         crate::testpump::until(crate::testpump::Clock::Idle, "the body to go", || {
             !text(&window).contains("the body text")
         });
-        window.destroy();
     }
 }
 
@@ -1631,6 +1624,7 @@ mod scroll_spy_cost_tests {
     /// re-parsing yields the document's.
     #[gtktest::test]
     fn the_scroll_spy_reads_the_heading_cache_rather_than_re_parsing() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.spycache");
         let window = new_window(&app, "IT", "# A\n\ntext\n\n## B\n\nmore\n", None);
         crate::testpump::until(crate::testpump::Clock::Idle, "the first outline", || {
@@ -1660,7 +1654,6 @@ mod scroll_spy_cost_tests {
              large file that is one whole-document parse per scroll tick (Hot-path CAM \
              row 1)"
         );
-        window.destroy();
     }
 
     /// **Hot-path CAM row 1, cell F — the cache the spy now reads is FRESH in every mode
@@ -1678,6 +1671,7 @@ mod scroll_spy_cost_tests {
     /// live-preview debounce (A), and a reload from disk (B).
     #[gtktest::test]
     fn the_spys_heading_cache_is_fresh_in_every_mode_and_after_a_mutation() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use gtk::prelude::TextBufferExt;
 
         let app = test_app("com.extollit.scribobulate.integrationtest.spyfresh");
@@ -1734,8 +1728,6 @@ mod scroll_spy_cost_tests {
             "the reloaded document to reach the spy's cache",
             vec![4],
         );
-
-        window.destroy();
     }
 }
 

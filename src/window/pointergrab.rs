@@ -257,11 +257,12 @@ mod gtk_integration_tests {
     /// no longer the focus.
     #[gtktest::test]
     fn a_focused_cells_selection_and_focus_survive_the_release() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let cell = gtk::Label::new(Some("hello world"));
         cell.set_selectable(true);
         content.append(&cell);
-        let window = present(&content);
+        let _window = present(&content);
         cell.grab_focus();
         cell.select_region(2, 5);
         until(Clock::Idle, "the cell to take the focus", || {
@@ -277,7 +278,6 @@ mod gtk_integration_tests {
             Some((2, 5)),
             "the selection is untouched"
         );
-        window.destroy();
     }
 
     /// The editor and the preview are text views, which unselect when they turn
@@ -286,12 +286,13 @@ mod gtk_integration_tests {
     /// Mutation-checked: without the restore the selection is gone.
     #[gtktest::test]
     fn a_text_views_selection_survives_the_release() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let view = gtk::TextView::new();
         let buffer = view.buffer();
         buffer.set_text("hello world");
         content.append(&view);
-        let window = present(&content);
+        let _window = present(&content);
         view.grab_focus();
         // Selected right to left: the insert mark sits before the bound.
         buffer.select_range(&buffer.iter_at_offset(2), &buffer.iter_at_offset(8));
@@ -305,12 +306,12 @@ mod gtk_integration_tests {
         let insert = buffer.iter_at_mark(&buffer.get_insert()).offset();
         let bound = buffer.iter_at_mark(&buffer.selection_bound()).offset();
         assert_eq!((insert, bound), (2, 8), "the selection is untouched");
-        window.destroy();
     }
 
     /// The same for a text entry, whose own select-on-focus setting is a different one.
     #[gtktest::test]
     fn a_focused_entrys_caret_survives_the_release() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let entry = gtk::Entry::new();
         entry.set_text("find me");
@@ -330,6 +331,5 @@ mod gtk_integration_tests {
         );
         assert_eq!(entry.selection_bounds(), None, "nothing was selected");
         assert_eq!(entry.position(), 4, "the caret stayed put");
-        window.destroy();
     }
 }

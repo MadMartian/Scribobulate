@@ -701,6 +701,7 @@ mod gtk_integration_tests {
     /// undo stack.
     #[gtktest::test]
     fn a_lone_cr_document_loads_as_line_feeds_and_stays_off_the_undo_stack() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let buffer = sourceview::Buffer::new(None);
         load_into_editor(
             &buffer,
@@ -735,6 +736,7 @@ mod gtk_integration_tests {
     /// since none of them places the caret — they all share this one `set_text`.
     #[gtktest::test]
     fn a_freshly_loaded_document_leaves_the_caret_at_its_start() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let body: String = (1..=27).map(|n| format!("line {n}\n")).collect();
         let buffer = sourceview::Buffer::new(None);
         load_into_editor(&buffer, &body);
@@ -769,6 +771,7 @@ mod gtk_integration_tests {
     /// next to `begin/end_irreversible_action` and could be dragged inside it.
     #[gtktest::test]
     fn placing_the_caret_at_load_leaves_nothing_to_undo() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let buffer = sourceview::Buffer::new(None);
         load_into_editor(&buffer, "# Title\n\nprose\n");
         assert!(
@@ -789,6 +792,7 @@ mod gtk_integration_tests {
     /// Copy from the first render, with no intervening mode switch.
     #[gtktest::test]
     fn preview_selection_enables_copy_on_startup() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.copystartup"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -818,8 +822,6 @@ mod gtk_integration_tests {
             action_enabled(&window, "copy"),
             "a preview selection must enable Copy from the first render"
         );
-
-        window.destroy();
     }
 
     /// The GTK4Rs/AP-108 choke point: an action built through `nested_submenu_action`
@@ -832,6 +834,7 @@ mod gtk_integration_tests {
     /// covered by construction — the four call sites carry no manual dismiss call.
     #[gtktest::test]
     fn nested_submenu_action_runs_handler_and_dismisses() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use std::cell::RefCell;
         use std::rc::Rc;
 
@@ -870,8 +873,6 @@ mod gtk_integration_tests {
         // stray popover), but this exercises the enforced dismiss path and proves
         // it does not panic against a live window's menubar.
         while glib::MainContext::default().iteration(false) {}
-
-        window.destroy();
     }
 
     /// The stateful (`change-state`) choke point (`select-tab`'s shape): building
@@ -884,6 +885,7 @@ mod gtk_integration_tests {
     /// with the other silently dropped).
     #[gtktest::test]
     fn nested_submenu_stateful_action_sets_state_and_runs_handler() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use std::cell::RefCell;
         use std::rc::Rc;
 
@@ -925,7 +927,6 @@ mod gtk_integration_tests {
         );
 
         while glib::MainContext::default().iteration(false) {}
-        window.destroy();
     }
 
     /// The `app.`-scoped stateful choke point (`preview-theme`'s shape): same
@@ -935,6 +936,7 @@ mod gtk_integration_tests {
     /// the state + handler obligations still hold.
     #[gtktest::test]
     fn nested_submenu_app_stateful_action_sets_state_and_runs_handler() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use std::cell::RefCell;
         use std::rc::Rc;
 
@@ -986,6 +988,7 @@ mod gtk_integration_tests {
     /// pass on a refresh that ran early. Mutation: emptying that handler fails here.
     #[gtktest::test]
     fn activation_re_derives_copy_after_a_selection_lost_while_inactive() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use crate::testpump::{until, Clock};
         let app = crate::window::testkit::test_app_suffixed("copyonactivation");
         let md = "Prose.\n\n| Name | Value |\n|------|-------|\n| alpha cell | beta cell |\n";
@@ -1042,8 +1045,5 @@ mod gtk_integration_tests {
             "Copy stayed enabled after activation, for a cell selection that went while \
              the window was inactive"
         );
-
-        other.destroy();
-        window.destroy();
     }
 }

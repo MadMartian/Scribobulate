@@ -146,6 +146,7 @@ mod gtk_integration_tests {
     /// closed, and reports a theme image in the window in front.
     #[gtktest::test]
     fn the_blocked_image_notice_follows_the_document() {
+        let _teardown = crate::window::testkit::Teardown::new();
         if !crate::imagedecode::screens_xinclude() {
             println!("SKIPPED [2.23c]: this platform does not screen SVG XInclude");
             return;
@@ -230,7 +231,5 @@ mod gtk_integration_tests {
         for name in ["a", "b1", "b2", "f", "rule", "m", "c"] {
             crate::imagedecode::forget_for_test(&format!("{DIR}/{name}.svg"));
         }
-        first.destroy();
-        second.destroy();
     }
 }

@@ -105,6 +105,7 @@ fn on_screen(view: &crate::codeview::CodePreviewView, at: i32) -> bool {
 /// the scroll half is guarded on its own.
 #[gtktest::test]
 fn find_in_split_searches_and_scrolls_the_focused_preview() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = split_window("preview");
     let view = preview_view(&win);
     focus(&win, &view, FocusedPane::Preview);
@@ -165,7 +166,6 @@ fn find_in_split_searches_and_scrolls_the_focused_preview() {
         st.editor_buf.selection_bounds().is_none(),
         "the editor's selection is untouched while the preview is searched"
     );
-    win.destroy();
 }
 
 /// The readout `"N of M"` before any step is just the total — written through the
@@ -184,6 +184,7 @@ fn readout_for_total(total: i32) -> String {
 /// pane the search began in until the query is next edited.
 #[gtktest::test]
 fn moving_focus_between_split_panes_moves_the_open_search() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = split_window("retarget");
     let view = preview_view(&win);
     let st = state(&win).expect("active tab");
@@ -237,7 +238,6 @@ fn moving_focus_between_split_panes_moves_the_open_search() {
         "the editor searched again is lit again"
     );
     assert!(st.chrome().replace_row.is_sensitive());
-    win.destroy();
 }
 
 /// TDD 11.19: REOPENING the bar over an unchanged query describes the pane now
@@ -252,6 +252,7 @@ fn moving_focus_between_split_panes_moves_the_open_search() {
 /// `set_highlight(unscoped)` there fails the last.
 #[gtktest::test]
 fn reopening_the_bar_in_split_describes_the_pane_now_searched() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = split_window("reopen");
     let view = preview_view(&win);
     let st = state(&win).expect("active tab");
@@ -317,7 +318,6 @@ fn reopening_the_bar_in_split_describes_the_pane_now_searched() {
         !st.search_context.is_highlight(),
         "reopened from the preview, the editor keeps no highlight"
     );
-    win.destroy();
 }
 
 /// TDD 11.19 with the lead elsewhere: a wheel over the editor makes it lead the split
@@ -329,6 +329,7 @@ fn reopening_the_bar_in_split_describes_the_pane_now_searched() {
 /// `scroll_to_preview_hit` takes for a body hit, fails the driver assertion here.
 #[gtktest::test]
 fn find_in_the_preview_takes_the_lead_from_a_wheeled_editor() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = split_window("preview_lead");
     let view = preview_view(&win);
     focus(&win, &view, FocusedPane::Preview);
@@ -353,7 +354,6 @@ fn find_in_the_preview_takes_the_lead_from_a_wheeled_editor() {
         "the match to stay in view after the sync has run",
         || on_screen(&view, at),
     );
-    win.destroy();
 }
 
 /// The same with the match in a table cell, which the preview scrolls to by another
@@ -365,6 +365,7 @@ fn find_in_the_preview_takes_the_lead_from_a_wheeled_editor() {
 /// TDD 11.19.
 #[gtktest::test]
 fn find_in_the_preview_takes_the_lead_from_a_wheeled_editor_for_a_cell_hit() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let mut md = String::from("# Split find in a cell\n\n");
     for i in 0..600 {
         if i == 300 {
@@ -408,5 +409,4 @@ fn find_in_the_preview_takes_the_lead_from_a_wheeled_editor_for_a_cell_hit() {
         "the matched cell's table to be in view after the sync has run",
         table_in_view,
     );
-    win.destroy();
 }

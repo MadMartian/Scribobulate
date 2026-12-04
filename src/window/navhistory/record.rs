@@ -195,6 +195,7 @@ mod gtk_integration_tests {
     /// leaves every other navigation test green.
     #[gtktest::test]
     fn back_from_a_link_followed_at_the_top_of_the_document_returns_to_the_top() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.fromtop");
         let window = new_window(&app, "IT", TOC_DOC, None);
         let (sw, view) = preview_of(&window);
@@ -235,6 +236,7 @@ mod gtk_integration_tests {
     /// changes throughout.
     #[gtktest::test]
     fn a_link_to_a_section_of_the_same_document_walks_back_and_forward() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.section");
         let window = new_window(&app, "IT", TOC_DOC, None);
         let only_tab = state(&window).expect("a tab").id;
@@ -285,6 +287,7 @@ mod gtk_integration_tests {
     /// B's own sections.
     #[gtktest::test]
     fn in_document_places_and_documents_are_one_history() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.interleave");
         let window = new_window(&app, "IT", "# First\n", None);
         let first = state(&window).expect("a tab").id;

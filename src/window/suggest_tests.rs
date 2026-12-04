@@ -79,6 +79,7 @@ fn each_suggestion_is_written_from_the_preview() {
     use crate::annotate::suggest::SuggestKind;
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (win, view) = document_window("suggestpreview");
         select_in_preview(&view, "cat");
         suggest(&win, SuggestKind::Delete);
@@ -107,7 +108,11 @@ fn each_suggestion_is_written_from_the_preview() {
         suggest(&win, SuggestKind::Delete);
         drain_for(Clock::Frame, SETTLE);
         assert_eq!(source(&win), before);
-        crate::testpump::destroy_after_tooltip_delay(win.upcast_ref(), || {});
+        // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
+        crate::testpump::drain_for(
+            crate::testpump::Clock::Frame,
+            crate::testpump::TOOLTIP_HOVER_DRAIN,
+        );
     });
 }
 
@@ -116,6 +121,7 @@ fn a_suggestion_is_written_from_the_editor() {
     use crate::annotate::suggest::SuggestKind;
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (win, _view) = document_window("suggesteditor");
         crate::window::change_action_state(&win, "view-mode", &"edit".to_variant());
         let st = state(&win).expect("state");
@@ -132,7 +138,11 @@ fn a_suggestion_is_written_from_the_editor() {
         until(Clock::Frame, "the replacement", || {
             source(&win).starts_with("The {~~cat~>dog~~} sat.")
         });
-        crate::testpump::destroy_after_tooltip_delay(win.upcast_ref(), || {});
+        // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
+        crate::testpump::drain_for(
+            crate::testpump::Clock::Frame,
+            crate::testpump::TOOLTIP_HOVER_DRAIN,
+        );
     });
 }
 
@@ -143,6 +153,7 @@ fn a_suggestion_is_written_from_the_editor() {
 fn the_toolbar_annotate_section_drives_the_same_commands() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (win, view) = document_window("suggesttoolbar");
         let at = crate::app::TBTN_SECTION_IDS
             .iter()
@@ -226,7 +237,11 @@ fn the_toolbar_annotate_section_drives_the_same_commands() {
         until(Clock::Frame, "the deletion", || {
             source(&win).contains("{--cat--}")
         });
-        crate::testpump::destroy_after_tooltip_delay(win.upcast_ref(), || {});
+        // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
+        crate::testpump::drain_for(
+            crate::testpump::Clock::Frame,
+            crate::testpump::TOOLTIP_HOVER_DRAIN,
+        );
     });
 }
 
@@ -240,6 +255,7 @@ fn successive_replacements_in_one_table_each_land_on_their_cell() {
     use crate::annotate::suggest::SuggestKind;
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (win, view) = window_over(
             "suggestcells",
             "| # | Target |\n|---|---|\n| 1 | P |\n| 2 | P |\n",
@@ -266,6 +282,10 @@ fn successive_replacements_in_one_table_each_land_on_their_cell() {
                 source(&win).contains(expected)
             });
         }
-        crate::testpump::destroy_after_tooltip_delay(win.upcast_ref(), || {});
+        // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
+        crate::testpump::drain_for(
+            crate::testpump::Clock::Frame,
+            crate::testpump::TOOLTIP_HOVER_DRAIN,
+        );
     });
 }

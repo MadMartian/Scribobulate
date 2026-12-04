@@ -185,6 +185,7 @@ mod gtk_integration_tests {
     /// MUTATION-CHECKED: a handler that does not call `minimize()` fails it.
     #[gtktest::test]
     fn minimize_asks_the_window_system_to_minimize_its_window() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = crate::window::testkit::test_app_suffixed("minimize");
         let window = crate::window::new_window(&app, "IT", "# Alpha", None);
         let action = window
@@ -199,7 +200,7 @@ mod gtk_integration_tests {
                 "SKIPPED [TDD 15.23]: the unmapped-minimize state is read on GDK-X11 only, \
                  this display is {backend}"
             );
-            window.destroy();
+            crate::window::testkit::teardown([window], ());
             return;
         }
         window.set_visible(false);
@@ -218,7 +219,6 @@ mod gtk_integration_tests {
             minimized(),
             "win.minimize did not ask for the window to be minimized"
         );
-        window.destroy();
     }
 
     /// `win.fullscreen` exists, is enabled and carries a boolean state, and that state
@@ -234,6 +234,7 @@ mod gtk_integration_tests {
     /// `unfullscreen()`, or dropping the `notify::fullscreened` handler, fails it.
     #[gtktest::test]
     fn full_screen_state_follows_the_window() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = crate::window::testkit::test_app_suffixed("fullscreen");
         let window = crate::window::new_window(&app, "IT", "# Alpha", None);
         let action = window
@@ -275,6 +276,5 @@ mod gtk_integration_tests {
         assert!(state(), "the state missed full screen entered elsewhere");
         window.unfullscreen();
         assert!(!state(), "the state missed full screen left elsewhere");
-        window.destroy();
     }
 }

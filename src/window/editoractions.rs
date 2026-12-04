@@ -664,6 +664,7 @@ mod gtk_integration_tests {
     /// two surfaces.
     #[gtktest::test]
     fn select_all_stands_down_for_every_text_entry_and_recovers_for_the_editor() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.editoractions.selectall"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -770,8 +771,6 @@ mod gtk_integration_tests {
             !select_all_enabled(&window),
             "select-all must stand down while the editor annotation card's entry holds focus"
         );
-
-        window.destroy();
     }
 
     /// Undo/Redo stand down while the annotation comment field holds focus, so Ctrl+Z
@@ -781,6 +780,7 @@ mod gtk_integration_tests {
     /// deleted (which is how the defect got past a first live check).
     #[gtktest::test]
     fn undo_stands_down_in_the_comment_field_when_the_document_has_history() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.editoractions.undo"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -831,7 +831,6 @@ mod gtk_integration_tests {
             undo_enabled(),
             "undo must come back once focus returns to the editor"
         );
-        window.destroy();
     }
 
     /// Undo and Redo bring the editor's caret into view (TDD 9.16): an edit far below
@@ -844,6 +843,7 @@ mod gtk_integration_tests {
     /// `reveal_editor_caret` from either action fails the matching half.
     #[gtktest::test]
     fn undo_and_redo_scroll_the_editor_to_the_change() {
+        let _teardown = crate::window::testkit::Teardown::new();
         assert_undo_and_redo_reveal_the_change("edit", None);
     }
 
@@ -852,6 +852,7 @@ mod gtk_integration_tests {
     /// change once the undo has scrolled it there (TDD 9.16).
     #[gtktest::test]
     fn undo_and_redo_reveal_the_change_in_split_mode_when_the_preview_drove_last() {
+        let _teardown = crate::window::testkit::Teardown::new();
         assert_undo_and_redo_reveal_the_change(
             "split",
             Some(crate::winstate::ScrollDriver::Preview),
@@ -865,6 +866,7 @@ mod gtk_integration_tests {
     /// `step_history` leaves the preview at the top and fails both halves.
     #[gtktest::test]
     fn undo_and_redo_scroll_the_preview_to_the_change_in_preview_mode() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.editoractions.undoreveal.preview"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -941,7 +943,6 @@ mod gtk_integration_tests {
                 at_bottom,
             );
         }
-        window.destroy();
     }
 
     /// Preview-only mode, the other half of TDD 9.16: an undo whose change is already on
@@ -956,6 +957,7 @@ mod gtk_integration_tests {
     /// fails here on the first undo.
     #[gtktest::test]
     fn an_undo_already_on_screen_in_preview_mode_does_not_move_the_preview() {
+        let _teardown = crate::window::testkit::Teardown::new();
         const MARKER: &str = "inserted mid-document";
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.editoractions.undoreveal.onscreen"),
@@ -1047,7 +1049,6 @@ mod gtk_integration_tests {
                  line went from {top} to {now_top} (the change is line {change_line})"
             );
         }
-        window.destroy();
     }
 
     fn assert_undo_and_redo_reveal_the_change(
@@ -1151,7 +1152,6 @@ mod gtk_integration_tests {
                 "{command} in {mode} mode: the caret was revealed, then scrolled away"
             );
         }
-        window.destroy();
     }
 
     /// Paste follows the view mode and hands the paste to the editor's own
@@ -1167,6 +1167,7 @@ mod gtk_integration_tests {
     /// write it, since the clipboard is what they test.
     #[gtktest::test]
     fn paste_follows_the_view_mode_and_hands_the_paste_to_the_editor() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.paste"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -1205,8 +1206,6 @@ mod gtk_integration_tests {
             "win.paste must hand exactly one paste to the editor's own paste-clipboard"
         );
         st.editor.disconnect(handler);
-
-        window.destroy();
     }
 
     /// `win.insert-emoji` opens the chooser on the NEXT idle, not inside its own
@@ -1219,6 +1218,7 @@ mod gtk_integration_tests {
     /// signal has not fired when the activation returns, and fires once the loop turns.
     #[gtktest::test]
     fn insert_emoji_opens_the_chooser_after_the_activation_returns() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.emojideferred"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -1249,6 +1249,5 @@ mod gtk_integration_tests {
         );
         pump_until(|| opened.get() > 0, "the deferred chooser to open");
         assert_eq!(opened.get(), 1, "exactly one chooser per activation");
-        window.destroy();
     }
 }

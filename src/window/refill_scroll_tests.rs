@@ -100,6 +100,7 @@ fn settled_value(window: &ApplicationWindow) -> (f64, f64) {
 /// [`a_refilled_restore_takes_over_the_outline_jumps_parked_scroll`].
 #[gtktest::test]
 fn a_toggle_after_an_outline_jump_to_the_end_keeps_the_reader_at_the_end() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let doc = document();
     let window = open("refill_scroll.toggle_at_end", &doc);
     let st = state(&window).expect("tab");
@@ -132,7 +133,6 @@ fn a_toggle_after_an_outline_jump_to_the_end_keeps_the_reader_at_the_end() {
         "the toggle's re-render moved the reader from line {line_before} to {line_after} \
          (value {after} of {max_after})"
     );
-    window.destroy();
 }
 
 /// **TDD 2.26h, the eviction, as a state.** GTK parks a scroll it cannot honour yet on the
@@ -145,6 +145,7 @@ fn a_toggle_after_an_outline_jump_to_the_end_keeps_the_reader_at_the_end() {
 /// `restore_refilled_preview_to_line` leaves the mark at offset 0.
 #[gtktest::test]
 fn a_refilled_restore_takes_over_the_outline_jumps_parked_scroll() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let doc = document();
     let window = open("refill_scroll.evict", &doc);
     let st = state(&window).expect("tab");
@@ -184,7 +185,6 @@ fn a_refilled_restore_takes_over_the_outline_jumps_parked_scroll() {
         Some(reader_line),
         "the restore did not start its progressive driver"
     );
-    window.destroy();
 }
 
 /// **TDD 7.15, last bullet.** An external reload that lands in the middle of a narrowing
@@ -198,6 +198,7 @@ fn a_refilled_restore_takes_over_the_outline_jumps_parked_scroll() {
 /// re-anchor landing while the restore is still travelling.
 #[gtktest::test]
 fn a_reload_landing_in_a_narrowing_drag_holds_the_reading_line() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let doc = document();
     let window = open("refill_scroll.reload_in_drag", &doc);
     let st = state(&window).expect("tab");
@@ -237,5 +238,4 @@ fn a_reload_landing_in_a_narrowing_drag_holds_the_reading_line() {
         (after - line_before).abs() < 30,
         "the reader was at line {line_before} and the reload in the drag left them at {after}"
     );
-    window.destroy();
 }

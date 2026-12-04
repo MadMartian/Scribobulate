@@ -36,6 +36,7 @@ fn swap_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 fn a_dirty_buffer_produces_a_readable_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapwrite");
         let win = new_window(&app, "IT", "original", None);
         let tab = winstate::state(&win).expect("the window has a tab");
@@ -86,6 +87,7 @@ fn a_dirty_buffer_produces_a_readable_snapshot() {
 fn overwriting_a_snapshot_never_exposes_a_partial_file() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapatomic");
         let win = new_window(&app, "IT", "original", None);
         let tab = winstate::state(&win).expect("the window has a tab");
@@ -151,6 +153,7 @@ fn overwriting_a_snapshot_never_exposes_a_partial_file() {
 fn flushing_cancels_the_debounce_it_replaces() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapflush");
         let win = new_window(&app, "IT", "original", None);
         let tab = winstate::state(&win).expect("the window has a tab");
@@ -208,6 +211,7 @@ fn flushing_cancels_the_debounce_it_replaces() {
 fn editing_back_to_the_baseline_removes_the_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapclean");
         let win = new_window(&app, "IT", "original", None);
         let tab = winstate::state(&win).expect("the window has a tab");
@@ -251,6 +255,7 @@ fn editing_back_to_the_baseline_removes_the_snapshot() {
 fn a_snapshot_is_owner_only() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapmode");
         let win = new_window(&app, "IT", "original", None);
         let tab = winstate::state(&win).expect("the window has a tab");
@@ -288,6 +293,7 @@ fn a_snapshot_is_owner_only() {
 fn discarding_a_dirty_tab_removes_its_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app =
             super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapdiscard");
         let win = new_window(&app, "IT", "original", None);
@@ -327,6 +333,7 @@ fn discarding_a_dirty_tab_removes_its_snapshot() {
 fn a_discard_during_an_in_flight_write_leaves_no_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = super::gtk_integration_tests::test_app(
             "com.extollit.scribobulate.it.swapdiscardflight",
         );
@@ -350,7 +357,6 @@ fn a_discard_during_an_in_flight_write_leaves_no_snapshot() {
             Vec::<std::path::PathBuf>::new(),
             "the write that was in flight across the Discard must not promote"
         );
-        win.destroy();
     });
 }
 
@@ -364,6 +370,9 @@ fn a_discard_during_an_in_flight_write_leaves_no_snapshot() {
 fn the_state_home_redirect_closes_what_the_test_opened() {
     let dir = tempfile::tempdir().unwrap();
     let before = super::toplevels_for_test().len();
+    // Outside the redirect, not inside it: the redirect's own close-out is what this test
+    // checks, so the barrier runs after it and finds whatever it left behind.
+    let _teardown = crate::window::testkit::Teardown::new();
     crate::session::with_state_home_for_test(dir.path(), || {
         let app =
             super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapteardown");
@@ -423,6 +432,7 @@ fn save_as(win: &ApplicationWindow, tab: &Rc<TabState>, path: std::path::PathBuf
 fn save_as_removes_the_snapshot_filed_under_the_previous_name() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapsaveas");
         let win = new_window(&app, "IT", "", None);
         let tab = winstate::state(&win).expect("the window has a tab");
@@ -457,7 +467,6 @@ fn save_as_removes_the_snapshot_filed_under_the_previous_name() {
                 swap_files(dir.path())
             );
         }
-        win.destroy();
     });
 }
 
@@ -473,6 +482,7 @@ fn save_as_removes_the_snapshot_filed_under_the_previous_name() {
 fn a_snapshot_under_a_new_name_supersedes_the_one_under_the_old_name() {
     let dir = tempfile::tempdir().unwrap();
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let doc = dir.path().join("before.md");
         std::fs::write(&doc, "original").unwrap();
         let app =
@@ -501,6 +511,5 @@ fn a_snapshot_under_a_new_name_supersedes_the_one_under_the_old_name() {
         assert_eq!(now.len(), 1, "one dirty document, one snapshot: {now:?}");
         assert_ne!(now, old, "and it is the one under the new name");
         discard_tab_swap(&tab);
-        win.destroy();
     });
 }

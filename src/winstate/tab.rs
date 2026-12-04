@@ -513,6 +513,18 @@ pub(crate) fn cleaned_of(raw: &str) -> String {
 /// asserts in its snippets shutdown when a disposed view is disposed again at finalize,
 /// aborting the process.
 ///
+/// The renderer is not the only cycle. Before GtkSourceView 5.21, a gutter that has drawn
+/// keeps the last frame's `GtkSourceGutterLines`, which holds a strong ref on the view, and
+/// only its NEXT snapshot clears it (`gtk_source_gutter_snapshot` opens with
+/// `g_clear_object (&gutter->lines)`; no dispose, unroot or unmap does, 5.4.1 to 5.20.x).
+/// A closed tab is never drawn again (an unmapped widget's snapshot returns before the
+/// vfunc), so every editor that was ever on screen stayed alive with its buffer and text:
+/// found by the window-teardown barrier (`window::testkit::teardown`) as one surviving
+/// `GtkSourceView` per drawn editor. With every renderer removed, the gutter's own snapshot
+/// vfunc clears that cache and returns before it reads anything else, so it is called once,
+/// directly, on a throwaway snapshot. 5.21 made the ref weak and clears the cache at
+/// dispose (upstream MR !438), so from 5.21 on none of this runs (ScrAP-380).
+///
 /// Deferred to an idle rather than run here: this drop runs inside the registry's
 /// `RefCell` borrow (`unregister`, `remove_tab`), and the removal can emit signals whose
 /// handlers resolve their window through that same registry (GTK4Rs/AP-61). The idle
@@ -527,18 +539,46 @@ impl Drop for TabState {
             if editor.parent().is_some() {
                 return;
             }
+            // 5.21 holds the view weakly from both the renderers and the gutter's lines
+            // cache, and clears the cache at dispose: nothing to break, and removing the
+            // renderers would only leave the view's own pointers to them dangling.
+            if sourceview::check_version(5, 21, 0) {
+                return;
+            }
             let gutter = sourceview::prelude::ViewExt::gutter(&editor, gtk::TextWindowType::Left);
             let mut child = gutter.first_child();
             while let Some(c) = child {
                 child = c.next_sibling();
-                if let Some(lines) = c
-                    .downcast_ref::<sourceview::GutterRenderer>()
-                    .filter(|r| r.type_().name() == "GtkSourceGutterRendererLines")
-                {
-                    gutter.remove(lines);
+                if let Some(renderer) = c.downcast_ref::<sourceview::GutterRenderer>() {
+                    gutter.remove(renderer);
                 }
             }
+            if gutter.first_child().is_none() {
+                release_gutter_lines(&gutter);
+            }
         });
+    }
+}
+
+/// Drop the `GtkSourceGutterLines` a gutter keeps from its last frame, and with it that
+/// object's strong ref on the view (see [`TabState`]'s `Drop`). Runs the gutter's own
+/// `snapshot` vfunc, which clears the cache first and, with no renderers left, returns
+/// before it reads anything else. The caller has removed every renderer.
+fn release_gutter_lines(gutter: &sourceview::Gutter) {
+    use gtk::glib::translate::ToGlibPtr;
+    let widget: &gtk::Widget = gtk::prelude::Cast::upcast_ref(gutter);
+    let widget_ptr: *mut gtk::ffi::GtkWidget = widget.to_glib_none().0;
+    let snapshot = gtk::Snapshot::new();
+    // SAFETY: `widget_ptr` is a live GtkSourceGutter (borrowed from `gutter` for the whole
+    // call), so its instance's class pointer is its GtkWidgetClass; `snapshot` is a live
+    // GtkSnapshot. The vfunc is GtkSourceGutter's, called on its own instance, with its
+    // early return taken because the gutter has no renderers.
+    unsafe {
+        let class = (*(widget_ptr as *mut gtk::glib::gobject_ffi::GTypeInstance)).g_class
+            as *const gtk::ffi::GtkWidgetClass;
+        if let Some(snapshot_fn) = (*class).snapshot {
+            snapshot_fn(widget_ptr, snapshot.to_glib_none().0);
+        }
     }
 }
 

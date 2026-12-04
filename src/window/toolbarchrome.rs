@@ -331,6 +331,7 @@ mod tests {
     #[gtktest::test]
     fn a_toolbar_change_in_one_window_reaches_every_other_window() {
         with_fresh_session(|| {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = test_app_suffixed("toolbarappwide");
             let win_a = crate::window::new_window(&app, "IT-A", "alpha", None);
             let win_b = crate::window::new_window(&app, "IT-B", "beta", None);
@@ -368,8 +369,6 @@ mod tests {
             // the process-global state POLICY asks a test to restore — and this
             // module's own header claims the application is where the layout lives
             // so that no test leaks into the next.
-            win_b.destroy();
-            win_a.destroy();
         });
     }
 
@@ -379,6 +378,7 @@ mod tests {
     #[gtktest::test]
     fn hiding_the_last_section_hides_the_bar_and_keeps_the_ticks() {
         with_fresh_session(|| {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = test_app_suffixed("toolbarlastsection");
             let win = crate::window::new_window(&app, "IT", "alpha", None);
 
@@ -401,8 +401,6 @@ mod tests {
                 for_window(&win).sections.file,
                 "re-showing the bar brings back exactly the section that was ticked"
             );
-
-            win.destroy();
         });
     }
 
@@ -412,6 +410,7 @@ mod tests {
     #[gtktest::test]
     fn hiding_the_bar_greys_the_section_items_without_clearing_them() {
         with_fresh_session(|| {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = test_app_suffixed("toolbarsectionenabled");
             let win = crate::window::new_window(&app, "IT", "alpha", None);
 
@@ -432,8 +431,6 @@ mod tests {
                 before,
                 "greying a section item must never clear its tick (I4)"
             );
-
-            win.destroy();
         });
     }
 
@@ -448,6 +445,7 @@ mod tests {
     /// `preview::css` fails this.
     #[gtktest::test]
     fn a_greyed_section_row_still_draws_its_tick() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let display = gtk::gdk::Display::default().expect("this test needs a display");
         // Removed again on the way out: a display provider is PROCESS-global and libtest
         // shares one process (POLICY § Unit tests).
@@ -531,8 +529,6 @@ mod tests {
                 tick, row,
                 "a greyed row's tick must wear the row's own ink, not the theme's white"
             );
-
-            win.destroy();
         });
     }
 }

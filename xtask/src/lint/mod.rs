@@ -65,6 +65,9 @@ mod corpus_register;
 // Check 25's corpus. Separate so its planted citations need no self-exclusion.
 #[cfg(test)]
 mod corpus_policystep;
+// Check 27's corpus.
+#[cfg(test)]
+mod corpus_barrier;
 mod patterns;
 pub mod vocab;
 

@@ -508,6 +508,7 @@ mod gtk_integration_tests {
     /// place of `reveal_after_layout` and the list stays at the top.
     #[gtktest::test]
     fn a_reveal_requested_before_layout_lands_when_the_list_is_laid_out() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let scroller = scroller_with_far_selection();
         reveal_selected_row(&scroller);
         reveal_selected_row(&scroller);
@@ -543,7 +544,7 @@ mod gtk_integration_tests {
         });
         let revealed = until_or_for(Clock::Frame, Duration::from_secs(2), || vadj.value() > 0.0);
         let (value, upper, page) = (vadj.value(), vadj.upper(), vadj.page_size());
-        window.destroy();
+        crate::window::testkit::teardown([window], ());
         assert!(
             revealed,
             "the far selected row is scrolled into view once the list is laid out \

@@ -140,6 +140,7 @@ fn until_editor_at(st: &TabState, line: i32, at: (i32, i32), what: &str) {
 /// match).
 #[gtktest::test]
 fn find_steps_in_the_preview_walk_back_and_forward() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = window_over("preview", &fixture(), "preview", false);
     let st = active(&win);
     let view = preview_view(&win);
@@ -193,7 +194,6 @@ fn find_steps_in_the_preview_walk_back_and_forward() {
     act(&win, "nav-forward");
     assert_eq!(view.reading_line(), m2);
     assert!(!enabled(&win, "nav-forward"));
-    win.destroy();
 }
 
 /// TDD 23.16 in the editor-only view: Find Next twice, pressed back to back, then Back
@@ -212,6 +212,7 @@ fn find_steps_in_the_preview_walk_back_and_forward() {
 /// match); and dropping `NavSpot::Match`'s arm from `traverse::restore_in_editor`.
 #[gtktest::test]
 fn find_steps_in_the_editor_only_view_walk_back_and_forward() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = window_over("edit", &fixture(), "edit", true);
     let st = active(&win);
     let (start, held) = (30, (34, 4));
@@ -270,7 +271,6 @@ fn find_steps_in_the_editor_only_view_walk_back_and_forward() {
     );
     act(&win, "nav-back");
     until_editor_at(&st, m1, (m1, MATCH_COL), "Back from Find Previous's match");
-    win.destroy();
 }
 
 /// TDD 23.16 side by side, searching the editor: a match recorded in the editor is
@@ -283,6 +283,7 @@ fn find_steps_in_the_editor_only_view_walk_back_and_forward() {
 /// live reading.
 #[gtktest::test]
 fn find_steps_side_by_side_walk_back_and_forward_in_the_preview() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = window_over("split", &fixture(), "split", true);
     let st = active(&win);
     let view = preview_view(&win);
@@ -327,7 +328,6 @@ fn find_steps_side_by_side_walk_back_and_forward_in_the_preview() {
         m2,
         "Forward walks back out to the second match"
     );
-    win.destroy();
 }
 
 /// TDD 23.16 — a step that lands on the match the reader is already on adds no entry:
@@ -338,6 +338,7 @@ fn find_steps_side_by_side_walk_back_and_forward_in_the_preview() {
 /// fails it (the repeat landings become stops between the reader and the start).
 #[gtktest::test]
 fn landing_on_the_current_match_again_adds_no_entry() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let md = fixture().replace(" holds alpha ", " holds beta ").replacen(
         "Paragraph 300 holds beta ",
         "Paragraph 300 holds alpha ",
@@ -363,7 +364,6 @@ fn landing_on_the_current_match_again_adds_no_entry() {
         !enabled(&win, "nav-back"),
         "the repeat landings on the one match added nothing to walk back through"
     );
-    win.destroy();
 }
 
 /// TDD 23.16 — typing in the find field and Replace All record nothing.
@@ -377,6 +377,7 @@ fn landing_on_the_current_match_again_adds_no_entry() {
 /// fails it.
 #[gtktest::test]
 fn typing_and_replace_all_record_nothing() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = window_over("replaceall", &fixture(), "edit", false);
     let st = active(&win);
     crate::window::actions::simple_action(&win, "find-replace")
@@ -393,7 +394,6 @@ fn typing_and_replace_all_record_nothing() {
         "precondition: Replace All replaced every match"
     );
     assert!(!enabled(&win, "nav-back"), "Replace All records nothing");
-    win.destroy();
 }
 
 /// TDD 23.16 — Replace moves on to the next match, and that move is a step: Back
@@ -405,6 +405,7 @@ fn typing_and_replace_all_record_nothing() {
 /// fails it (a selection runs from the replaced text to the next match).
 #[gtktest::test]
 fn a_replace_that_moves_on_records_the_next_match() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = window_over("replace", &fixture(), "edit", true);
     let st = active(&win);
     crate::window::actions::simple_action(&win, "find-replace")
@@ -432,7 +433,6 @@ fn a_replace_that_moves_on_records_the_next_match() {
         enabled(&win, "nav-back"),
         "and the search's start is behind it"
     );
-    win.destroy();
 }
 
 /// Give the preview the keyboard focus as a click would, and return once the window
@@ -478,6 +478,7 @@ fn editor_match(st: &TabState, i: i32) -> (i32, i32) {
 /// (the third match).
 #[gtktest::test]
 fn after_back_find_steps_on_from_the_match_landed_on_in_the_preview() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = window_over("adoptpreview", &fixture(), "preview", false);
     let st = active(&win);
     let view = preview_view(&win);
@@ -515,7 +516,6 @@ fn after_back_find_steps_on_from_the_match_landed_on_in_the_preview() {
         "Find Previous from the first match wraps to the last"
     );
     assert_eq!(readout_now(&win), "3 of 3");
-    win.destroy();
 }
 
 /// TDD 23.16 in the editor-only view: Back lands the caret on a match, and that match is
@@ -527,6 +527,7 @@ fn after_back_find_steps_on_from_the_match_landed_on_in_the_preview() {
 /// `select_range` from `adopt_editor_match`.
 #[gtktest::test]
 fn after_back_find_steps_on_from_the_match_landed_on_in_the_editor_only_view() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = window_over("adoptedit", &fixture(), "edit", true);
     let st = active(&win);
     let [m1, m2, _] = MATCHED.map(source_line);
@@ -554,7 +555,6 @@ fn after_back_find_steps_on_from_the_match_landed_on_in_the_editor_only_view() {
         "Find Next goes to the match after the one Back landed on"
     );
     assert_eq!(editor_selection(&st), Some(editor_match(&st, MATCHED[1])));
-    win.destroy();
 }
 
 /// TDD 23.16 side by side with the editor searched: Back lands the preview on the match
@@ -566,6 +566,7 @@ fn after_back_find_steps_on_from_the_match_landed_on_in_the_editor_only_view() {
 /// `select_range` from `adopt_editor_match`.
 #[gtktest::test]
 fn after_back_find_steps_on_from_the_match_side_by_side_in_the_editor() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = window_over("adoptspliteditor", &fixture(), "split", true);
     let st = active(&win);
     let view = preview_view(&win);
@@ -593,7 +594,6 @@ fn after_back_find_steps_on_from_the_match_side_by_side_in_the_editor() {
         Some(editor_match(&st, MATCHED[1])),
         "Find Next goes to the match after the one Back landed on"
     );
-    win.destroy();
 }
 
 /// TDD 23.16 side by side with the preview searched: the preview takes the match Back
@@ -605,6 +605,7 @@ fn after_back_find_steps_on_from_the_match_side_by_side_in_the_editor() {
 /// (the third match).
 #[gtktest::test]
 fn after_back_find_steps_on_from_the_match_side_by_side_in_the_preview() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = window_over("adoptsplitpreview", &fixture(), "split", true);
     let st = active(&win);
     let view = preview_view(&win);
@@ -637,7 +638,6 @@ fn after_back_find_steps_on_from_the_match_side_by_side_in_the_preview() {
         m2,
         "Find Next goes to the match after the one Back landed on"
     );
-    win.destroy();
 }
 
 /// TDD 23.16 — when the find field's search no longer finds a match where Back lands,
@@ -648,6 +648,7 @@ fn after_back_find_steps_on_from_the_match_side_by_side_in_the_preview() {
 /// position fails it (the cursor moves onto a match Back did not land on).
 #[gtktest::test]
 fn after_back_a_changed_query_leaves_find_where_it_was() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let win = window_over("adoptchanged", &fixture(), "preview", false);
     let st = active(&win);
     let view = preview_view(&win);
@@ -672,5 +673,4 @@ fn after_back_a_changed_query_leaves_find_where_it_was() {
         "a match the search no longer finds is not made current"
     );
     assert_eq!(readout_now(&win), shown, "and the readout is untouched");
-    win.destroy();
 }

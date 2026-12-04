@@ -187,7 +187,7 @@ overflow does not become a production issue of its own.
   GitHub CI is permitted for this one (operator, 2026-12-04). Mutation: a 9 KiB stack buffer in the report path goes red every run. A painter that never paints
   (the positive control) must fail its own "canary present" precondition.
 
-### GTK suite death on an already-finalized object
+### ✅ GTK suite death on an already-finalized object (implemented; awaiting the mac repeat and weeks of CI)
 
 - **Mechanism (inferred; five sightings measured, on two platforms, in five unrelated `window::`
   tests):** something outlives its window's teardown (an idle, timeout or tick source, or a raw
@@ -206,19 +206,43 @@ overflow does not become a production issue of its own.
      sources, until no *source* is pending (a bounded quiescence of pending sources, not of a value).
      Then assert that weak refs to the window, its tab state and its views are dead (GEP-105), and
      that no source still targets them.
-  2. A Linux memory-checker run of the GTK suite (Valgrind `--free-fill`, or ASan), so that a
-     use-after-free is reported at the first touch with both stacks.
+
+     ✅ **Implemented:** `window::testkit::Teardown` (a scope guard, the first statement of every
+     `window::` GTK test, inside its `with_state_home_for_test` closure where it has one) and
+     `window::testkit::teardown` (for a window closed mid-test). The drain is bounded by a count of
+     turns, and a loop still busy at the cap fails the test. "No source still targets them" is
+     covered only for sources holding a strong ref: one holding a weak ref or a raw pointer, and
+     firing after the drain, keeps nothing alive for a weak ref to witness; item 2 owns that case.
+     `cargo xtask lint-references` check 27 refuses a `destroy()` in a window test outside the
+     barrier. Its first run found one production leak, fixed: every editor that had been drawn
+     outlived its window (ScrAP-380). One GTK holder is allow-listed in `window::testkit`: a
+     `GtkTextBuffer` that ever held a selection is never freed by GTK. Twelve `window::` test
+     files are not yet adopted; check 27's `BARRIER_EXEMPT` lists each with what survives in it.
+     Each is a holder still to find and fix in production; the list only shrinks.
+  2. ✅ **Implemented:** a Linux memory-checker run of the GTK suite, so that a use-after-free is
+     reported at the first touch with both stacks. `scripts/memcheck.sh` runs `gtk_suite`
+     through `scripts/gtk-run.sh` with Valgrind memcheck as Cargo's target runner, following
+     the driver into every per-module child; `.github/workflows/memcheck.yml` runs it weekly
+     and on dispatch, in two shards. **Valgrind, not ASan:** the bad read in this defect is
+     inside libgobject (`g_object_ref` on a finalized object), and ASan checks only code it
+     instrumented, which the distribution's GLib is not; ASan would also need a nightly
+     toolchain, which `rust-toolchain.toml`'s pin rules out. `--exit-on-first-error` ends the
+     child at the first error, so the guilty case fails (exit code 99), not a later one. Leaks
+     and uninitialised values are not checked; step 5b owns leaks. Proved on Linux with a
+     planted read of a freed `Box` in a throwaway case: exit 3, the case named, the access,
+     free and allocation stacks printed. **Not yet run on CI:** a scheduled workflow can be
+     started only once it is on `master`.
 
   Once the holder is named, fix it in production and remove the issue. **Cost:** a barrier of about
   60 lines, plus adopting it across the `window::` tests. The memory-checker run is slow (hours), so it
-  is opt-in or nightly. **Rejected:** per-case process isolation as the fix. Zero failures with
+  runs weekly. **Rejected:** per-case process isolation as the fix. Zero failures with
   isolation would mean the defect is hidden, not gone (GEP-92).
 
 **On the memory checker** ("pay" means machine time, not money): run under Valgrind, the GTK suite
 is some 20 to 50 times slower, hours instead of minutes. As a scheduled job on GitHub CI it costs
-nothing on your hardware; the repository is public, so its CI minutes are free. Its upkeep is a
-suppressions file for GTK's and GLib's own one-time allocations, which Valgrind otherwise reports as
-leaks.
+nothing on your hardware; the repository is public, so its CI minutes are free. Its upkeep is
+`scripts/memcheck.supp`. Leak checking is off, so GTK's and GLib's one-time allocations need no
+entries; each entry is an addressability report in a system library, with the reason it is benign.
 
 **On making the barrier mandatory**, the debt is:
 - **Adoption:** each existing window test ends with one barrier call instead of its own teardown,
@@ -277,7 +301,7 @@ test passed but no longer had a restore in flight. Forcing animations off inside
 (the buffer-ends travel click) fails it, which proves the opt-in still reaches the animated path. Cost: an animation-specific regression
 (GTK4Rs/AP-260, GTK4Rs/AP-361) is guarded only by the tests that opt in.
 
-### 💡 3. One window-teardown barrier with a death assertion
+### ✅ 3. One window-teardown barrier with a death assertion (implemented; awaiting the mac repeat and weeks of CI)
 
 As described for the finalized-object death. It also gives every `window::` case a deterministic
 end state, which removes "the previous case left state behind" as a suspect for the live-reload

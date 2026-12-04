@@ -265,6 +265,7 @@ mod device_name_tests {
     /// file of `nul.*` — off Windows, and reportedly on Windows 11 — it exports too.
     #[gtktest::test]
     fn an_export_to_a_windows_device_name_fails_by_name_and_leaves_nothing() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.exportdevicename"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -320,7 +321,6 @@ mod device_name_tests {
                 }
             }
         }
-        window.destroy();
     }
 }
 

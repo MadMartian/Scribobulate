@@ -229,6 +229,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn the_toolbar_menu_offers_the_view_toolbar_toggles() {
         with_fresh_session(|| {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = test_app("com.extollit.scribobulate.integrationtest.toolbarmenu");
             let win = new_window(&app, "IT-toolbarmenu", "# H\n\ntext", None);
             win.present();
@@ -277,6 +278,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn a_row_toggles_the_shared_action_and_the_section_follows() {
         with_fresh_session(|| {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = test_app("com.extollit.scribobulate.integrationtest.toolbarmenutoggle");
             let win = new_window(&app, "IT-toolbarmenu-toggle", "# H\n\ntext", None);
             for id in crate::app::TBTN_SECTION_IDS {
@@ -326,6 +328,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn unticking_the_last_section_here_hides_the_bar_as_the_menu_does() {
         with_fresh_session(|| {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = test_app("com.extollit.scribobulate.integrationtest.toolbarmenulast");
             let win = new_window(&app, "IT-toolbarmenu-last", "# H\n\ntext", None);
             for id in crate::app::TBTN_SECTION_IDS {
@@ -360,6 +363,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn the_closed_menu_is_unparented_after_its_close_not_during_it() {
         with_fresh_session(|| {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = test_app("com.extollit.scribobulate.integrationtest.toolbarmenurelease");
             let win = new_window(&app, "IT-toolbarmenu-release", "# H\n\ntext", None);
             win.present();
@@ -401,6 +405,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn closing_the_window_with_the_menu_open_releases_the_menu() {
         with_fresh_session(|| {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = test_app("com.extollit.scribobulate.integrationtest.toolbarmenudestroy");
             let win = new_window(&app, "IT-toolbarmenu-destroy", "# H\n\ntext", None);
             win.present();
@@ -422,6 +427,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn the_toolbar_answers_a_right_click() {
         with_fresh_session(|| {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = test_app("com.extollit.scribobulate.integrationtest.toolbarmenuclick");
             let win = new_window(&app, "IT-toolbarmenu-click", "# H\n\ntext", None);
             win.present();

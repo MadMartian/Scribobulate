@@ -231,6 +231,7 @@ mod gtk_integration_tests {
     /// deleting the `wheelcoalesce::install` call in `SidebarPane::new` fails it.
     #[gtktest::test]
     fn a_sidebar_pane_scroller_carries_the_capture_phase_coalescer() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let pane = super::super::sidebar::SidebarPane::new(
             "Outline",
             "win.outline",
@@ -279,6 +280,7 @@ mod gtk_integration_tests {
     /// on one that was never installed at all (both happen on the reveal path).
     #[gtktest::test]
     fn cancelling_is_safe_on_an_idle_and_on_an_uninstalled_scroller() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let installed = gtk::ScrolledWindow::new();
         install(&installed);
         cancel_pending(&installed);

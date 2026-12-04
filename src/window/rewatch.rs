@@ -338,6 +338,7 @@ mod gtk_integration_tests {
         let state_home = tempfile::tempdir().expect("state home");
         let root = tempfile::tempdir().expect("root");
         crate::session::with_state_home_for_test(state_home.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let (window, tab, path) =
                 watched_window("com.extollit.scribobulate.it.rewatch.recreate", root.path());
             let dir = path.parent().expect("folder").to_path_buf();
@@ -368,7 +369,6 @@ mod gtk_integration_tests {
             settle("a later append reloads (TDD 3.1)", || {
                 tab.editor_text() == APPENDED
             });
-            window.destroy();
         });
     }
 
@@ -378,6 +378,7 @@ mod gtk_integration_tests {
     /// (TDD 3.4), and a folder put back with the same file must retire it (TDD 3.6).
     #[gtktest::test]
     fn a_folder_moved_away_is_a_deletion_and_its_return_restores_the_file() {
+        let _teardown = crate::window::testkit::Teardown::new();
         if !crate::platform::doc_monitor_is_bound_to_its_folder() {
             println!(
                 "SKIPPED [3.4]: what GIO reports for a folder moved away is unmeasured where \
@@ -388,7 +389,7 @@ mod gtk_integration_tests {
         let state_home = tempfile::tempdir().expect("state home");
         let root = tempfile::tempdir().expect("root");
         crate::session::with_state_home_for_test(state_home.path(), || {
-            let (window, tab, path) =
+            let (_window, tab, path) =
                 watched_window("com.extollit.scribobulate.it.rewatch.moved", root.path());
             let dir = path.parent().expect("folder").to_path_buf();
 
@@ -407,7 +408,6 @@ mod gtk_integration_tests {
                 !tab.chrome().conflict_toast.is_visible(),
                 "nothing to ask about"
             );
-            window.destroy();
         });
     }
 
@@ -426,6 +426,7 @@ mod gtk_integration_tests {
         let state_home = tempfile::tempdir().expect("state home");
         let root = tempfile::tempdir().expect("root");
         crate::session::with_state_home_for_test(state_home.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let (window, tab, path) = watched_window(
                 "com.extollit.scribobulate.it.rewatch.roundtrip",
                 root.path(),
@@ -486,7 +487,6 @@ mod gtk_integration_tests {
                 Some(winstate::BackingLoss::Deleted),
                 "and still guarded"
             );
-            window.destroy();
         });
     }
 
@@ -519,6 +519,7 @@ mod gtk_integration_tests {
     /// (TDD 3.1), and keep following for a second write.
     #[gtktest::test]
     fn a_document_opened_through_a_share_live_reloads() {
+        let _teardown = crate::window::testkit::Teardown::new();
         const CHANGED: &str = "# Plan\n\nChanged by another writer.\n";
         const APPENDED: &str = "# Plan\n\nChanged by another writer.\n\nAppended.\n";
         let state_home = tempfile::tempdir().expect("state home");
@@ -560,7 +561,6 @@ mod gtk_integration_tests {
                 tab.editor_text() == APPENDED
             });
             assert_eq!(tab.backing_loss.get(), None, "a rewrite is not a loss");
-            window.destroy();
         });
     }
 
@@ -570,6 +570,7 @@ mod gtk_integration_tests {
     /// write reaches the document through the new monitor (TDD 3.1).
     #[gtktest::test]
     fn auto_reload_off_holds_the_rewatch_re_reads_but_not_its_re_arm() {
+        let _teardown = crate::window::testkit::Teardown::new();
         if !crate::platform::doc_monitor_is_bound_to_its_folder() {
             println!(
                 "SKIPPED [9.13]: the folder poll runs only where the monitor is bound to its \
@@ -638,7 +639,6 @@ mod gtk_integration_tests {
                 || tab.editor_text() == APPENDED,
             );
             assert_eq!(tab.backing_loss.get(), None, "a replacement is not a loss");
-            window.destroy();
         });
     }
 
@@ -647,6 +647,7 @@ mod gtk_integration_tests {
     /// then reports nothing more — so the later append is reached only by the rewatch.
     #[gtktest::test]
     fn a_folder_replaced_in_one_burst_keeps_live_reload() {
+        let _teardown = crate::window::testkit::Teardown::new();
         if !crate::platform::doc_monitor_is_bound_to_its_folder() {
             println!(
                 "SKIPPED [3.1]: the burst shape is measured only on Windows, where the \
@@ -659,7 +660,7 @@ mod gtk_integration_tests {
         let state_home = tempfile::tempdir().expect("state home");
         let root = tempfile::tempdir().expect("root");
         crate::session::with_state_home_for_test(state_home.path(), || {
-            let (window, tab, path) =
+            let (_window, tab, path) =
                 watched_window("com.extollit.scribobulate.it.rewatch.burst", root.path());
             let dir = path.parent().expect("folder").to_path_buf();
 
@@ -675,7 +676,6 @@ mod gtk_integration_tests {
                 tab.editor_text() == APPENDED
             });
             assert_eq!(tab.backing_loss.get(), None, "a replacement is not a loss");
-            window.destroy();
         });
     }
 }

@@ -945,6 +945,7 @@ pub(crate) mod gtk_integration_tests {
     /// `new_window_from_source` funnel every new-window path uses.
     #[gtktest::test]
     fn a_new_window_inherits_every_chrome_toggle_from_its_source_window() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.chromeinherit");
 
         let win_a = new_window(&app, "IT-A", "alpha", None);
@@ -980,6 +981,7 @@ pub(crate) mod gtk_integration_tests {
     /// — the action is what a user actually reaches.
     #[gtktest::test]
     fn the_new_window_action_inherits_the_active_windows_chrome() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.chromeinherit2");
 
         let win_a = new_window(&app, "IT-A", "alpha", None);
@@ -1011,6 +1013,7 @@ pub(crate) mod gtk_integration_tests {
     /// stop noticing a default that silently changed.
     #[gtktest::test]
     fn a_window_with_no_source_starts_at_the_documented_chrome_defaults() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.nosourcechrome");
         let win = new_window(&app, "IT", "alpha", None);
         for (name, want) in [
@@ -1038,6 +1041,7 @@ pub(crate) mod gtk_integration_tests {
     /// here can't hide behind that floor the way the user-visible one did.
     #[gtktest::test]
     fn the_toolbar_wraps_instead_of_summing_every_sections_width() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.toolbarwrap");
         let win = new_window(&app, "IT-wrap", "# H\n\ntext", None);
         for id in crate::app::TBTN_SECTION_IDS {
@@ -1137,6 +1141,7 @@ pub(crate) mod gtk_integration_tests {
     /// put the floor back up while leaving the toolbar test perfectly green.
     #[gtktest::test]
     fn no_chrome_sets_the_windows_width_floor_above_the_backstop() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.widthfloor");
         let doc = "# Supercalifragilisticexpialidocious Heading That Refuses To End\n\n\
                    ## Another Extremely Long Heading For The Outline To Chew On\n\ntext\n";
@@ -1190,6 +1195,7 @@ pub(crate) mod gtk_integration_tests {
     /// and nothing anywhere says so.
     #[gtktest::test]
     fn focus_on_a_format_button_does_not_close_the_editor_gate() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.fmtgate");
         let win = new_window(&app, "IT-fmtgate", "# H\n\nsome text", None);
         app.change_action_state(&toolbarchrome::section_action("format"), &true.to_variant());
@@ -1269,6 +1275,7 @@ pub(crate) mod gtk_integration_tests {
     fn each_window_persists_its_own_chrome_not_the_closing_windows() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = test_app("com.extollit.scribobulate.integrationtest.perwindowpersist");
 
             let win_a = new_window(&app, "IT-A", "alpha", None);
@@ -1317,6 +1324,7 @@ pub(crate) mod gtk_integration_tests {
     fn a_chrome_toggle_in_one_window_leaves_the_other_window_alone() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = test_app("com.extollit.scribobulate.integrationtest.chromeindependent");
 
             let win_a = new_window(&app, "IT-A", "alpha", None);
@@ -1374,6 +1382,7 @@ pub(crate) mod gtk_integration_tests {
     fn each_restored_window_gets_its_own_persisted_chrome() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let hidden = crate::session::ChromeSession {
                 show_statusbar: false,
                 outline_visible: false,
@@ -1436,6 +1445,7 @@ pub(crate) mod gtk_integration_tests {
     /// highlight, a bare one, each kind of suggested edit and a point comment — six rows.
     #[gtktest::test]
     fn the_annotations_viewer_lists_every_kind_of_annotation() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.annlist");
         let md = "a {==c1==}{>>note one<<} b {==bare==} c {++ins++} d {--del--} \
                   e {~~old~>new~~} f {>>point<<} g";
@@ -1451,6 +1461,7 @@ pub(crate) mod gtk_integration_tests {
     /// `win.outline` / `win.annotations` actions and `reconcile_sidebar_visibility`.
     #[gtktest::test]
     fn the_sidebar_hides_only_when_both_panes_are_off() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.ann4state");
         let win = new_window(&app, "IT-4state", "# H\n\ntext {>>note<<}", None);
         let ch = winstate::chrome(&win).expect("chrome registered");
@@ -1508,6 +1519,7 @@ pub(crate) mod gtk_integration_tests {
     /// four-state rule that silently stops working, with the build still compiling.
     #[gtktest::test]
     fn the_sidebar_container_is_the_pane_one_level_above_a_section() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.sidebarshape");
         let win = new_window(&app, "IT-shape", "# H\n\ntext {>>note<<}", None);
         let ch = winstate::chrome(&win).expect("chrome registered");
@@ -1533,6 +1545,7 @@ pub(crate) mod gtk_integration_tests {
     /// to notice.
     #[gtktest::test]
     fn the_sidebar_divider_position_survives_a_pane_toggle_round_trip() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.sidebardivider");
         let win = new_window(&app, "IT-divider", "# H\n\ntext {>>note<<}", None);
         win.set_default_size(800, 600);
@@ -1592,6 +1605,7 @@ pub(crate) mod gtk_integration_tests {
     /// and the assertion could not tell them apart (ScrAP-78).
     #[gtktest::test]
     fn the_sidebar_divider_is_restored_from_the_session_and_read_back_for_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.sidebarpersist");
         let win = build_window(
             &app,
@@ -1674,6 +1688,7 @@ pub(crate) mod gtk_integration_tests {
     /// the reader set is theirs to be remembered.
     #[gtktest::test]
     fn a_clamp_from_a_short_window_is_not_remembered_as_the_readers_split() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.sidebarclamp");
         let win = build_window(
             &app,
@@ -1771,6 +1786,7 @@ pub(crate) mod gtk_integration_tests {
     /// divergence the four-state rule (TDD 20.9) exists to prevent.
     #[gtktest::test]
     fn the_divider_cannot_crush_a_sidebar_section_away() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.sidebarfloor");
         let win = new_window(&app, "IT-floor", "# H\n\ntext {>>note<<}", None);
         win.set_default_size(800, 600);
@@ -1823,6 +1839,7 @@ pub(crate) mod gtk_integration_tests {
     /// the byte src_span is converted to a char offset).
     #[gtktest::test]
     fn split_mode_annotation_activation_moves_the_editor_caret() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.annsplitcaret");
         // Multi-byte text BEFORE the annotation, so a byte-vs-char bug would misplace it.
         let md = "café ☕ note: {==the claim==}{>>fix this<<} end.";
@@ -1856,6 +1873,7 @@ pub(crate) mod gtk_integration_tests {
     /// would pass on an implementation that always answers "the first one".
     #[gtktest::test]
     fn edit_mode_steps_the_editor_caret_between_annotations_in_both_directions() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.annstepedit");
         // Multi-byte text before BOTH annotations, so a byte-vs-char slip in the caret
         // conversion would land the walk on the wrong character (TDD 20.14's hazard,
@@ -1903,6 +1921,7 @@ pub(crate) mod gtk_integration_tests {
     /// probe answers false on a perfectly working focus move (GTK4Rs/AP-119's shape).
     #[gtktest::test]
     fn revealing_the_annotations_pane_focuses_its_list() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.annfocusreveal");
         let md = "Intro.\n\nA {==claim==}{>>a note<<} here.\n\nMore prose.\n";
         let win = new_window(&app, "IT-annfocusreveal", md, None);
@@ -1930,6 +1949,7 @@ pub(crate) mod gtk_integration_tests {
     /// make a 150%-reading user re-zoom forever.
     #[gtktest::test]
     fn new_window_action_inherits_the_active_windows_zoom() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.newwindowzoom"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -1972,6 +1992,7 @@ pub(crate) mod gtk_integration_tests {
     /// file's existing action-surface testing style.
     #[gtktest::test]
     fn pop_out_to_a_new_window_inherits_the_source_windows_zoom() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.popoutzoom"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -2020,6 +2041,7 @@ pub(crate) mod gtk_integration_tests {
     /// (`build_window`), so it fires here exactly as it would for a real drop.
     #[gtktest::test]
     fn moving_a_tab_into_an_existing_window_still_adopts_the_destinations_zoom() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.moveintoexistingzoom"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,

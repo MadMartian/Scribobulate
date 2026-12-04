@@ -260,6 +260,7 @@ mod gtk_integration_tests {
     /// of `TabStamp::still_describes` fails here.
     #[gtktest::test]
     fn a_reload_before_the_reveal_runs_drops_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.foldrevealreload");
         let old = doc("Old", "OldSecret");
         let new = doc("New", "NewSecret");
@@ -310,8 +311,6 @@ mod gtk_integration_tests {
         until(Clock::Idle, "a reveal against the current text", || {
             preview_text(&window).contains("NewSecret")
         });
-
-        window.destroy();
     }
 
     /// **A tab switch between a disclosure click and its idle leaves both tabs alone.**
@@ -329,6 +328,7 @@ mod gtk_integration_tests {
     /// on A's model; a no-op restore on the drop fails on A's `active`.
     #[gtktest::test]
     fn a_tab_switch_before_a_disclosure_toggle_runs_drops_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.foldtoggletab");
         let md_a = doc("TabA", "SecretA");
         let md_b = doc("TabB", "SecretB");
@@ -396,8 +396,6 @@ mod gtk_integration_tests {
             "the click on the active tab to open the block",
             || preview_text(&window).contains("SecretA"),
         );
-
-        window.destroy();
     }
 
     /// **A view-mode switch between scheduling a reveal and its idle drops the reveal.**
@@ -410,6 +408,7 @@ mod gtk_integration_tests {
     /// `TabStamp::still_describes` fails here.
     #[gtktest::test]
     fn a_view_mode_switch_before_the_reveal_runs_drops_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.foldrevealmode");
         let md = doc("Mode", "ModeSecret");
         let window = crate::window::new_window(&app, "IT-FOLDMODE", &md, None);
@@ -455,7 +454,5 @@ mod gtk_integration_tests {
         until(Clock::Idle, "a reveal armed in the current mode", || {
             ran.get() && preview_text(&window).contains("ModeSecret")
         });
-
-        window.destroy();
     }
 }

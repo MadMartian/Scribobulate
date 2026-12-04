@@ -330,6 +330,7 @@ mod gtk_integration_tests {
     /// Build a wired editor card over `source`, select `[a, b)` chars, raise it, and return
     /// the card's entry — the widget the user is about to type into.
     fn raise_card_over(source: &str, a: i32, b: i32) -> sourceview::View {
+        let _teardown = crate::window::testkit::Teardown::new();
         let editor = sourceview::View::new();
         let buf = editor.buffer();
         buf.set_text(source);
@@ -374,6 +375,7 @@ mod gtk_integration_tests {
     /// and no trace. This guard fails on an empty card, which is exactly the bug.
     #[gtktest::test]
     fn the_card_opens_prepopulated_with_the_comment_it_would_destroy() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let entry = raise_card_over("the earth is {==flat==}{>>citation needed<<}", 16, 20);
         assert_eq!(
             text(&entry),
@@ -386,6 +388,7 @@ mod gtk_integration_tests {
     /// semantics, asserted at the card so the editor cannot drift from the preview.
     #[gtktest::test]
     fn the_card_shows_every_comment_a_multi_overlap_would_destroy() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let src = "{==alpha==}{>>note A<<} middle {==omega==}{>>note B<<}";
         let entry = raise_card_over(src, 4, (src.chars().count() - 4) as i32);
         assert_eq!(text(&entry), "note A | note B");
@@ -395,6 +398,7 @@ mod gtk_integration_tests {
     /// invent a comment where none is at risk.
     #[gtktest::test]
     fn the_card_opens_empty_when_nothing_would_be_destroyed() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let entry = raise_card_over("the earth is flat and round", 13, 17);
         assert_eq!(text(&entry), "", "nothing is merged, so nothing is offered");
     }
@@ -461,7 +465,8 @@ mod gtk_integration_tests {
     /// fails (selection `Some((0, 15))`) if the two are swapped — verified by mutation.
     #[gtktest::test]
     fn the_prepopulated_comment_opens_unselected_with_the_caret_at_the_end() {
-        let (win, entry) =
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_win, entry) =
             raise_card_over_mapped("the earth is {==flat==}{>>citation needed<<}", 16, 20);
         assert_eq!(text(&entry), "citation needed");
         let buf = entry.buffer();
@@ -474,7 +479,6 @@ mod gtk_integration_tests {
             "citation needed".chars().count() as i32,
             "caret at end → typing appends to the merged comment rather than replacing it"
         );
-        win.destroy();
     }
 
     /// **Focus leaving the editor's card closes it only while it holds no draft (TDD
@@ -482,6 +486,7 @@ mod gtk_integration_tests {
     /// draft card closes too.
     #[gtktest::test]
     fn focus_leaving_the_card_closes_it_unless_it_holds_a_draft() {
+        let _teardown = crate::window::testkit::Teardown::new();
         for typed in [false, true] {
             let (win, entry) = raise_card_over_mapped("the earth is flat", 4, 9);
             assert!(entry.is_visible(), "precondition: the card is up");
@@ -507,7 +512,7 @@ mod gtk_integration_tests {
                 typed,
                 "typed={typed}: an unchanged card closes on focus loss, a draft stays"
             );
-            win.destroy();
+            crate::window::testkit::teardown([win], ());
         }
     }
 
@@ -530,7 +535,8 @@ mod gtk_integration_tests {
     /// this codebase mutation-tests against (GTK4Rs/AP-78).
     #[gtktest::test]
     fn the_card_bar_carries_the_shared_styling_and_test_discovery_class() {
-        let (win, entry) = raise_card_over_mapped("the earth is {==flat==}{>>note<<}", 16, 20);
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_win, entry) = raise_card_over_mapped("the earth is {==flat==}{>>note<<}", 16, 20);
         let mut w: Option<gtk::Widget> = Some(entry.upcast());
         let mut found = false;
         while let Some(cur) = w {
@@ -545,7 +551,6 @@ mod gtk_integration_tests {
             "the editor card's bar must carry ANNOTATION_CARD_CLASS — the preview card \
              shares it for styling, and every test locates the card through it"
         );
-        win.destroy();
     }
 
     /// TDD 17.25: a card the reader is writing in stays open and moves with its text
@@ -553,6 +558,7 @@ mod gtk_integration_tests {
     /// still while its text scrolled away.
     #[gtktest::test]
     fn an_open_card_moves_with_its_text_when_the_editor_scrolls() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let source: String = (0..200)
             .map(|i| format!("line {i} of the document\n"))
             .collect();
@@ -636,6 +642,5 @@ mod gtk_integration_tests {
             "the card returns over its text: at {} (was {before})",
             bar.margin_top()
         );
-        win.destroy();
     }
 }

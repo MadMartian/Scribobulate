@@ -224,6 +224,7 @@ mod gtk_tests {
     /// `#slug`, numbered as the page numbers it (a repeated title is `-1`).
     #[gtktest::test]
     fn picking_a_section_replaces_the_url_with_its_anchor() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let dialog = insert_link_dialog(
             "# Intro\n\n## Notes\n\n## Notes\n",
             "com.extollit.scribobulate.integrationtest.sectionpick",
@@ -241,12 +242,12 @@ mod gtk_tests {
         // Row 2 is the second "Notes" while the tree is fully open.
         picker_list(&dialog).emit_by_name::<()>("activate", &[&2u32]);
         assert_eq!(url.text(), "#notes-1");
-        dialog.destroy();
     }
 
     /// Typing in the filter narrows the list, and Enter picks the first match.
     #[gtktest::test]
     fn enter_in_the_filter_picks_the_first_match() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let dialog = insert_link_dialog(
             "# Intro\n\n## Getting started\n\n## Reference\n",
             "com.extollit.scribobulate.integrationtest.sectionfilter",
@@ -261,6 +262,5 @@ mod gtk_tests {
         filter.emit_by_name::<()>("search-changed", &[]);
         filter.emit_by_name::<()>("activate", &[]);
         assert_eq!(url_field(&dialog).text(), "#reference");
-        dialog.destroy();
     }
 }

@@ -195,6 +195,7 @@ mod gtk_integration_tests {
     /// Format stayed off until the focus left the editor and came back.
     #[gtktest::test]
     fn switching_back_to_a_tab_whose_editor_had_focus_keeps_format_enabled() {
+        let _teardown = crate::window::testkit::Teardown::new();
         round_trip_keeps_format_enabled("fmtgate-tabswitch", false);
     }
 
@@ -209,6 +210,7 @@ mod gtk_integration_tests {
     /// menu bar here; both are sticky surfaces the gate leaves alone.
     #[gtktest::test]
     fn switching_back_to_a_tab_keeps_format_enabled_while_a_sticky_surface_holds_focus() {
+        let _teardown = crate::window::testkit::Teardown::new();
         round_trip_keeps_format_enabled("fmtgate-tabswitch-sticky", true);
     }
 
@@ -303,6 +305,5 @@ mod gtk_integration_tests {
              disabled: the focus gate was evaluated against the outgoing tab's editor \
              and nothing re-evaluated it once the active tab changed"
         );
-        win.destroy();
     }
 }

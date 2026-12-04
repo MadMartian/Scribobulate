@@ -482,3 +482,158 @@ fn bracket_balance(line: &str) -> i32 {
         _ => n,
     })
 }
+
+/// Where the window GTK tests live. The barrier itself is `window::testkit`, the one file
+/// under it allowed to destroy a window in test code.
+const WINDOW_TESTS: &str = "src/window/";
+const BARRIER_HOME: &str = "src/window/testkit.rs";
+
+/// Window test files not yet moved onto the teardown barrier, each with why. The plan
+/// adopts it module by module; a file listed here is the debt, named, and the list only
+/// shrinks. Each reason is what the barrier found still alive after the window closed,
+/// with the holder not yet identified; moving a file off this list means finding that
+/// holder and fixing it in production.
+pub(crate) const BARRIER_EXEMPT: &[(&str, &str)] = &[
+    ("src/window/annotations_nav.rs", "typing_above_the_selected_annotation_keeps_it_selected: the tab's state, editor, split and content box survive"),
+    ("src/window/contextmenu.rs", "assert_closing_the_window_releases is shared with tabs/contextmenu.rs, whose closed tab's editor, split, content box and preview survive"),
+    ("src/window/editbar/overlay.rs", "the_first_selection_after_a_fractional_scroll_keeps_its_overlay: the tab's state and widgets survive"),
+    ("src/window/focushere.rs", "typing_ahead_of_the_preview_still_maps_to_the_same_words: the tab's state and widgets survive"),
+    ("src/window/outline_reload_tests.rs", "a_mode_switch_from_edit_keeps_a_heading_at_the_top_of_the_preview: the tab's state and widgets survive"),
+    ("src/window/reload.rs", "external_reload_closes_an_open_marker_popover_before_swapping_the_preview: the window, its shortcuts window and the tab survive"),
+    ("src/window/rename.rs", "rename_for_tab_focuses_the_clicked_tab: one tab's state and both tabs' widgets survive"),
+    ("src/window/sidebarfilter.rs", "two filter cases: the window, its shortcuts window and the tab survive"),
+    ("src/window/statusbar.rs", "the_path_shows_and_a_click_copies_it_whole: both tabs' widgets survive their state"),
+    ("src/window/swaprecovery/conflict_tests.rs", "saving_recovered_work_over_a_file_changed_since_the_crash_asks_first: a GtkShortcutsWindow survives"),
+    ("src/window/tabs/contextmenu.rs", "closing_the_window_with_the_tab_menu_open_releases_the_menu: the tab's widgets survive its state"),
+    ("src/window/tabs/dnd.rs", "five drag cases: a window and the tabs that moved through it survive"),
+];
+
+/// The calls that destroy a window. `destroy_after_tooltip_delay` is `testpump`'s
+/// popover-safe destroy (GTK4Rs/AP-117); in a window test its drain goes before the
+/// barrier instead.
+const WINDOW_DESTROYS: &[&str] = &[".destroy()", "destroy_after_tooltip_delay("];
+
+/// Check 27 — a `destroy()` in a `window::` GTK test outside the window-teardown barrier.
+///
+/// THE RULE (sdd/PLAN.test-flakes.md, decided 2026-12-04). Every `window::` GTK test ends
+/// at `window::testkit::teardown`, which destroys the test's windows, drains the main loop
+/// until no source is ready, and asserts that each window, its tabs' state and their views
+/// are dead. A test that destroys its own window skips that assertion, and a holder it
+/// leaves — an idle, a timeout, a closure, a raw pointer — crashes whichever later test is
+/// running when it fires. So test code under `src/window/` may not destroy a window itself.
+///
+/// WHAT IT SEES. Test code is an inline `#[cfg(…test…)]` module (the same skipper check 24
+/// uses, inverted) or a whole file its parent declares under such a gate. Production code
+/// under `src/window/` destroys windows legitimately and is not read. A test that never
+/// destroys its window and never calls the barrier is NOT caught: the rule is about the
+/// destroy, and adoption is what moves those tests onto the barrier.
+///
+/// PROVEN TO FIRE: `corpus_barrier.rs`, and on the tree by adding `window.destroy();` to any
+/// adopted test.
+pub fn window_test_destroy_outside_barrier(tree: &Tree) -> bool {
+    header(
+        "27",
+        "a window destroyed in a `window::` GTK test outside the teardown barrier",
+    );
+    let files = tree.subset_texts(|path| path.starts_with(WINDOW_TESTS) && path.ends_with(".rs"));
+    let findings = destroys_outside_barrier(&files);
+    if findings.is_empty() {
+        return pass();
+    }
+    fail(
+        "these window tests destroy a window themselves:",
+        &findings,
+        &[
+            "Open the test with `let _teardown = crate::window::testkit::Teardown::new();`",
+            "and let it end there; a window closed mid-test goes through",
+            "`crate::window::testkit::teardown([window], held)`, passing the test's other",
+            "strong refs as `held`. The barrier destroys the windows and asserts they, their",
+            "tabs' state and their views are dead.",
+        ],
+    )
+}
+
+/// Check 27's predicate over a set of `(path, text)` files: every destroy in test code
+/// outside the barrier's own file and the exemption list. Pure, so the corpus calls
+/// exactly what the check calls.
+pub(crate) fn destroys_outside_barrier(files: &[(&str, &str)]) -> Vec<String> {
+    let mut findings = Vec::new();
+    for &(name, text) in files {
+        if name == BARRIER_HOME || BARRIER_EXEMPT.iter().any(|(path, _)| *path == name) {
+            continue;
+        }
+        let lines: Vec<(usize, &str)> = if is_test_file(files, name) {
+            text.lines().enumerate().collect()
+        } else {
+            test_lines(text)
+        };
+        for (index, line) in lines {
+            let code = line.split("//").next().unwrap_or_default();
+            if WINDOW_DESTROYS.iter().any(|call| code.contains(call)) {
+                findings.push(format!("{name}:{}: {}", index + 1, line.trim()));
+            }
+        }
+    }
+    findings
+}
+
+/// Whether `name` is a test-only file: its parent module declares it under a
+/// `#[cfg(…test…)]` gate, or the parent is itself test-only.
+fn is_test_file(files: &[(&str, &str)], name: &str) -> bool {
+    let Some(path) = name.strip_suffix(".rs") else {
+        return false;
+    };
+    let (dir, stem) = match path.strip_suffix("/mod") {
+        Some(module_dir) => module_dir.rsplit_once('/'),
+        None => path.rsplit_once('/'),
+    }
+    .unwrap_or(("", path));
+    let parents = [format!("{dir}.rs"), format!("{dir}/mod.rs")];
+    let declaration = |line: &str| {
+        let item = line.trim_start();
+        let item = ["pub(crate) ", "pub(super) ", "pub "]
+            .iter()
+            .find_map(|vis| item.strip_prefix(vis))
+            .unwrap_or(item);
+        item == format!("mod {stem};")
+    };
+    files
+        .iter()
+        .filter(|(file, _)| parents.iter().any(|parent| parent == file))
+        .any(|&(parent, text)| {
+            let lines: Vec<&str> = text.lines().collect();
+            let gated = lines
+                .iter()
+                .enumerate()
+                .any(|(at, line)| declaration(line) && preceded_by_test_gate(&lines, at));
+            gated || is_test_file(files, parent)
+        })
+}
+
+/// Whether the attributes and comments directly above line `at` carry a test gate.
+fn preceded_by_test_gate(lines: &[&str], at: usize) -> bool {
+    lines[..at]
+        .iter()
+        .rev()
+        .map(|line| line.trim_start())
+        .take_while(|line| line.starts_with("#[") || line.starts_with("//"))
+        .any(|line| line.starts_with("#[cfg(") && line.contains("test") && !line.contains("not("))
+}
+
+/// The lines inside a Rust file's `#[cfg(…test…)]` inline modules: the complement of
+/// [`production_lines`], by the same skipper.
+fn test_lines(text: &str) -> Vec<(usize, &str)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let depths = rx::line_end_depths(text);
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        if let Some(end) = test_module_end(&lines, &depths, index) {
+            out.extend((index..=end).map(|line| (line, lines[line])));
+            index = end + 1;
+            continue;
+        }
+        index += 1;
+    }
+    out
+}

@@ -241,6 +241,7 @@ mod gtk_integration_tests {
     /// pass rather than to an input synthesiser that can fail silently.
     #[gtktest::test]
     fn the_mouse_buttons_target_the_same_actions_as_the_menu() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.mouse");
         let window = new_window(&app, "IT", "# One\n", None);
         add_tab(&window, "# Two\n");
@@ -268,8 +269,6 @@ mod gtk_integration_tests {
                 .all(|b| buttons.contains(b)),
             "every thumb-button gesture must be attached to the window (found {buttons:?})"
         );
-
-        window.destroy();
     }
 
     /// TDD 23.8 — a closed document leaves the history, and Back reports the truth
@@ -280,6 +279,7 @@ mod gtk_integration_tests {
     /// modal Save prompt this headless body cannot answer).
     #[gtktest::test]
     fn a_closed_document_leaves_the_history() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.closed");
         let window = new_window(&app, "IT", "# One\n", None);
         let first = state(&window).expect("a tab").id;
@@ -304,8 +304,6 @@ mod gtk_integration_tests {
             "with the only other document closed there is nowhere to go — an enabled \
              Back here would activate a tab that no longer exists"
         );
-
-        window.destroy();
     }
 
     /// TDD 23.14 — a re-render that removes the recorded headings degrades those
@@ -331,6 +329,7 @@ mod gtk_integration_tests {
     /// any render site, so this body exercises the same code either rebuild takes.
     #[gtktest::test]
     fn headings_a_reload_removed_stop_being_stops() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = make_app("com.extollit.scribobulate.integrationtest.nav.stale");
         let window = new_window(&app, "IT", TOC_DOC, None);
         let (sw, view) = preview_of(&window);

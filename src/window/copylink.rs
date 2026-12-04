@@ -207,6 +207,7 @@ mod gtk_integration_tests {
     /// preview-only, failing the last.
     #[gtktest::test]
     fn copy_link_location_follows_the_caret_and_the_view_mode() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.copylink"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -250,8 +251,6 @@ mod gtk_integration_tests {
         assert!(enabled(&window), "precondition: enabled in edit mode");
         change_action_state(&window, "view-mode", &"preview".to_variant());
         assert!(!enabled(&window), "preview-only stands the command down");
-
-        window.destroy();
     }
 
     /// The pointer half — the input the caret gate cannot supply, and the reason
@@ -279,6 +278,7 @@ mod gtk_integration_tests {
     /// shape; writing down which half is which is the only mitigation available.
     #[gtktest::test]
     fn a_right_clicked_link_enables_the_command_even_with_no_editor_caret() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.copylink.pointer"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -332,7 +332,5 @@ mod gtk_integration_tests {
             !enabled(&window),
             "a closed context menu leaves no target behind"
         );
-
-        window.destroy();
     }
 }

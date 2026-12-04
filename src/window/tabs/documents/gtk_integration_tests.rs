@@ -10,6 +10,7 @@ use std::path::Path;
 /// a parallel one that can drift.
 #[gtktest::test]
 fn documents_combo_shares_the_menu_model_and_labels_the_active_document() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = gtk::Application::new(
         Some("com.extollit.scribobulate.integrationtest.docscombo"),
         gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -87,8 +88,6 @@ fn documents_combo_shares_the_menu_model_and_labels_the_active_document() {
         Some("alpha.md".to_string()),
         "switching back retargets the combo label to the first document"
     );
-
-    window.destroy();
 }
 
 /// **Opening a file into a reused blank tab must relabel every derived-view
@@ -111,6 +110,7 @@ fn documents_combo_shares_the_menu_model_and_labels_the_active_document() {
 /// schedules the Documents-menu rebuild).
 #[gtktest::test]
 fn opening_a_file_into_a_reused_blank_tab_relabels_every_surface() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("reopened.md");
     std::fs::write(&file, "# Reopened\n").unwrap();
@@ -204,8 +204,6 @@ fn opening_a_file_into_a_reused_blank_tab_relabels_every_surface() {
         Some("reopened.md".to_string()),
         "the View ▸ Documents menu must name the opened file, not \"Untitled\""
     );
-
-    window.destroy();
 }
 
 /// `GTK_TEXT_VIEW_PRIORITY_VALIDATE` (`gtktextview.h`: `GDK_PRIORITY_REDRAW + 5`) — the
@@ -221,6 +219,7 @@ const TEXT_VIEW_VALIDATE_PRIORITY: i32 = 125;
 /// list must still name the file while it is armed.
 #[gtktest::test]
 fn the_documents_list_relabels_a_reused_tab_while_layout_is_still_running() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let dir = tempfile::tempdir().unwrap();
     let alpha = dir.path().join("alpha.md");
     let beta = dir.path().join("beta.md");
@@ -326,8 +325,6 @@ fn the_documents_list_relabels_a_reused_tab_while_layout_is_still_running() {
         "the toolbar Documents combo must name the opened file too"
     );
     drop(layout);
-
-    window.destroy();
 }
 
 /// **The window title names the ACTIVE document and counts the others (TDD
@@ -348,6 +345,7 @@ fn the_documents_list_relabels_a_reused_tab_while_layout_is_still_running() {
 /// claim is `save.rs`'s to make; this test's job is the *content*.
 #[gtktest::test]
 fn window_title_names_the_active_document_and_counts_the_others() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = gtk::Application::new(
         Some("com.extollit.scribobulate.integrationtest.wintitle"),
         gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -417,8 +415,6 @@ fn window_title_names_the_active_document_and_counts_the_others() {
         "a plain tab switch re-aims the title at the now-active document, \
              keeping the same sibling count"
     );
-
-    window.destroy();
 }
 
 /// **One invocation naming a file twice opens it ONCE.**
@@ -434,6 +430,7 @@ fn window_title_names_the_active_document_and_counts_the_others() {
 /// would have deduplicated the easy case and left the real one open.
 #[gtktest::test]
 fn one_invocation_naming_a_file_twice_opens_it_once() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = gtk::Application::new(
         Some("com.extollit.scribobulate.integrationtest.opendedup"),
         gtk::gio::ApplicationFlags::HANDLES_OPEN | gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -494,6 +491,7 @@ fn one_invocation_naming_a_file_twice_opens_it_once() {
 /// counts two tabs on the one file.
 #[gtktest::test]
 fn two_overlapping_invocations_naming_one_file_open_it_once() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let app = gtk::Application::new(
         Some("com.extollit.scribobulate.integrationtest.openoverlap"),
         gtk::gio::ApplicationFlags::HANDLES_OPEN | gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -561,6 +559,7 @@ fn opening_a_file_with_a_nul_leaves_no_dirty_tab_and_the_file_untouched() {
     std::fs::write(&file, bytes).unwrap();
 
     crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.nulopen"),
             gtk::gio::ApplicationFlags::HANDLES_OPEN | gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -617,6 +616,5 @@ fn opening_a_file_with_a_nul_leaves_no_dirty_tab_and_the_file_untouched() {
             source.contains("Refused to open file") && source.contains("NUL"),
             "the tab shows a refusal naming the NUL, got: {source}"
         );
-        window.destroy();
     });
 }

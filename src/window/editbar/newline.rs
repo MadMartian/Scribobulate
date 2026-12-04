@@ -238,6 +238,7 @@ mod gtk_integration_tests {
     use super::*;
 
     fn editor(md: &str) -> (sourceview::Buffer, sourceview::View) {
+        let _teardown = crate::window::testkit::Teardown::new();
         // The same pair `build_tab_editor` wires, built here so the test names the
         // unit under test directly. The markdown language is required: it is what
         // produces the highlight tags that split a paste into runs.
@@ -291,6 +292,7 @@ mod gtk_integration_tests {
     /// warning on stderr.
     #[gtktest::test]
     fn pasting_highlighted_list_lines_keeps_every_line() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let md =
             "# Doc\n\n- **Given** aaa\n- **When** supplies `old_session_token`\n- **Then** ccc\n";
         let (buf, view) = editor(md);
@@ -332,7 +334,6 @@ mod gtk_integration_tests {
             2,
             "the pasted copy of the last line must be present as well as the original"
         );
-        win.destroy();
     }
 
     /// The other half of the contract, and the direction this fix could silently lose:
@@ -342,6 +343,7 @@ mod gtk_integration_tests {
     /// `matches!` apart.
     #[gtktest::test]
     fn enter_continues_a_list_item_and_an_empty_item_exits_the_list() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (buf, _view) = editor("- alpha\n");
         let tb = buf.upcast_ref::<gtk::TextBuffer>().clone();
 
@@ -373,6 +375,7 @@ mod gtk_integration_tests {
     /// a CLOSE (auto-close is suppressed) — not just the pure function in isolation.
     #[gtktest::test]
     fn enter_on_a_lone_fence_closes_or_not_per_the_real_document_above() {
+        let _teardown = crate::window::testkit::Teardown::new();
         // No trailing newline: the caret at `char_count()` lands ON the "```" line
         // itself, not a fresh blank line after it.
         let (buf, _view) = editor("prose above\n\n```");
@@ -417,6 +420,7 @@ mod gtk_integration_tests {
     /// next item without it, keeping a task box it carried, as one undo step.
     #[gtktest::test]
     fn enter_before_a_typed_marker_opens_the_item_without_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         for (line, at, want) in [
             (
                 "- Here's first bullet - with another thing",

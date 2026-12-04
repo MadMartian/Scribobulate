@@ -157,6 +157,7 @@ mod gtk_integration_tests {
     /// there for the length of that window and fails it too, since nothing here pumps.
     #[gtktest::test]
     fn typing_in_split_mode_forgets_every_fold_on_the_keystroke() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use crate::fold::FoldState;
         use gtk::prelude::TextBufferExt;
 
@@ -211,6 +212,7 @@ mod gtk_integration_tests {
     /// re-derives, and toggles no block — this fails on the first assertion.
     #[gtktest::test]
     fn a_control_minted_before_a_keystroke_follows_its_block_rather_than_refusing() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use crate::fold::FoldState;
 
         let app = gtk::Application::new(
@@ -271,6 +273,7 @@ mod gtk_integration_tests {
     /// one of the two blocks toggles, failing this.
     #[gtktest::test]
     fn a_control_whose_identity_the_document_repeats_toggles_neither_block() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use crate::fold::FoldState;
 
         let app = gtk::Application::new(
@@ -333,6 +336,7 @@ mod gtk_integration_tests {
     /// policy fails only the repeated-identity test.
     #[gtktest::test]
     fn every_command_that_moves_the_source_leaves_the_disclosure_controls_acting() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = gtk::Application::new(
             Some("com.extollit.scribobulate.integrationtest.foldcommands"),
             gtk::gio::ApplicationFlags::NON_UNIQUE,
@@ -411,6 +415,7 @@ mod gtk_integration_tests {
     /// re-render pops every block open.
     #[gtktest::test]
     fn a_save_in_split_mode_keeps_every_collapsed_block() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use crate::fold::FoldState;
 
         let app = gtk::Application::new(
@@ -467,6 +472,7 @@ mod gtk_integration_tests {
     /// (MANUAL-TEST 2.26m, annotation leg); this is its cross-platform reproduction.
     #[gtktest::test]
     fn an_annotation_in_split_mode_keeps_every_collapsed_block() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use crate::fold::FoldState;
 
         let app = gtk::Application::new(
@@ -567,6 +573,7 @@ mod gtk_integration_tests {
     /// state is the same bug with a longer path.
     #[gtktest::test]
     fn switching_view_mode_keeps_the_reader_s_folds_and_renders_at_them() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use crate::fold::FoldState;
         use crate::winstate::ViewMode;
 
@@ -657,6 +664,7 @@ mod gtk_integration_tests {
     /// folds are lost while the background tab keeps its stale ones.
     #[gtktest::test]
     fn filling_a_background_tab_forgets_its_folds_not_the_active_ones() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use crate::fold::FoldState;
         use gtk::prelude::TextBufferExt;
 
@@ -717,6 +725,7 @@ mod gtk_integration_tests {
     /// counter sees a real re-render.
     #[gtktest::test]
     fn leaving_a_tab_inside_the_debounce_leaves_the_tab_arrived_at_alone() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use crate::testpump::{drain_for, until, Clock};
         use gtk::prelude::TextBufferExt;
         use std::time::Duration;
@@ -781,6 +790,5 @@ mod gtk_integration_tests {
         until(Clock::Frame, "B's own debounce to re-render B", || {
             refills.get() > after_switch
         });
-        window.destroy();
     }
 }

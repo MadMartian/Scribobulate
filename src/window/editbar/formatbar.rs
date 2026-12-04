@@ -139,6 +139,7 @@ mod gtk_integration_tests {
     /// Mutation check: naming the button with `a11y::name` again fails here.
     #[gtktest::test]
     fn every_format_button_tooltip_shows_its_declared_shortcut() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (items, _heading, _edit) = format_items();
         let buttons: Vec<gtk::Button> = items
             .iter()
@@ -163,6 +164,7 @@ mod gtk_integration_tests {
     /// The Insert/Edit relabel rewrites the tooltip, and must keep the shortcut.
     #[gtktest::test]
     fn the_edit_relabel_keeps_the_shortcut_in_the_tooltip() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (_items, _heading, edit_btns) = format_items();
         for (kind, btn) in &edit_btns {
             crate::a11y::name_with_accel(btn, kind.label(true), kind.accel());

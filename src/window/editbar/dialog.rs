@@ -405,6 +405,7 @@ mod tests {
     /// guard cannot arbitrate, because it walks WINDOWS and this is a transient dialog.
     #[gtktest::test]
     fn every_prompt_field_carries_an_accessible_name() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app("com.extollit.scribobulate.integrationtest.promptnames");
         let window = crate::window::new_window(&app, "IT", "# doc\n", None);
         input_form(
@@ -439,7 +440,6 @@ mod tests {
             "seed",
             "a field's initial text was dropped"
         );
-        dialog.destroy();
     }
 
     /// On the Mac a dialog's lettered buttons are pressed with Command+letter, because
@@ -448,6 +448,7 @@ mod tests {
     /// Mac half is proved from any host.
     #[gtktest::test]
     fn lettered_buttons_take_command_letter_on_the_mac_only() {
+        let _teardown = crate::window::testkit::Teardown::new();
         use crate::accel::Platform;
         let shortcuts = |platform| {
             let window = gtk::Window::new();
@@ -481,7 +482,7 @@ mod tests {
             other.is_empty(),
             "the toolkit's mnemonic serves; nothing is added"
         );
-        window.destroy();
+        crate::window::testkit::teardown([window], ());
 
         let (window, browse, mac) = shortcuts(Platform::Mac);
         window.present();
@@ -507,6 +508,10 @@ mod tests {
             "Command+R pressed Browse",
             || clicked.get(),
         );
-        crate::testpump::destroy_after_tooltip_delay(&window, || {});
+        // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
+        crate::testpump::drain_for(
+            crate::testpump::Clock::Frame,
+            crate::testpump::TOOLTIP_HOVER_DRAIN,
+        );
     }
 }

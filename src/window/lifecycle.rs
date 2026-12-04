@@ -222,6 +222,7 @@ mod tests {
     fn a_dragged_tab_order_is_what_the_session_saves() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = crate::window::testkit::test_app_suffixed("lifecycle.tabdragorder");
             let window = crate::window::new_window(&app, "IT", "one", None);
             crate::window::create_tab_in_window(&window, "two", None, false, false).expect("tab");
@@ -260,8 +261,6 @@ mod tests {
                 .filter_map(|t| t.doc_id.clone())
                 .collect();
             assert_eq!(saved, strip, "the session records the strip's order");
-
-            window.destroy();
         });
     }
 
@@ -276,6 +275,7 @@ mod tests {
     fn persisted_choice_is_the_readers_raw_choice_not_the_effective_state() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let _settings = EnableAnimationsGuard::set(false); // reduce-animations ON
 
             let app = gtk::Application::new(
@@ -307,8 +307,6 @@ mod tests {
                 "the saved field must be the reader's ON choice, not the effective OFF state \
                  the system setting is currently forcing"
             );
-
-            window.destroy();
         });
     }
 
@@ -318,6 +316,7 @@ mod tests {
     fn persisted_split_arrangement_is_the_app_wide_value() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = crate::window::testkit::test_app_suffixed("persistarrangement");
             let setter = crate::window::new_window(&app, "setter", "# A\n", None);
             let closing = crate::window::new_window(&app, "closing", "# B\n", None);
@@ -328,8 +327,6 @@ mod tests {
 
             let saved = crate::session::load();
             assert!(saved.split_swap && saved.split_vertical);
-            setter.destroy();
-            closing.destroy();
         });
     }
 
@@ -361,6 +358,7 @@ mod tests {
     fn a_maximized_window_saves_the_size_it_returns_to_not_its_maximized_size() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = crate::window::testkit::test_app_suffixed("placemaximized");
             let window = window_in_place(
                 &app,
@@ -392,7 +390,6 @@ mod tests {
                 window.width(),
                 window.height()
             );
-            window.destroy();
         });
     }
 
@@ -404,6 +401,7 @@ mod tests {
     fn a_window_restored_maximized_returns_to_its_saved_size_when_un_maximized() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = crate::window::testkit::test_app_suffixed("placeunmaximize");
             let window = window_in_place(
                 &app,
@@ -423,7 +421,7 @@ mod tests {
                     "SKIPPED [TDD 15.10b un-maximize]: needs the native Windows frame \
                      (GTK_CSD=0)"
                 );
-                window.destroy();
+                crate::window::testkit::teardown([window], ());
                 return;
             }
             let settled = crate::testpump::until_stable(
@@ -438,7 +436,6 @@ mod tests {
                 Some((false, 700, 500)),
                 "leaving maximized returns to the saved size"
             );
-            window.destroy();
         });
     }
 
@@ -478,7 +475,6 @@ mod tests {
             );
             assert!(settled.converged, "leaving full screen never settled");
         }
-        window.destroy();
     }
 
     /// One restored window, in `place`, and its settled state. One window per test:
@@ -491,6 +487,7 @@ mod tests {
     ) -> bool {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = crate::window::testkit::test_app_suffixed(suffix);
             let window = window_in_place(&app, place);
             let on = settled_state(&window, state);
@@ -541,6 +538,7 @@ mod tests {
     fn a_full_screen_window_is_not_captured_maximized() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = crate::window::testkit::test_app_suffixed("placefullnotmax");
             let entered = winplace::testing::full_screen_entries().expect("observed on macOS");
             let window = window_in_place(
@@ -587,10 +585,10 @@ mod tests {
         }));
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = crate::window::testkit::test_app_suffixed("placeplainsize");
             let window = window_in_place(&app, place_640x480());
             assert_eq!(window.default_size(), (640, 480));
-            window.destroy();
         });
     }
 
@@ -609,6 +607,7 @@ mod tests {
     fn a_maximized_window_is_saved_maximized_when_the_platform_misreports_it() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = crate::window::testkit::test_app_suffixed("placemaxmisread");
             let window = window_in_place(&app, place_640x480());
             crate::testpump::until(crate::testpump::Clock::Frame, "the window to map", || {
@@ -642,7 +641,6 @@ mod tests {
                 winplace::capture(&window).maximized,
                 "and captured maximized when AppKit reads it correctly"
             );
-            window.destroy();
         });
     }
 
@@ -657,6 +655,7 @@ mod tests {
     fn a_window_maximized_then_unmaximized_is_saved_plain_beside_a_full_screen_sibling() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = crate::window::testkit::test_app_suffixed("placeunmaxbesidefull");
             let window = window_in_place(
                 &app,
@@ -675,7 +674,7 @@ mod tests {
                     "SKIPPED [TDD 15.10c un-maximize]: nothing on this display takes a \
                      window out of maximized"
                 );
-                window.destroy();
+                crate::window::testkit::teardown([window], ());
                 return;
             }
             let sibling = window_in_place(
@@ -695,7 +694,7 @@ mod tests {
                 window.width(),
                 window.height()
             );
-            window.destroy();
+            crate::window::testkit::teardown([window], ());
             destroy_settled(&sibling);
         });
     }
@@ -706,6 +705,7 @@ mod tests {
     fn a_windows_size_does_not_drift_across_save_and_restore() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             let app = crate::window::testkit::test_app_suffixed("placedrift");
             let mut place = winplace::Place {
                 width: 913,
@@ -725,7 +725,7 @@ mod tests {
                     "cycle {cycle} drifted the size"
                 );
                 place = saved;
-                window.destroy();
+                crate::window::testkit::teardown([window], ());
             }
         });
     }
@@ -735,11 +735,11 @@ mod tests {
     /// `inherit_from`, and opens where the window manager puts it.
     #[gtktest::test]
     fn only_session_restore_carries_a_place() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = crate::window::testkit::test_app_suffixed("placeonlyrestore");
         let source = crate::window::new_window(&app, "IT", "# A\n", None);
         assert!(WindowInit::default().place.is_none());
         assert!(inherit_from(None).place.is_none());
         assert!(inherit_from(Some(&source)).place.is_none());
-        source.destroy();
     }
 }

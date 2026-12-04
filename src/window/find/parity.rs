@@ -102,6 +102,7 @@ fn opts(case_sensitive: bool, whole_word: bool, regex: bool) -> FindOptions {
 /// TDD 11.13.
 #[gtktest::test]
 fn a_literal_query_counts_the_same_in_both_panes() {
+    let _teardown = crate::window::testkit::Teardown::new();
     const HAY: &str = "note Note NOTE notebook footnote note_2 note2 note-2\n";
     for case_sensitive in [false, true] {
         for whole_word in [false, true] {
@@ -124,6 +125,7 @@ fn a_literal_query_counts_the_same_in_both_panes() {
 /// TDD 11.13.
 #[gtktest::test]
 fn whole_word_draws_the_word_boundary_at_the_same_characters() {
+    let _teardown = crate::window::testkit::Teardown::new();
     for hay in [
         "note_2 and more\n",
         "note2 and more\n",
@@ -152,6 +154,7 @@ fn whole_word_draws_the_word_boundary_at_the_same_characters() {
 /// TDD 11.14.
 #[gtktest::test]
 fn an_anchor_means_the_same_thing_on_a_multi_line_document() {
+    let _teardown = crate::window::testkit::Teardown::new();
     const HAY: &str = "alpha one\nbeta two\nalpha three\ngamma alpha\n";
     for query in ["^alpha", "alpha$", "^[ab][a-z]+", r"\w+$"] {
         agree(
@@ -167,6 +170,7 @@ fn an_anchor_means_the_same_thing_on_a_multi_line_document() {
 /// names, and the one a reader actually types.
 #[gtktest::test]
 fn a_compound_pattern_counts_the_same_in_both_panes() {
+    let _teardown = crate::window::testkit::Teardown::new();
     const HAY: &str = "item 1\nitem 22\nitem 333\nnot an item\nITEM 4\n";
     for query in [r"^item \d+", r"[0-9]{2,}", r"it.m", r"(?:item|thing)\s*\d*"] {
         for case_sensitive in [false, true] {
@@ -192,6 +196,7 @@ fn a_compound_pattern_counts_the_same_in_both_panes() {
 /// TDD 11.14.
 #[gtktest::test]
 fn a_zero_width_pattern_does_not_diverge() {
+    let _teardown = crate::window::testkit::Teardown::new();
     for hay in ["aaa\n", "abcabc\n", "\n"] {
         for query in ["a*", r"\b", "x?"] {
             agree(hay, query, opts(false, false, true), "zero-width pattern");
@@ -204,6 +209,7 @@ fn a_zero_width_pattern_does_not_diverge() {
 /// panes if both panes can say it.
 #[gtktest::test]
 fn a_malformed_pattern_is_rejected_by_both_engines() {
+    let _teardown = crate::window::testkit::Teardown::new();
     for query in ["(unclosed", "a{2,1}", r"[z-a]", "*leading"] {
         let editor = editor_count("some text here\n", query, opts(false, false, true));
         let preview = preview_count("some text here\n", query, opts(false, false, true));
@@ -223,6 +229,7 @@ fn a_malformed_pattern_is_rejected_by_both_engines() {
 /// document's length — "no query" is not "a query that matches everywhere".
 #[gtktest::test]
 fn an_empty_query_matches_nothing_in_either_pane() {
+    let _teardown = crate::window::testkit::Teardown::new();
     for regex in [false, true] {
         let o = opts(false, false, regex);
         assert_eq!(preview_count("aaa bbb\n", "", o), Ok(0));
@@ -254,6 +261,7 @@ fn an_empty_query_matches_nothing_in_either_pane() {
 ///   rejected, which is the case the error path exists for.
 #[gtktest::test]
 fn a_replacement_expands_a_backreference_against_its_match() {
+    let _teardown = crate::window::testkit::Teardown::new();
     /// Replace the fixture's single match with `replacement`, and answer what the
     /// document became. Re-derives the match each time: a `GtkTextIter` does not
     /// survive the `set_text` that resets the fixture.

@@ -6,6 +6,11 @@
 //! `gtk::Application` before a window is built, and each one that drifts drifts silently:
 //! a missing `register` does not fail loudly, it produces a window whose actions are
 //! wired to an application that never joined the action map.
+//!
+//! It also holds the window-teardown barrier ([`Teardown`], [`teardown`]): every `window::`
+//! GTK test ends there instead of destroying its own windows, and the barrier fails the
+//! test that leaves a closed window, its tabs' state or their views alive. `cargo xtask
+//! lint-references` check 27 refuses a `destroy()` in a window test anywhere else.
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 use gtk::prelude::*;
@@ -49,4 +54,179 @@ pub(crate) fn resize_mapped_window(window: &impl IsA<gtk::Window>, width: i32, h
     window.set_default_size(width, height);
     #[cfg(windows)]
     crate::platform::win32::frame::set_client_size(window.as_ref(), width, height);
+}
+
+/// Most main-loop turns [`teardown`] spends draining before it calls the loop wedged. A
+/// FAILURE bound on a count of turns, never a quiet period: each turn dispatches every
+/// source that is ready, and a teardown that is finishing needs a handful.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+const DRAIN_CAP: usize = 10_000;
+
+/// Survivors a closed window leaves that GTK itself holds, each with why: a substring of
+/// the survivor's description, and the holder. Keep it short, and justify each line.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+const GTK_HELD: &[(&str, &str)] = &[(
+    "editor buffer (GtkSourceBuffer",
+    "a GtkTextBuffer that has ever held a selection is never freed: its selection content \
+     takes a ref on the buffer and has no finalize to drop it, and clearing the selection \
+     nulls that pointer without the unref (GTK 4.6.9 `gtktextbuffer.c` \
+     `gtk_text_buffer_content_new` :298 and `update_selection_clipboards` :3811; unchanged \
+     on GTK main). The editor view itself must still die.",
+)];
+
+/// One thing a closed window must not outlive, and what to call it if it does.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+enum Watched {
+    Object(String, gtk::glib::WeakRef<gtk::glib::Object>),
+    Tab(String, std::rc::Weak<crate::winstate::TabState>),
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl Watched {
+    fn object(label: String, object: &impl IsA<gtk::glib::Object>) -> Self {
+        Watched::Object(label, object.upcast_ref::<gtk::glib::Object>().downgrade())
+    }
+
+    /// The survivor's description, or `None` once it is dead.
+    fn survivor(&self) -> Option<String> {
+        match self {
+            Watched::Object(label, weak) => weak.upgrade().map(|object| {
+                // Minus the one `upgrade` just took.
+                format!(
+                    "{label} ({}, {} refs)",
+                    object.type_().name(),
+                    object.ref_count() - 1
+                )
+            }),
+            Watched::Tab(label, weak) => weak.upgrade().map(|tab| {
+                format!(
+                    "{label} ({} strong refs)",
+                    std::rc::Rc::strong_count(&tab) - 1
+                )
+            }),
+        }
+    }
+}
+
+/// Everything `window` owns that the barrier checks: the window, and per tab its state,
+/// its editor and buffer, its split and content box, and its preview view if one is mounted.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+fn watch(window: &gtk::Window, out: &mut Vec<Watched>) {
+    let title = window.title().unwrap_or_default();
+    out.push(Watched::object(format!("window {title:?}"), window));
+    let Some(app_window) = window.downcast_ref::<gtk::ApplicationWindow>() else {
+        return;
+    };
+    for tab in crate::winstate::tabs_for_window(app_window) {
+        let id = tab.id.raw();
+        out.push(Watched::Tab(
+            format!("tab {id} state"),
+            std::rc::Rc::downgrade(&tab),
+        ));
+        out.push(Watched::object(format!("tab {id} editor"), &tab.editor));
+        out.push(Watched::object(
+            format!("tab {id} editor buffer"),
+            &tab.editor_buf,
+        ));
+        out.push(Watched::object(format!("tab {id} split"), &tab.split));
+        out.push(Watched::object(
+            format!("tab {id} content box"),
+            &tab.content_box,
+        ));
+        if let Some(view) = tab.split.preview_scroller().and_then(|sw| sw.child()) {
+            out.push(Watched::object(format!("tab {id} preview"), &view));
+        }
+    }
+}
+
+/// Run the main loop until no source is ready, and report whether that happened within
+/// [`DRAIN_CAP`] turns. "Nothing pending" is a COUNT of ready sources reaching zero, not a
+/// value holding still for a while: a starved runner reaches it later, never falsely.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+fn drain() -> bool {
+    let ctx = gtk::glib::MainContext::default();
+    for _ in 0..DRAIN_CAP {
+        if !ctx.pending() {
+            return true;
+        }
+        ctx.iteration(false);
+    }
+    !ctx.pending()
+}
+
+/// The window-teardown barrier as a scope guard, and the way a `window::` GTK test adopts
+/// it: `let _teardown = Teardown::new();` as the test's FIRST statement (inside its
+/// `with_state_home_for_test` closure, where it has one, so the barrier runs before that
+/// helper's own close-out). When the test returns it runs [`teardown`] over every window
+/// opened since. Rust drops locals in reverse order of declaration, so by then everything
+/// the test holds — windows, tab state, views, helpers' fixtures — is already gone; a holder
+/// declared before the guard outlives it, and the barrier names it.
+///
+/// A test that is already panicking skips the barrier: its failure is the verdict, and a
+/// second panic in a drop would abort the process.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) struct Teardown(Vec<gtk::Window>);
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl Teardown {
+    pub(crate) fn new() -> Self {
+        Teardown(crate::window::toplevels_for_test())
+    }
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl Drop for Teardown {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
+        let opened: Vec<gtk::Window> = crate::window::toplevels_for_test()
+            .into_iter()
+            .filter(|window| !self.0.contains(window))
+            .collect();
+        self.0.clear();
+        teardown(opened, ());
+    }
+}
+
+/// The window-teardown barrier: the one way a `window::` GTK test ends.
+///
+/// Destroys `windows`, drops `held` (the test's other strong refs: tab state, views,
+/// adjustments), drains the main loop until no source is ready, then asserts that each
+/// window, each of its tabs' state and each tab's views are dead (GEP-105). It names every
+/// survivor with its type and its remaining refs.
+///
+/// WHY. Something that outlives its window's teardown — an idle, a timeout, a signal closure
+/// or a raw pointer — and later refs what the teardown finalized crashes whichever test
+/// happens to be running when it fires, intermittently, on a platform the allocator decides.
+/// Here the case that leaves the holder fails, every time, naming what it kept.
+///
+/// What it cannot see: a source that holds only a WEAK ref, or a raw pointer, and fires
+/// later than the drain. Those keep nothing alive, so no weak ref can witness them.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) fn teardown<W: IsA<gtk::Window>, H>(windows: impl IntoIterator<Item = W>, held: H) {
+    let mut targets: Vec<gtk::Window> = windows.into_iter().map(|w| w.upcast()).collect();
+    let mut watched = Vec::new();
+    for window in &targets {
+        watch(window, &mut watched);
+    }
+    drop(held);
+    for window in targets.drain(..) {
+        window.destroy();
+    }
+    let quiesced = drain();
+    let survivors: Vec<String> = watched
+        .iter()
+        .filter_map(Watched::survivor)
+        .filter(|s| !GTK_HELD.iter().any(|(pattern, _)| s.contains(pattern)))
+        .collect();
+    assert!(
+        quiesced && survivors.is_empty(),
+        "window-teardown barrier: {}; still alive after the windows were destroyed: {survivors:#?}",
+        if quiesced {
+            "the main loop drained".to_string()
+        } else {
+            format!("the main loop still had a ready source after {DRAIN_CAP} turns")
+        }
+    );
 }

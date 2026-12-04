@@ -135,6 +135,7 @@ mod tests {
     /// other window's own menu/toolbar ticks follow.
     #[gtktest::test]
     fn a_toggle_in_one_window_rearranges_every_tab_of_every_window() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app_suffixed("arrangementeverywhere");
         let first = new_window(&app, "first", "# A\n", None);
         let second = new_window(&app, "second", "# B\n", None);
@@ -149,13 +150,12 @@ mod tests {
             assert!(bool_action_state(window, SWAP, false));
             assert!(bool_action_state(window, ORIENTATION, false));
         }
-        first.destroy();
-        second.destroy();
     }
 
     /// TDD 15.8a: a new tab and a new window are born with the arrangement.
     #[gtktest::test]
     fn new_tabs_and_new_windows_start_with_the_arrangement() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let app = test_app_suffixed("arrangementnewborn");
         let first = new_window(&app, "first", "# A\n", None);
         change_action_state(&first, SWAP, &true.to_variant());
@@ -168,8 +168,6 @@ mod tests {
         assert_eq!(every_tab(&later), vec![BOTH]);
         assert!(bool_action_state(&later, SWAP, false));
         assert!(bool_action_state(&later, ORIENTATION, false));
-        first.destroy();
-        later.destroy();
     }
 
     /// TDD 7.3 (survives a restart): the first window of a fresh application takes
@@ -178,6 +176,7 @@ mod tests {
     fn the_first_window_takes_the_saved_arrangement() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
             crate::session::save(&crate::session::Session {
                 split_swap: true,
                 split_vertical: true,
@@ -187,7 +186,6 @@ mod tests {
             let window = new_window(&app, "IT", "# A\n", None);
             assert_eq!(current(&app), BOTH);
             assert_eq!(every_tab(&window), vec![BOTH]);
-            window.destroy();
         });
     }
 }

@@ -280,6 +280,7 @@ mod gtk_integration_tests {
     /// scroll (mirrors `preview/scroll.rs`'s own `pump_until` teardown
     /// discipline for the same idle).
     fn drain_pending_idle() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let ctx = gtk::glib::MainContext::default();
         while ctx.pending() {
             ctx.iteration(false);
@@ -342,6 +343,7 @@ mod gtk_integration_tests {
     /// land scrolled to the matching heading, not the top.
     #[gtktest::test]
     fn fragment_link_to_a_new_tab_scrolls_to_the_matching_heading() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (_dir, dir) = canonical_tempdir();
         let target_path = dir.join("TARGET.md");
         std::fs::write(&target_path, TARGET_MD).unwrap();
@@ -377,7 +379,6 @@ mod gtk_integration_tests {
         );
 
         drain_pending_idle();
-        window.destroy();
     }
 
     /// The already-open-tab case: a fragment link to a document that is
@@ -385,6 +386,7 @@ mod gtk_integration_tests {
     /// just switch to it and leave it wherever it happened to be.
     #[gtktest::test]
     fn fragment_link_to_an_already_open_tab_focuses_and_scrolls_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (_dir, dir) = canonical_tempdir();
         let target_path = dir.join("TARGET.md");
         std::fs::write(&target_path, TARGET_MD).unwrap();
@@ -451,7 +453,6 @@ mod gtk_integration_tests {
         );
 
         drain_pending_idle();
-        window.destroy();
     }
 
     /// TDD 19 follow-up — an unmatched fragment must not crash and must not
@@ -460,6 +461,7 @@ mod gtk_integration_tests {
     /// anchor click that slugs to nothing.
     #[gtktest::test]
     fn unknown_fragment_still_opens_the_document_without_scrolling_or_erroring() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (_dir, dir) = canonical_tempdir();
         let target_path = dir.join("TARGET.md");
         std::fs::write(&target_path, TARGET_MD).unwrap();
@@ -497,13 +499,13 @@ mod gtk_integration_tests {
         );
 
         drain_pending_idle();
-        window.destroy();
     }
 
     /// Regression guard — no fragment at all must behave exactly as before
     /// this fix: the target opens as a new tab and nothing scrolls it.
     #[gtktest::test]
     fn a_fragmentless_link_still_just_opens_the_target_with_no_scroll() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (_dir, dir) = canonical_tempdir();
         let target_path = dir.join("TARGET.md");
         std::fs::write(&target_path, TARGET_MD).unwrap();
@@ -537,7 +539,6 @@ mod gtk_integration_tests {
         );
 
         drain_pending_idle();
-        window.destroy();
     }
 
     /// TDD 23.11's cross-document clause walked end to end: following
@@ -563,6 +564,7 @@ mod gtk_integration_tests {
     /// (section two — Back did nothing at all).
     #[gtktest::test]
     fn a_fragment_link_to_another_document_walks_back_across_both_stops() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (_dir, dir) = canonical_tempdir();
         let target_path = dir.join("TARGET.md");
         std::fs::write(&target_path, TARGET_MD).unwrap();
@@ -626,7 +628,6 @@ mod gtk_integration_tests {
         );
 
         drain_pending_idle();
-        window.destroy();
     }
 
     /// The buffer line the heading whose text contains `needle` sits on, found by
@@ -653,6 +654,7 @@ mod gtk_integration_tests {
     /// `#-escalations`, which already worked and must keep working.
     #[gtktest::test]
     fn an_emoji_heading_is_reached_by_its_emoji_free_and_its_github_fragment() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let filler = "filler\n\n".repeat(30);
         let md = format!(
             "# Top\n\n[x](#escalations)\n\n{filler}## 🚨 Escalations\n\nbody\n\n\
@@ -693,13 +695,13 @@ mod gtk_integration_tests {
         );
 
         drain_pending_idle();
-        window.destroy();
     }
 
     /// TDD 2.17b — the document names the place, in each container a tag can sit in: the
     /// heading it stands above or inside, a paragraph, a list item, a table cell.
     #[gtktest::test]
     fn a_named_anchor_is_reached_wherever_the_document_put_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let filler = "filler\n\n".repeat(30);
         let md = format!(
             "# Top\n\n{filler}<a id=\"above\"></a>\n## 🎲 Above Heading\n\nbody\n\n\
@@ -738,7 +740,6 @@ mod gtk_integration_tests {
         );
 
         drain_pending_idle();
-        window.destroy();
     }
 
     /// The label inside `root` whose text contains `needle`, searched depth first.
@@ -768,6 +769,7 @@ mod gtk_integration_tests {
     /// driver assertion.
     #[gtktest::test]
     fn a_keyboard_fragment_link_in_split_mode_makes_the_preview_lead() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let filler = "Filler paragraph.\n\n".repeat(200);
         let md = format!(
             "# Top\n\n| Where | Link |\n|---|---|\n| jump | see [the target](#far-target) |\n\n\
@@ -811,6 +813,5 @@ mod gtk_integration_tests {
             on_screen,
         );
         drain_pending_idle();
-        window.destroy();
     }
 }

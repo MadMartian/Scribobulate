@@ -127,6 +127,12 @@ without the operator recording why.
 - A new top-level module in `src/lib.rs` is also added to `src/gtk_suite.rs`'s list, or
   its GTK tests silently drop out of the main-thread run.
 - Fail loudly when there is no display; never pass vacuously.
+- A `window::` GTK test opens with `let _teardown = crate::window::testkit::Teardown::new();`
+  and never destroys its own windows: the barrier destroys them and fails the test that
+  leaves a closed window, its tabs' state or their views alive. A window closed mid-test
+  goes through `window::testkit::teardown`. `cargo xtask lint-references` enforces it.
+  Something the barrier finds alive is a production holder to fix; only a holder GTK
+  itself keeps goes on the barrier's allow-list, with its reason.
 - A test that asserts on process-global GTK state gets its own standalone target, says
   why in its doc comment, and is added to the macOS integration step, which runs an
   enumerated list.
@@ -138,6 +144,18 @@ growth per render after warm-up — never absolute memory, and never a single
 render-free-measure, which a correct implementation cannot pass. One of its gates cycles
 a whole window (open, close, repeat): a retention owned by a window is invisible to every
 per-render series, because no render repeats it.
+
+### Memory-checker run (Linux)
+
+The GTK suite under Valgrind memcheck, so a use-after-free fails the case that commits it,
+with the stack that touched the block and the stack that freed it. Not a pipeline step: it
+is 20 to 50 times slower, so it runs weekly on CI (`.github/workflows/memcheck.yml`, also
+started by hand with `gh workflow run memcheck.yml --ref <branch>`). Locally, run it on one
+filter only, never the whole suite: `scripts/memcheck.sh <gtk_suite filter>`. Its header
+says what fails the run (memory errors and suite failures, never leaks) and why Valgrind
+rather than ASan. A suppression goes in `scripts/memcheck.supp` with the library and the
+reason it is benign; one whose frames name this tree's code is a defect to fix, not to
+suppress.
 
 ### Manual integration testing
 
