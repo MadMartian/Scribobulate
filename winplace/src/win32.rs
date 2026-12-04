@@ -197,6 +197,12 @@ fn maximize_natively(window: &gtk::Window) {
 /// Restore `window` from maximized the way its frame's restore button does, for a
 /// test. `false` when it has no `HWND`, or wears GTK's client-side decorations, which
 /// the OS draws no restore button for.
+/// No zoomed frame is remembered here: the platform reads maximized correctly.
+#[cfg(feature = "test-support")]
+pub(crate) fn remembered_frame_is_current(_window: &gtk::Window) -> Option<bool> {
+    None
+}
+
 #[cfg(feature = "test-support")]
 pub(crate) fn restore_natively(window: &gtk::Window) -> bool {
     let Some(hwnd) = hwnd(window).filter(|_| native_frame(window)) else {

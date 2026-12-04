@@ -22,6 +22,12 @@ use gtk::prelude::*;
 pub(crate) fn capture(window: &gtk::Window, place: &mut Place) {
     if !place.fullscreen && !place.maximized {
         place.maximized = zoom::still_zoomed(window);
+        if place.maximized {
+            log::debug!(
+                "macOS: GDK read a zoomed window as not maximized; captured maximized by its \
+                 unmoved frame"
+            );
+        }
     }
 }
 
@@ -45,6 +51,12 @@ pub(crate) fn present(window: &gtk::Window, place: &Place, monitor: Option<&gdk:
 #[cfg(feature = "test-support")]
 pub(crate) fn resize_behind_gtk(_window: &gtk::Window, _width: i32, _height: i32) -> bool {
     false
+}
+
+/// Whether `window`'s remembered zoomed frame is its frame now (`zoom`).
+#[cfg(feature = "test-support")]
+pub(crate) fn remembered_frame_is_current(window: &gtk::Window) -> Option<bool> {
+    Some(zoom::remembered_frame_is_current(window))
 }
 
 /// AppKit's zoom button is not a restore a test can press.

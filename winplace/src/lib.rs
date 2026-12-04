@@ -32,7 +32,8 @@
 //! - `capture(window, &mut Place)` corrects or completes a place read through GTK;
 //! - `watch(window)` follows a window for `capture`'s sake, where the platform needs it;
 //! - `present(window, place, monitor)` puts a sized window in its states and shows it;
-//! - with `test-support`, `resize_behind_gtk` and `restore_natively` for [`testing`].
+//! - with `test-support`, `resize_behind_gtk`, `restore_natively` and
+//!   `remembered_frame_is_current` for [`testing`].
 //!
 //! A fault one platform has is fixed in that platform's unit, never here.
 //!
@@ -99,7 +100,7 @@ pub fn capture(window: &impl IsA<gtk::Window>) -> Place {
     let mut place = Place {
         width: if dw > 0 { dw } else { window.width() },
         height: if dh > 0 { dh } else { window.height() },
-        maximized: window.is_maximized(),
+        maximized: as_reported(window.is_maximized()),
         fullscreen: window.is_fullscreen(),
         monitor: window
             .surface()
@@ -163,10 +164,51 @@ fn request_state(window: &gtk::Window, place: &Place, monitor: Option<&gdk::Moni
     }
 }
 
+/// What the platform says about a window being maximized, as [`capture`] takes it:
+/// `said`, unless a test is having the platform misreport it as not maximized
+/// (`testing::capture_misread_as_not_maximized`).
+pub(crate) fn as_reported(said: bool) -> bool {
+    #[cfg(feature = "test-support")]
+    if testing::MISREPORT.get() {
+        return false;
+    }
+    said
+}
+
 /// Hooks for an application's own tests. Not part of the placing API.
 #[cfg(feature = "test-support")]
 pub mod testing {
     use gtk::prelude::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Set only inside [`capture_misread_as_not_maximized`].
+        pub(crate) static MISREPORT: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// [`capture`](crate::capture) `window` as though the platform reported it not
+    /// maximized: GTK's bit reads false and, on macOS, so does AppKit's `isZoomed` — what
+    /// AppKit answers for a zoomed window while another window's full-screen Space is
+    /// current. Whatever the result still says maximized, capture's own correction
+    /// recovered. Lets a test drive that misreport rather than wait for AppKit's.
+    pub fn capture_misread_as_not_maximized(window: &impl IsA<gtk::Window>) -> crate::Place {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                MISREPORT.set(false);
+            }
+        }
+        MISREPORT.set(true);
+        let _reset = Reset;
+        crate::capture(window)
+    }
+
+    /// Whether the frame remembered for `window` the last time the platform called it
+    /// zoomed is the frame it has now. `None` where no frame is remembered: everywhere
+    /// but macOS, where the platform reads maximized correctly.
+    pub fn remembered_frame_is_current(window: &impl IsA<gtk::Window>) -> Option<bool> {
+        crate::platform::remembered_frame_is_current(window.upcast_ref())
+    }
 
     /// Resize `window` behind GTK's back the way a window manager does when it
     /// maximizes or full-screens it, for a test display that runs no window manager.

@@ -32,24 +32,15 @@
 #[cfg(target_arch = "x86_64")]
 use super::ffi::objc_msgSend_stret;
 use super::ffi::{gdk_macos_surface_get_native_window, objc_msgSend, selector, Id, Sel};
+use crate::geom::{zoomed_at_capture, Frame};
 use gtk::glib;
 use gtk::prelude::*;
 use std::cell::RefCell;
 
-/// `NSRect` (`CGRect`): origin then size, four `CGFloat`s (`f64` on 64-bit).
-#[repr(C)]
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct Rect {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
 thread_local! {
     /// The frame each window had when AppKit last called it zoomed. A weak key, pruned
     /// on every write, so a closed window leaves nothing behind.
-    static ZOOMED_FRAMES: RefCell<Vec<(glib::WeakRef<gtk::Window>, Rect)>> =
+    static ZOOMED_FRAMES: RefCell<Vec<(glib::WeakRef<gtk::Window>, Frame)>> =
         const { RefCell::new(Vec::new()) };
 }
 
@@ -94,23 +85,34 @@ fn remember(window: &gtk::Window) {
 }
 
 /// Whether `window` is zoomed, by AppKit's answer or by a frame that has not moved since
-/// AppKit last gave it.
+/// AppKit last gave it (`geom::zoomed_at_capture`).
 pub(super) fn still_zoomed(window: &gtk::Window) -> bool {
     let Some((zoomed, frame)) = native_state(window) else {
         return false;
     };
-    zoomed
-        || ZOOMED_FRAMES.with(|frames| {
-            frames
-                .borrow()
-                .iter()
-                .any(|(w, f)| w.upgrade().is_some_and(|w| &w == window) && *f == frame)
-        })
+    zoomed_at_capture(crate::as_reported(zoomed), frame, remembered(window))
+}
+
+/// The frame `window` had when AppKit last called it zoomed, if it ever did.
+fn remembered(window: &gtk::Window) -> Option<Frame> {
+    ZOOMED_FRAMES.with(|frames| {
+        frames
+            .borrow()
+            .iter()
+            .find(|(w, _)| w.upgrade().is_some_and(|w| &w == window))
+            .map(|(_, f)| *f)
+    })
+}
+
+/// Whether `window`'s remembered zoomed frame is the frame it has now.
+#[cfg(feature = "test-support")]
+pub(super) fn remembered_frame_is_current(window: &gtk::Window) -> bool {
+    native_state(window).is_some_and(|(_, frame)| remembered(window) == Some(frame))
 }
 
 /// `[NSWindow isZoomed]` and `[NSWindow frame]`, or `None` before the window has a
 /// native window.
-fn native_state(window: &gtk::Window) -> Option<(bool, Rect)> {
+fn native_state(window: &gtk::Window) -> Option<(bool, Frame)> {
     let surface = window.surface()?;
     // SAFETY: `surface` is a live `GdkSurface` for the call; on the macOS backend every
     // surface is a `GdkMacosSurface`, and the function returns NULL rather than failing
@@ -131,19 +133,19 @@ fn native_state(window: &gtk::Window) -> Option<(bool, Rect)> {
         let zoomed = send_bool(ns, is_zoomed) != 0;
         #[cfg(not(target_arch = "x86_64"))]
         let rect = {
-            let send_rect: unsafe extern "C" fn(Id, Sel) -> Rect =
+            let send_rect: unsafe extern "C" fn(Id, Sel) -> Frame =
                 std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
             send_rect(ns, frame)
         };
         #[cfg(target_arch = "x86_64")]
         let rect = {
-            let mut rect = Rect {
+            let mut rect = Frame {
                 x: 0.0,
                 y: 0.0,
                 width: 0.0,
                 height: 0.0,
             };
-            let send_rect: unsafe extern "C" fn(*mut Rect, Id, Sel) =
+            let send_rect: unsafe extern "C" fn(*mut Frame, Id, Sel) =
                 std::mem::transmute(objc_msgSend_stret as unsafe extern "C" fn());
             send_rect(&mut rect, ns, frame);
             rect

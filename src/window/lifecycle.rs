@@ -543,79 +543,55 @@ mod tests {
         });
     }
 
-    /// A maximized window and a full-screen sibling, restored together, both settled.
-    /// On macOS the sibling's Space is then current, and GDK reads the maximized window
-    /// as not maximized while it still is (`winplace/src/macos/zoom.rs`).
-    fn maximized_beside_full_screen(
-        app: &gtk::Application,
-    ) -> (ApplicationWindow, ApplicationWindow) {
-        let maximized = window_in_place(
-            app,
-            winplace::Place {
-                maximized: true,
-                ..place_640x480()
-            },
-        );
-        let fullscreen = window_in_place(
-            app,
-            winplace::Place {
-                fullscreen: true,
-                ..place_640x480()
-            },
-        );
-        crate::testpump::until(crate::testpump::Clock::Frame, "both windows to map", || {
-            maximized.is_mapped() && fullscreen.is_mapped()
-        });
-        let settled = crate::testpump::until_stable(
-            crate::testpump::Clock::Frame,
-            std::time::Duration::from_secs(20),
-            std::time::Duration::from_millis(2500),
-            || (maximized.is_maximized(), fullscreen.is_fullscreen()),
-        );
-        assert!(settled.converged, "the two windows' states never settled");
-        (maximized, fullscreen)
-    }
-
-    /// TDD 15.10c: a window that is maximized at quit is saved maximized, even when
-    /// another window's full-screen Space is current then.
+    /// TDD 15.10c: a window that is maximized at quit is saved maximized even while
+    /// another window's full-screen Space is current, when GDK reads it as not maximized
+    /// (`winplace/src/macos/zoom.rs`).
     ///
-    /// Only macOS misreports the maximized window here, so only there does this
-    /// exercise the correction (`winplace/src/macos/zoom.rs`), and there it first checks that
-    /// GDK did misreport — otherwise it would pass with the correction deleted. On
-    /// every other platform GTK reads the window maximized itself and this is a no-op
-    /// guard that capture does not lose that.
+    /// The misread is driven, not waited for: capture runs with the platform's answer
+    /// forced to "not maximized", so the verdict rests on the correction alone and on no
+    /// AppKit timing. That AppKit really does misread a zoomed window there is a premise
+    /// about the host, checked by hand at each GTK bump (MANUAL-TEST 15.10m). macOS only:
+    /// no other platform remembers a frame, and the pure decision
+    /// (`winplace/src/geom.rs`, `zoomed_at_capture`) is tested everywhere.
+    #[cfg(target_os = "macos")]
     #[gtktest::test]
-    fn a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen() {
+    fn a_maximized_window_is_saved_maximized_when_the_platform_misreports_it() {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
-            let app = crate::window::testkit::test_app_suffixed("placemaxbesidefull");
-            let (maximized, fullscreen) = maximized_beside_full_screen(&app);
+            let app = crate::window::testkit::test_app_suffixed("placemaxmisread");
+            let window = window_in_place(&app, place_640x480());
+            crate::testpump::until(crate::testpump::Clock::Frame, "the window to map", || {
+                window.is_mapped()
+            });
+            let zoomed = std::rc::Rc::new(std::cell::Cell::new(false));
+            window.connect_notify_local(Some("maximized"), {
+                let zoomed = zoomed.clone();
+                move |w, _| zoomed.set(w.is_maximized())
+            });
+            window.maximize();
+            crate::testpump::until(
+                crate::testpump::Clock::Frame,
+                "notify::maximized to report the window zoomed",
+                || zoomed.get(),
+            );
+            // AppKit already calls the window zoomed a few points short of its final
+            // frame, so the frame remembered at that notify is not yet the final one; the
+            // next layout of the surface replaces it (MEASURED: notify at 1718x1018, the
+            // final 1728x1022 about 20 ms later, remembered at a layout about 0.75 s on).
+            crate::testpump::until(
+                crate::testpump::Clock::Frame,
+                "the remembered zoomed frame to be the window's frame",
+                || winplace::testing::remembered_frame_is_current(&window) == Some(true),
+            );
             assert!(
-                fullscreen.is_fullscreen(),
-                "precondition: the sibling is full screen"
+                winplace::testing::capture_misread_as_not_maximized(&window).maximized,
+                "a zoomed window AppKit misreports as not zoomed is captured maximized"
             );
-            // GTK's own bit for a full-screen window varies with what ran before it in the
-            // process; what is pinned is that capture adds nothing to it.
-            assert_eq!(
-                winplace::capture(&fullscreen).maximized,
-                fullscreen.is_maximized(),
-                "capture does not make the full-screen sibling maximized"
-            );
-            if cfg!(target_os = "macos") {
-                assert!(
-                    !maximized.is_maximized(),
-                    "positive control: GDK reads the zoomed window as not maximized while \
-                     the sibling's Space is current; if it no longer does, the correction \
-                     this test guards is not being exercised"
-                );
-            }
             assert!(
-                winplace::capture(&maximized).maximized,
-                "the maximized window is captured maximized (GTK reads is_maximized = {})",
-                maximized.is_maximized()
+                winplace::capture(&window).maximized,
+                "and captured maximized when AppKit reads it correctly"
             );
-            maximized.destroy();
-            destroy_settled(&fullscreen);
+            window.destroy();
         });
     }
 

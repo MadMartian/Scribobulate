@@ -93,7 +93,7 @@ integration-test build, so the release binary carries none of it.
   must still go red. The `mac` seat re-runs the 441/442 case to see whether that shape survives (if
   it does, it is a real off-by-one).
 
-### macOS zoomed-window positive control
+### ✅ macOS zoomed-window positive control (implemented; awaiting weeks of CI)
 
 - **Mechanism (inferred; five sightings measured):** the control asserts
   `!maximized.is_maximized()` (`src/window/lifecycle.rs`, around line 605), that is, that AppKit has
@@ -125,6 +125,16 @@ integration-test build, so the release binary carries none of it.
 **Decided** (operator, 2026-12-04): AppKit's real misreport moves to `tests/MANUAL-TEST.md`, with a
 `mac`-seat check at each GTK bump. Step 3 is dropped from CI.
 
+- **Built:** steps 1 and 2; step 3 dropped. `zoomed_at_capture` and its `Frame` live in
+  `winplace/src/geom.rs`, tested on every platform; `still_zoomed` (`winplace/src/macos/zoom.rs`)
+  calls it. `a_maximized_window_is_saved_maximized_when_the_platform_misreports_it`
+  (`src/window/lifecycle.rs`, macOS) replaces the sibling test. It waits on `notify::maximized`,
+  then `until` the remembered frame is the window's frame: AppKit calls the window zoomed a few
+  points short of its final frame, and the next surface layout replaces the frame remembered then
+  (MEASURED, GTK 4.24.1: 1718x1018 at the notify, 1728x1022 about 20 ms later, remembered about
+  0.75 s on). It captures through `winplace::testing::capture_misread_as_not_maximized`
+  (`test-support` only). The real misreport is MANUAL-TEST 15.10m, which reads a `winplace`
+  debug line the correction logs.
 - **Validation:** per the [validation policy](#validation-policy). Mutation: make `still_zoomed` return `apple_says_zoomed` only. The pure test and the wiring test
   both go red; the pure one goes red on Linux and Windows as well, with no seat needed.
 

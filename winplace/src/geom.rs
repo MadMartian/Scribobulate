@@ -158,6 +158,34 @@ pub(crate) fn split_activities(raw: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(any(test, target_os = "macos"))] // macOS only; tested everywhere.
+/// A window's frame in the platform's own floating-point units: AppKit's `NSRect`
+/// (`CGRect`), whose layout it repeats so the macOS unit can receive one straight from
+/// `-[NSWindow frame]`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[cfg(any(test, target_os = "macos"))] // macOS only; tested everywhere.
+/// Whether a window is zoomed at capture: the platform says so now, or its `frame` is
+/// still exactly the one `remembered` from the last time the platform said so.
+///
+/// AppKit stops calling a zoomed window zoomed while another window's full-screen Space
+/// is current, though its frame has not moved (`macos/zoom.rs`). A real unzoom moves the
+/// frame, so it still reads false; a window never zoomed has nothing remembered.
+pub(crate) fn zoomed_at_capture(
+    apple_says_zoomed: bool,
+    frame: Frame,
+    remembered: Option<Frame>,
+) -> bool {
+    apple_says_zoomed || remembered == Some(frame)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +196,42 @@ mod tests {
         width: 2560,
         height: 1440,
     };
+
+    const ZOOMED: Frame = Frame {
+        x: 0.0,
+        y: 38.0,
+        width: 1512.0,
+        height: 944.0,
+    };
+
+    #[test]
+    fn a_zoomed_window_misread_as_unzoomed_with_its_frame_unmoved_is_zoomed() {
+        assert!(zoomed_at_capture(false, ZOOMED, Some(ZOOMED)));
+        assert!(zoomed_at_capture(true, ZOOMED, Some(ZOOMED)));
+    }
+
+    #[test]
+    fn a_window_unzoomed_for_real_has_moved_its_frame_and_is_not_zoomed() {
+        let restored = Frame {
+            x: 200.0,
+            y: 300.0,
+            width: 640.0,
+            height: 480.0,
+        };
+        assert!(!zoomed_at_capture(false, restored, Some(ZOOMED)));
+        // One point off is a moved frame, not a misread.
+        let nudged = Frame {
+            height: 943.0,
+            ..ZOOMED
+        };
+        assert!(!zoomed_at_capture(false, nudged, Some(ZOOMED)));
+    }
+
+    #[test]
+    fn a_window_never_zoomed_is_zoomed_only_when_the_platform_says_so() {
+        assert!(!zoomed_at_capture(false, ZOOMED, None));
+        assert!(zoomed_at_capture(true, ZOOMED, None));
+    }
 
     #[test]
     fn a_position_with_the_title_bar_on_screen_is_kept_exactly() {
