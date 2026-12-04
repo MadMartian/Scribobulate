@@ -215,7 +215,7 @@ overflow does not become a production issue of its own.
      firing after the drain, keeps nothing alive for a weak ref to witness; item 2 owns that case.
      `cargo xtask lint-references` check 27 refuses a `destroy()` in a window test outside the
      barrier. Its first run found one production leak, fixed: every editor that had been drawn
-     outlived its window (ScrAP-380). One GTK holder is allow-listed in `window::testkit`: a
+     outlived its window (GTK4Rs/AP-407). One GTK holder is allow-listed in `window::testkit`: a
      `GtkTextBuffer` that ever held a selection is never freed by GTK. Twelve `window::` test
      files are not yet adopted; check 27's `BARRIER_EXEMPT` lists each with what survives in it.
      Each is a holder still to find and fix in production; the list only shrinks.

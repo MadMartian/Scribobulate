@@ -523,7 +523,7 @@ pub(crate) fn cleaned_of(raw: &str) -> String {
 /// `GtkSourceView` per drawn editor. With every renderer removed, the gutter's own snapshot
 /// vfunc clears that cache and returns before it reads anything else, so it is called once,
 /// directly, on a throwaway snapshot. 5.21 made the ref weak and clears the cache at
-/// dispose (upstream MR !438), so from 5.21 on none of this runs (ScrAP-380).
+/// dispose (upstream MR !438), so from 5.21 on none of this runs (GTK4Rs/AP-407).
 ///
 /// Deferred to an idle rather than run here: this drop runs inside the registry's
 /// `RefCell` borrow (`unregister`, `remove_tab`), and the removal can emit signals whose
