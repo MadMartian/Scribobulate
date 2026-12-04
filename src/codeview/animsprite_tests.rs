@@ -366,6 +366,7 @@ fn add_bare_play_animations_action(app: &gtk::Application, initial: bool) {
 /// wiping the driver state out from under the very call meant to observe it.
 #[gtktest::test]
 fn play_animations_off_freezes_the_banded_heading_sprite() {
+    let _enable = crate::animation::policy::EnableAnimationsGuard::set(true);
     let (_dir, path) = animated_sprite_file();
     let _theme = activate_banded_theme(&path);
 

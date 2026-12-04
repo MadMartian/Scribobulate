@@ -141,23 +141,82 @@ fn caret_line(window: &ApplicationWindow) -> i32 {
         .line()
 }
 
-/// Wait for the reload's restore and the scroll-spy to stop moving, and report where
-/// they left the outline, the reading pane and the caret.
-fn settled(window: &ApplicationWindow) -> (Option<String>, i32, i32) {
-    let s = until_stable(
+/// The view whose top line [`reading_pane_top`] reads in this mode: the preview in
+/// Preview, the editor otherwise.
+fn reading_view(window: &ApplicationWindow) -> gtk::TextView {
+    let st = state(window).expect("tab");
+    if current_mode(window) == ViewMode::Preview {
+        st.split
+            .preview_scroller()
+            .and_then(|sw| sw.child())
+            .and_then(|c| c.downcast::<gtk::TextView>().ok())
+            .expect("a preview view")
+    } else {
+        st.editor.clone().upcast()
+    }
+}
+
+/// Where the reader is now: the outline's selected row, the reading pane's top line and
+/// the caret's line. Read once; every caller has already waited on what it needs.
+fn place(window: &ApplicationWindow) -> (Option<String>, i32, i32) {
+    (
+        selected_title(window),
+        reading_pane_top(window),
+        caret_line(window),
+    )
+}
+
+/// Wait until `view`'s line heights are all validated (the project's own completion
+/// event, `farscroll::after_line_heights_validated`), so a park scroll's deferred
+/// re-issue, which waits on the same event and was queued first, has run.
+fn layout_valid(view: &gtk::TextView, what: &str) {
+    let done = std::rc::Rc::new(std::cell::Cell::new(false));
+    let flag = done.clone();
+    crate::farscroll::after_line_heights_validated(view, move |_| flag.set(true));
+    until(Clock::Idle, what, || done.get());
+}
+
+/// Setup, not subject: wait until the reader is parked with `top` at the top of the
+/// reading pane and the outline on [`TARGET`] — a known target, never a quiet period —
+/// then until the layout is valid, and report the place. Animations are off in this
+/// suite (`testmotion`), so the park's scroll is a value write, not a run of frames.
+fn parked(window: &ApplicationWindow, top: i32) -> (Option<String>, i32, i32) {
+    until(
         Clock::Frame,
-        Duration::from_secs(15),
-        Duration::from_millis(800),
+        &format!("the reader to park with line {top} at the top and the outline on the target"),
+        || reading_pane_top(window) == top && selected_title(window).as_deref() == Some(TARGET),
+    );
+    layout_valid(
+        &reading_view(window),
+        "the parked view's layout to be valid",
+    );
+    let at = place(window);
+    assert_eq!(
+        at.1, top,
+        "precondition: the park held once the layout was valid"
+    );
+    at
+}
+
+/// Reload, and wait for the reload's deferred restore to LAND on the reading pane
+/// (`preview::restore_generation`, bumped by production where the restore
+/// completes), then report the place once. Preview mode builds a new view, which starts
+/// at generation 0; the editor persists, so its count must pass the one before.
+fn reload_and_restore(window: &ApplicationWindow, doc: &str) -> (Option<String>, i32, i32) {
+    let before_view = reading_view(window);
+    let before = crate::preview::restore_generation(&before_view);
+    reload_with_appended(window, doc);
+    until(
+        Clock::Frame,
+        "the reload's deferred restore to land on the reading pane (restore_editor_place, \
+         or the rebuilt preview's far restore)",
         || {
-            (
-                selected_title(window),
-                reading_pane_top(window),
-                caret_line(window),
-            )
+            let view = reading_view(window);
+            let floor = if view == before_view { before } else { 0 };
+            crate::preview::restore_generation(&view) > floor
         },
     );
-    assert!(s.converged, "the restore never settled");
-    s.value.expect("sampled at least once")
+    place(window)
 }
 
 /// What every reload in this file appends to the document.
@@ -247,12 +306,13 @@ fn park_in_editor(window: &ApplicationWindow, doc: &str, filtered: bool) {
 fn run(suffix: &str, mode: &str, filtered: bool) {
     let doc = document();
     let window = open(suffix, mode, &doc);
-    if mode == "preview" {
+    let (before_row, before_top, before_caret) = if mode == "preview" {
         park_in_preview(&window, filtered);
+        parked(&window, split_preview_and_heading_line(&window).1)
     } else {
         park_in_editor(&window, &doc, filtered);
-    }
-    let (before_row, before_top, before_caret) = settled(&window);
+        parked(&window, target_line(&doc) + 2)
+    };
     assert_eq!(
         before_row.as_deref(),
         Some(TARGET),
@@ -273,8 +333,7 @@ fn run(suffix: &str, mode: &str, filtered: bool) {
         "precondition: the filter is as this case needs it"
     );
 
-    reload_with_appended(&window, &doc);
-    let (after_row, after_top, after_caret) = settled(&window);
+    let (after_row, after_top, after_caret) = reload_and_restore(&window, &doc);
     assert_reloaded(&window, mode);
 
     assert_eq!(
@@ -297,8 +356,9 @@ fn run(suffix: &str, mode: &str, filtered: bool) {
 }
 
 /// **3.2 / 12.16, Preview.** Mutation-checked: writing the line's y as the adjustment
-/// value (dropping `value_for_top_y`'s margin) brings the top line back one short and
-/// the selection back to the previous section — or, filtered, to its shown ancestor.
+/// value (dropping `value_for_top_y`'s margin) leaves every step one line short, so the
+/// rebuilt preview's restore never lands and the wait on its generation fails, both
+/// plain and filtered.
 #[gtktest::test]
 fn a_live_reload_keeps_the_outline_on_the_readers_heading_in_preview() {
     run("outline_reload.preview", "preview", false);
@@ -309,9 +369,9 @@ fn a_live_reload_keeps_the_filtered_outline_on_the_readers_heading_in_preview() 
     run("outline_reload.preview_filtered", "preview", true);
 }
 
-/// **3.2 / 12.16, Edit and Split.** Mutation-checked: without `restore_editor_place` the
-/// caret comes back on the first line, the editor at the top, and the selection on the
-/// document's first heading.
+/// **3.2 / 12.16, Edit and Split.** Mutation-checked: without `restore_editor_place` no
+/// deferred restore runs, so the wait on the editor's restore generation fails, in Edit
+/// and in Split, plain and filtered.
 #[gtktest::test]
 fn a_live_reload_keeps_the_caret_and_the_outline_in_edit() {
     run("outline_reload.edit", "edit", false);
@@ -341,7 +401,7 @@ fn a_live_reload_returns_a_hand_scrolled_preview_to_the_same_line() {
     let doc = document();
     let window = open("outline_reload.preview_hand", "preview", &doc);
     park_in_preview(&window, false);
-    settled(&window);
+    parked(&window, split_preview_and_heading_line(&window).1);
     let view = state(&window)
         .unwrap()
         .split
@@ -353,16 +413,17 @@ fn a_live_reload_returns_a_hand_scrolled_preview_to_the_same_line() {
     // Scroll the way a reader does — `user_scrolling` is what every hand-scroll input
     // source sets — to just above the heading the navigation parked at the top.
     view.imp().user_scrolling.set(true);
+    // A synchronous write: the tracked reading line, the top line and the outline all
+    // follow inside this call (`value-changed`), so the place is read straight after.
     crate::saferizer::scrollpos::jump(&vadj, vadj.value() - 4.0);
-    let (before_row, before_top, _) = settled(&window);
+    let (before_row, before_top, _) = place(&window);
     assert_ne!(
         before_row.as_deref(),
         Some(TARGET),
         "precondition: the line at the top is the previous section's"
     );
 
-    reload_with_appended(&window, &doc);
-    let (after_row, after_top, _) = settled(&window);
+    let (after_row, after_top, _) = reload_and_restore(&window, &doc);
     assert_reloaded(&window, "preview");
     assert_eq!(
         after_top, before_top,
@@ -392,23 +453,25 @@ fn split_preview_and_heading_line(
     (view, heading)
 }
 
-/// The two panes' top lines once both have stopped moving: `(editor, preview)`.
+/// The two panes' top lines once the split sync has projected the final layout:
+/// `(editor, preview)`. Not a quiet period: both views' layouts are valid (so no
+/// `notify::upper` is left to re-queue the sync), and then no projection tick is
+/// pending, so the last one ran against final heights. The sync's tick is the one
+/// deferral between a driver's write and the follower's position.
 fn settled_split_tops(window: &ApplicationWindow) -> (i32, i32) {
     let st = state(window).expect("tab");
     let (view, _) = split_preview_and_heading_line(window);
-    let s = until_stable(
+    layout_valid(st.editor.upcast_ref(), "the editor's layout to be valid");
+    layout_valid(view.upcast_ref(), "the split preview's layout to be valid");
+    until(
         Clock::Frame,
-        Duration::from_secs(15),
-        Duration::from_millis(800),
-        || {
-            (
-                crate::saferizer::viewport::ViewportTopIter::of(&st.editor).line(),
-                crate::saferizer::viewport::ViewportTopIter::of(&view).line(),
-            )
-        },
+        "the split sync's pending projection to run",
+        || st.scroll.tick.borrow().is_none(),
     );
-    assert!(s.converged, "the split panes never settled");
-    s.value.expect("sampled at least once")
+    (
+        crate::saferizer::viewport::ViewportTopIter::of(&st.editor).line(),
+        crate::saferizer::viewport::ViewportTopIter::of(&view).line(),
+    )
 }
 
 /// What the block before [`TARGET`] is. The render's source map differs at the heading
@@ -438,8 +501,21 @@ fn park_split_on_heading(suffix: &str, before: Before) -> (ApplicationWindow, St
     let doc = document_with(before);
     let window = open(suffix, "split", &doc);
     park_in_preview(&window, false);
-    let (editor_top, preview_top) = settled_split_tops(&window);
     let (_, heading) = split_preview_and_heading_line(&window);
+    // Setup: the outline's navigation puts the heading at the preview's top, and the
+    // sync carries the editor onto its line — both known targets.
+    let st = state(&window).expect("tab");
+    let (view, _) = split_preview_and_heading_line(&window);
+    until(
+        Clock::Frame,
+        "the preview to park on the heading and the editor to follow it",
+        || {
+            crate::saferizer::viewport::ViewportTopIter::of(&view).line() == heading
+                && crate::saferizer::viewport::ViewportTopIter::of(&st.editor).line()
+                    == target_line(&doc)
+        },
+    );
+    let (editor_top, preview_top) = settled_split_tops(&window);
     assert_eq!(
         preview_top, heading,
         "precondition ({before:?}): the outline put the heading at the top of the preview"
@@ -529,7 +605,9 @@ fn a_live_reload_keeps_a_heading_at_the_top_of_the_split_preview() {
         ("split_heading.reload_list", Before::List),
     ] {
         let (window, doc) = park_split_on_heading(suffix, before);
-        reload_with_appended(&window, &doc);
+        // The editor's restore lands first; the preview follows through the sync,
+        // which `assert_preview_top_is_the_heading` waits on.
+        reload_and_restore(&window, &doc);
         assert_preview_top_is_the_heading(&window, &format!("after a reload, {before:?}"));
         assert_reloaded(&window, "split");
         window.destroy();

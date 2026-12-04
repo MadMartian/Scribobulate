@@ -735,6 +735,8 @@ mod gtk_integration_tests {
     fn a_scroll_issued_during_a_kinetic_glide_still_lands() {
         use crate::testpump::{drain_for, Clock};
         use std::time::Duration;
+        // The subject is an animated glide: opt back in to the motion the suite turns off.
+        let _motion = crate::testmotion::AnimatedScrolls::pin();
         let (view, sw, window, _ctx) = mapped_view(2_000);
         assert!(
             gtk::Settings::default().is_some_and(|s| s.is_gtk_enable_animations()),

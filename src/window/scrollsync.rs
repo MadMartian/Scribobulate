@@ -1019,6 +1019,9 @@ mod gtk_integration_tests {
     /// reader lands far from where it started.
     #[gtktest::test]
     fn switching_back_before_the_editor_restore_lands_keeps_the_reading_position() {
+        // The subject is an ANIMATED restore still in flight: opt back in to the motion
+        // the suite turns off, or the restore lands synchronously and nothing is in flight.
+        let _motion = crate::testmotion::AnimatedScrolls::pin();
         let (window, st) = windowed("com.extollit.scribobulate.integrationtest.inflight");
         let sw = st.split.preview_scroller().expect("preview mounted");
         let adj = sw.vadjustment();

@@ -487,7 +487,11 @@ fn run_child(cases: &[&Case], names: &[&str], report: Option<&str>) -> ! {
 
 /// Run one body, catching its panic, and return whether it passed.
 fn run_case(case: &Case) -> bool {
+    // Animations off for this body, restored after it (`testmotion`'s module docs). The
+    // libtest wrapper `#[gtktest::test]` generates takes the same guard.
+    let motion = testmotion::SuiteMotion::off();
     let outcome = std::panic::catch_unwind(case.run);
+    drop(motion);
     // `#[should_panic]` inverts the verdict, exactly as libtest inverts it: a caught
     // panic is the expected outcome (PASS) and a clean return is the failure.
     // Otherwise a `#[should_panic]` body that panics as documented has its panic

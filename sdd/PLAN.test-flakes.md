@@ -56,30 +56,40 @@ ceiling.
   `Unended::find` repeated. The counts are exact, so every run gives the same ratio. The test's
   register entry stays open until weeks of CI pass with no recurrence.
 
-### Split-mode live-reload position
+### ✅ Split-mode live-reload position (implemented; awaiting Windows check and weeks of CI)
 
-- **Mechanism (inferred; the failure shapes are measured on CI):** setup parks the editor with an
-  animated `scroll_to_mark_when_ready(.., use_align=true ..)` and then reads the position through
-  `settled()`, which is `until_stable` with an 800 ms quiet window. An animated scroll writes nothing
-  until the first frame-clock tick (GTK4Rs/AP-14). So a Windows runner whose frame clock stalls for
-  800 ms or more reads top line 0 as settled, and a partial landing reads 70 (GTK4Rs/AP-115's staged
-  landing). The macOS 441/442 shape is a different, unexplained off-by-one; keep it separate (GEP-81).
+- **Mechanism (inferred; the failure shapes are measured on CI):** setup parked the editor with an
+  animated `scroll_to_mark_when_ready(.., use_align=true ..)` and then read the position through
+  `settled()`, which was `until_stable` with an 800 ms quiet window. An animated scroll writes
+  nothing until the first frame-clock tick (GTK4Rs/AP-14). So a Windows runner whose frame clock
+  stalls for 800 ms or more read top line 0 as settled, and a partial landing read 70
+  (GTK4Rs/AP-115's staged landing). The macOS 441/442 shape is a different, unexplained off-by-one;
+  keep it separate (GEP-81).
 - **Proves:** TDD 3.2a, 12.16 and 7.5: after a live reload, the reading pane, the caret and the
   outline go back to where the reader was.
-- **Redesign:**
-  1. Setup is scaffolding. Turn animations off for these tests (`gtk-enable-animations=false`,
-     restored on drop as `testmotion` does), so a scroll is a synchronous value write once layout is
-     valid. Establish the park with `until(top == target_line)`, a known target, never a quiet
-     window.
-  2. The reload's restore is the subject. Production bumps a test-observable `restore_generation`
-     when its deferred restore has run (the `after_line_heights_validated` or
-     `after_scroll_settles` callback). The test waits for the generation to advance, then asserts
-     the top line once. The verdict then depends only on whether the restore ran and where it put
-     the view, not on when frames arrive.
-
-  **Cost:** one counter in the reload/restore path behind the integration-test feature, and a test
-  rewrite of about 60 lines. **No longer covers:** the animated path of the park, which is not the
-  subject. The restore itself is still exercised end to end.
+- **Built** (`src/window/outline_reload_tests.rs`):
+  1. Setup is scaffolding. Animations are off (approach 2), so the park is a value write once
+     layout is valid. `parked` waits `until` the known target is at the top with the outline on
+     the target heading, then on `farscroll::after_line_heights_validated` so the park's own
+     deferred re-issue has run. The split park waits until both panes show the heading.
+  2. The restore is the subject. `preview::restore_generation(view)` counts progressive restores
+     that have FINISHED on a view with the line placed (`src/preview/scroll.rs`,
+     `RESTORES_LANDED`, bumped by `LandingProbe::part_done`). It is compiled only under
+     `all(test, feature = "gtk-integration-tests")`. `reload_and_restore` waits for it to pass
+     its pre-reload value (a rebuilt preview starts at 0), then reads the place once.
+  3. The split preview is placed by the coalesced sync, not the restore. `settled_split_tops`
+     waits for both views' layouts to be valid, then for `scroll.tick` to be empty, then reads
+     once.
+- **Finished, not first landed (measured, Linux/Xvfb):** a restore has two writers, the
+  `notify::upper` handler and the kick-off idle. On the reloaded editor the handler "landed" on
+  a clamp against a still-tiny `upper` (558, `page_size` 527, top line 1 for target 444); the idle
+  ran afterwards whatever the handler decided and wrote line 444. Counting the first landing read
+  line 1. The counter moves only when both writers are spent. In production the clamp is still
+  treated as settled: if the idle ever ran first, nothing would follow the premature clamp. That
+  ordering is not measured; it is a candidate for the Windows shape.
+- **No longer covers:** the animated path of the park, which is not the subject. Mode-switch
+  helpers in the same file (`settled_preview_top_and_heading`, the inline editor wait) still use
+  `until_stable`; they are left for the approach 1 audit.
 
 **Decided** (operator, 2026-12-04): animations are off for the whole GTK suite by default, and a
 test whose subject is an animation opts back in, as `testmotion` already does for reduced motion. A
@@ -89,9 +99,10 @@ variance that survives with animations off points at an upstream GTK fault, outs
 deferral code. Each is bumped where a deferred restore finishes and is compiled only into the GTK
 integration-test build, so the release binary carries none of it.
 
-- **Validation:** per the [validation policy](#validation-policy). Mutations: delete `restore_editor_place`, and remove `value_for_top_y`'s margin; both
-  must still go red. The `mac` seat re-runs the 441/442 case to see whether that shape survives (if
-  it does, it is a real off-by-one).
+- **Validation:** per the [validation policy](#validation-policy). Mutations: delete
+  `restore_editor_place`, and remove `value_for_top_y`'s margin; both go red. The `windows` seat
+  runs `outline_reload_tests` up to 3 times. The `mac` seat re-runs the 441/442 case to see whether
+  that shape survives (if it does, it is a real off-by-one).
 
 ### macOS zoomed-window positive control
 
@@ -221,9 +232,9 @@ and at most 3 runs of anything there. Each redesign is proved in three ways:
 - **The guard still bites:** each planted fault named under its test goes red locally, up to 3
   runs.
 - **Robust:** CI, used modestly (its normal runs, no added loops unless a test's own section
-  permits one). The test's register entry stays open after the redesign lands, and every CI
-  failure of it is recorded there. The entry is removed only after weeks of CI runs with no
-  recurrence.
+  permits one). Once its redesign lands, the test's register entry moves to ISSUES.md's
+  Monitored issues table, which sets its trigger, what counts, when it is fixed, its review
+  date and its tally.
 
 ## Possible approaches (shared harness)
 
@@ -234,11 +245,18 @@ and at most 3 runs of anything there. Each redesign is proved in three ways:
 that the work exposes. Audit all 26 references. This removes the shape behind the live-reload and
 zoomed-window flakes at its source.
 
-### 💡 2. Animations off by default in the GTK suite
+### ✅ 2. Animations off by default in the GTK suite (decided; implemented)
 
-Scrolls become synchronous writes; tests whose subject is an animation opt back in with a guard
-like `testmotion`. This removes a whole class of frame-clock dependence. Cost: an
-animation-specific regression (GTK4Rs/AP-260, GTK4Rs/AP-361) is guarded only by the tests that opt in.
+Scrolls become synchronous writes. `testmotion::SuiteMotion` turns `gtk-enable-animations` off
+around every body, at both harness entry points (`gtk_suite`'s `run_case` and the `#[gtktest::test]`
+wrapper), and resets the property after. A test whose subject is a scroll animation opts back in
+with `testmotion::AnimatedScrolls::pin()`; any other animation with
+`animation::policy::EnableAnimationsGuard::set(true)`. Three tests had leaned on the old default
+without saying so, and now opt in explicitly: the kinetic-glide and play-animations-off-freezes tests
+failed their own preconditions with the default off, and the switch-back-before-the-restore-lands
+test passed but no longer had a restore in flight. Forcing animations off inside an opted-in test
+(the buffer-ends travel click) fails it, which proves the opt-in still reaches the animated path. Cost: an animation-specific regression
+(GTK4Rs/AP-260, GTK4Rs/AP-361) is guarded only by the tests that opt in.
 
 ### 💡 3. One window-teardown barrier with a death assertion
 

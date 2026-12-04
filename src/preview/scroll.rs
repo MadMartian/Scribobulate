@@ -534,6 +534,77 @@ pub(crate) fn rejoin_far_restore(sw: &ScrolledWindow, target: i32) {
     }
 }
 
+/// Test-only: how many progressive restores have FINISHED on a view with the reader's
+/// line placed (at the top, or the range clamped at the bottom). A test that triggers a
+/// restore — a live reload above all — waits for this to advance and then reads the view
+/// once, instead of reading a quiet period as "the restore has run" (a stalled frame
+/// clock gives that reading before the restore has acted). Compiled into the GTK
+/// integration-test build only, so the release binary carries none of it.
+///
+/// **Finished, not first landed.** A restore has two parts that can each write the
+/// adjustment: the `notify::upper` handler and the kick-off idle. On a freshly replaced
+/// buffer the handler can "land" first on a clamp against a still-tiny `upper`
+/// (MEASURED: `upper` 558, `page_size` 527, top line 1 for a target of 444), and the
+/// idle, which runs later whatever the handler decided, then writes the real position.
+/// So the count moves only when both parts are spent — the handler disconnected and the
+/// idle run — and the last step that ran landed. A restore that is superseded, stood
+/// down by the reader, or loses its widget does not count.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+const RESTORES_LANDED: crate::saferizer::qdata_key::QdataKey<u64> =
+    crate::saferizer::qdata_key::QdataKey::new("scrib-test-restores-landed");
+
+/// Test-only: see [`RESTORES_LANDED`]. 0 for a view no restore has finished on.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) fn restore_generation(view: &impl IsA<TextView>) -> u64 {
+    RESTORES_LANDED
+        .get(view.upcast_ref::<TextView>())
+        .unwrap_or(0)
+}
+
+/// Test-only bookkeeping for one progressive restore ([`RESTORES_LANDED`]).
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+#[derive(Clone)]
+struct LandingProbe(Rc<LandingProbeState>);
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+struct LandingProbeState {
+    view: gtk::glib::WeakRef<TextView>,
+    /// Whether the last step that ran put the reader's line in place.
+    last_landed: std::cell::Cell<bool>,
+    /// The parts still able to write: the `notify::upper` handler and the idle.
+    parts_left: std::cell::Cell<u8>,
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl std::ops::Deref for LandingProbe {
+    type Target = LandingProbeState;
+    fn deref(&self) -> &LandingProbeState {
+        &self.0
+    }
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl LandingProbe {
+    fn new(view: &TextView) -> Self {
+        Self(Rc::new(LandingProbeState {
+            view: view.downgrade(),
+            last_landed: std::cell::Cell::new(false),
+            parts_left: std::cell::Cell::new(2),
+        }))
+    }
+
+    /// One part is spent; when both are, count the restore if it landed.
+    fn part_done(&self) {
+        let left = self.parts_left.get().saturating_sub(1);
+        self.parts_left.set(left);
+        if left == 0 && self.last_landed.get() {
+            if let Some(view) = self.view.upgrade() {
+                RESTORES_LANDED.set(&view, restore_generation(&view).wrapping_add(1));
+            }
+        }
+    }
+}
+
 /// Whether the progressive restore holding `mine` is still the newest one issued
 /// (`newest`). Split out so the rule is testable without a view.
 fn restore_is_current(mine: u64, newest: Option<u64>) -> bool {
@@ -581,6 +652,11 @@ fn restore_textview_scroll_to_line_progressive(sw: &ScrolledWindow, view: &TextV
     let view_weak = view.downgrade();
     let sw_weak = sw.downgrade();
     let supersession_view = view.downgrade();
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    let probe = LandingProbe::new(view);
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    let (probe_step, probe_apply, probe_notify, probe_idle) =
+        (probe.clone(), probe.clone(), probe.clone(), probe);
     let step = move || -> bool {
         let (Some(view), Some(sw)) = (view_weak.upgrade(), sw_weak.upgrade()) else {
             return true; // widget gone (a later reload replaced it) — stop
@@ -612,11 +688,16 @@ fn restore_textview_scroll_to_line_progressive(sw: &ScrolledWindow, view: &TextV
         let value = ViewportTopIter::value_for_top_y(&view, y);
         crate::saferizer::scrollpos::jump(&vadj, value.clamp(0.0, max)); // NON-animating
         let (top, _) = view.line_at_y(ViewportTopIter::top_y_for_value(&view, vadj.value()));
-        top.line() == target || vadj.value() >= max
+        let landed = top.line() == target || vadj.value() >= max;
+        #[cfg(all(test, feature = "gtk-integration-tests"))]
+        probe_step.last_landed.set(landed);
+        landed
     };
     // The one driver: a newer restore on this view (a resize's re-anchor, a second
     // toggle) retires this one, and a settled one reports itself no longer in flight.
     let apply = Rc::new(move || -> bool {
+        #[cfg(all(test, feature = "gtk-integration-tests"))]
+        probe_apply.last_landed.set(false);
         let Some(view) = supersession_view.upgrade() else {
             return true;
         };
@@ -644,6 +725,8 @@ fn restore_textview_scroll_to_line_progressive(sw: &ScrolledWindow, view: &TextV
         if apply_notify() {
             if let Some(hid) = handler_notify.borrow_mut().take() {
                 adj.disconnect(hid);
+                #[cfg(all(test, feature = "gtk-integration-tests"))]
+                probe_notify.part_done();
             }
         }
     });
@@ -658,8 +741,12 @@ fn restore_textview_scroll_to_line_progressive(sw: &ScrolledWindow, view: &TextV
         if apply_idle() {
             if let Some(hid) = handler_idle.borrow_mut().take() {
                 vadj.disconnect(hid);
+                #[cfg(all(test, feature = "gtk-integration-tests"))]
+                probe_idle.part_done();
             }
         }
+        #[cfg(all(test, feature = "gtk-integration-tests"))]
+        probe_idle.part_done();
     });
 }
 

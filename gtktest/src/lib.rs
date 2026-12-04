@@ -133,10 +133,14 @@ pub fn test(attr: TokenStream, item: TokenStream) -> TokenStream {
     // binary along with the rest of this item — `#[test]` items (and everything
     // they alone reference) are stripped where `--test` is absent, and the
     // suite's `main()` calls the same function itself, directly, once.
+    //
+    // `SuiteMotion::off()` is the suite-wide default of GTK animations off, held for
+    // the body and reset after it (`src/testmotion.rs`); the suite's `run_case` takes
+    // the same guard, so both harnesses run every body under it.
     let generated = format!(
         "{harness_attr_text}\
          #[gtk::test]\n\
-         fn {name}() {{ crate::gtk_log_harness::install_once(); crate::focusrelease::install(); {body}() }}\n\
+         fn {name}() {{ crate::gtk_log_harness::install_once(); crate::focusrelease::install(); let _motion = crate::testmotion::SuiteMotion::off(); {body}() }}\n\
          inventory::submit! {{\n\
          \x20   crate::suite_registry::Case {{\n\
          \x20       name: concat!(module_path!(), \"::\", \"{name}\"),\n\
