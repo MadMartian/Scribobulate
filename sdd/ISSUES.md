@@ -72,7 +72,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | I | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | K | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
 | L | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
-| M | Windows | Test | `verify-licenses.ps1` run on an installed tree always flags the three files the installer itself adds (`scribobulate.ico`, `unins000.dat`, `unins000.exe`), so its result there needs reading by hand | Low |
 | N | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
 | R | Windows | Production | A window restored in full screen on Windows cannot leave full screen: the app offers no command for it and Win+Down does nothing, and quitting saves it full screen again | High |
 
@@ -663,20 +662,6 @@ would fail the plain pass as well, and it did not.
   timings are not the product's), keeping the absolute 120 s bound in both.
 - Take the best of a few timings for each size, so one stall on a shared runner cannot
   decide it.
-
-## M. The licence check flags the installer's own files on an installed Windows tree
-
-**Severity**: Low (tooling; nothing is missing from the licences).
-
-**Symptom**: `packaging/windows/verify-licenses.ps1`, run on an installed tree during the
-v1.0.1 release pass (2026-11-26), passed every row of the licence table but reported its
-"Condition 1" (a file with no matching row) for `scribobulate.ico`, `unins000.dat` and
-`unins000.exe`. All three are written by Inno Setup at install time, not by the build, so
-the staged tree the script is written for does not have them.
-
-**Mitigation options**:
-- Teach the script the installer's own files, and say in its output which tree it judged.
-- Document it as a staged-tree tool and have release gate 6 run it on the staged tree only.
 
 ## N. The editor's syntax colours do not follow a live macOS appearance switch
 
