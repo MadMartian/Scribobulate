@@ -28,30 +28,33 @@ verdict at all: it is a real dangling pointer whose *visibility* depends on timi
 
 ## Per-test analysis
 
-### XInclude linear-time guard
+### ✅ XInclude linear-time guard (implemented; awaiting weeks of CI)
 
-- **Mechanism (measured, three sightings, all under coverage):** `src/imagedecode/xinclude/tests.rs`
-  (around line 960) asserts `full < quarter*9 + 0.5 s` on two `Instant` timings of different
-  length. Noise that grows with time (instrumentation, preemption) lands on the longer sample
-  (GEP-77). The test never adopted `src/testtiming.rs`, which exists for exactly this (GEP-25).
+- **Mechanism (measured, three sightings, all under coverage):** the old test asserted
+  `full < quarter*9 + 0.5 s` on two `Instant` timings of different length. Noise that grows with
+  time (instrumentation, preemption) lands on the longer sample (GEP-77).
 - **Proves:** the four overlapping-declaration shapes are screened in linear work, with no
   rescans in `check_doctypes`, `check_encodings` or `Unended::find`.
-- **Redesign:** count work, not time. Add a `#[cfg(test)]` thread-local `EXAMINED` counter (the
-  precedent is `READINGS`, `xinclude.rs:1194`). Charge it for each byte position examined in
-  `find_ci`, the doctype scan loop, `Tag::at`'s end scan and the `position`/`iter` scans. Verdict:
-  `examined(4n) / examined(n) < 6` and `examined(n) <= c·n`. Both are exact and deterministic.
-  GEP-77's op-count dead end was a counter blind to work inside `str::find`. Here every primitive is
-  hand-written, and GEP-1 keeps the guard honest: put back each historical quadratic (re-search
-  `?>` per `<?xml`; rescan per `<!doctype`) and require red. **Cost:** about 6 counter lines in
-  production behind `cfg(test)`, and a test rewrite of about 40 lines. **No longer covers:** a future
-  quadratic hidden in a primitive the counter does not charge (a new `memchr` or `windows()` call).
-  The doc comment states the rule "every scan primitive charges `EXAMINED`".
+- **Built:** work is counted, not timed.
+  `cap_sized_runs_of_declarations_are_screened_in_linear_work` (`src/imagedecode/xinclude/tests.rs`)
+  reads a `#[cfg(test)]` thread-local `EXAMINED` in `src/imagedecode/xinclude.rs`, charged by every
+  scan primitive through the `examined!` macro, which expands to nothing outside a test build. Its
+  doc comment states the charging rule. Verdict: the work at the cap is under the test's
+  `GROWTH` times the work at a quarter of it, and a step ceiling of `PER_BYTE` positions per input
+  byte, enforced while the screen runs (`EXAMINED_CEILING`), so a quadratic panics in steps instead
+  of hanging. The ceiling is wide because the overlapping DOCTYPE scans are bounded by the
+  inspection budget, not the input. **No longer covers:** a quadratic inside a
+  primitive that does not charge `EXAMINED`, and gzip inflation, which is bounded by the budget
+  instead.
 
 **Decided** (operator, 2026-12-04): a step-count ceiling is the only bound; no wall-clock hang
 ceiling.
 
-- **Validation:** per the [validation policy](#validation-policy). Both planted quadratics go red
-  locally, once each. The ratio is identical across runs, because it is exact.
+- **Validation:** per the [validation policy](#validation-policy). Each historical quadratic put
+  back goes red at the ceiling: the DOCTYPE scan uncharged to the budget, `?>` searched again per
+  `<?xml`, every `encoding` key judged again per declaration, and a failed end search in
+  `Unended::find` repeated. The counts are exact, so every run gives the same ratio. The test's
+  register entry stays open until weeks of CI pass with no recurrence.
 
 ### Split-mode live-reload position
 
@@ -203,7 +206,7 @@ to the tests: the barrier lives in `window::testkit`, the lint in `cargo xtask`,
 the release binary. The production fix for whatever holder it finds is the defect's own fix, not debt.
 It is adopted module by module, so each failure it surfaces is fixed as it appears.
 
-> **Question:** run the memory checker as a weekly scheduled job on GitHub CI? Recommendation: yes.
+**Decided** (operator, 2026-12-04): the memory checker runs as a weekly scheduled job on GitHub CI.
 
 - **Validation:** Linux first (the cheapest seat). Plant a strong-capturing idle that touches its
   window after destroy: the barrier must fail that case, and only that case. Then per the

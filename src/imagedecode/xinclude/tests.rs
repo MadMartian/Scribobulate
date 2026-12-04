@@ -926,18 +926,30 @@ fn the_helpers_decode_what_they_claim() {
     assert_eq!(find_ci(b"ab", b"xinclude", 0), None);
 }
 
-/// Overlapping declarations made two checks quadratic outside any budget: `<!doctype `
-/// repeated before one `>`, and `<?xml` repeated with no `?>` (each rescanned to the
-/// end). At the image cap that hung the main thread for good; the old code needed on the
-/// order of 10^13 steps.
+/// Overlapping declarations made three scans quadratic: `<!doctype ` repeated before one
+/// `>` (each scanned to the end, outside any budget), and `<?xml` repeated with no `?>`
+/// (each searched to the end for its `?>`, and again for the markup the style-element
+/// reading removes). At the image cap that hung the main thread for good; the old code
+/// needed on the order of 10^13 steps.
 ///
-/// Judged by growth, not by a wall-clock bound alone: each shape is screened at a quarter
-/// of the cap and at the cap, and four times the input must cost well under the sixteen
-/// times a quadratic scan would. A fixed bound measured the runner instead — an
-/// instrumented build on a shared CI machine took 21 s on a shape a plain build screens in
-/// 2 s, linearly. The absolute bound stays, generous, as the guard against a hang.
+/// Judged by work, not time: `EXAMINED` counts every byte position the screen's scans
+/// examine, so the verdict is exact and the same on every run and machine. Each shape is
+/// screened at a quarter of the cap and at the cap. Four times the input must cost less
+/// than `GROWTH` times the work (linear is 4, quadratic 16), and no screen may examine
+/// more than `PER_BYTE` positions per byte of its input. That ceiling is enforced as
+/// the screen runs, so a quadratic fails in steps rather than hanging the test.
+///
+/// The ceiling is wide because work here is not proportional to the input alone: the
+/// overlapping DOCTYPE scans are bounded by the inspection budget, four times the cap,
+/// so at a quarter of the cap they examine up to sixteen positions per byte before the
+/// text is refused as too large.
 #[test]
-fn cap_sized_runs_of_declarations_are_screened_in_bounded_time() {
+fn cap_sized_runs_of_declarations_are_screened_in_linear_work() {
+    /// Under the 16 a quadratic scan gives, over the 4 a linear one gives.
+    const GROWTH: usize = 6;
+    /// The budget's sixteen per byte at a quarter of the cap, plus the dozen or so
+    /// linear passes every byte takes (23 per byte measured, on the DOCTYPE shape).
+    const PER_BYTE: usize = 32;
     let cap = crate::limits::MAX_LOCAL_IMAGE_BYTES as usize;
     let shapes: [(&str, &str, &str); 4] = [
         ("doctypes before one `>`", "<!doctype ", ">"),
@@ -949,24 +961,29 @@ fn cap_sized_runs_of_declarations_are_screened_in_bounded_time() {
             "?>",
         ),
     ];
-    let time = |unit: &str, tail: &str, bytes: usize| {
+    let examined = |what: &str, unit: &str, tail: &str, bytes: usize| {
         let text = unit.repeat(bytes / unit.len()) + tail;
-        let started = std::time::Instant::now();
+        let ceiling = PER_BYTE * text.len();
+        // Shown if the ceiling's panic fails the test, to name the shape.
+        println!("{what}: screening {} bytes", text.len());
+        EXAMINED.with(|n| n.set(0));
+        EXAMINED_CEILING.with(|c| c.set(ceiling));
         let _ = refused(&text);
-        started.elapsed()
+        EXAMINED_CEILING.with(|c| c.set(usize::MAX));
+        let examined = EXAMINED.with(std::cell::Cell::get);
+        println!(
+            "{what}: examined {examined} ({:.2} per byte)",
+            examined as f64 / text.len() as f64
+        );
+        examined
     };
     for (what, unit, tail) in shapes {
-        let quarter = time(unit, tail, cap / 4);
-        let full = time(unit, tail, cap);
+        let quarter = examined(what, unit, tail, cap / 4);
+        let full = examined(what, unit, tail, cap);
         assert!(
-            full < std::time::Duration::from_secs(120),
-            "{what}: {full:?} at the cap"
-        );
-        // Linear is about 4×; quadratic is 16×. The constant absorbs a fast quarter run.
-        assert!(
-            full < quarter * 9 + std::time::Duration::from_millis(500),
-            "{what}: {quarter:?} at a quarter of the cap, {full:?} at the cap — \
-             grows faster than linear"
+            full < quarter * GROWTH,
+            "{what}: {quarter} positions examined at a quarter of the cap, {full} at the \
+             cap — grows faster than linear"
         );
     }
 }

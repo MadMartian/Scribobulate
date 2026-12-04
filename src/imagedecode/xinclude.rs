@@ -40,6 +40,16 @@
 
 use std::io::Read;
 
+/// Charge `n` byte positions to the test-only work counter, `EXAMINED` (at the end of
+/// this file, with the rule every scan follows). Expands to nothing outside a test
+/// build, so the release binary carries no counter.
+macro_rules! examined {
+    ($n:expr) => {
+        #[cfg(test)]
+        charge_examined($n);
+    };
+}
+
 /// Whether this process screens at all. Everywhere except a macOS bundle, which is
 /// fixed instead by carrying librsvg 2.63.2 (`packaging/macos/bundle.sh`, held to that
 /// floor by `verify-librsvg.sh`). Linux decodes through the distribution's librsvg,
@@ -253,6 +263,7 @@ fn inspect_layer(
     // cannot spell anything when read that way. Each of these four readings is a full
     // pass of its own, so each is charged its code units before it runs: the budget
     // bounds work done, not bytes received.
+    examined!(bytes.len());
     if bytes.contains(&0) {
         for offset in [0, 1] {
             let tail = bytes.get(offset..).unwrap_or_default();
@@ -322,9 +333,11 @@ fn inspect_chars(
 
 /// ASCII kept, everything else [`NON_ASCII`].
 fn to_ascii(chars: impl Iterator<Item = char>) -> Vec<u8> {
-    chars
+    let ascii: Vec<u8> = chars
         .map(|c| if c.is_ascii() { c as u8 } else { NON_ASCII })
-        .collect()
+        .collect();
+    examined!(ascii.len());
+    ascii
 }
 
 /// Reduce text to what a parser would see, for searching: XML character and
@@ -334,6 +347,7 @@ fn to_ascii(chars: impl Iterator<Item = char>) -> Vec<u8> {
 fn normalise(ascii: Vec<u8>) -> Vec<u8> {
     let mut text = expand_xml_references(&ascii);
     text = expand_css_escapes(&text);
+    examined!(text.len());
     text.retain(|&b| !matches!(b, b'\t' | b'\n' | b'\r' | FORM_FEED));
     text
 }
@@ -356,6 +370,7 @@ fn expand_xml_references(text: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
     let mut i = 0;
     while i < text.len() {
+        examined!(1);
         if text[i] == b'&' {
             let rest = &text[i + 1..];
             if let Some((byte, used)) = char_reference(rest) {
@@ -383,6 +398,7 @@ fn char_reference(rest: &[u8]) -> Option<(u8, usize)> {
             .iter()
             .take_while(|b| char::from(**b).is_digit(radix))
             .count();
+        examined!(len);
         if len == 0 || rest.get(start + len) != Some(&b';') {
             return None;
         }
@@ -406,6 +422,7 @@ fn expand_css_escapes(text: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
     let mut i = 0;
     while i < text.len() {
+        examined!(1);
         if text[i] != b'\\' || i + 1 == text.len() {
             out.push(text[i]);
             i += 1;
@@ -494,6 +511,7 @@ fn without_joining_markup(text: &[u8]) -> Option<Vec<u8>> {
     let mut in_cdata = false;
     let mut i = 0;
     while i < text.len() {
+        examined!(1);
         let rest = &text[i..];
         // The extent of the markup at `i`, if any, and whether it is removed.
         let markup = if in_cdata {
@@ -603,6 +621,7 @@ impl Tag {
             .iter()
             .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-'))
             .count();
+        examined!(name_len);
         let name = &text[name_from..name_from + name_len];
         let local = name.rsplit(|&b| b == b':').next().unwrap_or(name);
         // The end is the first `>` outside a quoted attribute value.
@@ -610,9 +629,11 @@ impl Tag {
             return None;
         }
         let mut quote = None;
-        let mut at = name_from + name_len;
+        let scan_from = name_from + name_len;
+        let mut at = scan_from;
         let end = loop {
             let Some(&b) = text.get(at) else {
+                examined!(at - scan_from);
                 unended.0[Unended::TAG] = true;
                 return None;
             };
@@ -624,6 +645,7 @@ impl Tag {
             }
             at += 1;
         };
+        examined!(end - scan_from);
         Some(Self {
             end,
             closing,
@@ -663,13 +685,19 @@ fn inspect_every_decoding(
             return Ok(());
         }
         let next = next_layer(&level);
+        examined!(level.len());
         if next == level {
             return Ok(());
         }
         inspect_at(&next, depth + 1, budget)?;
         level = next;
     }
-    if level.starts_with(GZIP_MAGIC) || next_layer(&level) == level {
+    if level.starts_with(GZIP_MAGIC) {
+        return Ok(());
+    }
+    let last = next_layer(&level);
+    examined!(level.len());
+    if last == level {
         Ok(())
     } else {
         Err(Reason::TooDeep)
@@ -705,13 +733,13 @@ fn check_patterns(text: &[u8], budget: &mut Budget) -> Result<(), Reason> {
 /// whole-text pool ([`SPLICE_BUDGET`]) with all it decodes, so a chain of `%25` cannot
 /// spin it, and a gzip layer ends the walk as in [`inspect_every_decoding`].
 fn screen_spliced(after_scheme: &[u8], depth: usize, budget: &mut Budget) -> Result<(), Reason> {
-    let comma = after_scheme
-        .iter()
-        .position(|&b| b == b',')
-        .ok_or(Reason::Undecodable)?;
+    let comma = after_scheme.iter().position(|&b| b == b',');
+    examined!(comma.map_or(after_scheme.len(), |at| at + 1));
+    let comma = comma.ok_or(Reason::Undecodable)?;
     let mut layer = after_scheme[comma + 1..].to_vec();
     budget.splicing(|budget| loop {
         let next = next_layer(&layer);
+        examined!(layer.len());
         if next == layer {
             return Ok(());
         }
@@ -744,7 +772,13 @@ fn delimited_starts(text: &[u8], starts: Vec<usize>) -> Vec<usize> {
     starts
         .iter()
         .zip(ends)
-        .filter(|&(&at, end)| text[at + DATA_SCHEME.len()..end].contains(&b','))
+        .filter(|&(&at, end)| {
+            // `contains` stops at the first comma; the whole segment is charged. The
+            // segments are disjoint, so this pass is linear in the text.
+            let segment = &text[at + DATA_SCHEME.len()..end];
+            examined!(segment.len());
+            segment.contains(&b',')
+        })
         .map(|(&at, _)| at)
         .collect()
 }
@@ -811,6 +845,7 @@ fn check_doctypes(text: &[u8], budget: &mut Budget) -> Result<(), Reason> {
                 None => {}
             }
         }
+        examined!(scanned);
         budget.charge(scanned)?;
         if !closed {
             return Err(Reason::Doctype);
@@ -880,12 +915,14 @@ fn declared_value(rest: &[u8]) -> Option<&[u8]> {
     if quote != b'"' && quote != b'\'' {
         return None;
     }
-    let len = rest.iter().position(|&b| b == quote)?;
-    Some(&rest[..len])
+    let len = rest.iter().position(|&b| b == quote);
+    examined!(len.map_or(rest.len(), |at| at + 1));
+    Some(&rest[..len?])
 }
 
 fn trim_start(bytes: &[u8]) -> &[u8] {
     let skip = bytes.iter().take_while(|b| b.is_ascii_whitespace()).count();
+    examined!(skip);
     &bytes[skip..]
 }
 
@@ -898,10 +935,9 @@ fn trim_start(bytes: &[u8]) -> &[u8] {
 /// nested document rather than close the attribute — and screening more text than the
 /// URI holds can only refuse more.
 fn data_uri_payload(rest: &[u8], budget: &mut Budget) -> Result<Vec<Payload>, Reason> {
-    let comma = rest
-        .iter()
-        .position(|&b| b == b',')
-        .ok_or(Reason::Undecodable)?;
+    let comma = rest.iter().position(|&b| b == b',');
+    examined!(comma.map_or(rest.len(), |at| at + 1));
+    let comma = comma.ok_or(Reason::Undecodable)?;
     let body = &rest[comma + 1..];
     let base64_body = || base64_reading(body);
     let mut readings = first_cut_readings(rest, comma, body, base64_body)?;
@@ -920,6 +956,8 @@ fn data_uri_payload(rest: &[u8], budget: &mut Budget) -> Result<Vec<Payload>, Re
     // payload begins with one gets a percent reading of its own. Only its first bytes are
     // decoded to ask, so asking every comma stays linear, and a reading is charged before
     // it is built, so a text of many such commas refuses rather than grow quadratically.
+    // (`skip` on a slice iterator is a jump, not a walk.)
+    examined!(rest.len() - comma - 1);
     for (at, _) in rest
         .iter()
         .enumerate()
@@ -964,6 +1002,7 @@ fn base64_reading(body: &[u8]) -> Option<Vec<u8>> {
                 || matches!(b, b'+' | b'/' | b'=' | b'%')
         })
         .count();
+    examined!(len);
     base64_decode(&percent_decode(&body[..len]))
 }
 
@@ -971,6 +1010,7 @@ fn base64_reading(body: &[u8]) -> Option<Vec<u8>> {
 /// superset of the decoder's rule ([`ends_in_base64_rule`]), in constant time.
 fn ends_in_base64_word(prefix: &[u8]) -> bool {
     let h = prefix.trim_ascii_end();
+    examined!(prefix.len() - h.len());
     h.len()
         .checked_sub(b"base64".len())
         .is_some_and(|cut| h[cut..].eq_ignore_ascii_case(b"base64"))
@@ -981,6 +1021,7 @@ fn ends_in_base64_word(prefix: &[u8]) -> bool {
 /// text is normalised, so tabs and newlines are already gone.
 fn ends_in_base64_rule(header: &[u8]) -> bool {
     let h = header.trim_ascii_end();
+    examined!(header.len() - h.len());
     let Some(cut) = h.len().checked_sub(b"base64".len()) else {
         return false;
     };
@@ -989,6 +1030,7 @@ fn ends_in_base64_rule(header: &[u8]) -> bool {
     }
     let before = &h[..cut];
     let spaces = before.iter().rev().take_while(|&&b| b == b' ').count();
+    examined!(spaces);
     before[..before.len() - spaces].ends_with(b";")
 }
 
@@ -1008,6 +1050,7 @@ fn inert_prefix(body: &[u8]) -> usize {
             b.is_ascii_alphanumeric() || b.is_ascii_whitespace() || matches!(b, b'+' | b'/' | b'=')
         })
         .count();
+    examined!(run);
     run.saturating_sub(STRADDLE)
 }
 
@@ -1067,6 +1110,8 @@ fn first_cut_readings(
 /// green (measured). It stays because it is the decoder's own rule, and it decides the
 /// one thing the percent reading cannot: when an undecodable base64 body refuses.
 fn header_encoding(header: &[u8]) -> HeaderEncoding {
+    // The `any` below walks the header at most once.
+    examined!(header.len());
     if decoder_reads_base64(header) {
         HeaderEncoding::Base64
     } else if spells_base(header) || header.iter().any(|b| matches!(b, b'%' | b'\\' | b'&')) {
@@ -1079,6 +1124,7 @@ fn header_encoding(header: &[u8]) -> HeaderEncoding {
 /// Whether `header` holds `base` once every control byte and space is removed, so no
 /// whitespace a decoder might drop (a form feed in CSS, say) can split the word.
 fn spells_base(header: &[u8]) -> bool {
+    examined!(header.len());
     let kept: Vec<u8> = header.iter().copied().filter(|&b| b > b' ').collect();
     find_ci(&kept, b"base", 0).is_some()
 }
@@ -1087,6 +1133,7 @@ fn spells_base(header: &[u8]) -> bool {
 /// receives it: tabs and newlines removed (the URL parser drops them anywhere), trailing
 /// whitespace stripped, then `;`, any number of spaces, and `base64` in any case.
 fn decoder_reads_base64(header: &[u8]) -> bool {
+    examined!(header.len());
     let kept: Vec<u8> = header
         .iter()
         .copied()
@@ -1112,6 +1159,7 @@ fn percent_decode(text: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
     let mut i = 0;
     while i < text.len() {
+        examined!(1);
         if text[i] == b'%' {
             if let (Some(hi), Some(lo)) = (
                 text.get(i + 1).copied().and_then(hex),
@@ -1143,6 +1191,7 @@ fn base64_decode(text: &[u8]) -> Option<Vec<u8>> {
             _ => return None,
         })
     };
+    examined!(text.len());
     let mut clean: Vec<u8> = text
         .iter()
         .copied()
@@ -1158,6 +1207,7 @@ fn base64_decode(text: &[u8]) -> Option<Vec<u8>> {
     if clean.len() % 4 == 1 {
         return None;
     }
+    examined!(clean.len());
     let mut out = Vec::with_capacity(clean.len() * 3 / 4);
     let mut acc: u32 = 0;
     let mut bits = 0;
@@ -1182,10 +1232,15 @@ fn starts_with_ci(hay: &[u8], prefix: &[u8]) -> bool {
 fn find_ci(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     let first = needle.first()?.to_ascii_lowercase();
     let last_start = hay.len().checked_sub(needle.len())?;
-    (from..=last_start).find(|&i| {
+    let found = (from..=last_start).find(|&i| {
         hay[i].to_ascii_lowercase() == first
             && hay[i..i + needle.len()].eq_ignore_ascii_case(needle)
-    })
+    });
+    // Each start tried compares at most `needle.len()` bytes, a constant.
+    examined!(found
+        .map_or(last_start + 1, |at| at + 1)
+        .saturating_sub(from));
+    found
 }
 
 #[cfg(test)]
@@ -1194,6 +1249,37 @@ thread_local! {
     static READINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Lets a test measure what an honest raster would cost without [`inert_prefix`].
     static NO_INERT_PREFIX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Byte positions the screen's scans have examined on this thread: the work a screen
+    /// does, counted, so a test can judge its growth without a clock.
+    ///
+    /// **Every scan primitive charges `EXAMINED`** through `examined!`, and a new one must
+    /// too, or a quadratic inside it is invisible to the linear-work test. A loop that
+    /// steps through the text by hand charges each step; an iterator pass (`take_while`,
+    /// `position`, `filter`, `contains`, a comparison of two texts) charges the positions
+    /// it walks, or the whole slice where the library stops early on its own. Not charged:
+    /// a comparison against a fixed-length pattern (`starts_with`, `eq_ignore_ascii_case`
+    /// on a constant), and a copy of a range a charged scan has already delimited.
+    /// Inflating gzip ([`gunzip`]) is outside the count: each member is read once and its
+    /// output is capped by the budget, and that output is then scanned, and charged, as
+    /// text.
+    static EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Where a test stops the screen: charging past it panics, so a regression to
+    /// quadratic work fails in steps instead of hanging. No ceiling unless a test sets one.
+    static EXAMINED_CEILING: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+#[cfg(test)]
+fn charge_examined(n: usize) {
+    let total = EXAMINED.with(|examined| {
+        let total = examined.get().saturating_add(n);
+        examined.set(total);
+        total
+    });
+    let ceiling = EXAMINED_CEILING.with(std::cell::Cell::get);
+    assert!(
+        total <= ceiling,
+        "the screen examined more than its ceiling of {ceiling} byte positions"
+    );
 }
 
 #[cfg(test)]
