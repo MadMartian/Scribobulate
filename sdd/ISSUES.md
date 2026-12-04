@@ -344,6 +344,8 @@ deliberately oversized report goes red.
 - run 47266381854 (`fix/test-flakes`): pass
 - run 47287860410 (`fix/test-flakes`): pass
 - run 47436042942 (`fix/test-flakes`): pass
+- run 47445351108 (`master`): pass
+- run 47445581645 (`fix/tab-close-leak`): pass
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -445,6 +447,8 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 47266381854 (`fix/test-flakes`): pass
 - run 47287860410 (`fix/test-flakes`): pass
 - run 47436042942 (`fix/test-flakes`): pass
+- run 47445351108 (`master`): pass
+- run 47445581645 (`fix/tab-close-leak`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -502,6 +506,8 @@ through a test-only seam, so no CI test waits on a Space; the real misreport is 
 - run 47266381854 (`fix/test-flakes`): pass
 - run 47287860410 (`fix/test-flakes`): pass
 - run 47436042942 (`fix/test-flakes`): pass
+- run 47445351108 (`master`): pass
+- run 47445581645 (`fix/tab-close-leak`): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -641,6 +647,8 @@ runs and runs that stopped before coverage do not count.
 - run 47266381854 (`fix/test-flakes`): pass
 - run 47287860410 (`fix/test-flakes`): pass
 - run 47436042942 (`fix/test-flakes`): pass
+- run 47445351108 (`master`): pass
+- run 47445581645 (`fix/tab-close-leak`): pass
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
