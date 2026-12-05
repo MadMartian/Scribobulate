@@ -157,7 +157,7 @@ mod decision_tests {
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
-    use crate::testpump::{drain_for, until_for, Clock};
+    use crate::testpump::{drain_for, Clock};
     use gtk::glib;
     use gtk::prelude::*;
     use std::time::{Duration, Instant};
@@ -232,25 +232,16 @@ mod gtk_integration_tests {
         window.set_child(Some(&scroller));
         window.present();
         let adjustment = scroller.vadjustment();
-        {
-            // Laid out: the range has stopped changing at a document many pages tall.
-            let adjustment = adjustment.clone();
-            let mut last = f64::NAN;
-            let mut unchanged = 0u32;
-            until_for(
-                Clock::Idle,
-                Duration::from_secs(30),
-                "the document to be laid out",
-                move || {
-                    let upper = adjustment.upper();
-                    unchanged = if upper == last { unchanged + 1 } else { 0 };
-                    last = upper;
-                    adjustment.page_size() > 0.0
-                        && upper > adjustment.page_size() * 20.0
-                        && unchanged >= 200
-                },
-            );
-        }
+        // Laid out: the range has stopped changing at a document many pages tall. Quiet
+        // for a span of time, not a count of turns (`until_started_then_stable`).
+        crate::testpump::until_started_then_stable(
+            Clock::Idle,
+            "the document to be laid out",
+            Duration::from_secs(30),
+            || adjustment.page_size() > 0.0 && adjustment.upper() > adjustment.page_size() * 20.0,
+            Duration::from_millis(250),
+            || adjustment.upper(),
+        );
         let view: gtk::TextView = view.upcast();
         let start = adjustment.value();
 

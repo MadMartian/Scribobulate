@@ -1053,23 +1053,16 @@ mod gtk_integration_tests {
             adjustment.value()
         );
 
-        {
-            // Laid out: the range has stopped changing at a document many pages tall.
-            let adjustment = adjustment.clone();
-            let mut last = f64::NAN;
-            let mut unchanged = 0u32;
-            until_for(
-                Clock::Idle,
-                std::time::Duration::from_secs(30),
-                "the document to be laid out",
-                move || {
-                    let upper = adjustment.upper();
-                    unchanged = if upper == last { unchanged + 1 } else { 0 };
-                    last = upper;
-                    upper > adjustment.page_size() * 20.0 && unchanged >= 200
-                },
-            );
-        }
+        // Laid out: the range has stopped changing at a document many pages tall. Quiet
+        // for a span of time, not a count of turns (`until_started_then_stable`).
+        crate::testpump::until_started_then_stable(
+            Clock::Idle,
+            "the document to be laid out",
+            std::time::Duration::from_secs(30),
+            || adjustment.upper() > adjustment.page_size() * 20.0,
+            std::time::Duration::from_millis(250),
+            || adjustment.upper(),
+        );
         // Long past GTK's ~200 ms scroll animation.
         drain_for(Clock::Frame, std::time::Duration::from_millis(1_500));
 

@@ -947,10 +947,12 @@ mod gtk_integration_tests {
         (buffer, view, scroller, window)
     }
 
-    /// Consecutive turns `upper` must hold one value before the layout counts as
-    /// validated. Large enough that a lull between validation chunks is never mistaken
-    /// for the end of them.
-    const SETTLED_TURNS: u32 = 200;
+    /// How long `upper` must hold one value before the layout counts as validated: a
+    /// span of time, not of turns (`testpump::until_started_then_stable` says why).
+    /// Validation chunks run back to back, so the gap between two changes is a frame
+    /// or less natively (MEASURED at most 211 ms under Valgrind, against this span
+    /// stretched twentyfold there).
+    const SETTLED_QUIET: std::time::Duration = std::time::Duration::from_millis(250);
 
     /// Pump until GTK has finished validating line heights, judged by the vadjustment's
     /// range CONVERGING rather than by crossing a pixel threshold.
@@ -988,25 +990,15 @@ mod gtk_integration_tests {
     /// Callers take this helper rather than writing a predicate, so a second absolute
     /// threshold cannot reappear one test at a time.
     pub(super) fn pump_until_layout_validated(adjustment: &gtk::Adjustment) {
-        let adjustment = adjustment.clone();
-        let mut last = f64::NAN;
-        let mut unchanged = 0u32;
-        let mut ever_changed = false;
-        pump_until("layout validation to finish", move || {
-            let upper = adjustment.upper();
-            if upper == last {
-                unchanged += 1;
-            } else {
-                // NAN != NAN, so the first turn always lands here and seeds `last`
-                // without being counted as a change.
-                if !last.is_nan() {
-                    ever_changed = true;
-                }
-                unchanged = 0;
-                last = upper;
-            }
-            ever_changed && unchanged >= SETTLED_TURNS
-        });
+        let initial = adjustment.upper();
+        crate::testpump::until_started_then_stable(
+            crate::testpump::Clock::Idle,
+            "layout validation to finish",
+            std::time::Duration::from_secs(30),
+            || adjustment.upper() != initial,
+            SETTLED_QUIET,
+            || adjustment.upper(),
+        );
     }
 
     /// Pump until `done()`, or panic naming `what`. `crate::testpump::until_for`
@@ -1468,14 +1460,11 @@ mod gtk_integration_tests {
         buffer.place_cursor(&elsewhere);
 
         pump_until_layout_validated(&adjustment);
-        // Further settled turns, so a re-issue would have had every chance.
-        pump_until("the layout to settle", {
-            let mut turns = 0;
-            move || {
-                turns += 1;
-                turns > 200
-            }
-        });
+        // Run the loop on, so a re-issue would have had every chance. A span of time, not
+        // a count of turns: with the layout settled nothing may be left to dispatch, and
+        // a count then waits on whatever unrelated source fires next (MEASURED under
+        // Valgrind: fewer than 200 turns in the whole 600 s watchdog).
+        crate::testpump::drain_for(crate::testpump::Clock::Idle, SETTLED_QUIET * 2);
 
         let caret_line = buffer
             .iter_at_line(FAR_LINE)

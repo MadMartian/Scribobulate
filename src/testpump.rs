@@ -337,6 +337,41 @@ pub(crate) fn until_stable<T: PartialEq>(
     }
 }
 
+/// Pump until `started()` holds, then until `sample()` has held still for `quiet`, and
+/// return the settled value; panics naming `what` if either wait reaches `deadline`.
+///
+/// The form for "GTK has finished doing X" where X's progress is a sampled value (a
+/// vadjustment's `upper` while line heights validate). `started` is what tells a value
+/// that has not begun moving from one that has finished: before validation starts,
+/// `upper` sits still at a one-page value, and a quiet window alone would accept it.
+///
+/// Never count TURNS for the quiet part. Once the work ends nothing may be left to
+/// dispatch, so a "N unchanged turns" predicate is evaluated only when some unrelated
+/// source happens to fire: MEASURED under Valgrind, the validation of a 720 018 px
+/// document ended with 19 of 200 turns counted, the next one 540 s later, and the 600 s
+/// watchdog fired over a finished layout. [`until_stable`]'s sampler is what keeps the
+/// loop turning.
+pub(crate) fn until_started_then_stable<T: PartialEq + std::fmt::Debug>(
+    clock: Clock,
+    what: &str,
+    deadline: Duration,
+    started: impl FnMut() -> bool,
+    quiet: Duration,
+    sample: impl FnMut() -> T,
+) -> T {
+    until_for(clock, deadline, &format!("{what} (to start)"), started);
+    let settled = until_stable(clock, deadline, quiet, sample);
+    assert!(
+        settled.converged,
+        "pump watchdog ({:?}, {clock:?}) fired waiting for: {what} (still moving at {:?})",
+        scaled(deadline),
+        settled.value
+    );
+    settled
+        .value
+        .expect("a converged wait sampled at least once")
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_time_scale;

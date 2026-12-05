@@ -565,7 +565,21 @@ mod gtk_integration_tests {
             let first = the_one(&overlay).expect("a spotlight");
             select_in_preview(&window, "bold");
             WidgetExt::activate_action(&window, &format!("win.{TO_EDITOR}"), None).unwrap();
-            crate::testpump::drain_for(Clock::Idle, std::time::Duration::from_millis(200));
+            // Wait for the replacement itself, not a fixed span: the glow lives
+            // `spotlight::DURATION_US` of WALL time, so a span stretched by the test time
+            // scale (testpump) outlives it and reads the count after it ended. The count is
+            // read the moment a glow other than the first appears, while a stacked first
+            // one would still be up.
+            until(Clock::Idle, "a second glow to start", || {
+                let mut c = overlay.first_child();
+                while let Some(w) = c {
+                    if w.clone().downcast::<Spotlight>().is_ok_and(|s| s != first) {
+                        return true;
+                    }
+                    c = w.next_sibling();
+                }
+                false
+            });
             assert_eq!(
                 spotlights(&overlay),
                 1,
