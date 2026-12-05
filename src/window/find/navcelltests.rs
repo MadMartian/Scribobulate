@@ -182,6 +182,60 @@ fn two_matches_in_one_table_are_two_history_entries() {
     assert!(!enabled(&win, "nav-forward"));
 }
 
+/// TDD 23.16's "to where they were reading before the search", for a reader who was
+/// reading down a long table. The table is one buffer line, so the departure recorded
+/// only that line and Back put the table's header row at the top (release testing,
+/// row 17 of sdd/TDD.md's contents table). Back now returns to the row.
+#[gtktest::test]
+fn back_returns_to_the_row_of_a_table_the_reader_was_reading() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let mut md = String::from("# Long table\n\n| Row | Note |\n| --- | --- |\n");
+    for r in 0..80 {
+        md.push_str(&format!("| {r} | plain |\n"));
+    }
+    md.push('\n');
+    for i in 0..120 {
+        let word = if i == 60 || i == 100 { QUERY } else { "filler" };
+        md.push_str(&format!("Paragraph {i} holds {word}.\n\n"));
+    }
+    let win = preview_window("tablerow", &md);
+    let view = view_of(&win);
+    let (anchor_off, row) = crate::preview::cell_search_targets(&view)
+        .into_iter()
+        .find(|(_, label)| label.text() == "30")
+        .expect("the table's row 30");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test fixture putting the reader on a row, as the wheel does"
+    )]
+    view.scroll_to_cell_offset(anchor_off, &row);
+    let start = settled(&view);
+    let table_line = view.buffer().iter_at_offset(anchor_off).line();
+    assert_eq!(
+        start.0, table_line,
+        "precondition: the table is the top line"
+    );
+    let (table_top, _) = view.line_yrange(&view.buffer().iter_at_offset(anchor_off));
+    assert!(
+        start.1 > f64::from(table_top) + 200.0,
+        "precondition: the reader is well down the table ({start:?}, table top {table_top})"
+    );
+
+    search(&win, QUERY);
+    act(&win, "find-next");
+    until_readout(&win, "1 of 2", "the first step");
+    act(&win, "find-next");
+    until_readout(&win, "2 of 2", "the second step");
+    act(&win, "nav-back");
+    until_readout(&win, "1 of 2", "Back to the first match");
+    act(&win, "nav-back");
+    assert_eq!(
+        settled(&view),
+        start,
+        "Back returns to the row the reader was reading, not the table's header"
+    );
+}
+
 /// TDD 23.16's "to where they were reading before the search", for a reader who got
 /// there with Page Down. The page keys are `GtkTextView` key bindings, which act by
 /// emitting `move-cursor` — emitted here exactly as the binding does. Before the fix
@@ -222,4 +276,120 @@ fn back_returns_to_a_position_reached_with_page_down() {
         paged,
         "Back returns to where Page Down left the reader"
     );
+}
+
+/// A split window over `md` with both panes laid out to a real scroll range and the
+/// open-time restores run.
+fn split_window(suffix: &str, md: &str) -> ApplicationWindow {
+    let app = test_app(&format!(
+        "com.extollit.scribobulate.integrationtest.findnavsplit{suffix}"
+    ));
+    let win = crate::window::new_window(&app, "IT-findnavsplit", md, None);
+    crate::window::change_action_state(&win, "view-mode", &"split".to_variant());
+    win.set_default_size(1000, 600);
+    win.present();
+    let st = active(&win);
+    crate::testpump::until(
+        Clock::Frame,
+        "both panes to report a scrollable range",
+        || {
+            let ed = st.split.editor_scroller().vadjustment();
+            let pv = st.split.preview_scroller().map(|sw| sw.vadjustment());
+            ed.page_size() > 0.0
+                && ed.upper() > 2.0 * ed.page_size()
+                && pv.is_some_and(|a| a.page_size() > 0.0 && a.upper() > 2.0 * a.page_size())
+        },
+    );
+    let view = view_of(&win);
+    crate::testpump::until(Clock::Frame, "the open-time restore to run", || {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        view.imp().scroll_idle.borrow().is_none()
+    });
+    win
+}
+
+/// The line at the top of the editor's real viewport.
+fn editor_top(st: &TabState) -> i32 {
+    let off = crate::saferizer::viewport::ViewportTopIter::top_offset(&st.editor);
+    st.editor_buf.iter_at_offset(off).line()
+}
+
+/// Wait until the editor's top line is `line`. The wait is the assertion: a
+/// programmatic scroll lands over later frames, so a read taken at a guessed moment
+/// measures the moment.
+fn until_editor_top(st: &TabState, line: i32, what: &str) {
+    crate::testpump::until(
+        Clock::Frame,
+        &format!("{what} (the editor's top line at {line})"),
+        || editor_top(st) == line,
+    );
+}
+
+fn until_caret_line(st: &TabState, line: i32, what: &str) {
+    crate::testpump::until(
+        Clock::Idle,
+        &format!("{what} (the caret on line {line})"),
+        || caret(st).0 == line,
+    );
+}
+
+fn caret(st: &TabState) -> (i32, i32) {
+    let it = st.editor_buf.iter_at_mark(&st.editor_buf.get_insert());
+    (it.line(), it.line_offset())
+}
+
+/// TDD 23.16 in the side-by-side view, reading the editor: release testing scrolled
+/// the editor with the wheel, clicked in it, searched, stepped twice and pressed Back
+/// twice — and the editor went to the top of the document with the caret left on the
+/// first match, where the editor-only view returned to the line and the caret.
+#[gtktest::test]
+fn back_in_the_split_view_returns_the_editor_to_where_the_reader_was() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let mut md = String::from("# Split\n\n");
+    for i in 0..400 {
+        let word = if i == 250 || i == 330 {
+            QUERY
+        } else {
+            "filler"
+        };
+        md.push_str(&format!("Paragraph {i} holds {word}.\n\n"));
+    }
+    let win = split_window("editor", &md);
+    let st = active(&win);
+
+    // The wheel over the editor: the editor becomes the driver and its adjustment moves.
+    let top = 120;
+    st.scroll.driver.set(crate::winstate::ScrollDriver::Editor);
+    let target = st.editor_buf.iter_at_line(top).expect("the line exists");
+    let (y, _) = st.editor.line_yrange(&target);
+    crate::saferizer::scrollpos::jump(&st.split.editor_scroller().vadjustment(), f64::from(y));
+    until_editor_top(&st, top, "precondition: the wheel scrolled the editor");
+    // The click: the caret on a line below the top.
+    let click = st
+        .editor_buf
+        .iter_at_line_offset(top + 6, 4)
+        .expect("a line on screen");
+    st.editor_buf.place_cursor(&click);
+
+    search(&win, QUERY);
+    let first_line = 2 + 2 * 250;
+    let second_line = 2 + 2 * 330;
+    act(&win, "find-next");
+    until_caret_line(&st, first_line, "the first step");
+    act(&win, "find-next");
+    until_caret_line(&st, second_line, "the second step");
+    act(&win, "nav-back");
+    until_caret_line(&st, first_line, "Back to the first match");
+    act(&win, "nav-back");
+    until_editor_top(
+        &st,
+        top,
+        "Back returns the editor to the line the reader was reading, not the document's top",
+    );
+    assert_eq!(
+        caret(&st),
+        (top + 6, 4),
+        "and the caret to where the reader clicked"
+    );
+    assert!(!enabled(&win, "nav-back"), "with nothing before it");
 }

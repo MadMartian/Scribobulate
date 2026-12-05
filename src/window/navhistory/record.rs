@@ -104,10 +104,11 @@ fn record_jump(window: &ApplicationWindow, tab: &Rc<TabState>, from: Option<NavS
 fn departure_spot(window: &ApplicationWindow, tab: &Rc<TabState>) -> Option<NavSpot> {
     // Two live observations — where the reader is, and where a slug sits — then
     // the decision itself is `winstate::departure_stamp`, unit-tested over both.
-    // Each read from the pane the reader is reading: the editor in the editor-only
-    // view (TDD 23.15), the preview otherwise.
+    // Each read from the pane the reader is reading (`reading_in_editor`): the editor
+    // in the editor-only view (TDD 23.15) and in the split view while the editor leads
+    // it, the preview otherwise.
     let current = nav_current(window);
-    if tab.view_mode.get() == crate::winstate::ViewMode::Edit {
+    if reading_in_editor(tab) {
         let text = tab.editor_text();
         let anchors = crate::outline::source_anchor_map(&text);
         let line_of = |offset: crate::span::OriginalByteOffset| {
@@ -143,12 +144,35 @@ fn editor_spot(tab: &TabState) -> NavSpot {
 /// traversal made there needs this to open the editor at the same place (TDD 23.15).
 /// The document's start when the preview carries no render, which only a preview
 /// still being built can.
+///
+/// When `line` is a table the reader has scrolled down into, the first cell with text
+/// on the row at the top instead: the whole table is that one line, so the line alone
+/// sends Back to the table's header (TDD 23.16), and the traversal scrolls to a cell
+/// named this way as a Find step scrolls to a match in one.
 fn preview_line_source(sw: &gtk::ScrolledWindow, line: i32) -> crate::readingpos::DocPosition {
     sw.child()
         .and_then(|c| c.downcast::<crate::codeview::CodePreviewView>().ok())
         .and_then(|view| {
+            // GTK reads before the render data is borrowed (GTK4Rs/AP-61).
+            let cells: Vec<_> = view
+                .cells_on_top_row(line)
+                .iter()
+                .filter_map(crate::preview::cell_copymap)
+                .collect();
             let rd = crate::preview::scrib_render_data(&view)?;
             let rd = rd.borrow();
+            let in_cell = cells.iter().find_map(|tree| {
+                let span = crate::copymap::select_span(tree, &rd.md_owned, 0, 1)?;
+                Some(crate::readingpos::DocPosition::new(
+                    crate::annotate::cleaned_to_original(
+                        &rd.shifts,
+                        crate::span::CleanedByteOffset::new(span.start),
+                    ),
+                ))
+            });
+            if in_cell.is_some() {
+                return in_cell;
+            }
             let buf_char = view.buffer().iter_at_line(line)?.offset();
             Some(crate::readingpos::from_preview_char(
                 &rd.source_map,

@@ -411,6 +411,51 @@ impl CodePreviewView {
         self.imp().restore_target_line.set(Some(line));
     }
 
+    /// The cells of the table on buffer `line` whose row holds the scroll position, in
+    /// the order the table lays them out; empty when `line` is not a table, or the
+    /// position is still on the table's first row. The inverse of
+    /// [`scroll_to_cell_offset`](Self::scroll_to_cell_offset), which puts a cell's row at
+    /// exactly that value, so a position read here and scrolled back to lands on the
+    /// same row rather than one above it.
+    ///
+    /// A table is ONE buffer line, so the line at the top says only "this table"; the
+    /// reader who scrolled down into a long table is somewhere inside it, and only the
+    /// row says where (TDD 23.16).
+    pub(crate) fn cells_on_top_row(&self, line: i32) -> Vec<gtk::Label> {
+        let buffer = self.buffer();
+        let Some(tanchor) = buffer.iter_at_line(line).and_then(|it| it.child_anchor()) else {
+            return Vec::new();
+        };
+        let Some(value) = self.vadjustment().map(|a| a.value() as f32) else {
+            return Vec::new();
+        };
+        let anchor_off = buffer.iter_at_child_anchor(&tanchor).offset();
+        let (table_top, _) = self.line_yrange(&buffer.iter_at_child_anchor(&tanchor));
+        let rows: Vec<(f32, f32, gtk::Label)> = crate::preview::cell_search_targets(self)
+            .into_iter()
+            .filter(|(off, _)| *off == anchor_off)
+            .map(|(_, label)| {
+                let (y, h) = cell_row_y_h(self, &buffer, &tanchor, &label);
+                (y, h, label)
+            })
+            .collect();
+        // Half a pixel of slack: a row put there is put at a whole-pixel value.
+        let probe = value + 0.5;
+        let top_row = rows
+            .iter()
+            .filter(|(y, h, _)| *y <= probe && probe < y + h)
+            .map(|(y, _, _)| *y)
+            .next();
+        match top_row {
+            Some(row_y) if row_y > table_top as f32 => rows
+                .into_iter()
+                .filter(|(y, _, _)| *y == row_y)
+                .map(|(_, _, label)| label)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Scroll a table-**cell** match to its own row, not merely the table's top.
     /// A whole table is a single `GtkTextChildAnchor` (one
     /// buffer line); its cell text lives in anchored `GtkLabel`s OUTSIDE the buffer,

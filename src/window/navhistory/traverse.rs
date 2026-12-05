@@ -88,7 +88,13 @@ pub(super) fn restore_place(tab: &Rc<TabState>, spot: Option<&NavSpot>) {
     let Some(spot) = spot else {
         return;
     };
-    if tab.view_mode.get() == crate::winstate::ViewMode::Edit {
+    // A position read in the editor goes back to the editor whenever it is showing, with
+    // its caret, and the split sync carries the preview along; in the preview-only view
+    // it can only be the preview's same place.
+    let editor_spot = matches!(spot, NavSpot::Editor { .. });
+    if tab.view_mode.get() == crate::winstate::ViewMode::Edit
+        || (editor_spot && tab.view_mode.get().is_editor_visible())
+    {
         restore_in_editor(tab, spot);
         return;
     }
@@ -99,7 +105,13 @@ pub(super) fn restore_place(tab: &Rc<TabState>, spot: Option<&NavSpot>) {
         NavSpot::Heading(slug) => {
             crate::window::panescroll::preview_to_fragment(tab, slug);
         }
-        NavSpot::Line(line, _) => {
+        // A position inside a table names the cell on the row the reader had at the
+        // top (`record::preview_line_source`): back to that row, as a Find step lands on
+        // a match in a cell, since the line is the table's top.
+        NavSpot::Line(line, at) => {
+            if crate::window::find::preview_to_match_cell(tab, *at) {
+                return;
+            }
             crate::window::panescroll::preview_to_line(tab, *line);
         }
         NavSpot::Editor { top, .. } => {
@@ -572,6 +584,9 @@ mod gtk_integration_tests {
         let (sw, view) = preview_of(&window);
         let departure = 5;
         park_reader_at(&view, departure);
+        // The reader is reading the preview: a wheel over it, or the click on the link,
+        // makes it lead. Where they stand is then read from it (`reading_in_editor`).
+        st.scroll.driver.set(crate::winstate::ScrollDriver::Preview);
         crate::preview::activate_link_url(&view, "#section-two");
         assert_eq!(view.reading_line(), line_of(&sw, "section-two"));
         // The link itself made the preview lead, so hand the lead back to the editor,
