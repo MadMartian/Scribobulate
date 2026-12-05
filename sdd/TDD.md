@@ -4081,7 +4081,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **Given** either sidebar pane, shown or hidden
 - **When** the reader presses that pane's filter shortcut
 - **Then** the pane is shown if it was hidden, its filter opens, and the keyboard focus is in the filter box
-- **And** from the box, Down moves into the list at its first match and goes there, as an arrow key in the list does; typing while the list is focused opens the filter with what was typed; Escape clears a non-empty filter and, on an empty one, closes the filter and returns focus to the list, at the row the list highlights (or the list itself when nothing is highlighted) — without navigating or scrolling away from it
+- **And** from the box, Down moves into the list at its first match and goes there, as an arrow key in the list does; typing while the list is focused opens the filter with what was typed; Escape clears a non-empty filter and, on an empty one, closes the filter and returns the keyboard to where the filter took it from: to the document pane (editor or preview) when the filter shortcut was pressed there, so the reader's next keystrokes go to the document and not back into the filter; otherwise to the list, at the row the list highlights (or the list itself when nothing is highlighted) — without navigating or scrolling away from it
 - **And** the search buttons and filter boxes have accessible names, the buttons' tooltips name their shortcuts, and the match count is announced to assistive technology
 
 ## 21. Crash forensics
