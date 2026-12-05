@@ -289,3 +289,100 @@ fn successive_replacements_in_one_table_each_land_on_their_cell() {
         );
     });
 }
+
+/// The shown refusal message nearest `field`: searched under each ancestor in turn.
+fn shown_refusal(field: &sourceview::View) -> Option<gtk::Label> {
+    fn under(w: &gtk::Widget) -> Option<gtk::Label> {
+        if let Some(l) = w.downcast_ref::<gtk::Label>() {
+            if l.widget_name() == crate::widgets::comment_entry::REFUSAL_LABEL && l.is_mapped() {
+                return Some(l.clone());
+            }
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            if let Some(found) = under(&c) {
+                return Some(found);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
+    let mut at = field.parent();
+    while let Some(w) = at {
+        if let Some(found) = under(&w) {
+            return Some(found);
+        }
+        at = w.parent();
+    }
+    None
+}
+
+/// After a Save of `typed` that must be refused: nothing written, the field still holding
+/// the focus and `typed`, and a message naming `closer` shown.
+fn assert_refused(win: &ApplicationWindow, before: &str, typed: &str, closer: &str, what: &str) {
+    assert_eq!(source(win), before, "{what}: a refused Save writes nothing");
+    let field = GtkWindowExt::focus(win)
+        .and_downcast::<sourceview::View>()
+        .unwrap_or_else(|| panic!("{what}: the card's field still holds the focus"));
+    assert_eq!(
+        crate::widgets::comment_entry::comment_text(&field),
+        typed,
+        "{what}: the typed text is untouched"
+    );
+    let why = shown_refusal(&field).unwrap_or_else(|| panic!("{what}: the card says why"));
+    assert!(
+        why.label().contains(closer),
+        "{what}: the message names the closer: {:?}",
+        why.label()
+    );
+}
+
+/// TDD 17.79, operator decision: a new addition or replacement whose typed text holds its
+/// own closer is refused, from either pane: nothing written, the card open on the text as
+/// typed, the reason under it. Before, the closer was written with a space wedged in.
+#[gtktest::test]
+fn a_new_suggestion_holding_its_closer_is_refused_and_the_text_kept() {
+    use crate::annotate::suggest::SuggestKind;
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (win, view) = document_window("suggestrefuse");
+
+        select_in_preview(&view, "dog");
+        suggest(&win, SuggestKind::Replace);
+        type_into_card(&win, "dog", "a~~}b");
+        assert_refused(&win, DOC, "a~~}b", "~~}", "preview replacement");
+        crate::widgets::comment_entry::set_comment_text(
+            &GtkWindowExt::focus(&win)
+                .and_downcast::<sourceview::View>()
+                .expect("the field"),
+            "fox",
+        );
+        assert!(
+            GtkWindowExt::focus(&win)
+                .and_downcast::<sourceview::View>()
+                .and_then(|f| shown_refusal(&f))
+                .is_none(),
+            "changing the text takes the message away"
+        );
+
+        crate::window::change_action_state(&win, "view-mode", &"edit".to_variant());
+        let st = state(&win).expect("state");
+        let editor = st.editor.clone();
+        until(Clock::Frame, "the editor to lay out", || {
+            editor.height() > 0
+        });
+        editor.grab_focus();
+        let buf = st.editor_buf.clone();
+        let at = DOC.find("cat").unwrap() as i32;
+        buf.select_range(&buf.iter_at_offset(at), &buf.iter_at_offset(at + 3));
+        suggest(&win, SuggestKind::Add);
+        type_into_card(&win, "", "x++}y");
+        assert_refused(&win, DOC, "x++}y", "++}", "editor addition");
+        // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
+        crate::testpump::drain_for(
+            crate::testpump::Clock::Frame,
+            crate::testpump::TOOLTIP_HOVER_DRAIN,
+        );
+    });
+}

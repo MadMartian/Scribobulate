@@ -11,14 +11,14 @@
 | 7 | Window & layout | 7.0b – 7.30 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.41 |
-| 10 | Markdown formatting commands | 10.1 – 10.27 |
+| 10 | Markdown formatting commands | 10.1 – 10.28 |
 | 11 | Find & replace | 11.1 – 11.21 |
 | 12 | Document outline | 12.1 – 12.29 |
 | 13 | Preview zoom | 13.1 – 13.12 |
 | 14 | Show Unsafe Images | 14.1 – 14.10 |
 | 15 | Tabbed documents | 15.1 – 15.23 |
 | 16 | Keyboard-shortcuts help & status surfaces | 16.1 – 16.19 |
-| 17 | Annotation & review (CriticMarkup) | 17.1 – 17.77 |
+| 17 | Annotation & review (CriticMarkup) | 17.1 – 17.81 |
 | 18 | Preview reading themes | 18.1 – 18.64 |
 | 19 | Local document-link navigation | 19.1 – 19.13 |
 | 20 | Annotations viewer | 20.1 – 20.25 |
@@ -2055,6 +2055,11 @@
 - **Then** none of 10.13, 10.25 or 10.26 acts on it: the text lands **verbatim and complete**, every line of a pasted block arriving, the last included, whether or not the copied region carried syntax highlighting and whether or not the destination line is itself a list item
 - **Rationale** a same-app paste arrives as several insertions, one of which is a bare newline, so "the inserted text is a newline" is not a test for "the user pressed Enter" (GTK4Rs/AP-73)
 
+### 10.28 Horizontal Bar never deletes selected text
+- **Given** text selected in the editor, on one line or across several
+- **When** the user invokes Horizontal Bar (menu, toolbar, overlay, or shortcut)
+- **Then** the selected text stays exactly as it was, still selected, and the `---` rule is inserted on its own line below the last line the selection spans (with the blank line 10.5 requires above it)
+
 ---
 
 ## 11. Find & replace
@@ -3025,6 +3030,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **When** the user consults the ways to annotate — the keyboard shortcut, the Edit menu's Annotate ▸ Comment item, the Comment button in the toolbar's Annotate section (17.80), and the right-click context menu's Annotate ▸ Comment item
 - **Then** all four drive the one `win.annotate` command and are enabled exactly when the active pane has a non-empty selection (disabled otherwise), never diverging from one another
 - **And** the Annotate submenu row, in the Edit menu and the context menu alike, is greyed exactly when its items are
+- **And** with nothing selected the keyboard shortcut does nothing at all — in either pane, and with a table cell focused — rather than reaching the pane's own meaning for the same keystroke (selecting the whole document). The same holds for every shortcut the application binds whose command is unavailable
 
 ### 17.24 The editor pane can annotate its own selection into the source
 - **Given** the editor pane (edit or split mode) with a span of source text selected
@@ -3378,7 +3384,8 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **Given** the card of a suggested addition `{++text++}` or replacement `{~~old~>new~~}` is open
 - **When** the reader chooses Edit Suggestion
 - **Then** the added text becomes a field in the card's place holding it as written in the file — formatting marks included — with Save and Cancel beneath; on Save the file's added text (`text`, or `new`) is replaced by what was typed and nothing else changes — the old side, the note and the rest of the document are untouched — the page shows the new text, and the card stays open on the edited suggestion; one Undo restores it
-- **And** what was typed cannot end the construct early: a typed closer (`++}`, `~~}`) is written so it no longer closes, and a line break is written as a space; a replacement saved empty proposes nothing (`{~~old~>~~}`), while an addition saved empty writes nothing
+- **And** what was typed is never altered to fit: text holding the construct's own closer (`++}` for an addition, `~~}` for a replacement), which CriticMarkup has no way to escape, is refused — Save writes nothing, the card stays open on the field with the text exactly as typed, and a message under it says the closer would end the suggestion early, until the reader changes the text or cancels
+- **And** a line break is written as a space, as in every comment field (17.56); a replacement saved empty proposes nothing (`{~~old~>~~}`), while an addition saved empty writes nothing
 - **And** Cancel writes nothing and brings the card back as it was; a deletion and a highlight offer no Edit Suggestion
 
 ### 17.79 A selection can become a suggested addition, replacement or deletion
@@ -3386,7 +3393,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **When** the reader looks at the pop-up over a preview selection, or at Annotate in the Edit menu or the right-click menu
 - **Then** the pop-up is titled "Annotate" and offers Comment, Add, Replace and Delete, each with its toolbar icon (17.80) beside its name; each item's shortcut is shown beside it in both menus; the Edit menu's and the right-click menu's Annotate is a submenu of the same four, each enabled exactly when Comment is (17.23)
 - **And when** the reader chooses Delete, the selection is wrapped `{--selection--}` at once, with no card; when they choose Replace, a card opens holding the selection as written in the file, and on Save it becomes `{~~selection~>typed~~}`; when they choose Add, an empty card opens, and on Save `{++typed++}` is written straight after the selection — each a suggested edit as in 17.71, with Undo removing it in one step
-- **And** a selection touching an inline construct (`**bold**`, a code span, a link) takes all of it, as a highlight does (17.39); what is typed cannot end the construct early (17.78), and an addition with nothing typed writes nothing
+- **And** a selection touching an inline construct (`**bold**`, a code span, a link) takes all of it, as a highlight does (17.39); typed text holding the new suggestion's own closer (`++}` for an addition, `~~}` for a replacement) is refused exactly as Edit Suggestion refuses it (17.78) — Save writes nothing, the card stays open with the text as typed, and a message under the field says the closer would end the suggestion early — while a line break is written as a space (17.56); an addition with nothing typed writes nothing
 - **But** a selection across blocks, into a code block, front matter, an HTML block or math, or touching an existing annotation, writes nothing, and the status bar says a suggested edit cannot go there — CriticMarkup does not nest
 
 ### 17.80 The toolbar has an Annotate section
@@ -3395,6 +3402,12 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **Then** an Annotate section between Format and View holds four icon buttons, named in their tooltips **Comment, Add, Replace, Delete**, each with its shortcut (17.79) — the same four commands, in the same order, as Edit ▸ Annotate (17.79); it is the only toolbar section with Comment, the Format section has none (the editor's formatting pop-up keeps its own Comment button, with the same icon)
 - **And** the icons are the app's own: Comment is the Annotations viewer's speech bubble holding a plus, and Add, Replace and Delete are lines of text with a plus, two opposed arrows and a cross in the corner; each draws in the theme's foreground colour on a light and a dark desktop alike
 - **And** each button is greyed exactly when its menu item is, and a click acts on the selection the reader made, as the menu item does: clicking does not take focus from the pane, so the selection survives the click
+
+### 17.81 The Annotate pop-up opens only for a selection the reader makes
+- **Given** Preview, with the find bar open on a query that matches
+- **When** Find, Enter or Find Next selects a match in the preview
+- **Then** the Annotate pop-up does not open over the match, and one already open over an earlier selection closes
+- **And** a selection the reader then makes still raises the pop-up as in 17.79
 
 ## 18. Preview reading themes
 
@@ -4070,7 +4083,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **Given** either sidebar pane, shown or hidden
 - **When** the reader presses that pane's filter shortcut
 - **Then** the pane is shown if it was hidden, its filter opens, and the keyboard focus is in the filter box
-- **And** from the box, Down moves into the list at its first match and goes there, as an arrow key in the list does; typing while the list is focused opens the filter with what was typed; Escape clears a non-empty filter and, on an empty one, closes the filter and returns focus to the list, at the row the list highlights (or the list itself when nothing is highlighted) — without navigating or scrolling away from it
+- **And** from the box, Down moves into the list at its first match and goes there, as an arrow key in the list does; typing while the list is focused opens the filter with what was typed; Escape clears a non-empty filter and, on an empty one, closes the filter and returns the keyboard to where the filter took it from: to the document pane (editor or preview) when the filter shortcut was pressed there, so the reader's next keystrokes go to the document and not back into the filter; otherwise to the list, at the row the list highlights (or the list itself when nothing is highlighted) — without navigating or scrolling away from it
 - **And** the search buttons and filter boxes have accessible names, the buttons' tooltips name their shortcuts, and the match count is announced to assistive technology
 
 ## 21. Crash forensics

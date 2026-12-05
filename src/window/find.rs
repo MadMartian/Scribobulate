@@ -13,6 +13,8 @@ use super::*;
 /// The find bar driven as a reader drives it — the same claim as [`parity`], but through
 /// the action, the tab state, both engines and the readout.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
+mod annotatetests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 mod bartests;
 /// The preview buffer's searchable text and the map from a match back to buffer
 /// offsets. Pure for the same reason as [`plan`], and for a second one: its whole
@@ -740,7 +742,8 @@ fn apply_preview_highlights(
             buf.apply_tag(tag, &buf.iter_at_offset(start), &buf.iter_at_offset(end));
         }
         if let Some((start, end)) = painted.selected {
-            buf.select_range(&buf.iter_at_offset(start), &buf.iter_at_offset(end));
+            // The app's selection, not the reader's: no Annotate pop-up over it.
+            view.select_for_app(start, end);
         }
     }
     if painted.drop_selection {

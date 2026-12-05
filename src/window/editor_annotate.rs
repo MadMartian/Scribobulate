@@ -108,15 +108,28 @@ pub(crate) fn wire_editor_annotate_card(
     //
     // `CommentEntry` hands the text in and wires this to BOTH Enter and Save, so the two
     // routes cannot diverge.
+    // Set once the field exists (below); the commit only runs after that.
+    let refusal: Rc<RefCell<Option<gtk::Label>>> = Rc::new(RefCell::new(None));
     let card = CommentEntry::new("", {
         let editor = editor.downgrade();
         let pending = pending.clone();
         let dismiss = dismiss.clone();
         let kind = kind.clone();
+        let refusal = refusal.clone();
         move |text: &str| {
             let Some(editor) = editor.upgrade() else {
                 return;
             };
+            // A suggestion holding its own closer is refused, not altered (TDD 17.79):
+            // nothing is written, the card stays open on the text as typed, and says why.
+            if let crate::preview::annotate::AnnotateKind::Suggest(k) = kind.get() {
+                if let Some(why) = crate::annotate::suggest::new_suggestion_refusal(k, text) {
+                    if let Some(label) = refusal.borrow().as_ref() {
+                        crate::widgets::comment_entry::refuse(label, &why);
+                    }
+                    return;
+                }
+            }
             let buf = editor.buffer();
             let create = pending
                 .borrow_mut()
@@ -133,7 +146,13 @@ pub(crate) fn wire_editor_annotate_card(
     card.style_as_card();
     let entry = card.field.clone();
     let hint = card.hint();
-    bar.append(&card.area);
+    // The field with the reason a Save was refused under it (TDD 17.79).
+    let refusal_label = crate::widgets::comment_entry::refusal_label(&card.field);
+    refusal.replace(Some(refusal_label.clone()));
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    column.append(&card.area);
+    column.append(&refusal_label);
+    bar.append(&column);
     bar.append(&card.save);
     bar.append(&card.close);
     overlay.add_overlay(&bar);
@@ -349,10 +368,12 @@ mod gtk_integration_tests {
         card_field(&bar)
     }
 
-    /// The comment field inside a card bar: the bar's first child is the field's area,
-    /// which holds its scroller, which holds the field.
+    /// The comment field inside a card bar: the bar's first child is the column holding
+    /// the field's area over its refusal message (TDD 17.79); the area holds the field's
+    /// scroller, which holds the field.
     fn card_field(bar: &gtk::Widget) -> sourceview::View {
         bar.first_child()
+            .and_then(|column| column.first_child())
             .and_downcast::<gtk::Overlay>()
             .expect("the card's first child is the comment field's area")
             .child()

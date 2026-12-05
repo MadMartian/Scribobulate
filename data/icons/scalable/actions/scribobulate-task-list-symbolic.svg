@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+<!--
+  scribobulate-task-list-symbolic — Format ▸ Task List: two rows of a check box
+  and a line of text, the first box ticked, the second empty.
+
+  Drawn to the rules spelled out in scribobulate-annotations-symbolic.svg: fills
+  only (GTK's symbolic stylesheet forces `fill` with `!important`, so a stroke
+  changes shape), each box ONE closed path with its hole cut by
+  `fill-rule="evenodd"`, integer edges where the shape allows, and this comment
+  INSIDE <svg> so gdk-pixbuf's sniffer still finds `<svg` in the file's first
+  bytes. Replaces the text glyph U+2611, which Pango drew from the colour-emoji
+  font on Linux (a filled blue box that ignored the theme).
+-->
+ <g fill="#2e3436">
+  <path fill-rule="evenodd" d="M1 1 H8 V8 H1 Z M2 2 V7 H7 V2 Z"/>
+  <path d="M2.6 4.3 L3.5 3.4 L4.4 4.3 L7.3 1.4 L8.2 2.3 L4.4 6.1 Z"/>
+  <path d="M9 4 h6 v1 h-6 z"/>
+  <path fill-rule="evenodd" d="M1 9 H8 V16 H1 Z M2 10 V15 H7 V10 Z"/>
+  <path d="M9 12 h6 v1 h-6 z"/>
+ </g>
+</svg>

@@ -380,6 +380,40 @@ fn rows_px(field: &sourceview::View, rows: i32) -> i32 {
     row.max(1) * rows + field.top_margin() + field.bottom_margin()
 }
 
+/// The widget name of a card's refusal message (TDD 17.78, 17.79), for tests to find it.
+pub(crate) const REFUSAL_LABEL: &str = "scrib-edit-refusal";
+
+/// A card's message saying why its last Save was refused — text the app will not write
+/// as typed and will not alter to fit (TDD 17.78, 17.79). Hidden until [`refuse`] shows
+/// it, and hidden again as soon as `field`'s text changes: the reason stands only for the
+/// text it was given about. An alert, so a screen reader speaks it while the focus stays
+/// in the field.
+pub(crate) fn refusal_label(field: &sourceview::View) -> gtk::Label {
+    let label = gtk::Label::builder()
+        .accessible_role(gtk::AccessibleRole::Alert)
+        .wrap(true)
+        .xalign(0.0)
+        .visible(false)
+        .build();
+    label.add_css_class("error");
+    label.set_widget_name(REFUSAL_LABEL);
+    field.buffer().connect_changed({
+        let label = label.downgrade();
+        move |_| {
+            if let Some(label) = label.upgrade() {
+                label.set_visible(false);
+            }
+        }
+    });
+    label
+}
+
+/// Show `why` on a [`refusal_label`].
+pub(crate) fn refuse(label: &gtk::Label, why: &str) {
+    label.set_label(why);
+    label.set_visible(true);
+}
+
 /// Press `keyval` on a comment `field` the way GTK delivers it: through the field's own
 /// capture-phase key controller, the one [`CommentEntry::new`] installs. Returns whether
 /// that controller claimed the key. For tests of every surface that hosts a field, so

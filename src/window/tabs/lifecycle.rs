@@ -212,6 +212,11 @@ pub(crate) fn build_tab_editor(md: &str) -> (sourceview::Buffer, sourceview::Vie
     // one place every editor view is built.
     crate::farscroll::wire_buffer_ends_scroll(sv_view.upcast_ref());
 
+    // A keystroke the application binds, whose command declined it, stops at the pane
+    // rather than reaching GtkTextView's or GtkSourceView's own binding for the same key
+    // (Ctrl+/ is select-all, Alt+Left `move-words`; TDD 17.23).
+    crate::codeview::appkeys::wire_app_owned_keys(sv_view.upcast_ref());
+
     // Option+Left/Option+Right word navigation — the macOS convention GTK itself
     // does not implement on any backend, and which the window's own Back/Forward
     // accelerator used to swallow before the macOS keymap moved it to Cmd+[ / Cmd+]

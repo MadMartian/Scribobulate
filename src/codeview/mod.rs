@@ -41,6 +41,7 @@ use gtk::{gdk, glib, graphene};
 /// it from cursor geometry (the strong cursor's own width is 0).
 const ANCHORED_LINE_END_SLACK: i32 = 1;
 
+pub(crate) mod appkeys;
 mod bandpaint;
 mod bands;
 mod card;
@@ -350,6 +351,10 @@ mod imp {
         /// The selection action card (Annotate, …). A child of the preview pane's
         /// overlay, which owns it; held here so opening a marker card can close it.
         pub(crate) overlay_popover: RefCell<Option<crate::widgets::floating_card::FloatingCard>>,
+        /// Set only while [`super::CodePreviewView::select_for_app`] moves the selection,
+        /// so the Annotate pop-up can tell a selection the app made (a find match) from
+        /// one the reader made. Read synchronously by the pop-up's selection handlers.
+        pub(crate) selecting_for_app: Cell<bool>,
         /// The overlay this view's pane floats its cards over. Weak: the overlay is the
         /// view's ancestor.
         pub(crate) card_host: glib::WeakRef<gtk::Overlay>,
@@ -440,6 +445,7 @@ mod imp {
                 annotation_sink: RefCell::new(None),
                 annotate_trigger: RefCell::new(None),
                 overlay_popover: RefCell::new(None),
+                selecting_for_app: Cell::new(false),
                 marker_card: RefCell::new(None),
                 card_follow_paint: RefCell::new(None),
                 card_host: glib::WeakRef::new(),
@@ -810,6 +816,25 @@ impl CodePreviewView {
         self.imp().sprites.with_anim(r, f)
     }
 
+    /// Select `[start, end)` (char offsets) on the app's behalf — a find match — so the
+    /// Annotate pop-up does not open over it: the pop-up is for a selection the READER
+    /// makes (TDD 17.79). Every `mark-set` and `has-selection` the select emits runs
+    /// synchronously inside this call, while the flag is up.
+    pub(crate) fn select_for_app(&self, start: i32, end: i32) {
+        use gtk::subclass::prelude::*;
+        let buf = self.buffer();
+        let flag = &self.imp().selecting_for_app;
+        let was = flag.replace(true);
+        buf.select_range(&buf.iter_at_offset(start), &buf.iter_at_offset(end));
+        flag.set(was);
+    }
+
+    /// Whether the selection is being moved by [`Self::select_for_app`] right now.
+    pub(crate) fn is_selecting_for_app(&self) -> bool {
+        use gtk::subclass::prelude::*;
+        self.imp().selecting_for_app.get()
+    }
+
     /// Note that this view's content has just been (re-)rendered, and return the new
     /// generation. State derived from the rendered content keys on this — see
     /// `imp::CodePreviewView::render_generation` for why buffer identity cannot.
@@ -865,6 +890,10 @@ impl CodePreviewView {
         // with its own bindings, so they never reach the view and the document does
         // not move (GTK4Rs/AP-264). Wired at the same one place, for the same reason.
         navkeys::wire_document_navigation_keys(&obj);
+        // …and a keystroke the application binds, whose command declined it, stops here
+        // instead of reaching this view's own binding for the same key (Ctrl+/ is
+        // select-all; TDD 17.23).
+        appkeys::wire_app_owned_keys(obj.upcast_ref());
         // A genuine user scroll supersedes any cached programmatic reading anchor,
         // so a subsequent zoom re-captures the live position rather than snapping
         // back to the last zoom-restore/outline target.

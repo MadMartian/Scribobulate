@@ -36,6 +36,8 @@ mod arrangement;
 mod contextmenu;
 mod editbar;
 mod editor_annotate;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod filter_escape_tests;
 mod find;
 mod foldreveal;
 mod foldsplice;

@@ -159,6 +159,10 @@ pub(crate) struct FilterBar {
     /// The filter command's deferred focus step, while it is still queued. A re-sync to
     /// a document cancels it (see [`activate_filter`]).
     pending_focus: Rc<Cell<Option<glib::SourceId>>>,
+    /// The document pane the filter command took the keyboard from, while the box it
+    /// opened is open: a close from the box hands the keyboard back there (TDD 20.25).
+    /// Empty when the filter was opened any other way, and emptied at every close.
+    came_from: Rc<RefCell<glib::WeakRef<gtk::Widget>>>,
 }
 
 impl FilterBar {
@@ -218,6 +222,7 @@ impl FilterBar {
             owner: Rc::new(RefCell::new(Weak::new())),
             syncing: Rc::new(Cell::new(false)),
             pending_focus: Rc::new(Cell::new(None)),
+            came_from: Rc::new(RefCell::new(glib::WeakRef::new())),
         }
     }
 
@@ -305,6 +310,8 @@ pub(crate) fn sync_to_tab(window: &ApplicationWindow, pane: SidebarPaneKind, st:
         return;
     }
     cancel_pending_focus(fb);
+    // That document's pane is not the one on screen any more.
+    fb.came_from.borrow().set(None);
     let outgoing = fb.owner.borrow().upgrade();
     if let Some(prev) = outgoing {
         if fb.bar.is_search_mode() {
@@ -379,14 +386,69 @@ fn on_mode_changed(pane: SidebarPaneKind, bar: &gtk::SearchBar) {
         }
     }
     pane.rebuild(&window);
+    let came_from = if open {
+        None
+    } else {
+        fb.came_from.replace(glib::WeakRef::new()).upgrade()
+    };
     // Closed from inside the box (Escape on an empty box, or the command pressed there):
-    // the box is leaving the screen, so hand the keyboard to the list rather than
-    // stranding it (TDD 20.25) — at the row the list highlights, not its first row, or
-    // the reader's next arrow press would navigate to the top of the document. A close from the toggle button leaves the focus on the
+    // the box is leaving the screen, so hand the keyboard back rather than stranding it
+    // (TDD 20.25). Opened by the filter command from a document pane, that pane gets it
+    // back, so the reader's next keystrokes reach the document and not the list's
+    // type-to-filter (which reopened the filter). Otherwise the list, at the row it
+    // highlights, not its first row, or the reader's next arrow press would navigate to
+    // the top of the document. A close from the toggle button leaves the focus on the
     // button, which is still there.
     if !open && focus_within(&window, &fb.entry) {
-        super::sidebar::focus_selected_row_deferred(&pane.scroller(&chrome));
+        match came_from
+            .filter(|w| w.is_mapped())
+            .map(|w| split_driver_pane(&window).unwrap_or(w))
+        {
+            Some(pane_widget) => return_focus_deferred(&pane_widget),
+            None => super::sidebar::focus_selected_row_deferred(&pane.scroller(&chrome)),
+        }
     }
+}
+
+/// Give `widget` the keyboard on the next idle, after the closing bar has let go of it —
+/// the same turn the list's hand-back takes.
+fn return_focus_deferred(widget: &gtk::Widget) {
+    let widget = widget.downgrade();
+    glib::idle_add_local_once(move || {
+        if let Some(widget) = widget.upgrade().filter(|w| w.is_mapped()) {
+            widget.grab_focus();
+        }
+    });
+}
+
+/// In Split, the pane currently driving the scroll — the one the hand-back goes to
+/// whichever pane the filter was opened from. Focusing a split pane makes it the driver
+/// (`scrollsync::mark_driver_on_input`), so handing the keyboard back to the editor after
+/// the filter's Enter had moved the preview to a heading made the editor the driver, and
+/// the preview snapped back to the editor's old place.
+fn split_driver_pane(window: &ApplicationWindow) -> Option<gtk::Widget> {
+    if super::actions::current_mode(window) != ViewMode::Split {
+        return None;
+    }
+    let st = state(window)?;
+    match st.scroll.driver.get() {
+        crate::winstate::ScrollDriver::Editor => Some(st.editor.clone().upcast()),
+        crate::winstate::ScrollDriver::Preview => {
+            super::actions::preview_text_view(window).map(|v| v.upcast())
+        }
+    }
+}
+
+/// The active document's pane holding the keyboard now — its editor or its preview — if
+/// either does.
+fn focused_document_pane(window: &ApplicationWindow) -> Option<gtk::Widget> {
+    let st = state(window)?;
+    let editor: gtk::Widget = st.editor.clone().upcast();
+    if focus_within(window, &editor) {
+        return Some(editor);
+    }
+    let preview: gtk::Widget = super::actions::preview_text_view(window)?.upcast();
+    focus_within(window, &preview).then_some(preview)
 }
 
 /// Escape in the box. A non-empty box is cleared and stays open; an empty one is left to
@@ -460,6 +522,12 @@ fn activate_filter(window: &ApplicationWindow, pane: SidebarPaneKind) {
     if shown && fb.bar.is_search_mode() && focus_within(window, &fb.entry) {
         fb.bar.set_search_mode(false);
         return;
+    }
+    // Where the keyboard goes back to when the box is closed from inside it. Read before
+    // anything below moves the focus. From a menu, the focus is on the menu bar, not in
+    // a pane, so nothing is remembered and the close goes to the list as before.
+    if let Some(from) = focused_document_pane(window) {
+        fb.came_from.borrow().set(Some(&from));
     }
     if !shown {
         // The toggle's own handler reconciles visibility and queues its list focus.
@@ -1131,6 +1199,9 @@ mod gtk_integration_tests {
         let caret = || st.editor_buf.property::<i32>("cursor-position");
         let caret_before = caret();
 
+        // Opened from outside the document panes (as from the menu bar): a filter opened
+        // from a pane hands the keyboard back to that pane instead (filter_escape_tests).
+        GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
         type_filter(&window, SidebarPaneKind::Outline, "section");
         let ch = chrome(&window);
         until(Clock::Idle, "the box to take the focus", || {
