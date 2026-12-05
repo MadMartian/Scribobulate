@@ -182,23 +182,87 @@ fn two_matches_in_one_table_are_two_history_entries() {
     assert!(!enabled(&win, "nav-forward"));
 }
 
-/// TDD 23.16's "to where they were reading before the search", for a reader who was
-/// reading down a long table. The table is one buffer line, so the departure recorded
-/// only that line and Back put the table's header row at the top (release testing,
-/// row 17 of sdd/TDD.md's contents table). Back now returns to the row.
-#[gtktest::test]
-fn back_returns_to_the_row_of_a_table_the_reader_was_reading() {
-    let _teardown = crate::window::testkit::Teardown::new();
+/// An 80-row table under a heading, then 120 filler paragraphs; `query_at` names the
+/// paragraphs that hold the query.
+fn long_table_fixture(query_at: &[usize]) -> String {
     let mut md = String::from("# Long table\n\n| Row | Note |\n| --- | --- |\n");
     for r in 0..80 {
         md.push_str(&format!("| {r} | plain |\n"));
     }
     md.push('\n');
     for i in 0..120 {
-        let word = if i == 60 || i == 100 { QUERY } else { "filler" };
+        let word = if query_at.contains(&i) {
+            QUERY
+        } else {
+            "filler"
+        };
         md.push_str(&format!("Paragraph {i} holds {word}.\n\n"));
     }
-    let win = preview_window("tablerow", &md);
+    md
+}
+
+/// The view's anchored table: its buffer line, and every cell with the buffer-space
+/// band `[top, bottom)` of its row and the y of its text, read from the cells' own
+/// allocations — the slots the table hands its cells, not the geometry
+/// `cells_on_top_row` reads — so the band is an independent oracle.
+struct TableRows {
+    line: i32,
+    cells: Vec<(String, (f64, f64), f64)>,
+}
+
+fn table_rows(view: &crate::codeview::CodePreviewView) -> TableRows {
+    let targets = crate::preview::cell_search_targets(view);
+    let (anchor_off, _) = targets.first().expect("the fixture has a table");
+    let it = view.buffer().iter_at_offset(*anchor_off);
+    let (table_top, _) = view.line_yrange(&it);
+    let cells = targets
+        .iter()
+        .map(|(_, label)| {
+            let slot = label.allocation();
+            let table = label
+                .ancestor(crate::widgets::table::ScribTableWidget::static_type())
+                .expect("a cell lives in its table");
+            let (_, text_y) = label
+                .translate_coordinates(&table, 0.0, 0.0)
+                .expect("the cell is placed in its table");
+            let top = f64::from(table_top + slot.y());
+            (
+                label.text().to_string(),
+                (top, top + f64::from(slot.height())),
+                f64::from(table_top) + text_y,
+            )
+        })
+        .collect();
+    TableRows {
+        line: it.line(),
+        cells,
+    }
+}
+
+/// Hand the view its reader the way the wheel does: the view's own scroll controller
+/// sees the event (and so marks the scroll as the reader's), then the adjustment moves.
+fn scroll_like_a_reader(view: &crate::codeview::CodePreviewView, to: f64) {
+    let wheel = view
+        .observe_controllers()
+        .iter::<gtk::glib::Object>()
+        .find_map(|c| c.ok().and_downcast::<gtk::EventControllerScroll>())
+        .expect("the preview has its own scroll controller");
+    let _: bool = wheel.emit_by_name("scroll", &[&0.0f64, &1.0f64]);
+    crate::saferizer::scrollpos::jump(&view.vadjustment().expect("a scroller"), to);
+}
+
+/// TDD 23.16's "to the row they were reading", at EVERY position in a themed table, not
+/// only at one a Find step puts there. A touchpad scrolls by the pixel and the wheel by
+/// a page-derived step, so the reader stops anywhere, and a third of each row of a
+/// themed table is padding and border around its text. The row was read from the text
+/// boxes, so a position in that band named no row and Back went to the table's header
+/// (release testing on macOS, row 17 of sdd/TDD.md's contents table). MEASURED before
+/// the fix: 819 of this table's 2349 positions named the wrong row.
+#[gtktest::test]
+fn every_position_in_a_themed_table_names_the_row_it_is_on() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let _sheet = crate::window::testkit::ThemeSheet::install(&crate::theme::active());
+    let win = preview_window("tableband", &long_table_fixture(&[]));
     let view = view_of(&win);
     let (anchor_off, row) = crate::preview::cell_search_targets(&view)
         .into_iter()
@@ -206,9 +270,82 @@ fn back_returns_to_the_row_of_a_table_the_reader_was_reading() {
         .expect("the table's row 30");
     #[expect(
         clippy::disallowed_methods,
-        reason = "a test fixture putting the reader on a row, as the wheel does"
+        reason = "a test fixture laying the table out under the viewport"
     )]
     view.scroll_to_cell_offset(anchor_off, &row);
+    settled(&view);
+    let rows = table_rows(&view);
+    assert!(
+        rows.cells
+            .iter()
+            .any(|(_, (top, _), text_y)| text_y - top >= 2.0),
+        "precondition: the theme pads the cells, so a row's text does not fill its band \
+         ({:?})",
+        rows.cells.first()
+    );
+    let (table_top, table_bottom) = rows
+        .cells
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(lo, hi), (_, (top, bottom), _)| {
+            (lo.min(*top), hi.max(*bottom))
+        });
+    let adj = view.vadjustment().expect("a scroller");
+    let last = table_bottom.min(adj.upper() - adj.page_size());
+    let mut wrong = Vec::new();
+    let mut px = table_top;
+    while px < last {
+        // A touchpad leaves a fraction in the value.
+        let value = px + 0.37;
+        crate::saferizer::scrollpos::jump(&adj, value);
+        let mut expected: Vec<&str> = rows
+            .cells
+            .iter()
+            .filter(|(_, (top, bottom), _)| *top <= value && value < *bottom && *top > table_top)
+            .map(|(text, _, _)| text.as_str())
+            .collect();
+        let mut named: Vec<String> = view
+            .cells_on_top_row(rows.line)
+            .iter()
+            .map(|l| l.text().to_string())
+            .collect();
+        expected.sort_unstable();
+        named.sort_unstable();
+        if named != expected {
+            wrong.push((value, expected.join("|"), named.join("|")));
+        }
+        px += 1.0;
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} positions in the table name the wrong row (value, row, named): {:?}",
+        wrong.len(),
+        (last - table_top).ceil(),
+        &wrong[..wrong.len().min(8)]
+    );
+}
+
+/// TDD 23.16's "to where they were reading before the search", for a reader who was
+/// reading down a long table. The table is one buffer line, so the departure recorded
+/// only that line and Back put the table's header row at the top (release testing,
+/// row 17 of sdd/TDD.md's contents table). Back now returns to the row — including
+/// from a position between two rows' text, where a touchpad stops as readily as
+/// anywhere, under the theme that puts padding and a border there.
+#[gtktest::test]
+fn back_returns_to_the_row_of_a_table_the_reader_was_reading() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let _sheet = crate::window::testkit::ThemeSheet::install(&crate::theme::active());
+    let win = preview_window("tablerow", &long_table_fixture(&[60, 100]));
+    let view = view_of(&win);
+    let (anchor_off, row) = crate::preview::cell_search_targets(&view)
+        .into_iter()
+        .find(|(_, label)| label.text() == "30")
+        .expect("the table's row 30");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test fixture putting row 30 where a Find step would"
+    )]
+    view.scroll_to_cell_offset(anchor_off, &row);
+    // Where Back must land: row 30 put at the top as a Find step puts a cell there.
     let start = settled(&view);
     let table_line = view.buffer().iter_at_offset(anchor_off).line();
     assert_eq!(
@@ -219,6 +356,24 @@ fn back_returns_to_the_row_of_a_table_the_reader_was_reading() {
     assert!(
         start.1 > f64::from(table_top) + 200.0,
         "precondition: the reader is well down the table ({start:?}, table top {table_top})"
+    );
+    // The reader scrolls on into row 30's lower padding and border: still row 30, but
+    // below its text.
+    let (_, (_, band_bottom), text_y) = table_rows(&view)
+        .cells
+        .into_iter()
+        .find(|(text, _, _)| text == "30")
+        .expect("row 30's cell");
+    let text_bottom = text_y + f64::from(row.height());
+    assert!(
+        band_bottom - text_bottom >= 2.0,
+        "precondition: row 30 has padding below its text ({text_bottom} .. {band_bottom})"
+    );
+    scroll_like_a_reader(&view, band_bottom - 1.63);
+    let reading = settled(&view);
+    assert!(
+        reading.1 > text_bottom && reading.1 < band_bottom,
+        "precondition: the reader is between row 30's text and row 31 ({reading:?})"
     );
 
     search(&win, QUERY);

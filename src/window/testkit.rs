@@ -28,6 +28,42 @@ pub(crate) fn test_app(id: &str) -> gtk::Application {
     app
 }
 
+/// The theme's generated sheet on the display, as `app::setup` installs it app-wide —
+/// which a render alone does not, so a view in a test is otherwise styled in GTK's
+/// default face, and a table's cells carry none of the theme's padding or borders.
+/// Removed when dropped, even on a panic: a display provider is process-global and
+/// libtest runs the suite in one process (POLICY § Unit tests).
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) struct ThemeSheet(gtk::CssProvider);
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl ThemeSheet {
+    /// At the app's own rung, `APPLICATION + 1` (`app::setup::theme_provider`).
+    pub(crate) fn install(theme: &crate::theme::Theme) -> Self {
+        let display = gtk::gdk::Display::default().expect("this test needs a display");
+        let provider = gtk::CssProvider::new();
+        provider.load_from_data(&crate::preview::theme_css(
+            theme,
+            &crate::palette::Palette::for_theme(theme),
+        ));
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        );
+        Self(provider)
+    }
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl Drop for ThemeSheet {
+    fn drop(&mut self) {
+        if let Some(display) = gtk::gdk::Display::default() {
+            gtk::style_context_remove_provider_for_display(&display, &self.0);
+        }
+    }
+}
+
 /// As [`test_app`], applying this suite's application-id convention to `suffix`.
 ///
 /// The convention was previously spelled out at one call site and implied at the others,
