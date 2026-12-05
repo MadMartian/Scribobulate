@@ -81,11 +81,19 @@ Print a startup marker and exit 0 without opening a window. It is a packaging
 self-check \(em reaching this point proves the executable resolved its entire
 shared-library graph \(em and is not useful interactively.
 .TP
-.BR \-h ", " \-\-help
-Show the standard GLib option summary and exit.
+.BR \-V ", " \-\-version
+Print the version and exit.
 .TP
-.B \-\-help\-all
-Show every option group, including GApplication's.
+.BR \-h ", " \-\-help
+Print the application's usage and exit.
+.TP
+.BR \-\-help\-gapplication ", " \-\-help\-all
+Show the toolkit's (GApplication's) option groups.
+.TP
+.B \-\-
+End the options: every argument after it is a
+.IR FILE ,
+even one that begins with a dash.
 .TP
 .B \-\-gapplication\-service
 Enter GApplication service mode. Intended for use from a D-Bus service file, not
