@@ -40,6 +40,39 @@ pub(crate) fn test_app_suffixed(suffix: &str) -> gtk::Application {
     ))
 }
 
+/// A window built as [`super::new_window`] builds one, but opening at `width`×`height`
+/// instead of the configured default. For a test that resizes the window, or needs to
+/// know how wide it is.
+///
+/// The default is a product choice and is wider than the CI runners' 1024 px screens, so
+/// a window built at it opens clamped to the whole screen width. MEASURED on macOS CI
+/// (GTK 4.24.1): when the default rose past 1024, two tests that narrowed such a window
+/// timed out with it still at full width, and a third that shrank one turned into a skip;
+/// a `set_default_size` asked before `present` did not prevent it. INFERRED, not
+/// measured: AppKit reads a frame that fills the screen as zoomed, GDK reports a zoomed
+/// window maximized, and a maximized window ignores the sizes asked of it. Building at the
+/// test's own size keeps the opening frame off the screen's edge on every platform.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) fn new_window_sized(
+    app: &gtk::Application,
+    title: &str,
+    md: &str,
+    width: i32,
+    height: i32,
+) -> gtk::ApplicationWindow {
+    super::build_window(
+        app,
+        title,
+        md,
+        None,
+        &super::WindowInit {
+            width,
+            height,
+            ..Default::default()
+        },
+    )
+}
+
 /// Resize a MAPPED window to `width`×`height`, as one step of a frame-edge drag does.
 ///
 /// On X11 `set_default_size` is enough, because a mapped toplevel follows it. On
