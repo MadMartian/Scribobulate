@@ -18,7 +18,7 @@
 | 14 | Show Unsafe Images | 14.1 – 14.10 |
 | 15 | Tabbed documents | 15.1 – 15.23 |
 | 16 | Keyboard-shortcuts help & status surfaces | 16.1 – 16.19 |
-| 17 | Annotation & review (CriticMarkup) | 17.1 – 17.77 |
+| 17 | Annotation & review (CriticMarkup) | 17.1 – 17.81 |
 | 18 | Preview reading themes | 18.1 – 18.64 |
 | 19 | Local document-link navigation | 19.1 – 19.13 |
 | 20 | Annotations viewer | 20.1 – 20.25 |
@@ -3400,6 +3400,12 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **Then** an Annotate section between Format and View holds four icon buttons, named in their tooltips **Comment, Add, Replace, Delete**, each with its shortcut (17.79) — the same four commands, in the same order, as Edit ▸ Annotate (17.79); it is the only toolbar section with Comment, the Format section has none (the editor's formatting pop-up keeps its own Comment button, with the same icon)
 - **And** the icons are the app's own: Comment is the Annotations viewer's speech bubble holding a plus, and Add, Replace and Delete are lines of text with a plus, two opposed arrows and a cross in the corner; each draws in the theme's foreground colour on a light and a dark desktop alike
 - **And** each button is greyed exactly when its menu item is, and a click acts on the selection the reader made, as the menu item does: clicking does not take focus from the pane, so the selection survives the click
+
+### 17.81 The Annotate pop-up opens only for a selection the reader makes
+- **Given** Preview, with the find bar open on a query that matches
+- **When** Find, Enter or Find Next selects a match in the preview
+- **Then** the Annotate pop-up does not open over the match, and one already open over an earlier selection closes
+- **And** a selection the reader then makes still raises the pop-up as in 17.79
 
 ## 18. Preview reading themes
 

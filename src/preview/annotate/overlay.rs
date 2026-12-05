@@ -935,8 +935,13 @@ pub(crate) fn wire_annotation_overlay(
     let pending_after_paint: Rc<RefCell<Option<(gtk::gdk::FrameClock, glib::SignalHandlerId)>>> =
         Rc::new(RefCell::new(None));
     let raise_owed = RaiseOwed::default();
+    // Whether the latest selection change was the app's (`select_for_app`: a find
+    // match) rather than the reader's. The pop-up is for the reader's selections only
+    // (TDD 17.79), so an app selection takes it down and owes no raise.
+    let app_made = Rc::new(Cell::new(false));
     // Re-runs the show/hide decision, owing no raise: the map catch-up below.
     let arm = {
+        let app_made = app_made.clone();
         let raise_owed = raise_owed.clone();
         let view = view.downgrade();
         let pop = pop.clone();
@@ -965,6 +970,7 @@ pub(crate) fn wire_annotation_overlay(
             let anchor_gen = anchor_gen.clone();
             let pending_after_paint = pending_after_paint.clone();
             let raise_owed = raise_owed.clone();
+            let app_made = app_made.clone();
             let id = glib::timeout_add_local_once(Duration::from_millis(40), move || {
                 timer_inner.replace(None);
                 let Some(v) = view.upgrade() else { return };
@@ -1051,7 +1057,9 @@ pub(crate) fn wire_annotation_overlay(
                 // Marker popover open (table-cell annotation): a table-cell selection stays
                 // live when its margin marker is clicked, so the create popover must stay
                 // down rather than stack over the marker popover.
-                if v.marker_card_is_showing() {
+                // The app moved the selection (a find match): the card was not asked
+                // for, and one already up belongs to a selection that is gone.
+                if v.marker_card_is_showing() || app_made.get() {
                     raise_owed.pay();
                     pop.popdown();
                     return;
@@ -1143,10 +1151,19 @@ pub(crate) fn wire_annotation_overlay(
     // The same, for a reflow under an open card (the width hook below).
     let rearm = arm.clone();
     // Every selection change: owes the reader a raise, then decides.
+    // A selection the app made (`select_for_app`) owes nothing and cancels a debt a
+    // reader's selection left, which it has just replaced.
     let schedule = {
         let arm = arm.clone();
+        let view = view.downgrade();
         move || {
-            raise_owed.owe();
+            let by_app = view.upgrade().is_some_and(|v| v.is_selecting_for_app());
+            app_made.set(by_app);
+            if by_app {
+                raise_owed.pay();
+            } else {
+                raise_owed.owe();
+            }
             arm();
         }
     };
