@@ -130,6 +130,9 @@ impl Default for OutlineConfig {
 #[derive(serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct WindowConfig {
+    /// A new window's width when no place is restored: a starting size, never a floor
+    /// (TDD 9.38). The default, [`DEFAULT_WINDOW_WIDTH`], fits the default toolbar on one
+    /// row.
     pub width: i32,
     pub height: i32,
     /// The longest the status bar writes the document's path, in characters, before
@@ -224,10 +227,16 @@ impl ImagesConfig {
     }
 }
 
+/// The narrowest window in which the toolbar's default sections (File, Edit, View) fit on
+/// one row with an untitled document, MEASURED on the Linux default theme: their natural
+/// width is 1374 px (TDD 9.38). It was 900, which wrapped them onto two rows on every
+/// first launch. A document name at the documents menu's cap still wraps (1476 px).
+pub(crate) const DEFAULT_WINDOW_WIDTH: i32 = 1374;
+
 impl Default for WindowConfig {
     fn default() -> Self {
         Self {
-            width: 900,
+            width: DEFAULT_WINDOW_WIDTH,
             height: 720,
             status_path_max: 100,
         }
@@ -370,7 +379,7 @@ mod tests {
     #[test]
     fn defaults_are_sane() {
         let c = Config::default();
-        assert_eq!(c.window.width, 900);
+        assert_eq!(c.window.width, super::DEFAULT_WINDOW_WIDTH);
         assert_eq!(c.window.height, 720);
         assert_eq!(c.view.left_margin, 20);
         assert_eq!(c.code.font, "monospace");
@@ -448,6 +457,6 @@ mod tests {
     #[test]
     fn malformed_toml_falls_back_to_defaults() {
         let c = Config::parse("this is not valid toml = = =");
-        assert_eq!(c.window.width, 900);
+        assert_eq!(c.window.width, super::DEFAULT_WINDOW_WIDTH);
     }
 }

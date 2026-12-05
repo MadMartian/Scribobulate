@@ -493,3 +493,46 @@ pub(super) fn build_toolbar() -> BuiltToolbar {
         theme_btn,
     )
 }
+
+/// TDD 9.38: a first-launch window fits the default toolbar on one row. Linux only: the
+/// width was measured on the Linux default theme, and the other platforms' themes size
+/// the same buttons differently.
+#[cfg(all(test, feature = "gtk-integration-tests", target_os = "linux"))]
+mod default_width_tests {
+    use super::*;
+
+    #[gtktest::test]
+    fn the_default_window_width_fits_the_default_toolbar_on_one_row() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app =
+            crate::window::testkit::test_app("com.extollit.scribobulate.integrationtest.tbdefault");
+        let win = new_window(&app, "IT-tbdefault", "# H\n\ntext\n", None);
+        win.present();
+        crate::testpump::drain_for(
+            crate::testpump::Clock::Frame,
+            std::time::Duration::from_millis(400),
+        );
+        let ch = crate::winstate::chrome(&win).expect("chrome");
+        let shown: Vec<&str> = crate::app::TBTN_SECTION_IDS
+            .iter()
+            .zip(ch.toolbar_sections.iter())
+            .filter(|(_, items)| items.iter().any(|w| w.is_visible()))
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(
+            shown,
+            ["file", "edit", "view"],
+            "precondition: the default sections"
+        );
+        let tb = &ch.toolbar;
+        let (_, natural, _, _) = tb.measure(gtk::Orientation::Horizontal, -1);
+        let one_row = tb.measure(gtk::Orientation::Vertical, natural).0;
+        let width = crate::config::WindowConfig::default().width;
+        assert_eq!(
+            tb.measure(gtk::Orientation::Vertical, width).0,
+            one_row,
+            "a {width} px window wraps the default toolbar, whose one-row width is {natural} px"
+        );
+        win.destroy();
+    }
+}
