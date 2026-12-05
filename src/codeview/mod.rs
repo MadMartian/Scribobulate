@@ -1017,25 +1017,20 @@ impl CodePreviewView {
         ));
         bar.add_controller(press);
         // Keyboard scrolling of the (read-only) preview: PageUp/Down, arrows,
-        // Home/End all move the vadjustment with no scroll event.
-        let keys = gtk::EventControllerKey::new();
-        keys.connect_key_pressed(glib::clone!(
-            #[weak(rename_to = o)]
-            self,
-            #[upgrade_or]
-            glib::Propagation::Proceed,
-            move |_, key, _, _| {
-                use gtk::gdk::Key;
-                if matches!(
-                    key,
-                    Key::Page_Up | Key::Page_Down | Key::Up | Key::Down | Key::Home | Key::End
-                ) {
-                    o.imp().user_scrolling.set(true);
-                }
-                glib::Propagation::Proceed
-            }
-        ));
-        self.add_controller(keys);
+        // Home/End all move the vadjustment with no scroll event. They are
+        // `GtkTextView` class key bindings, and those act by emitting `move-cursor`, so
+        // that signal is the one place every keyboard scroll passes through — the page
+        // keys, the keys `navkeys` redirects from a focused table cell, and
+        // `farscroll`'s re-issue of the reader's own Ctrl+End. A key controller on the
+        // view was here before; in release testing a Page Down still left the reading
+        // line where it was (the wheel did not), so Back/Forward stamped that stale line
+        // as where the reader stood (TDD 23.16). Why the controller missed the key —
+        // most likely the class binding claiming it first — was not measured; this
+        // signal makes the question moot. Nothing emits `move-cursor` on the app's own
+        // behalf.
+        self.connect_move_cursor(|o, _, _, _| {
+            o.imp().user_scrolling.set(true);
+        });
     }
 
     /// The current top reading line, robust to a rapid re-render burst: the cached

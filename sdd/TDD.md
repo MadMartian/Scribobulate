@@ -4417,6 +4417,7 @@ created by an act of navigation, and traversing history is not one of them.**
 - **And** Forward returns to the match Back left
 - **And** when Back or Forward lands on a match the find field still finds there, that match becomes Find's current one, marked as a step would mark it, so the next Find Next goes to the match after it and Find Previous to the one before; when the search has changed or the match is gone, Find carries on from where it was, and neither case records history (23.3)
 - **And** a jump that lands on the match the reader is already on adds no entry
+- **And** each match is its own entry wherever it sits: two matches in one table are two entries, and Back or Forward onto a match in a table scrolls to that match's cell, not to the table's top; where the reader was before the search is where they were however they got there — the wheel, the scrollbar or the page and arrow keys
 - **And** typing in the find field, which only highlights the matches, records nothing, and neither does Replace All
 - **And** a match's entry is a position in the document, so an edit between the jump and the Back press can shift where it lands by the edited amount, as a reading position does (Document-Reference CAM row 6)
 

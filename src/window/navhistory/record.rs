@@ -68,28 +68,16 @@ pub(crate) fn record_find_match_in_editor(
     record_jump(window, tab, from, to);
 }
 
-/// [`record_find_match_in_editor`] for a preview hit at buffer char `hit`, mapped to the
-/// source through the render that laid it out. Nothing is recorded when `view` carries
-/// no render: there is then no source position to name.
+/// [`record_find_match_in_editor`] for a preview hit, already named by its place in
+/// the source (`find::preview_hit_doc_position`, which maps a table-cell hit through its
+/// own cell rather than the table's shared anchor).
 pub(crate) fn record_find_match_in_preview(
     window: &ApplicationWindow,
     tab: &Rc<TabState>,
-    view: &crate::codeview::CodePreviewView,
     FindDeparture(from): FindDeparture,
-    hit: i32,
+    at: crate::readingpos::DocPosition,
 ) {
-    let Some(rd) = crate::preview::scrib_render_data(view) else {
-        return;
-    };
-    let to = {
-        let rd = rd.borrow();
-        NavSpot::Match(crate::readingpos::from_preview_char(
-            &rd.source_map,
-            &rd.shifts,
-            hit,
-        ))
-    };
-    record_jump(window, tab, from, to);
+    record_jump(window, tab, from, NavSpot::Match(at));
 }
 
 /// The shared tail of every within-document recording.

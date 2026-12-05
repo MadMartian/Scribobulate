@@ -109,7 +109,12 @@ pub(super) fn restore_place(tab: &Rc<TabState>, spot: Option<&NavSpot>) {
         }
         // The line that renders the match, at the top: whichever pane Find found it
         // in, the source position names it here (TDD 23.16).
+        // A match in a table cell scrolls to that cell, as the Find step did: the line
+        // is the table's top.
         NavSpot::Match(at) => {
+            if crate::window::find::preview_to_match_cell(tab, *at) {
+                return;
+            }
             if let Some(line) = preview_line_for_position(tab, *at) {
                 crate::window::panescroll::preview_to_line(tab, line);
             }

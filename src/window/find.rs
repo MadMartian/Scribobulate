@@ -32,6 +32,8 @@ mod hitanchor;
 /// The one matcher every preview text is searched with. GTK-free, and measured against
 /// the editor's engine by [`parity`].
 mod matcher;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod navcelltests;
 /// Each step to a match is a Back/Forward navigation (TDD 23.16).
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod navtests;
@@ -1204,8 +1206,9 @@ fn preview_find_step(
 
 /// What [`land_on_hit`] did: arrived at a match, or found it inside a collapsed block.
 enum Landing {
-    /// Marked and scrolled to the hit at this buffer char.
-    Arrived(i32),
+    /// Marked and scrolled to the hit at this place in the source
+    /// ([`preview_hit_doc_position`]); `None` with no render to name it.
+    Arrived(Option<crate::readingpos::DocPosition>),
     /// The hit is inside a collapsed block.
     Hidden(HiddenHit),
 }
@@ -1231,9 +1234,10 @@ fn follow_landing(
     text: &str,
 ) {
     match landing {
-        Landing::Arrived(at) => {
-            super::record_find_match_in_preview(window, st, view, departure, at);
+        Landing::Arrived(Some(at)) => {
+            super::record_find_match_in_preview(window, st, departure, at);
         }
+        Landing::Arrived(None) => {}
         Landing::Hidden(hidden) => reveal_and_resume(window, st, view, hidden, text, departure),
     }
 }
@@ -1344,7 +1348,90 @@ fn land_on_hit(
         at: hit_anchor(view, preview_hit_position(&hits[idx])),
     });
     set_match_label(&st.chrome().match_count_label, next, hits.len() as i32);
-    Landing::Arrived(preview_hit_position(&hits[idx]))
+    Landing::Arrived(preview_hit_doc_position(view, &hits[idx]))
+}
+
+/// Where `hit` is in the source: the place a Back/Forward entry names a preview match by
+/// (TDD 23.16), and the one [`adopt_preview_match`] compares against.
+///
+/// A cell hit maps through its own cell's copy map, as Focus Here does. Its buffer
+/// position is the table's anchor, which every cell of the table shares, so naming it by
+/// that made two matches in one table one entry: the second step "landed on the match
+/// already current", recorded nothing, and Back skipped the first (release testing).
+/// `None` when `view` carries no render.
+fn preview_hit_doc_position(
+    view: &CodePreviewView,
+    hit: &PreviewHit,
+) -> Option<crate::readingpos::DocPosition> {
+    // GTK reads before the render data is borrowed (GTK4Rs/AP-61).
+    let cell = match hit {
+        PreviewHit::Cell {
+            label,
+            byte_start,
+            byte_end,
+            ..
+        } => crate::preview::cell_copymap(label).map(|tree| {
+            let text = label.text();
+            let chars =
+                |r: std::ops::Range<usize>| text.get(r).map_or(0, |t| t.chars().count()) as i32;
+            let a = chars(0..*byte_start as usize);
+            let b = a + chars(*byte_start as usize..*byte_end as usize);
+            (tree, a, b)
+        }),
+        _ => None,
+    };
+    let rd = crate::preview::scrib_render_data(view)?;
+    let rd = rd.borrow();
+    if let Some((tree, a, b)) = cell {
+        if let Some(span) = crate::copymap::select_span(&tree, &rd.md_owned, a, b) {
+            return Some(crate::readingpos::DocPosition::new(
+                crate::annotate::cleaned_to_original(
+                    &rd.shifts,
+                    crate::span::CleanedByteOffset::new(span.start),
+                ),
+            ));
+        }
+    }
+    Some(crate::readingpos::from_preview_char(
+        &rd.source_map,
+        &rd.shifts,
+        preview_hit_position(hit),
+    ))
+}
+
+/// Scroll the preview to the table cell holding the source place `at`, as a Find step
+/// onto a match there scrolls (TDD 23.16). `false` when `at` is in no cell: the caller
+/// scrolls to its line instead. A table is one anchored widget, so its line is the
+/// table's top, which for a tall table leaves the match off screen.
+pub(crate) fn preview_to_match_cell(st: &TabState, at: crate::readingpos::DocPosition) -> bool {
+    let Some(view) = st
+        .split
+        .preview_scroller()
+        .and_then(|sw| sw.child())
+        .and_downcast::<CodePreviewView>()
+    else {
+        return false;
+    };
+    let Some(rd) = crate::preview::scrib_render_data(&view) else {
+        return false;
+    };
+    let (md, cleaned) = {
+        let rd = rd.borrow();
+        let cleaned = crate::annotate::original_to_cleaned(&rd.shifts, at.original()).raw();
+        (rd.md_owned.clone(), cleaned)
+    };
+    let cell = crate::preview::cell_search_targets(&view)
+        .into_iter()
+        .find(|(_, label)| {
+            crate::preview::cell_copymap(label).is_some_and(|tree| {
+                crate::copymap::buffer_span(&tree, &md, cleaned, cleaned + 1).is_some()
+            })
+        });
+    let Some((anchor_off, label)) = cell else {
+        return false;
+    };
+    super::panescroll::preview_to_cell(st, &view, anchor_off, &label);
+    true
 }
 
 /// Anchor the preview buffer offset `buf_char` against `view`'s current source map.
@@ -1494,14 +1581,10 @@ fn adopt_preview_match(
     if query.is_empty() {
         return;
     }
-    let Some(rd) = crate::preview::scrib_render_data(view) else {
+    if crate::preview::scrib_render_data(view).is_none() {
         return;
-    };
-    // Borrowed per call and released before any GTK call below (GTK4Rs/AP-61).
-    let names_at = |buf_char: i32| {
-        let rd = rd.borrow();
-        crate::readingpos::from_preview_char(&rd.source_map, &rd.shifts, buf_char) == at
-    };
+    }
+    let names_at = |hit: &PreviewHit| preview_hit_doc_position(view, hit) == Some(at);
     let scope = preview_scope_for(window, st, view);
     let adopted = st.preview_find.with_hits(
         view,
@@ -1509,9 +1592,9 @@ fn adopt_preview_match(
         st.find_options.get(),
         scope,
         |targets, hits| {
-            let idx = hits.iter().position(|h| {
-                !matches!(h, PreviewHit::Hidden { .. }) && names_at(preview_hit_position(h))
-            })?;
+            let idx = hits
+                .iter()
+                .position(|h| !matches!(h, PreviewHit::Hidden { .. }) && names_at(h))?;
             let ordinal = idx as i32 + 1;
             apply_preview_highlights(view, targets, hits, idx + 1);
             set_match_label(&st.chrome().match_count_label, ordinal, hits.len() as i32);
