@@ -35,3 +35,27 @@
    fun:strncmp
    fun:is_dst
 }
+
+# PCRE2's JIT-compiled matcher (reached through GLib's GRegex, which JIT-compiles a
+# pattern built with G_REGEX_OPTIMIZE, as src/window/find/matcher.rs does). Its
+# generated code scans the subject with unaligned 16-byte SIMD loads and lets the last
+# load run up to 15 bytes past the subject's end, the usual shape of a vectorised scan
+# (glibc's own string routines do the same, which is why memcheck replaces them). Every
+# report was a read of a LIVE block starting inside its last 16 bytes (31 of 44, 15 of
+# 19, 47 of 58), never of a freed one, and every case reporting one passes on the
+# per-push pipeline without Valgrind. The code is JIT output, in anonymous memory, so
+# the stack has no object or symbol at all and nothing here can name libpcre2.
+# `obj:???` is what keeps the stanza narrow anyway: it matches ONLY a frame in no
+# mapped object (MEASURED with Valgrind 3.18: a 16-byte over-read from anonymous
+# executable memory is suppressed by it; the same read from a function in the program
+# is still reported), and PCRE2's is the only generated code this suite runs (it pins
+# the Cairo renderer, so no GL shader compiler does). What it cannot tell apart is a
+# 16-byte read of a FREED block by the same JIT code; the subject is a local the find
+# matcher owns for the length of the match, so nothing frees it under the read.
+# First shown: 2026-12-04, CI `window::` shard, `window::find::` cases, GLib 2.88,
+# Valgrind 3.26.
+{
+   pcre2-jit-simd-overread-past-subject-end
+   Memcheck:Addr16
+   obj:???
+}

@@ -636,11 +636,19 @@ mod export_destination_tests {
     }
 
     /// `pdftotext`, where the host has it.
+    ///
+    /// The probe must have RUN, not merely spawned: under Valgrind, glibc's
+    /// `posix_spawn` reports its child's failed exec through memory the child shares
+    /// with the parent, which Valgrind's emulation does not share, so a missing program
+    /// "spawns" fine and exits 127. Trusting the spawn there ran every extraction
+    /// against an absent `pdftotext` and read its empty output as an empty text layer
+    /// (first memcheck run, 2026-12-04).
     fn pdftotext() -> Option<&'static str> {
         std::process::Command::new("pdftotext")
             .arg("-v")
             .output()
             .ok()
+            .filter(|out| out.status.success())
             .map(|_| "pdftotext")
     }
 

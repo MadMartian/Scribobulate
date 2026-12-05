@@ -53,6 +53,20 @@
 //! site is what stops the next author from copying the wrong shape by analogy: there
 //! is no default, so a call that doesn't know what it's waiting on has to find out.
 //!
+//! # Running slower than the hardware: the time scale
+//!
+//! Every span this module waits on — a watchdog deadline, a fixed drain, an
+//! [`until_stable`] quiet window — is multiplied by [`time_scale`], which is `1` unless
+//! the environment variable [`TIME_SCALE_VAR`] says otherwise. `scripts/memcheck.sh`
+//! sets it, and owns the number, because under Valgrind the suite runs 20 to 50 times
+//! slower: a watchdog then fires on work that is merely slow, and a quiet window
+//! measured in host milliseconds closes before a scroll has even started, so a
+//! precondition reads the unmoved value and the case fails for the instrument's sake.
+//! One factor applied in this one place keeps each wait's meaning ("this much of the
+//! app's time") without loosening any of them for ordinary runs. A value that is not a
+//! whole number of at least 1 panics: a scale silently ignored would let the memcheck
+//! run fail on timing again with nothing saying why.
+//!
 //! # What this module deliberately does not absorb
 //!
 //! Not every pump helper in the crate fits the "run until a predicate holds" shape
@@ -75,6 +89,35 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gtk::glib;
+
+/// The environment variable that stretches every span this module waits on (see the
+/// module rustdoc, "the time scale"). Unset means `1`; `scripts/memcheck.sh` sets it.
+pub(crate) const TIME_SCALE_VAR: &str = "SCRIB_TEST_TIME_SCALE";
+
+/// The factor every wait in this module is multiplied by: `1` on an ordinary run, the
+/// value of [`TIME_SCALE_VAR`] when the suite runs under an instrument that slows it.
+/// Read once per process.
+pub(crate) fn time_scale() -> u32 {
+    static SCALE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *SCALE.get_or_init(|| parse_time_scale(std::env::var(TIME_SCALE_VAR)))
+}
+
+/// [`time_scale`]'s decision, apart from the process environment so it is testable.
+fn parse_time_scale(var: Result<String, std::env::VarError>) -> u32 {
+    match var {
+        Err(std::env::VarError::NotPresent) => 1,
+        Ok(v) => match v.trim().parse::<u32>() {
+            Ok(n) if n >= 1 => n,
+            _ => panic!("{TIME_SCALE_VAR}={v:?} is not a whole number of at least 1"),
+        },
+        Err(e) => panic!("{TIME_SCALE_VAR} is unreadable: {e}"),
+    }
+}
+
+/// `span` stretched by [`time_scale`].
+pub(crate) fn scaled(span: Duration) -> Duration {
+    span * time_scale()
+}
 
 /// Which clock the awaited condition actually advances on (GTK4Rs/AP-261). Purely
 /// documentation plus a per-clock default deadline — see the module rustdoc for why
@@ -121,7 +164,11 @@ impl Clock {
 /// return by `deadline` rather than parking forever. `done()` is checked before the
 /// watchdog flag on every pass, so a condition that becomes true on the very turn the
 /// watchdog also fires still counts as converged, not timed out.
+///
+/// `deadline` is in the app's time: it is stretched by [`time_scale`] here, the one
+/// place every wait in this module passes through.
 fn pump(deadline: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = scaled(deadline);
     let ctx = glib::MainContext::default();
     let fired = Rc::new(Cell::new(false));
     let f = Rc::clone(&fired);
@@ -159,7 +206,8 @@ pub(crate) fn until(clock: Clock, what: &str, done: impl FnMut() -> bool) {
 pub(crate) fn until_for(clock: Clock, deadline: Duration, what: &str, done: impl FnMut() -> bool) {
     assert!(
         pump(deadline, done),
-        "pump watchdog ({deadline:?}, {clock:?}) fired waiting for: {what}"
+        "pump watchdog ({:?}, {clock:?}) fired waiting for: {what}",
+        scaled(deadline)
     );
 }
 
@@ -265,6 +313,9 @@ pub(crate) fn until_stable<T: PartialEq>(
         glib::timeout_add_local(Duration::from_millis(16), || glib::ControlFlow::Continue);
     let mut sampler = Some(sampler);
 
+    // The quiet window is a span of the app's time like the deadline `pump` scales:
+    // unscaled, a value that has not STARTED moving yet reads as settled.
+    let quiet = scaled(quiet);
     let mut seen: Option<T> = None;
     let mut unchanged_since = std::time::Instant::now();
     let converged = pump(deadline, || {
@@ -283,5 +334,30 @@ pub(crate) fn until_stable<T: PartialEq>(
     Settled {
         converged,
         value: seen,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_time_scale;
+    use std::env::VarError;
+
+    #[test]
+    fn an_unset_scale_is_one_and_a_set_one_is_taken() {
+        assert_eq!(parse_time_scale(Err(VarError::NotPresent)), 1);
+        assert_eq!(parse_time_scale(Ok("20".into())), 20);
+        assert_eq!(parse_time_scale(Ok(" 3\n".into())), 3);
+    }
+
+    #[test]
+    #[should_panic(expected = "not a whole number of at least 1")]
+    fn a_zero_scale_is_refused_rather_than_shortening_every_wait() {
+        parse_time_scale(Ok("0".into()));
+    }
+
+    #[test]
+    #[should_panic(expected = "not a whole number of at least 1")]
+    fn a_malformed_scale_is_refused_rather_than_ignored() {
+        parse_time_scale(Ok("x20".into()));
     }
 }

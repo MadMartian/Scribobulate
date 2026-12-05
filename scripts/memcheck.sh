@@ -91,15 +91,26 @@ runner_var="CARGO_TARGET_$(printf '%s' "$host" | tr '[:lower:]-' '[:upper:]_')_R
 # free(), so memcheck never sees the free and the use-after-free is invisible. Force
 # plain malloc. Harmless on newer GLib, where GSlice is malloc already.
 export G_SLICE=always-malloc
+# Every wait in the suite's shared pump (src/testpump.rs, "the time scale") is
+# multiplied by this, so a watchdog does not fire on work that is merely slow and a
+# "has it stopped moving" window does not close before the movement starts. 20 is the
+# low end of memcheck's measured slowdown. This script owns the number.
+export SCRIB_TEST_TIME_SCALE=20
 export "$runner_var=valgrind"
 # --trace-children-skip: system helpers a test may spawn are not this tree's code.
+# --child-silent-after-fork: a fork's child writes no log of its own. Without it, every
+#   fork opened a log, and one that then exec'd a skipped helper (above) ended with no
+#   ERROR SUMMARY, which the verdict below must read as a process that died under
+#   memcheck: 23 such logs failed the first CI run (2026-12-04). A child that execs a
+#   traced program still gets that program's full log; what goes unchecked is only the
+#   few instructions between fork and exec.
 # --freelist-vol: freed blocks stay unallocatable (and flagged) for this many bytes of
 #   later frees; the default 20 MB is a few windows' worth, too short for an idle that
 #   fires after a teardown and a few more cases.
 # --malloc-fill / --free-fill: a stale read sees a recognisable pattern, not plausible
 #   data, so a program that survives the report still misbehaves visibly.
 export VALGRIND_OPTS="--tool=memcheck --trace-children=yes \
---trace-children-skip=/usr/*,/bin/*,/sbin/* \
+--trace-children-skip=/usr/*,/bin/*,/sbin/* --child-silent-after-fork=yes \
 --exit-on-first-error=yes --error-exitcode=99 \
 --undef-value-errors=no --leak-check=no \
 --malloc-fill=0xAA --free-fill=0xDD --freelist-vol=500000000 \
