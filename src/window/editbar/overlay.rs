@@ -418,8 +418,15 @@ mod gtk_integration_tests {
         );
         // Narrowed once mapped: a new window opens at its remembered size, whatever
         // default is asked for before it is shown.
-        crate::window::testkit::resize_mapped_window(&win, 420, 400);
-        until(Clock::Frame, "the window to narrow", || win.width() <= 420);
+        // Asked again until it lands: GDK-Win32 holds a resize to the minimum the
+        // window had BEFORE its toolbar re-wrapped, and that floor only falls once
+        // the narrower layout is measured, so one ask from far wider stops short.
+        until(Clock::Frame, "the window to narrow", || {
+            if win.width() > 420 {
+                crate::window::testkit::resize_mapped_window(&win, 420, 400);
+            }
+            win.width() <= 420
+        });
         drain_for(Clock::Frame, Duration::from_millis(300));
         st.editor.grab_focus();
 
