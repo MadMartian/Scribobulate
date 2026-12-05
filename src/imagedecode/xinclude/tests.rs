@@ -1056,7 +1056,7 @@ fn many_commas_leading_a_signature_are_bounded_by_the_budget() {
     );
     let started = std::time::Instant::now();
     assert_eq!(refused(&text), Some(Reason::TooLarge));
-    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert!(started.elapsed() < std::time::Duration::from_secs(7));
 }
 
 /// A context that expands no references (an `<?xml-stylesheet?>` pseudo-attribute)
