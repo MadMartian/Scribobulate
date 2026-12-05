@@ -281,8 +281,9 @@ fn a_replacement_expands_a_backreference_against_its_match() {
             .forward(&buf.start_iter())
             .map(|(ms, me, _)| (ms, me))
             .expect("the pattern matches the fixture");
-        match sc.replace(&mut ms, &mut me, replacement) {
-            Ok(()) => Ok(crate::saferizer::BufferText::of(&buf).into_string()),
+        match crate::saferizer::search_replace::replace(&sc, &mut ms, &mut me, replacement) {
+            Ok(true) => Ok(crate::saferizer::BufferText::of(&buf).into_string()),
+            Ok(false) => Err("the fixture's match was not a match".to_string()),
             Err(e) => Err(e.message().to_string()),
         }
     }

@@ -143,6 +143,35 @@ pub(crate) fn cell_row_y_h(
     (y, h)
 }
 
+/// Buffer-space `[top, bottom)` of the table ROW a cell sits on: the cell's border box,
+/// padding and border included. `None` while the cell has no placed box inside its table
+/// (the same still-settling state [`cell_row_y_h`] falls back on).
+///
+/// Not [`cell_row_y_h`]'s `(y, h)`, which is the cell's CONTENT box: a widget's
+/// coordinates start inside its padding and border, so a themed table's rows leave a
+/// band between one row's text and the next — 10 px of every 29 under the default
+/// theme (4 px padding and a 1 px border, top and bottom; MEASURED, GTK 4.6.9). A
+/// position in that band is on a row the reader can see, and the content boxes say it
+/// is on none. The table lays its cells' boxes edge to edge, so these bands do not
+/// leave one.
+fn cell_row_band(
+    view: &impl IsA<gtk::TextView>,
+    buffer: &gtk::TextBuffer,
+    tanchor: &gtk::TextChildAnchor,
+    label: &gtk::Label,
+) -> Option<(f32, f32)> {
+    let table = label.ancestor(crate::widgets::table::ScribTableWidget::static_type())?;
+    let bounds = label.compute_bounds(&table)?;
+    // The same sanity band as `cell_row_y_h`: a box outside the table's extent is a
+    // still-settling transform, not a row.
+    if bounds.height() <= 0.0 || bounds.y() < 0.0 || bounds.y() > table.height() as f32 {
+        return None;
+    }
+    let (table_top, _) = view.line_yrange(&buffer.iter_at_child_anchor(tanchor));
+    let top = table_top as f32 + bounds.y();
+    Some((top, top + bounds.height()))
+}
+
 /// Buffer-space `(y, height)` of ONE comment marker's chip row: the marker's anchor
 /// line, refined to the exact table row when the marker belongs to a table cell.
 ///
@@ -409,6 +438,62 @@ impl CodePreviewView {
         use gtk::subclass::prelude::*;
         self.imp().user_scrolling.set(false);
         self.imp().restore_target_line.set(Some(line));
+    }
+
+    /// The cells of the table on buffer `line` whose row holds the scroll position, in
+    /// the order the table lays them out; empty when `line` is not a table, or the
+    /// position is still on the table's first row. The inverse of
+    /// [`scroll_to_cell_offset`](Self::scroll_to_cell_offset), which puts a cell's row at
+    /// exactly that value, so a position read here and scrolled back to lands on the
+    /// same row rather than one above it.
+    ///
+    /// A table is ONE buffer line, so the line at the top says only "this table"; the
+    /// reader who scrolled down into a long table is somewhere inside it, and only the
+    /// row says where (TDD 23.16).
+    ///
+    /// The row is the one whose whole band ([`cell_row_band`]) holds the value, not the
+    /// one whose text does: the wheel, and above all a touchpad's pixel-by-pixel scroll,
+    /// leaves the value anywhere, and a third of a themed table's height is padding and
+    /// border between rows' text. MEASURED (GTK 4.6.9, the system theme, an 80-row
+    /// table): through the text boxes 819 of 2349 positions named the wrong row — no
+    /// row at all between two rows' text, which sent Back to the table's header.
+    pub(crate) fn cells_on_top_row(&self, line: i32) -> Vec<gtk::Label> {
+        let buffer = self.buffer();
+        let Some(tanchor) = buffer.iter_at_line(line).and_then(|it| it.child_anchor()) else {
+            return Vec::new();
+        };
+        let Some(value) = self.vadjustment().map(|a| a.value() as f32) else {
+            return Vec::new();
+        };
+        let anchor_off = buffer.iter_at_child_anchor(&tanchor).offset();
+        let (table_top, _) = self.line_yrange(&buffer.iter_at_child_anchor(&tanchor));
+        let rows: Vec<((f32, f32), gtk::Label)> = crate::preview::cell_search_targets(self)
+            .into_iter()
+            .filter(|(off, _)| *off == anchor_off)
+            .map(|(_, label)| {
+                let band = cell_row_band(self, &buffer, &tanchor, &label).unwrap_or_else(|| {
+                    let (y, h) = cell_row_y_h(self, &buffer, &tanchor, &label);
+                    (y, y + h)
+                });
+                (band, label)
+            })
+            .collect();
+        // Half a pixel of slack: a row put there is put at a whole-pixel value.
+        let probe = value + 0.5;
+        let top_row = rows
+            .iter()
+            .map(|((top, bottom), _)| (*top, *bottom))
+            .find(|(top, bottom)| *top <= probe && probe < *bottom)
+            .map(|(top, _)| top);
+        match top_row {
+            // The header row's band starts at the table's own top.
+            Some(row_top) if row_top > table_top as f32 => rows
+                .into_iter()
+                .filter(|((top, _), _)| *top == row_top)
+                .map(|(_, label)| label)
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Scroll a table-**cell** match to its own row, not merely the table's top.

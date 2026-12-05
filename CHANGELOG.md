@@ -20,7 +20,8 @@ Linux and Windows form; on macOS, Ctrl becomes Cmd.
   the theme's addition colours, removed text struck through), and listed in the
   annotations sidebar. Its card quotes what it replaces and with what, lets you edit
   the suggested text and its note, and offers **Accept edit** and **Reject**, each one
-  undoable step. Copying from the page gives the text as it would read once the edits
+  undoable step. Text that would end the suggestion early (`~~}` or `++}`) is
+  refused with a note rather than altered. Copying from the page gives the text as it would read once the edits
   are accepted, and PDF and HTML export draw the same colours. Every built-in theme has
   its own suggestion colours.
 - **Follow-ups.** A comment's card offers **Add Follow-up**, which writes your reply
@@ -63,6 +64,8 @@ Linux and Windows form; on macOS, Ctrl becomes Cmd.
   returns to the previous match and, from the first, to where you were reading.
 - **File dialogs remember their folder.** Open, Save As and Export start in the folder
   you last picked a file from, across restarts, rather than the active document's.
+- **A wider first window.** A new window opens wide enough for the default toolbar to
+  sit on one row.
 
 ### Fixed
 
@@ -76,6 +79,17 @@ Linux and Windows form; on macOS, Ctrl becomes Cmd.
 - **Status bar.** Pasting over a select-all no longer leaves the old selection's count
   standing.
 - **Memory.** A closed tab no longer keeps its document and undo history in memory.
+- **Horizontal Bar** over a selection keeps the selected text and puts the rule on its own
+  line below it.
+- **Find** no longer opens the Annotate pop-up over the match it selects on the page.
+- **Outline filter.** Escape returns the keyboard to the document you were in.
+- **Task List** is drawn as a plain icon; on Linux it showed as a coloured emoji.
+- **Shortcuts.** A shortcut whose command isn't available no longer falls through to the
+  text box's own meaning: Ctrl+/ with nothing selected no longer selects the whole
+  document, and Alt+Left no longer swaps words.
+- **Replace All** with nothing to replace no longer closes the app.
+- **Go To Line** is unavailable while the find bar has the keyboard, as it is everywhere
+  else outside the editor.
 
 ### Platform-specific
 

@@ -37,6 +37,8 @@ pub(crate) use click_activation::ClickActivation;
 
 pub(crate) mod scrollpos;
 
+pub(crate) mod search_replace;
+
 pub(crate) mod viewport;
 
 pub(crate) mod popover_anchor;

@@ -12,7 +12,7 @@
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.41 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
-| 11 | Find & replace | 11.1 – 11.21 |
+| 11 | Find & replace | 11.1 – 11.22 |
 | 12 | Document outline | 12.1 – 12.29 |
 | 13 | Preview zoom | 13.1 – 13.12 |
 | 14 | Show Unsafe Images | 14.1 – 14.10 |
@@ -1579,8 +1579,9 @@
 - **Given** edit or split mode, with the editor pane focused
 - **When** the user invokes View ▸ Go To Line… (menu, toolbar, or its shortcut where the platform's keymap gives it one) and enters a line number
 - **Then** a small dialog prompts for a line number, pre-filled with the caret's current line; confirming moves the caret to the start of that line and scrolls it into view, clamping an out-of-range number to the first/last line
-- **And given** pure-preview mode (no editor pane), or edit/split mode with focus outside the editor (e.g. the preview pane, find bar, or a menu/popover)
+- **And given** pure-preview mode (no editor pane), or edit/split mode with focus outside the editor (e.g. the preview pane or the find bar, or a menu or popover opened from there)
 - **Then** the command is disabled (menu item, toolbar button, and accelerator all inert) — there is no editor caret to place in preview mode, and no unambiguous "the editor" target without editor focus in split mode
+- **And** a menu opened from the editor (the View menu itself) is not leaving the editor, so it still offers the command
 
 ### 9.33 Ctrl+Home and Ctrl+End reach the ends of a document however large it is
 - **Given** edit or split mode with the editor pane focused, and a document large enough that GTK has not finished laying out every line — a freshly opened or reloaded one of tens of thousands of lines
@@ -2246,6 +2247,11 @@
 - **Then** the search steps to the next or previous match exactly as the bar's own buttons do, in the pane 11.19 names
 - **And when** the find bar is closed, or open with nothing typed in it
 - **Then** the command opens the find bar with its field focused, as Find does: there is nothing to step to yet
+
+### 11.22 Replace All with nothing to replace is harmless
+- **Given** the replace row in use on the editor, with a search that matches nothing — including straight after a Replace All that replaced every match
+- **When** the reader invokes Replace All
+- **Then** the document is unchanged, the application keeps running, and the footer reports "0 replacements made", the same notice 11.17 uses for any count, so the reader learns there was nothing to replace rather than seeing nothing happen
 
 ## 12. Document outline
 
@@ -4420,6 +4426,8 @@ created by an act of navigation, and traversing history is not one of them.**
 - **And** Forward returns to the match Back left
 - **And** when Back or Forward lands on a match the find field still finds there, that match becomes Find's current one, marked as a step would mark it, so the next Find Next goes to the match after it and Find Previous to the one before; when the search has changed or the match is gone, Find carries on from where it was, and neither case records history (23.3)
 - **And** a jump that lands on the match the reader is already on adds no entry
+- **And** each match is its own entry wherever it sits: two matches in one table are two entries, and Back or Forward onto a match in a table scrolls to that match's cell, not to the table's top; where the reader was before the search is where they were however they got there — the wheel, the scrollbar or the page and arrow keys — and to the row they were reading when that was inside a table
+- **And** in the side-by-side view, a reader who was reading the editor (the pane they last scrolled or clicked in) returns to the editor's line at the top and its caret, as in the editor-only view, with the preview following
 - **And** typing in the find field, which only highlights the matches, records nothing, and neither does Replace All
 - **And** a match's entry is a position in the document, so an edit between the jump and the Back press can shift where it lands by the edited amount, as a reading position does (Document-Reference CAM row 6)
 
