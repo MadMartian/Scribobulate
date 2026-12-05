@@ -3383,7 +3383,8 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **Given** the card of a suggested addition `{++text++}` or replacement `{~~old~>new~~}` is open
 - **When** the reader chooses Edit Suggestion
 - **Then** the added text becomes a field in the card's place holding it as written in the file — formatting marks included — with Save and Cancel beneath; on Save the file's added text (`text`, or `new`) is replaced by what was typed and nothing else changes — the old side, the note and the rest of the document are untouched — the page shows the new text, and the card stays open on the edited suggestion; one Undo restores it
-- **And** what was typed cannot end the construct early: a typed closer (`++}`, `~~}`) is written so it no longer closes, and a line break is written as a space; a replacement saved empty proposes nothing (`{~~old~>~~}`), while an addition saved empty writes nothing
+- **And** what was typed is never altered to fit: text holding the construct's own closer (`++}` for an addition, `~~}` for a replacement), which CriticMarkup has no way to escape, is refused — Save writes nothing, the card stays open on the field with the text exactly as typed, and a message under it says the closer would end the suggestion early, until the reader changes the text or cancels
+- **And** a line break is written as a space, as in every comment field (17.56); a replacement saved empty proposes nothing (`{~~old~>~~}`), while an addition saved empty writes nothing
 - **And** Cancel writes nothing and brings the card back as it was; a deletion and a highlight offer no Edit Suggestion
 
 ### 17.79 A selection can become a suggested addition, replacement or deletion

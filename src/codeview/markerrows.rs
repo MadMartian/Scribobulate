@@ -214,18 +214,26 @@ fn append_edit_remove_controls(
     stack.set_vhomogeneous(true);
     stack.add_named(&read_page, Some(READ_PAGE));
 
-    let note_field = add_edit_page(&stack, NOTE_PAGE, &m.comment, card, sink.clone(), {
-        let construct = construct.clone();
-        move |text: String| {
-            let body = body_rel.clone()?;
-            // An empty note writes nothing; Remove is how a comment goes.
-            (!text.trim().is_empty()).then(|| AnnotationEdit::EditComment {
-                construct: construct.clone(),
-                body,
-                text,
-            })
-        }
-    });
+    let note_field = add_edit_page(
+        &stack,
+        NOTE_PAGE,
+        &m.comment,
+        card,
+        sink.clone(),
+        |_| None,
+        {
+            let construct = construct.clone();
+            move |text: String| {
+                let body = body_rel.clone()?;
+                // An empty note writes nothing; Remove is how a comment goes.
+                (!text.trim().is_empty()).then(|| AnnotationEdit::EditComment {
+                    construct: construct.clone(),
+                    body,
+                    text,
+                })
+            }
+        },
+    );
     wire_open_page(&edit, &stack, NOTE_PAGE, &note_field);
 
     // A suggested addition or replacement can have what it adds rewritten (TDD 17.78),
@@ -245,16 +253,29 @@ fn append_edit_remove_controls(
         let edit_suggestion = gtk::Button::with_label(EDIT_SUGGESTION);
         // First in the suggestion's row: it changes the suggestion short of settling it.
         change_row.prepend(&edit_suggestion);
-        let field = add_edit_page(&stack, SUGGESTION_PAGE, &written, card, sink.clone(), {
-            let construct = construct.clone();
-            move |text: String| {
-                Some(AnnotationEdit::EditSuggestion {
-                    construct: construct.clone(),
-                    side: side.clone(),
-                    text,
-                })
-            }
-        });
+        // A replacement has an old side; an addition has none.
+        let closer = crate::annotate::suggest::added_side_closer(
+            m.suggestion.as_ref().is_some_and(|s| s.old.is_some()),
+        );
+        let refuse = move |text: &str| crate::annotate::suggest::added_side_refusal(text, closer);
+        let field = add_edit_page(
+            &stack,
+            SUGGESTION_PAGE,
+            &written,
+            card,
+            sink.clone(),
+            refuse,
+            {
+                let construct = construct.clone();
+                move |text: String| {
+                    Some(AnnotationEdit::EditSuggestion {
+                        construct: construct.clone(),
+                        side: side.clone(),
+                        text,
+                    })
+                }
+            },
+        );
         crate::a11y::name_field(&field, "Suggested text");
         wire_open_page(&edit_suggestion, &stack, SUGGESTION_PAGE, &field);
     }
@@ -280,10 +301,15 @@ const SUGGESTION_PAGE: &str = "edit-suggestion";
 pub(crate) const EDIT_NOTE: &str = "Edit Note";
 /// The label of the control that rewrites what a suggested addition or replacement adds.
 pub(crate) const EDIT_SUGGESTION: &str = "Edit Suggestion";
+/// The widget name of an edit page's refusal message (TDD 17.78), for tests to find it.
+pub(crate) const REFUSAL_LABEL: &str = "scrib-edit-refusal";
 
 /// Add an in-place editor page named `name` to `stack`, pre-filled with `initial`: the
 /// field with Save / Cancel under it. `build` turns the typed text into the edit to make,
-/// or `None` to write nothing. Returns the field, for the control that opens the
+/// or `None` to write nothing. `refuse` names why the typed text cannot be saved as it
+/// is, or `None`: a refused Save writes nothing, keeps the card open on the field with
+/// the text exactly as typed, and says why under it (TDD 17.78) — it never alters the
+/// text to make it fit. Returns the field, for the control that opens the
 /// page to focus.
 ///
 /// Save (or Enter — the shared `CommentEntry` wires both, so neither can be forgotten)
@@ -310,11 +336,29 @@ fn add_edit_page(
     initial: &str,
     card: &AnnotationCard,
     sink: AnnotationSink,
+    refuse: impl Fn(&str) -> Option<String> + 'static,
     build: impl Fn(String) -> Option<AnnotationEdit> + 'static,
 ) -> sourceview::View {
+    // Why the last Save was refused. An alert, so a screen reader speaks it at once while
+    // the focus stays in the field.
+    let refusal = gtk::Label::builder()
+        .accessible_role(gtk::AccessibleRole::Alert)
+        .wrap(true)
+        .xalign(0.0)
+        .visible(false)
+        .build();
+    refusal.add_css_class("error");
+    refusal.set_widget_name(REFUSAL_LABEL);
     let ce = CommentEntry::new(initial, {
         let card = card.clone();
+        let refusal = refusal.clone();
         move |text: &str| {
+            if let Some(why) = refuse(text) {
+                refusal.set_label(&why);
+                refusal.set_visible(true);
+                return;
+            }
+            refusal.set_visible(false);
             let view = card.view();
             card.dismiss();
             let Some(edit) = build(text.to_string()) else {
@@ -340,12 +384,19 @@ fn add_edit_page(
     ebtns.append(&cancel);
     let page = gtk::Box::new(gtk::Orientation::Vertical, 4);
     page.append(&ce.area);
+    page.append(&refusal);
     page.append(&ebtns);
+    // The reason stands only for the text it was given about.
+    ce.field.buffer().connect_changed({
+        let refusal = refusal.clone();
+        move |_| refusal.set_visible(false)
+    });
     stack.add_named(&page, Some(name));
     {
         let stack = stack.clone();
         let entry = ce.field.clone();
         let original = initial.to_string();
+        let refusal = refusal.clone();
         cancel.connect_clicked(move |_| {
             // Deferred (GTK4Rs/AP-30): flipping the stack mutates this button's own
             // ancestor while its press gesture is still active, which GTK reports as
@@ -353,7 +404,9 @@ fn add_edit_page(
             let stack = stack.clone();
             let entry = entry.clone();
             let original = original.clone();
+            let refusal = refusal.clone();
             glib::idle_add_local_once(move || {
+                refusal.set_visible(false);
                 crate::widgets::comment_entry::open_comment(&entry, &original);
                 stack.set_visible_child_name(READ_PAGE);
             });
