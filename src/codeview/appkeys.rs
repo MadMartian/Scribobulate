@@ -61,11 +61,33 @@ pub(crate) fn wire_app_owned_keys(pane: &gtk::TextView) {
             let Some(trigger) = gtk::ShortcutTrigger::parse_string(key) else {
                 continue;
             };
+            if is_focus_escape(&trigger) {
+                continue;
+            }
             let action = gtk::CallbackAction::new(swallow_declined_app_key);
             controller.add_shortcut(gtk::Shortcut::new(Some(trigger), Some(action)));
         }
     }
     pane.add_controller(controller);
+}
+
+/// GTK's own way out of a text view from the keyboard, on every platform: Tab inserts a
+/// tab there, so `GtkTextView` binds Ctrl+Tab and Ctrl+Shift+Tab to `move-focus`
+/// (`gtktextview.c` `add_tab_bindings`, GTK 4.6.9). Where the keymap also binds them
+/// (Next / Previous Tab on Linux and Windows) and the command is unavailable — one tab
+/// open — the key must still reach that binding; swallowing it would leave a keyboard
+/// user with no way out of the editor. macOS binds neither keystroke.
+const FOCUS_ESCAPES: [&str; 3] = [
+    "<Control>Tab",
+    "<Control><Shift>Tab",
+    "<Control><Shift>ISO_Left_Tab",
+];
+
+/// Whether `trigger` is one of [`FOCUS_ESCAPES`].
+fn is_focus_escape(trigger: &gtk::ShortcutTrigger) -> bool {
+    FOCUS_ESCAPES.iter().any(|accel| {
+        gtk::ShortcutTrigger::parse_string(accel).is_some_and(|escape| escape.equal(trigger))
+    })
 }
 
 /// The shortcuts' one action: consume the key when the pane owns it, so no built-in
@@ -137,6 +159,56 @@ mod gtk_integration_tests {
             .map_or(0, |(start, end)| end.offset() - start.offset())
     }
 
+    /// **The pane never stands between Ctrl+Tab and GTK's way out of it.** Tab types a
+    /// tab in a text view, so `GtkTextView`'s own Ctrl+Tab / Ctrl+Shift+Tab `move-focus`
+    /// binding is a keyboard user's only exit from the editor: the application's
+    /// controller holds neither keystroke, and the pane's own binding for each moves
+    /// focus off the editor.
+    /// Mutation check: dropping the `is_focus_escape` skip fails the first assertion.
+    #[gtktest::test]
+    fn the_pane_leaves_ctrl_tab_to_move_focus_out_of_the_editor() {
+        let (_buf, editor) = crate::window::build_tab_editor("");
+        let editor: gtk::TextView = editor.upcast();
+        editor.buffer().set_text("Some text.\n");
+        let next = gtk::Button::with_label("next");
+        let row = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        row.append(&editor);
+        row.append(&next);
+        let window = gtk::Window::new();
+        window.set_default_size(400, 300);
+        window.set_child(Some(&row));
+        window.present();
+        let ours = shortcut_controllers(&editor)
+            .into_iter()
+            .find(|c| c.name().as_deref() == Some(CONTROLLER_NAME))
+            .expect("the editor carries the application-owned-keys controller");
+        for accel in ["<Control>Tab", "<Control><Shift>Tab"] {
+            assert!(
+                shortcut_for(&ours, accel).is_none(),
+                "{accel} must not be swallowed at the pane: it is the way out of the editor"
+            );
+            editor.grab_focus();
+            crate::testpump::until(crate::testpump::Clock::Idle, "the editor to focus", || {
+                editor.has_focus()
+            });
+            let builtin = shortcut_controllers(&editor)
+                .into_iter()
+                .filter(|c| c.name().as_deref() != Some(CONTROLLER_NAME))
+                .find_map(|c| shortcut_for(&c, accel))
+                .unwrap_or_else(|| panic!("GtkTextView binds {accel} to move-focus"));
+            let args = builtin.arguments();
+            builtin
+                .action()
+                .expect("a binding with an action")
+                .activate(gtk::ShortcutActionFlags::empty(), &editor, args.as_ref());
+            assert!(
+                !editor.has_focus(),
+                "{accel} moves the focus out of the editor"
+            );
+        }
+        window.destroy();
+    }
+
     /// **Comment's shortcut, declined with nothing selected, does not select the
     /// document** — in the editor and in the preview (TDD 17.23).
     ///
@@ -202,7 +274,8 @@ mod gtk_integration_tests {
     }
 
     /// **Every keystroke the keymap binds is held**, so a collision nobody listed —
-    /// Ctrl+\, F7, Alt+Left, Ctrl+Tab — is covered as well as Comment's.
+    /// Ctrl+\, F7, Alt+Left — is covered as well as Comment's; except GTK's focus
+    /// escapes, which are left to the pane (`FOCUS_ESCAPES`).
     #[gtktest::test]
     fn every_bound_keystroke_is_held_at_the_pane() {
         let preview = CodePreviewView::new();
@@ -213,6 +286,10 @@ mod gtk_integration_tests {
             .expect("the controller");
         for (command, keys) in crate::keymap::active().entries() {
             for key in keys {
+                let trigger = gtk::ShortcutTrigger::parse_string(key).expect("the key parses");
+                if is_focus_escape(&trigger) {
+                    continue;
+                }
                 assert!(
                     shortcut_for(&ours, key).is_some(),
                     "{command}'s {key} must stop at the pane when declined"
