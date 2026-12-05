@@ -15,7 +15,7 @@
 # Homebrew aliases each, so "49 dylibs" counts paths and overcounts files.
 #
 # WHAT IT IS STILL NOT: notarized. The signature below is ad-hoc, so Gatekeeper refuses
-# the bundle on any Mac that did not build it and tells the user it is "damaged". That is
+# the bundle on any Mac that did not build it ("Not Opened ... Apple could not verify"). That is
 # a deferred scope decision rather than an oversight, and the run announces it — see the
 # note printed at the end, and packaging/macos/README.md.
 #
@@ -521,8 +521,8 @@ echo "   open '$APP' --args path/to/document.md"
 # The bundle is self-contained (verify-selfcontained.sh gates that), so it carries its own
 # GTK runtime and needs no Homebrew on the recipient's machine. It is NOT notarized, and
 # the signature above is ad-hoc, so Gatekeeper refuses it on any machine that did not
-# build it -- reported to the user as "is damaged and can't be opened", which is a
-# security decision wearing the words of a corrupt download.
+# build it -- "Not Opened. Apple could not verify ... is free of malware", offering Move to
+# Trash, which is a security decision that steers the user to delete a sound download.
 #
 # This prints unconditionally and on success, which is the point: a limitation mentioned
 # only in a README is one the person holding the .app has already walked past. When
@@ -531,6 +531,7 @@ echo "   open '$APP' --args path/to/document.md"
 # the other way.
 echo
 echo "   NOTE: ad-hoc signed, not notarized. On any Mac that did not build it, this"
-echo "   bundle is refused by Gatekeeper and reported as \"damaged\". It is not damaged."
-echo "   The recipient must override that decision deliberately: right-click > Open, or"
+echo "   bundle is refused by Gatekeeper (\"Not Opened ... Apple could not verify\")."
+echo "   The recipient must override that decision deliberately: Done, then System"
+echo "   Settings > Privacy & Security > Open Anyway, or"
 echo "   xattr -dr com.apple.quarantine '<bundle>'."

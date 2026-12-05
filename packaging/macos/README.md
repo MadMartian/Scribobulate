@@ -175,31 +175,36 @@ when the librsvg the SVG loader bound is the staged file
 If the build stops there, run `brew upgrade librsvg` and build again. The gate runs on
 its own as well: `verify-librsvg.sh <.app | librsvg-2.2.dylib>`, and `--self-test`.
 
-### It is not notarized, and the recipient is told it is "damaged"
+### It is not notarized, so Gatekeeper refuses the first launch
 
 This is the remaining gap, and it is a deferred scope decision rather than an oversight.
 `bundle.sh` signs ad-hoc (`codesign --sign -`), which is enough to launch on the machine
 that built it. It is **not** a Developer ID signature and there is no notarization, so
 Gatekeeper refuses the bundle anywhere else.
 
-**What the recipient actually sees** — measured, with `com.apple.quarantine` set, which is
-what a download or an AirDrop applies: macOS reports *"Scribobulate.app is damaged and
-can't be opened. You should move it to the Trash."* `spctl -a -t exec` rejects the `.app`
-and `spctl -a -t open` rejects the `.dmg` (`source=no usable signature`). **The app is not
-damaged.** That sentence is Gatekeeper's wording for "signed by an identity I do not
-trust", and it is actively misleading: it sends the user to the Trash when the issue is a
-signing identity.
+**What the recipient actually sees** — measured on macOS 26 with `com.apple.quarantine`
+set, which is what a download or an AirDrop applies: *"“Scribobulate.app” Not Opened.
+Apple could not verify “Scribobulate.app” is free of malware that may harm your Mac or
+compromise your privacy."*, with **Move to Trash** and **Done**. `spctl -a -t exec`
+rejects the `.app` and `spctl -a -t open` rejects the `.dmg` (`source=no usable
+signature`). Nothing is wrong with the app: Gatekeeper is refusing an identity it does not
+trust, and Move to Trash is the wrong answer. (An earlier macOS reported the same refusal
+as *"is damaged and can't be opened"*, which is more misleading still.)
 
 **The way in, which is an override of a security decision rather than a trick.** The
 recipient is deliberately overruling their OS, and should know that is what they are
 doing:
 
+Choose **Done**, then **System Settings ▸ Privacy & Security ▸ Open Anyway**, and confirm.
+That records a per-app exception (the top-level README gives the same steps). From a
+terminal, the equivalent is:
+
 ```bash
 xattr -dr com.apple.quarantine /Applications/Scribobulate.app
 ```
 
-or, without a terminal: right-click the app ▸ **Open** ▸ **Open**, which records a
-per-app exception.
+Right-click ▸ **Open** no longer bypasses the refusal on current macOS; it shows the same
+dialog.
 
 Closing this needs a Developer ID Application certificate (a paid Apple Developer
 enrolment, bound to a legal identity), `codesign --options runtime`, `notarytool submit`

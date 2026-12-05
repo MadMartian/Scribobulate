@@ -221,7 +221,8 @@ pub(crate) fn usage_text() -> String {
          \x20 {switch} NAME          Use the instance called NAME, with its own windows and saved state\n\
          \x20 -V, --version            Print the version and exit\n\
          \x20 -h, --help               Print this help and exit\n\
-         \x20 --help-gapplication      Show the toolkit's application options\n",
+         \x20 --help-gapplication      Show the toolkit's application options\n\
+         \x20 --                       End the options; a FILE after it may begin with a dash\n",
         switch = crate::instance::SWITCH,
     )
 }
@@ -321,6 +322,7 @@ mod option_argument_tests {
             crate::instance::SWITCH,
             "-V, --version",
             "-h, --help",
+            "  --  ",
         ] {
             assert!(usage.contains(opt), "usage omits {opt}:\n{usage}");
         }
