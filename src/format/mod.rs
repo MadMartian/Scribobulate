@@ -35,6 +35,8 @@
 //! * **Horizontal Rule**: insert a `---` thematic break on its own line, with a
 //!   blank line above it whenever the line above holds text (`text\n---` is a setext
 //!   H2 underline, not a rule).  This is an insertion, not a wrap, so it has no toggle.
+//!   With a selection it never replaces the selected text: the rule goes below the
+//!   last spanned line and the selection is kept.
 //!
 //! ## Block commands inside a container
 //!

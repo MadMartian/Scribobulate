@@ -11,7 +11,7 @@
 | 7 | Window & layout | 7.0b – 7.30 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.41 |
-| 10 | Markdown formatting commands | 10.1 – 10.27 |
+| 10 | Markdown formatting commands | 10.1 – 10.28 |
 | 11 | Find & replace | 11.1 – 11.21 |
 | 12 | Document outline | 12.1 – 12.29 |
 | 13 | Preview zoom | 13.1 – 13.12 |
@@ -2054,6 +2054,11 @@
 - **When** it lands in the editor
 - **Then** none of 10.13, 10.25 or 10.26 acts on it: the text lands **verbatim and complete**, every line of a pasted block arriving, the last included, whether or not the copied region carried syntax highlighting and whether or not the destination line is itself a list item
 - **Rationale** a same-app paste arrives as several insertions, one of which is a bare newline, so "the inserted text is a newline" is not a test for "the user pressed Enter" (GTK4Rs/AP-73)
+
+### 10.28 Horizontal Bar never deletes selected text
+- **Given** text selected in the editor, on one line or across several
+- **When** the user invokes Horizontal Bar (menu, toolbar, overlay, or shortcut)
+- **Then** the selected text stays exactly as it was, still selected, and the `---` rule is inserted on its own line below the last line the selection spans (with the blank line 10.5 requires above it)
 
 ---
 
