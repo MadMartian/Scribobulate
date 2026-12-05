@@ -181,6 +181,10 @@ pub(crate) enum Icon {
     FormatListUnordered,
     /// Format ▸ Numbered List.
     FormatListOrdered,
+    /// Format ▸ Task List. APP-OWNED and bundled: no common theme names a checklist
+    /// glyph, and the text glyph it replaces (U+2611) drew from the colour-emoji font
+    /// on Linux, a filled blue box that ignored the theme (TDD 9.31).
+    TaskList,
     /// Format ▸ Increase Indent.
     FormatIndentMore,
     /// Format ▸ Decrease Indent.
@@ -279,6 +283,7 @@ impl Icon {
             Icon::FormatTextSubscript => "format-text-subscript-symbolic",
             Icon::FormatListUnordered => "format-list-unordered-symbolic",
             Icon::FormatListOrdered => "format-list-ordered-symbolic",
+            Icon::TaskList => "scribobulate-task-list-symbolic",
             Icon::FormatIndentMore => "format-indent-more-symbolic",
             Icon::FormatIndentLess => "format-indent-less-symbolic",
             Icon::InsertImage => "insert-image-symbolic",
@@ -383,7 +388,8 @@ impl Icon {
             Icon::FormatTextSuperscript => Some(Icon::FormatTextSubscript),
             Icon::FormatTextSubscript => Some(Icon::FormatListUnordered),
             Icon::FormatListUnordered => Some(Icon::FormatListOrdered),
-            Icon::FormatListOrdered => Some(Icon::FormatIndentMore),
+            Icon::FormatListOrdered => Some(Icon::TaskList),
+            Icon::TaskList => Some(Icon::FormatIndentMore),
             Icon::FormatIndentMore => Some(Icon::FormatIndentLess),
             Icon::FormatIndentLess => Some(Icon::InsertImage),
             Icon::InsertImage => Some(Icon::ViewGrid),
@@ -479,6 +485,9 @@ impl Icon {
             | Icon::FocusHere
             | Icon::EditFind
             | Icon::EditFindReplace
+            // A Format command, so `format_button` still checks it, but bundled under
+            // an app-owned name: it resolves everywhere, and a miss is a defect.
+            | Icon::TaskList
             | Icon::MediaPlaybackPause => Resolution::MustResolve,
             Icon::FormatTextBold
             | Icon::FormatTextItalic

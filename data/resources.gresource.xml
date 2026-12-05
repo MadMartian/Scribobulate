@@ -87,6 +87,7 @@
     <file>scalable/actions/scribobulate-annotate-replace-symbolic.svg</file>
     <file>scalable/actions/scribobulate-annotate-delete-symbolic.svg</file>
     <file>scalable/actions/scribobulate-focus-here-symbolic.svg</file>
+    <file>scalable/actions/scribobulate-task-list-symbolic.svg</file>
     <file>scalable/emblems/emblem-synchronizing-symbolic.svg</file>
     <!--
       The application icon. Sits at the freedesktop path an app icon belongs at,
