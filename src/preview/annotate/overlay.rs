@@ -727,13 +727,26 @@ pub(crate) fn wire_annotation_overlay(
     // Commit: read the captured span + comment, create, then hide. `CommentEntry` wires
     // this to BOTH Enter and the Save button, so the two routes cannot diverge — the
     // defect recorded on the third copy of this surface.
+    // Set once the field exists (below); the commit only runs after that.
+    let refusal: Rc<RefCell<Option<gtk::Label>>> = Rc::new(RefCell::new(None));
     let card = CommentEntry::new("", {
         let view = view.downgrade();
         let pending = pending.clone();
         let dismiss_entry = dismiss_entry.clone();
         let kind = kind.clone();
+        let refusal = refusal.clone();
         move |text: &str| {
             let Some(v) = view.upgrade() else { return };
+            // A suggestion holding its own closer is refused, not altered (TDD 17.79):
+            // nothing is written, the card stays open on the text as typed, and says why.
+            if let crate::preview::annotate::AnnotateKind::Suggest(k) = kind.get() {
+                if let Some(why) = crate::annotate::suggest::new_suggestion_refusal(k, text) {
+                    if let Some(label) = refusal.borrow().as_ref() {
+                        crate::widgets::comment_entry::refuse(label, &why);
+                    }
+                    return;
+                }
+            }
             // The selection was resolved into source space when the card was RAISED, so
             // nothing here consults a map that may have been replaced since.
             // `apply_annotation_edit` re-locates the target in the live source and
@@ -761,7 +774,13 @@ pub(crate) fn wire_annotation_overlay(
     card.style_as_card();
     let entry = card.field.clone();
     let hint = card.hint();
-    bar.append(&card.area);
+    // The field with the reason a Save was refused under it (TDD 17.79).
+    let refusal_label = crate::widgets::comment_entry::refusal_label(&card.field);
+    refusal.replace(Some(refusal_label.clone()));
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    column.append(&card.area);
+    column.append(&refusal_label);
+    bar.append(&column);
     bar.append(&card.save);
     bar.append(&card.close);
 

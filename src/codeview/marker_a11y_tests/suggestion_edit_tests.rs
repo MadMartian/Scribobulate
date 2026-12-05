@@ -121,7 +121,7 @@ fn a_typed_closer_is_refused_and_the_text_kept() {
         "the typed text is untouched"
     );
     let why = find_descendant_where::<gtk::Label>(&card(&view), |l| {
-        l.widget_name() == crate::codeview::markerrows::REFUSAL_LABEL && l.is_mapped()
+        l.widget_name() == crate::widgets::comment_entry::REFUSAL_LABEL && l.is_mapped()
     })
     .expect("the edit page shows a refusal message");
     assert!(

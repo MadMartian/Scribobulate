@@ -9,6 +9,8 @@ use super::markers::{AnnotationEdit, AnnotationSink, MarkerData};
 use crate::widgets::comment_entry::CommentEntry;
 use gtk::glib;
 use gtk::prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// The card's corner **×** — the pointer affordance for dismissing it, in the top-right
 /// corner where a tool window puts its close control.
@@ -301,8 +303,6 @@ const SUGGESTION_PAGE: &str = "edit-suggestion";
 pub(crate) const EDIT_NOTE: &str = "Edit Note";
 /// The label of the control that rewrites what a suggested addition or replacement adds.
 pub(crate) const EDIT_SUGGESTION: &str = "Edit Suggestion";
-/// The widget name of an edit page's refusal message (TDD 17.78), for tests to find it.
-pub(crate) const REFUSAL_LABEL: &str = "scrib-edit-refusal";
 
 /// Add an in-place editor page named `name` to `stack`, pre-filled with `initial`: the
 /// field with Save / Cancel under it. `build` turns the typed text into the edit to make,
@@ -339,26 +339,18 @@ fn add_edit_page(
     refuse: impl Fn(&str) -> Option<String> + 'static,
     build: impl Fn(String) -> Option<AnnotationEdit> + 'static,
 ) -> sourceview::View {
-    // Why the last Save was refused. An alert, so a screen reader speaks it at once while
-    // the focus stays in the field.
-    let refusal = gtk::Label::builder()
-        .accessible_role(gtk::AccessibleRole::Alert)
-        .wrap(true)
-        .xalign(0.0)
-        .visible(false)
-        .build();
-    refusal.add_css_class("error");
-    refusal.set_widget_name(REFUSAL_LABEL);
+    // Set once the field exists (below); the commit only runs after that.
+    let refusal: Rc<RefCell<Option<gtk::Label>>> = Rc::new(RefCell::new(None));
     let ce = CommentEntry::new(initial, {
         let card = card.clone();
         let refusal = refusal.clone();
         move |text: &str| {
             if let Some(why) = refuse(text) {
-                refusal.set_label(&why);
-                refusal.set_visible(true);
+                if let Some(label) = refusal.borrow().as_ref() {
+                    crate::widgets::comment_entry::refuse(label, &why);
+                }
                 return;
             }
-            refusal.set_visible(false);
             let view = card.view();
             card.dismiss();
             let Some(edit) = build(text.to_string()) else {
@@ -384,13 +376,11 @@ fn add_edit_page(
     ebtns.append(&cancel);
     let page = gtk::Box::new(gtk::Orientation::Vertical, 4);
     page.append(&ce.area);
-    page.append(&refusal);
+    let refusal_label = crate::widgets::comment_entry::refusal_label(&ce.field);
+    refusal.replace(Some(refusal_label.clone()));
+    page.append(&refusal_label);
     page.append(&ebtns);
-    // The reason stands only for the text it was given about.
-    ce.field.buffer().connect_changed({
-        let refusal = refusal.clone();
-        move |_| refusal.set_visible(false)
-    });
+    let refusal = refusal_label;
     stack.add_named(&page, Some(name));
     {
         let stack = stack.clone();

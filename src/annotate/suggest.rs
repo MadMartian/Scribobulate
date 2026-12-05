@@ -9,8 +9,8 @@
 //!
 //! A typed closer is different: CriticMarkup has no escape, so there is no lossless way
 //! to write one inside the construct. Rewriting an existing suggestion REFUSES such text
-//! ([`added_side_refusal`], TDD 17.78) rather than altering what the reader typed. A new
-//! suggestion (17.79) still breaks the closer with a space.
+//! ([`added_side_refusal`], TDD 17.78) rather than altering what the reader typed, and so
+//! does writing a new one ([`new_suggestion_refusal`], TDD 17.79).
 
 use super::scan::{DEL_CLOSE, DEL_OPEN, INS_CLOSE, INS_OPEN, SUB_ARROW, SUB_CLOSE, SUB_OPEN};
 use std::ops::Range;
@@ -58,6 +58,16 @@ pub(crate) fn added_side_refusal(text: &str, closer: &str) -> Option<String> {
     text.contains(closer).then(|| {
         format!("Can't save: \u{201c}{closer}\u{201d} would end the suggestion early. Change it, or Cancel.")
     })
+}
+
+/// [`added_side_refusal`] for a new suggestion of `kind` (TDD 17.79): an addition may not
+/// hold `++}`, a replacement `~~}`; a deletion types nothing, so nothing refuses it.
+pub(crate) fn new_suggestion_refusal(kind: SuggestKind, text: &str) -> Option<String> {
+    match kind {
+        SuggestKind::Add => added_side_refusal(text, INS_CLOSE),
+        SuggestKind::Replace => added_side_refusal(text, SUB_CLOSE),
+        SuggestKind::Delete => None,
+    }
 }
 
 /// Rewrite the added side `side` of the suggestion starting at `construct_start` with
@@ -134,15 +144,19 @@ pub(crate) fn landing(source: &str, range: Range<usize>) -> Option<Range<usize>>
 
 /// Write a new suggestion of `kind` over the selection `range` of `source`, with `text`
 /// as what an addition or replacement proposes. `None` (nothing written) when the
-/// selection may not take one ([`landing`]), when an addition proposes nothing, or when
-/// the selection itself holds a delimiter the construct would close on — selected text
-/// is written verbatim, never altered.
+/// selection may not take one ([`landing`]), when an addition proposes nothing, when the
+/// typed text holds the construct's closer ([`new_suggestion_refusal`] — refused, never
+/// altered), or when the selection itself holds a delimiter the construct would close on
+/// — selected text is written verbatim, never altered.
 pub(crate) fn insert_suggestion(
     source: &str,
     range: Range<usize>,
     kind: SuggestKind,
     text: &str,
 ) -> Option<String> {
+    if new_suggestion_refusal(kind, text).is_some() {
+        return None;
+    }
     let range = landing(source, range)?;
     let selected = source.get(range.clone())?;
     let (at, construct) = match kind {
@@ -245,6 +259,25 @@ mod tests {
         assert!(added_side_refusal("x++}y", added_side_closer(false)).is_some());
     }
 
+    /// TDD 17.79, operator decision: a new addition or replacement holding its own closer
+    /// is refused, not written with a space in the closer as it used to be.
+    #[test]
+    fn a_new_suggestion_holding_its_closer_is_refused() {
+        let src = "The cat sat.\n";
+        assert_eq!(
+            insert_suggestion(src, sel(src, "cat"), SuggestKind::Add, "x++}y"),
+            None
+        );
+        assert_eq!(
+            insert_suggestion(src, sel(src, "cat"), SuggestKind::Replace, "a~~}b"),
+            None
+        );
+        // Each kind refuses only its own closer.
+        assert!(insert_suggestion(src, sel(src, "cat"), SuggestKind::Add, "a~~}b").is_some());
+        assert!(new_suggestion_refusal(SuggestKind::Replace, "x++}y").is_none());
+        assert!(new_suggestion_refusal(SuggestKind::Delete, "a~~}b").is_none());
+    }
+
     /// TDD 17.56: a line break (it can only arrive by paste) is written as a space, so it
     /// cannot make a blank line that ends the construct.
     #[test]
@@ -304,7 +337,7 @@ mod tests {
             (SuggestKind::Replace, AnnKind::Substitution),
             (SuggestKind::Delete, AnnKind::Deletion),
         ] {
-            let out = insert_suggestion(src, sel(src, "cat"), kind, "x~~}y++}z").unwrap();
+            let out = insert_suggestion(src, sel(src, "cat"), kind, "dog").unwrap();
             let marks = extract(&out).annotations;
             assert_eq!(marks.len(), 1, "{out:?}");
             assert_eq!(marks[0].kind, ann, "{out:?}");
