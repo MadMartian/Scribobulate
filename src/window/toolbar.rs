@@ -535,6 +535,5 @@ mod default_width_tests {
             "the default toolbar's one-row width is {natural} px on this machine's fonts; \
              a {width} px window wraps it (margin {margin} px)"
         );
-        win.destroy();
     }
 }

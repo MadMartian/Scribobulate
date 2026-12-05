@@ -72,18 +72,18 @@ fn escape_returns_to(window: &ApplicationWindow, pane: &gtk::Widget) {
 
 #[gtktest::test]
 fn escape_from_the_outline_filter_returns_to_the_editor() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let window = open("filterescape.editor", "edit");
     let st = state(&window).expect("a tab");
     escape_returns_to(&window, st.editor.upcast_ref());
-    window.destroy();
 }
 
 #[gtktest::test]
 fn escape_from_the_outline_filter_returns_to_the_preview() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let window = open("filterescape.preview", "preview");
     let view = super::actions::preview_text_view(&window).expect("a preview");
     escape_returns_to(&window, view.upcast_ref());
-    window.destroy();
 }
 
 /// Split, nothing navigated: the editor the filter was opened from is still the scroll
@@ -92,8 +92,8 @@ fn escape_from_the_outline_filter_returns_to_the_preview() {
 /// it to the editor made the editor the driver and the preview snapped back.)
 #[gtktest::test]
 fn escape_from_the_outline_filter_in_split_returns_to_the_editor() {
+    let _teardown = crate::window::testkit::Teardown::new();
     let window = open("filterescape.split", "split");
     let st = state(&window).expect("a tab");
     escape_returns_to(&window, st.editor.upcast_ref());
-    window.destroy();
 }
