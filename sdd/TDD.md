@@ -3031,6 +3031,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **When** the user consults the ways to annotate — the keyboard shortcut, the Edit menu's Annotate ▸ Comment item, the Comment button in the toolbar's Annotate section (17.80), and the right-click context menu's Annotate ▸ Comment item
 - **Then** all four drive the one `win.annotate` command and are enabled exactly when the active pane has a non-empty selection (disabled otherwise), never diverging from one another
 - **And** the Annotate submenu row, in the Edit menu and the context menu alike, is greyed exactly when its items are
+- **And** with nothing selected the keyboard shortcut does nothing at all — in either pane, and with a table cell focused — rather than reaching the pane's own meaning for the same keystroke (selecting the whole document). The same holds for every shortcut the application binds whose command is unavailable
 
 ### 17.24 The editor pane can annotate its own selection into the source
 - **Given** the editor pane (edit or split mode) with a span of source text selected

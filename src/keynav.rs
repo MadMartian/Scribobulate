@@ -71,6 +71,24 @@ impl FocusSite {
         } = self;
         inside_the_pane && !is_the_pane && shares_the_pane_surface && !editable
     }
+
+    /// Whether a keystroke the application binds, arriving at the pane because its
+    /// command declined, is the pane's to swallow rather than to hand on to a built-in
+    /// binding of the view or of an anchored cell (`codeview::appkeys`, TDD 17.23).
+    ///
+    /// True for the pane itself — editable or not, since the editor pane IS editable —
+    /// and for a non-editable anchored child. False for a field the reader types into
+    /// (it owns its keys: Ctrl+A, Ctrl+Z and Ctrl+C there are the field's, TDD 9.29) and
+    /// for anything in a popover parented to the pane, which is another surface.
+    pub(crate) fn owns_app_keys(self) -> bool {
+        let FocusSite {
+            is_the_pane,
+            inside_the_pane,
+            shares_the_pane_surface,
+            editable,
+        } = self;
+        inside_the_pane && shares_the_pane_surface && (is_the_pane || !editable)
+    }
 }
 
 /// The caret movement `key` means for a document pane, or `None` if it means none.
@@ -168,6 +186,25 @@ mod tests {
     #[test]
     fn focus_in_something_the_reader_types_into_is_not_ours() {
         assert!(!site(false, true, true, true).is_an_anchored_child());
+    }
+
+    #[test]
+    fn an_app_key_declined_in_the_pane_is_the_panes_to_swallow() {
+        // The editor pane is itself editable; that must not hand Ctrl+/ to its
+        // select-all binding.
+        assert!(site(true, true, true, true).owns_app_keys());
+        assert!(site(true, true, true, false).owns_app_keys());
+        // A focused table cell label carries the same Ctrl+/ select-all binding.
+        assert!(site(false, true, true, false).owns_app_keys());
+    }
+
+    #[test]
+    fn an_app_key_declined_in_a_field_or_popover_stays_the_fields() {
+        // A field the reader types into owns Ctrl+A, Ctrl+Z, Ctrl+C (TDD 9.29).
+        assert!(!site(false, true, true, true).owns_app_keys());
+        // The annotation card is parented to the pane but is its own surface.
+        assert!(!site(false, true, false, false).owns_app_keys());
+        assert!(!site(false, false, true, false).owns_app_keys());
     }
 
     #[test]

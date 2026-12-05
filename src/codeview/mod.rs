@@ -41,6 +41,7 @@ use gtk::{gdk, glib, graphene};
 /// it from cursor geometry (the strong cursor's own width is 0).
 const ANCHORED_LINE_END_SLACK: i32 = 1;
 
+pub(crate) mod appkeys;
 mod bandpaint;
 mod bands;
 mod card;
@@ -889,6 +890,10 @@ impl CodePreviewView {
         // with its own bindings, so they never reach the view and the document does
         // not move (GTK4Rs/AP-264). Wired at the same one place, for the same reason.
         navkeys::wire_document_navigation_keys(&obj);
+        // …and a keystroke the application binds, whose command declined it, stops here
+        // instead of reaching this view's own binding for the same key (Ctrl+/ is
+        // select-all; TDD 17.23).
+        appkeys::wire_app_owned_keys(obj.upcast_ref());
         // A genuine user scroll supersedes any cached programmatic reading anchor,
         // so a subsequent zoom re-captures the live position rather than snapping
         // back to the last zoom-restore/outline target.
