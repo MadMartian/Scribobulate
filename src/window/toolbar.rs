@@ -528,10 +528,12 @@ mod default_width_tests {
         let (_, natural, _, _) = tb.measure(gtk::Orientation::Horizontal, -1);
         let one_row = tb.measure(gtk::Orientation::Vertical, natural).0;
         let width = crate::config::WindowConfig::default().width;
+        let margin = width - natural;
         assert_eq!(
             tb.measure(gtk::Orientation::Vertical, width).0,
             one_row,
-            "a {width} px window wraps the default toolbar, whose one-row width is {natural} px"
+            "the default toolbar's one-row width is {natural} px on this machine's fonts; \
+             a {width} px window wraps it (margin {margin} px)"
         );
         win.destroy();
     }

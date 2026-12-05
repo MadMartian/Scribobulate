@@ -227,11 +227,14 @@ impl ImagesConfig {
     }
 }
 
-/// The narrowest window in which the toolbar's default sections (File, Edit, View) fit on
-/// one row with an untitled document, MEASURED on the Linux default theme: their natural
-/// width is 1374 px (TDD 9.38). It was 900, which wrapped them onto two rows on every
-/// first launch. A document name at the documents menu's cap still wraps (1476 px).
-pub(crate) const DEFAULT_WINDOW_WIDTH: i32 = 1374;
+/// A first-launch window wide enough for the toolbar's default sections (File, Edit,
+/// View) to sit on one row with an untitled document (TDD 9.38). Their natural width
+/// depends on the fonts installed: MEASURED on the Linux default theme it was 1374 px on
+/// a developer machine and 1381 px on the CI runner. 1435 is the most the operator
+/// ratified, taken whole for margin across font stacks. It was 900, which wrapped them
+/// onto two rows on every first launch. A document name at the documents menu's cap
+/// still wraps (1476 px on the developer machine).
+pub(crate) const DEFAULT_WINDOW_WIDTH: i32 = 1435;
 
 impl Default for WindowConfig {
     fn default() -> Self {
