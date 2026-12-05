@@ -403,7 +403,10 @@ mod gtk_integration_tests {
         for i in 0..40 {
             md.push_str(&format!("Trail paragraph {i}.\n\n"));
         }
-        let win = new_window(&app, "IT-fmtoverlay-resize", &md, None);
+        // At the test's own size, not the default: one as wide as the screen opens
+        // maximized on macOS and never narrows (see the helper).
+        let win =
+            crate::window::testkit::new_window_sized(&app, "IT-fmtoverlay-resize", &md, 1000, 400);
         change_action_state(&win, "view-mode", &"edit".to_variant());
         win.present();
         let st = state(&win).expect("tab state");

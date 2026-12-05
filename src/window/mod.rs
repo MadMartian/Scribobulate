@@ -1697,7 +1697,11 @@ pub(crate) mod gtk_integration_tests {
             "IT-clamp",
             "# H\n\ntext {>>note<<}",
             None,
+            // Built at its own size, not the default: one as wide as the screen opens
+            // maximized on macOS and never shrinks (`testkit::new_window_sized`).
             &WindowInit {
+                width: 800,
+                height: 720,
                 chrome: crate::session::ChromeSession {
                     annotations_visible: true,
                     sidebar_split: 0.25,
@@ -1706,7 +1710,6 @@ pub(crate) mod gtk_integration_tests {
                 ..Default::default()
             },
         );
-        win.set_default_size(800, 760);
         win.present();
         let ch = winstate::chrome(&win).expect("chrome registered");
         let sidebar = sidebar_paned_of(&ch.outline_scroller);
