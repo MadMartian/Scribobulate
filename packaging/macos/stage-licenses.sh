@@ -74,22 +74,6 @@ mkdir -p "$DEST"
 is_history() {
     case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
         changelog*|news|changes|todo|install_receipt.json|sbom.spdx.json) return 0 ;;
-        gettext) printf '%s\n' \
-            "Elected licence: LGPL-2.1-or-later, for libintl" \
-            "Declared by upstream: GPL-3.0-or-later AND LGPL-2.1-or-later" \
-            "Why: the bundle ships only gettext's runtime library, libintl, which upstream licenses under LGPL-2.1-or-later. The GPL-3.0 COPYING beside this file covers gettext's tools, none of which is shipped. The LGPL-2.1 text is COPYING.LIB." \
-            "Corresponding Source for gettext $2: https://ftp.gnu.org/pub/gnu/gettext/ (project page https://www.gnu.org/software/gettext/), built by Homebrew's formula https://github.com/Homebrew/homebrew-core/blob/HEAD/Formula/g/gettext.rb" ;;
-        *) return 1 ;;
-    esac
-}
-
-# The licence text an election names, where upstream's prefix does not carry it: gettext's
-# prefix holds only the GPL-3.0 of its tools. The text is the one the Windows bundle
-# already vendors for the same library (packaging/windows/licenses/PROVENANCE.md).
-# $1 = formula. Prints a repo path; returns 1 for a formula that needs none.
-elected_text_for() {
-    case "$1" in
-        gettext) printf '%s\n' "$(dirname "${BASH_SOURCE[0]}")/../windows/licenses/gettext/COPYING.LIB" ;;
         *) return 1 ;;
     esac
 }
@@ -118,6 +102,22 @@ election_for() {
             "Declared by upstream: GPL-2.0-or-later (no LGPL or permissive alternative)" \
             "Why: Scribobulate is Apache-2.0, which is compatible with GPL-3.0 and not with GPL-2.0. liblzo2 is loaded at every launch through Homebrew's libgtk-4 -> libcairo-script-interpreter -> liblzo2; nothing in Scribobulate calls it." \
             "Corresponding Source for lzo $2: https://www.oberhumer.com/opensource/lzo/download/lzo-$2.tar.gz (project page https://www.oberhumer.com/opensource/lzo/), built by Homebrew's formula https://github.com/Homebrew/homebrew-core/blob/HEAD/Formula/l/lzo.rb" ;;
+        gettext) printf '%s\n' \
+            "Elected licence: LGPL-2.1-or-later, for libintl" \
+            "Declared by upstream: GPL-3.0-or-later AND LGPL-2.1-or-later" \
+            "Why: the bundle ships only gettext's runtime library, libintl, which upstream licenses under LGPL-2.1-or-later. The GPL-3.0 COPYING beside this file covers gettext's tools, none of which is shipped. The LGPL-2.1 text is COPYING.LIB." \
+            "Corresponding Source for gettext $2: https://ftp.gnu.org/pub/gnu/gettext/ (project page https://www.gnu.org/software/gettext/), built by Homebrew's formula https://github.com/Homebrew/homebrew-core/blob/HEAD/Formula/g/gettext.rb" ;;
+        *) return 1 ;;
+    esac
+}
+
+# The licence text an election names, where upstream's prefix does not carry it: gettext's
+# prefix holds only the GPL-3.0 of its tools. The text is the one the Windows bundle
+# already vendors for the same library (packaging/windows/licenses/PROVENANCE.md).
+# $1 = formula. Prints a repo path; returns 1 for a formula that needs none.
+elected_text_for() {
+    case "$1" in
+        gettext) printf '%s\n' "$(dirname "${BASH_SOURCE[0]}")/../windows/licenses/gettext/COPYING.LIB" ;;
         *) return 1 ;;
     esac
 }
