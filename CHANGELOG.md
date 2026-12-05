@@ -5,6 +5,92 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
+## v1.1.0 — 2026-12-04
+
+A feature release: suggested edits and follow-ups join comments, shortcuts move into
+keymap files you can override, and a handful of fixes. Shortcuts are given in their
+Linux and Windows form; on macOS, Ctrl becomes Cmd.
+
+### New
+
+- **Suggested edits.** Select text and choose Add, Replace or Delete (Edit ▸ Annotate,
+  the right-click menu's Annotate submenu, the selection pop-up, or Ctrl+Shift+A, R
+  and D) to propose a change instead of making it. The suggestion is written into the
+  Markdown as CriticMarkup, shown on the page as the change it proposes (added text in
+  the theme's addition colours, removed text struck through), and listed in the
+  annotations sidebar. Its card quotes what it replaces and with what, lets you edit
+  the suggested text and its note, and offers **Accept edit** and **Reject**, each one
+  undoable step. Copying from the page gives the text as it would read once the edits
+  are accepted, and PDF and HTML export draw the same colours. Every built-in theme has
+  its own suggestion colours.
+- **Follow-ups.** A comment's card offers **Add Follow-up**, which writes your reply
+  straight after it and lists it beneath the comment when the card returns. A comment
+  saved with Edit keeps its card open, so the follow-up button is there at once.
+- **Annotate toolbar section.** Comment, Add, Replace and Delete, with icons of their
+  own, in a toolbar section you turn on from View ▸ Toolbar. It is off by default.
+- **Focus Here** (Ctrl+J, the Edit menu, the toolbar, or either pane's right-click
+  menu) carries a selection to the same text in the other pane, switching a
+  single-pane view first, and marks where it landed with a brief glow that the
+  desktop's reduced-motion setting turns off.
+- **Your own shortcuts.** Every keyboard shortcut now comes from a keymap file that
+  follows its platform's conventions, and you can rebind or remove any of them in your
+  own `keymap.toml`, written the way shortcuts are spoken (`Ctrl+Shift+F`). Menus,
+  tooltips and the Keyboard Shortcuts window follow your choices; a mistake costs only
+  that line and is reported once. Keyboard Shortcuts shows every key a command has and
+  where your keymap lives.
+- **The document's path in the status bar.** When nothing else is being reported, the
+  status bar names the active file by its path (home as `~`, a long path shortened in
+  the middle; the `status_path_max` setting picks the length). Click it to copy the
+  full path.
+- **Full Screen** in the View menu, with a check mark that follows the window however
+  it entered or left full screen (F11; Ctrl+Cmd+F on macOS).
+- **Find Next and Find Previous** are menu commands with shortcuts of their own (F3 and
+  Shift+F3).
+
+### Changed
+
+- **Shortcuts follow platform conventions.** Among the moves: New Document is Ctrl+N
+  and New Window Ctrl+Shift+N; Move Tab to New Window is Ctrl+Shift+M; headings are
+  Ctrl+1 to Ctrl+6; Insert Link is Ctrl+K and Highlight Ctrl+Shift+H; Comment is Ctrl+/
+  and walking the annotations is F7 and Shift+F7; the view modes are Ctrl+E (Edit),
+  Ctrl+* (Preview) and Ctrl+\ (Side by Side). Help ▸ Keyboard Shortcuts lists them all.
+- **Annotate is a submenu.** Edit ▸ Annotate and the right-click menu's Annotate hold
+  Comment, Add, Replace and Delete; the toolbar's Comment button moves from the Format
+  section into the new Annotate section.
+- **Find starts from your selection.** Text selected within one line, in either pane or
+  a table cell, becomes the search term when Find or Find & Replace opens.
+- **Find is part of Back and Forward.** Each jump to a search match is recorded, so Back
+  returns to the previous match and, from the first, to where you were reading.
+- **File dialogs remember their folder.** Open, Save As and Export start in the folder
+  you last picked a file from, across restarts, rather than the active document's.
+
+### Fixed
+
+- **Lists.** Enter in the middle of a list item no longer stacks a second marker on one
+  typed after the caret, and numbered tasks continue as numbered tasks. Bulleted,
+  Numbered and Task List treat a numbered task or a stacked run of markers as one
+  marker, replacing it whole, and Task List on a numbered list keeps the numbering.
+- **Annotations.** Two comments written one after another undo one at a time. A comment
+  that keeps no text, written in a table cell, has its margin marker on the cell's row
+  instead of above the table.
+- **Status bar.** Pasting over a select-all no longer leaves the old selection's count
+  standing.
+- **Memory.** A closed tab no longer keeps its document and undo history in memory.
+
+### Platform-specific
+
+- **Windows.** Its own keymap: Ctrl+Y redoes beside Ctrl+Shift+Z, and Ctrl+F4 closes a
+  tab beside Ctrl+W.
+- **Windows.** A window restored in full screen can leave it, and leaves to its own
+  size rather than the size of the screen.
+- **macOS.** Every window saved in full screen comes back in full screen. In full
+  screen, a toolbar click lands on the first try and the window buttons work.
+- **macOS.** A new window is no longer merged into another as a native tab, which left
+  its toolbar ignoring clicks.
+- **macOS.** Cmd+M minimizes the front window, and Cmd+Shift+] and Cmd+Shift+[ switch
+  tabs. The view-mode shortcuts no longer use Option chords, which typed a character
+  into the editor instead of switching.
+
 ## v1.0.1 — 2026-11-26
 
 A patch release: fixes to behaviour 1.0.0 already had, and nothing new.
