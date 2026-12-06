@@ -71,7 +71,20 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [N](#n-the-editors-syntax-colours-do-not-follow-a-live-macos-appearance-switch) | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
+| [P](#p-the-keymap-notice-goes-to-the-first-window-built-not-the-frontmost-one) | Any | Production | With several windows restored, a keymap problem's notice ("Keymap moved 1 shortcut; see the log.") appears on the first window built, which may sit behind the frontmost, and lasts about 3 seconds, so a reader can miss it | Low |
+| [Q](#q-the-keymap-log-names-shortcuts-and-commands-in-gtks-terms) | Any | Production | The keymap's log lines write keys as GTK accelerators (`<Control>s`, `<Shift><Meta>j`) and commands by action id (`win.save`), not as the reader wrote them in `keymap.toml` (`Ctrl+S`) or as menus label them (Save) | Low |
+| [R](#r-the-macos-keyboard-shortcuts-window-spells-modifiers-as-words-beside-) | Mac | Production | On macOS the Keyboard Shortcuts window writes Shift, Ctrl and Alt as words next to a ⌘ symbol (`Ctrl + ⌘ + F`), where macOS menus use ⇧, ⌃ and ⌥ and say Option | Low |
 | [S](#s-the-previews-source-map-is-named-after-only-its-first-use) | Any | Production | The preview's source map is named "copy map" (`copymap`, `CopyTree`) after its first use, though it now resolves every preview selection to source | Low |
+| [T](#t-a-suggestion-card-has-an-empty-gap-above-its-buttons-and-runs-past-a-short-window) | Any | Production | A suggested edit's card has a tall empty gap above its buttons, and a card listing three suggestions is taller than a 752-pt window, so it scrolls | Low |
+| [U](#u-the-suggestion-card-widens-while-its-refusal-message-shows) | Any | Production | Saving a suggestion that contains its own closer (`a~~}b`) shows a refusal message, and the card grows wider to fit it; on macOS the message is clipped at the card's edge instead | Low |
+| [V](#v-a-cancelled-open-panel-on-macos-lingers-and-swallows-the-first-q) | Mac | Production | After File ▸ Open is cancelled, the native panel can linger, and the next ⌘Q does nothing; the app quits on a second ⌘Q and logs a GDK frame-clock assertion | Low |
+| [W](#w-double-clicking-a-word-in-a-preview-table-cell-selects-two-words) | Any | Production | A double-click on a word inside a table cell in the preview selects that word and the next | Low |
+| [X](#x-the-replace-and-edit-suggestion-fields-open-with-their-text-unselected) | Any | Production | Opening Replace or Edit Suggestion puts the caret in a field holding the current text without selecting it, so typing adds to the text rather than replacing it (`sat` then typing `lay` gives `satlay`) | Low |
+| [Y](#y-the-selection-pop-up-stays-visible-behind-menus) | Any | Production | With text selected, the selection's pop-up stays drawn behind an open context menu or the Edit menu | Low |
+| [Z](#z-the-reading-theme-drop-down-shows-a-multicolour-icon) | Any | Production | The reading-theme drop-down ("System") shows a multicolour icon in light and dark, where every other control's icon is a monochrome symbolic glyph (TDD 9.31) | Low |
+| [AA](#aa-clicking-highlighted-text-in-the-preview-does-not-open-its-card) | Any | Production | In the preview, clicking an annotation's highlighted text does nothing; only its margin marker opens the card. Possibly by design; no rubric says either way | Low |
+| [AB](#ab-the-1435-pt-first-window-is-unmeasured-on-small-macbook-air-screens) | Mac | Production | A new window opens 1435 pt wide. On a 1280- or 1440-pt-wide MacBook Air screen that is the whole screen or more, and a window built at the screen's width can read as zoomed and ignore resizes (seen on 1024-px CI screens) | Low |
+| [AC](#ac-the-zoom-toolbar-icons-are-filled-squares) | Windows, Linux | Production | Zoom In, Reset Zoom and Zoom Out draw as filled rounded squares, heavier than the thin line glyphs beside them; they still recolour under a dark desktop, so they are symbolic. The icons come from the host or bundled Adwaita theme | Low |
 
 ## Monitored issues
 
@@ -757,6 +770,36 @@ macOS and Windows have not been driven.
 
 **Decision** (operator, 2026-12-05): deferred past v1.1.0.
 
+## P. The keymap notice goes to the first window built, not the frontmost one
+
+**Severity**: Low (the log still has it).
+
+With several windows restored, a keymap problem's notice ("Keymap moved 1 shortcut; see the log.") appears on the first window built, which may sit behind the frontmost, and lasts about 3 seconds, so a reader can miss it.
+
+**Observed**: Observed (2026-12-05, macOS, v1.1.0 candidates, TDD 28.2a and 28.5): with eight restored windows the notice went to `annotations.md` on one launch and `kb.md` on the other; on the second launch `annotations.md` was frontmost, so the notice sat on a window behind it. Only capturing each window by id caught it. Seen on Mac; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
+## Q. The keymap log names shortcuts and commands in GTK's terms
+
+**Severity**: Low (wording).
+
+The keymap's log lines write keys as GTK accelerators (`<Control>s`, `<Shift><Meta>j`) and commands by action id (`win.save`), not as the reader wrote them in `keymap.toml` (`Ctrl+S`) or as menus label them (Save).
+
+**Observed**: Observed (2026-12-05, v1.1.0 candidates, TDD 28.2a and 28.5): Linux logged `<Control>s now invokes "win.reload" and no longer "win.save"`; macOS logged `<Meta>s` and spelt a duplicated `Shift+Cmd+J` as `<Shift><Meta>j`. The macOS tester also reported `<` and `>` written as entities in one reading of the log; not reproduced since. Seen on Linux and macOS; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
+## R. The macOS Keyboard Shortcuts window spells modifiers as words beside ⌘
+
+**Severity**: Low (cosmetic).
+
+On macOS the Keyboard Shortcuts window writes Shift, Ctrl and Alt as words next to a ⌘ symbol (`Ctrl + ⌘ + F`), where macOS menus use ⇧, ⌃ and ⌥ and say Option.
+
+**Observed**: Observed (2026-12-05, macOS, TDD 28.1, 16.2 and 7.30). The menus themselves show the glyphs correctly. Seen on Mac; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
 ## S. The preview's source map is named after only its first use
 
 **Severity**: Low (naming debt; no behaviour).
@@ -773,6 +816,106 @@ the `src/copymap.rs` line in `scripts/coverage.scope` (the coverage gate breaks 
 comments in the `xtask` lint; TECH.md's two rows; prose in eight ANTI-PATTERNS entries;
 MANUAL-TEST and one fixture's wording. Nothing user-visible, persisted or platform-specific;
 the pipeline alone ratifies it.
+## T. A suggestion card has an empty gap above its buttons and runs past a short window
+
+**Severity**: Low (layout).
+
+A suggested edit's card has a tall empty gap above its buttons, and a card listing three suggestions is taller than a 752-pt window, so it scrolls.
+
+**Observed**: Observed (2026-12-05, macOS, v1.1.0 group 1 on `annotations.md`). Seen on macOS; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
+## U. The suggestion card widens while its refusal message shows
+
+**Severity**: Low (layout).
+
+Saving a suggestion that contains its own closer (`a~~}b`) shows a refusal message, and the card grows wider to fit it; on macOS the message is clipped at the card's edge instead.
+
+**Observed**: Observed (2026-12-05, TDD 17.78): Linux, the card's left edge moved from 504 to 419 px; Windows, 338 to 397 px wide; macOS, the message's right end clipped. Seen on Linux, Windows and macOS; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
+## V. A cancelled Open panel on macOS lingers and swallows the first ⌘Q
+
+**Severity**: Low (a second ⌘Q works).
+
+After File ▸ Open is cancelled, the native panel can linger, and the next ⌘Q does nothing; the app quits on a second ⌘Q and logs a GDK frame-clock assertion.
+
+**Observed**: Observed once (2026-12-05, macOS, during TDD 15.10f). Not reproduced or traced; the assertion may be issue I's. Seen on macOS; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
+## W. Double-clicking a word in a preview table cell selects two words
+
+**Severity**: Low.
+
+A double-click on a word inside a table cell in the preview selects that word and the next.
+
+**Observed**: Observed (2026-12-05, macOS, v1.1.0 group 2). Not reproduced or traced. Seen on macOS; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
+## X. The Replace and Edit Suggestion fields open with their text unselected
+
+**Severity**: Low.
+
+Opening Replace or Edit Suggestion puts the caret in a field holding the current text without selecting it, so typing adds to the text rather than replacing it (`sat` then typing `lay` gives `satlay`).
+
+**Observed**: Observed (2026-12-05, Linux, TDD 17.79). Seen on Linux; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
+## Y. The selection pop-up stays visible behind menus
+
+**Severity**: Low (cosmetic).
+
+With text selected, the selection's pop-up stays drawn behind an open context menu or the Edit menu.
+
+**Observed**: Observed (2026-12-05, Linux). Seen on Linux; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
+## Z. The reading-theme drop-down shows a multicolour icon
+
+**Severity**: Low (cosmetic).
+
+The reading-theme drop-down ("System") shows a multicolour icon in light and dark, where every other control's icon is a monochrome symbolic glyph (TDD 9.31).
+
+**Observed**: Observed (2026-12-05, Linux). Seen on Linux; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
+## AA. Clicking highlighted text in the preview does not open its card
+
+**Severity**: Low.
+
+In the preview, clicking an annotation's highlighted text does nothing; only its margin marker opens the card. Possibly by design; no rubric says either way.
+
+**Observed**: Observed (2026-12-05, Linux). Seen on Linux; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
+## AB. The 1435-pt first window is unmeasured on small MacBook Air screens
+
+**Severity**: Low (unmeasured).
+
+A new window opens 1435 pt wide. On a 1280- or 1440-pt-wide MacBook Air screen that is the whole screen or more, and a window built at the screen's width can read as zoomed and ignore resizes (seen on 1024-px CI screens).
+
+**Observed**: Measured only on a 1728-pt screen (2026-12-05), where it opens 1435 × 752 and is not zoomed. Seen on macOS; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
+## AC. The zoom toolbar icons are filled squares
+
+**Severity**: Low (cosmetic).
+
+Zoom In, Reset Zoom and Zoom Out draw as filled rounded squares, heavier than the thin line glyphs beside them; they still recolour under a dark desktop, so they are symbolic. The icons come from the host or bundled Adwaita theme.
+
+**Observed**: Observed (2026-12-05, TDD 9.31) on Windows and on Linux with the host Adwaita. Seen on Windows and Linux; not checked elsewhere.
+
+**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
+
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
 **Status**: Closed (no public API at the GTK 4.6 floor makes the layout report a width the

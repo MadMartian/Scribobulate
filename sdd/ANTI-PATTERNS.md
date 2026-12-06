@@ -9,7 +9,7 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 2. General engineering discipline that survives deleting every Scribobulate noun? → route it to `general-engineering-principles` and cite `GEP-N` at the site. **Nothing here** either — the `**Routed**` tombstones were retired 2026-09-24 the same way as the gtk4-rs stubs.
 3. Neither — Scribobulate internals, or a non-gtk4-rs dependency (Pango, GtkSourceView, pulldown-cmark, librsvg, syntect, serde/toml, the toolchain)? → it stays here, **in ≤ 6 lines**: Symptom · Root cause · Resolution · Lesson · Scribobulate · See. Extend an existing entry rather than minting a sibling for the same root cause. Route a Pango lesson on whose API *contract* it is about, and raise it before routing.
 
-**Numbers are frozen** (check 9): never renumbered, never reused; a retired entry keeps its `## N.` heading as a landing spot. Reserved gaps — do not fill: **176–179** (Windows port; holder gone, held pending operator resolution), **186** (`feat/spelling`, inbound), **276–289** (unmerged branches). **Next free number: 381**+ (358 is in use on an unmerged branch on the `improving` remote) — check this table and announce the range you claim; never derive it from the highest heading below. (It read 354 while 354 and 355 both had bodies, so a writer who obeyed it minted a duplicate — and the same sentence forbids the one check a reader would otherwise make. Check 9 can only see a duplicate after it exists. **Check 21 now asserts the one relation the header must satisfy whatever the reserved gaps are — strictly above the highest heading present** — so this line is no longer guarded by prose alone; move it in the same change that mints.)
+**Numbers are frozen** (check 9): never renumbered, never reused; a retired entry keeps its `## N.` heading as a landing spot. Reserved gaps — do not fill: **176–179** (Windows port; holder gone, held pending operator resolution), **186** (`feat/spelling`, inbound), **276–289** (unmerged branches). **Next free number: 384**+ (358 is in use on an unmerged branch on the `improving` remote) — check this table and announce the range you claim; never derive it from the highest heading below. (It read 354 while 354 and 355 both had bodies, so a writer who obeyed it minted a duplicate — and the same sentence forbids the one check a reader would otherwise make. Check 9 can only see a duplicate after it exists. **Check 21 now asserts the one relation the header must satisfy whatever the reserved gaps are — strictly above the highest heading present** — so this line is no longer guarded by prose alone; move it in the same change that mints.)
 
 **Growth** is gated in bytes (check 11). The ratchet only tightens; consolidate in the change that trips it.
 
@@ -108,6 +108,9 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 | [377](#377-reducing-a-synthetic-constructs-source-span-as-markdown) | Reducing a synthetic construct's source span as Markdown | C |
 | [378](#378-each-annotation-surface-carrying-its-own-is-an-annotation-test-and-its-own-claim-quoting) | Each annotation surface carrying its own "is an annotation" test and its own claim quoting | C |
 | [379](#379-proving-a-multi-process-fix-with-a-renamed-copy-of-the-binary--the-liveness-check-matches-the-process-name) | Proving a multi-process fix with a renamed copy of the binary — the liveness check matches the process name | C |
+| [381](#381-testing-padding-dependent-geometry-in-a-window-without-the-apps-theme--the-test-measures-a-layout-no-reader-sees) | Testing padding-dependent geometry in a window without the app's theme — the test measures a layout no reader sees | C |
+| [382](#382-one-focus-gate-deciding-two-actions-whose-rules-differ) | One focus gate deciding two actions whose rules differ | C |
+| [383](#383-naming-a-place-inside-a-table-by-its-preview-buffer-position--every-cell-shares-the-tables-one-anchor) | Naming a place inside a table by its preview buffer position — every cell shares the table's one anchor | C |
 
 ---
 
@@ -553,6 +556,7 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 **Resolution**: one rule picks the pane, `winstate::find_pane(mode, focused)`. In split it uses the sticky focused pane (TDD 9.25), the one Copy already follows. Search, count, highlights and stepping all act on that pane, so a step scrolls the pane that leads the sync. Moving focus to the other pane with the bar open re-runs the search there.
 **Lesson**: in split mode, a programmatic scroll only sticks on the pane that leads the sync. A command that acts on one pane must pick it from the focused pane, not the view mode, and scroll that pane. To move the other pane, make it lead first.
 **Scribobulate**: `window::find::find_target`, `winstate::viewmode::find_pane`, `window::editbar::focusgate::sync_gate_to_pane_focus`; the sync in `window::scrollsync`. Tests: `window::find::splittests`. Recurred in Undo/Redo, which scrolled the editor whichever pane led (test `undo_and_redo_reveal_the_change_in_split_mode_when_the_preview_drove_last`). After that second occurrence the rule became a seam: `window::panescroll` is the one route for a navigation scroll, it makes the moved pane lead first, and `clippy.toml` bans scrolling the editor with `farscroll::scroll_to_mark_when_ready` directly.
+**Recurred twice more** (v1.1.0 release testing, 2026-12-05). (a) Escape from the outline filter handed the keyboard to the editor in split; focus makes a pane lead, so the sync undid the jump the reader had just made. The filter now records the pane it was opened from and hands back to it, or in split to the pane that drives (`window::filter_escape_tests`). (b) Back in split read its departure from the preview's tracked reading line, which follows the reader's own scrolls and programmatic targets but not the sync's writes to the preview's adjustment: with the editor at line 120 the tracker read 0, and Back went to line 1. `navhistory::reading_in_editor` now reads the leading pane (test `find::navcelltests::back_in_the_split_view_returns_the_editor_to_where_the_reader_was`). The tracker still goes stale while the editor leads; nothing else reads it then.
 **See**: GTK4Rs/AP-70 (a multi-pane action must target the focused pane); GTK4Rs/AP-16 (split sync picks its driver by input source).
 
 ## 362. An emoji with a variation selector, or newer than Emoji 12, in a theme symbol — Windows draws a missing-glyph box
@@ -680,3 +684,25 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 **Resolution**: copy the build into a directory under its real name, never under a different file name.
 **Lesson**: any rig that runs a second build side by side keeps the executable's name; the app identifies its own processes by it.
 **Scribobulate**: `src/window/swaprecovery.rs`, `src/swapfile/recovery.rs` (`claim_doc_id`), `src/window/swap.rs`; TDD 22.20.
+
+## 381. Testing padding-dependent geometry in a window without the app's theme — the test measures a layout no reader sees
+**Symptom**: the fix that made Back return to a table row passed every GTK test and live Linux run, then failed on macOS release testing: Back from a search went to the table's header (v1.1.0, 2026-12-05).
+**Root cause**: the row was read from the cells' text boxes, which exclude the theme's padding and border, so about a third of each themed row named no row (819 of 2349 positions). Test windows load no theme sheet; there cells have no padding, the gap never exists, and the test passed on geometry production does not have.
+**Resolution**: hit-test with `compute_bounds` (border box), and run the geometry test under the theme sheet with a sweep over every position, not one.
+**Lesson**: a test about drawn geometry must run under the stylesheet production draws with; POLICY § GTK-object integration tests now says so.
+**Scribobulate**: `window::testkit::ThemeSheet`; `codeview::geometry` (`cells_on_top_row`, `cell_row_band`); test `find::navcelltests::every_position_in_a_themed_table_names_the_row_it_is_on`.
+**See**: GEP-114 (a test without the production stylesheet tests a different program); GTK4Rs/AP-410 (content box versus `compute_bounds`); GEP-16 (one sample is not the axis).
+
+## 382. One focus gate deciding two actions whose rules differ
+**Symptom**: Go To Line stayed enabled while the find bar had the keyboard, against TDD 9.20 (v1.1.0 release testing, 2026-12-05).
+**Root cause**: `setup_editor_focus_gate` treated the find bar as a sticky surface for both actions it gates. Format must stay enabled there (TDD 10.6); Go To Line must not. One decision served two rules, and the second was right only by coincidence until the find bar existed.
+**Resolution**: focus entering the find bar disables only `go-to-line`, and `apply_gate` keeps it off so `restore_remembered_gate` cannot reopen it.
+**Lesson**: when one gate drives several actions, write each action's rule out separately and check every surface against each; a shared verdict hides the surface where they differ.
+**Scribobulate**: `src/window/editbar/focusgate.rs` (`setup_editor_focus_gate`, `apply_gate`); test `the_find_bar_disables_go_to_line_and_keeps_format`.
+
+## 383. Naming a place inside a table by its preview buffer position — every cell shares the table's one anchor
+**Symptom**: two find matches in one table made one history entry, so Back skipped the first; a reading position saved inside a table restored to the table's header (v1.1.0, 2026-12-05).
+**Root cause**: a table is a widget on one child anchor, one character on one buffer line however tall it draws. Every position inside it has the same buffer offset and line, so an identity or a reading position built from them cannot tell two cells or two rows apart (Find's cursor already worked around this).
+**Resolution**: name a place in a table by the source position of its cell, mapped through the cell's copy map (as Focus Here does); for a reading position, the first cell with text on the top row.
+**Lesson**: any identity or position taken from the preview buffer is per table, not per cell; map into the cell before comparing.
+**Scribobulate**: `src/winstate/navhistory/`, `CodePreviewView::cells_on_top_row`; tests `two_matches_in_one_table_are_two_history_entries`, `back_returns_to_the_row_of_a_table_the_reader_was_reading`.

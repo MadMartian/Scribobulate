@@ -127,6 +127,10 @@ without the operator recording why.
 - A new top-level module in `src/lib.rs` is also added to `src/gtk_suite.rs`'s list, or
   its GTK tests silently drop out of the main-thread run.
 - Fail loudly when there is no display; never pass vacuously.
+- A test whose verdict depends on drawn geometry (padding, borders, row bands, hit
+  areas) installs the app's theme sheet first, with `window::testkit::ThemeSheet`. A
+  test window carries none of it otherwise, so it measures a layout no reader sees and
+  passes on geometry production does not have (ScrAP-381, GEP-114).
 - A `window::` GTK test opens with `let _teardown = crate::window::testkit::Teardown::new();`
   and never destroys its own windows: the barrier destroys them and fails the test that
   leaves a closed window, its tabs' state or their views alive. A window closed mid-test
