@@ -542,15 +542,17 @@ pub(crate) const FORMAT_CMDS: [FmtCmd; 18] = [
         glyph: "1.",
     },
     // GFM task/checkbox list: prefixes every line with `- [ ] ` (toggles off if
-    // already a task list). No standard "checklist" symbolic icon exists on the
-    // common themes, so `icon` is empty and `format_button` falls back to the ☑
-    // glyph (same pattern as Code Span / Quote / Horizontal Bar, GTK4Rs/AP-48).
+    // already a task list). No common theme ships a "checklist" symbolic icon, so the
+    // app bundles its own under an app-owned name. It used to be the text glyph ☑, and
+    // Pango drew that from the colour-emoji font on Linux — a filled blue box that
+    // stayed blue on a dark theme beside a row of monochrome glyphs (TDD 9.31). The
+    // fallback glyph is plain text with no emoji form, for a theme lookup that fails.
     FmtCmd {
         target: "task-list",
         group: FormatGroup::Block,
         label: "Task List",
-        icon: None,
-        glyph: "☑",
+        icon: Some(Icon::TaskList),
+        glyph: "[x]",
     },
     // List nesting. Tab / Shift+Tab on a list item does the same in the editor
     // (`editbar::listindent`) — a key the editor takes only on a list line, so it
@@ -870,6 +872,39 @@ mod tests {
     // `cargo test` / `cargo llvm-cov` (the `commands` module is IN the coverage
     // gate). The label-DERIVING helpers wrap `accelerator_get_label`, which DOES
     // require an initialized GTK, so they're tested in `gtk_integration_tests`.
+
+    /// A Format button with no icon draws its glyph as text, and that text must not be
+    /// a pictograph a colour-emoji font claims (TDD 9.31): Task List's ☑ (U+2611, in
+    /// Miscellaneous Symbols) was drawn by Pango from the colour-emoji font on Linux, a
+    /// filled blue box that stayed blue on a dark theme. Miscellaneous Symbols and the
+    /// supplementary planes are where those pictographs live; Dingbats is not excluded
+    /// wholesale because Quote's ❝ is a text-only character there.
+    #[test]
+    fn a_format_button_drawn_as_text_draws_no_emoji() {
+        let pictograph = |c: char| ('\u{2600}'..='\u{26FF}').contains(&c) || c >= '\u{1F000}';
+        for cmd in FORMAT_CMDS.iter().filter(|c| c.icon.is_none()) {
+            assert!(
+                !cmd.glyph.chars().any(pictograph),
+                "{} is drawn as {:?}, which a colour-emoji font draws in its own colours",
+                cmd.label,
+                cmd.glyph
+            );
+        }
+    }
+
+    /// Task List is drawn by the app's own symbolic icon, which follows the theme.
+    #[test]
+    fn task_list_is_drawn_by_a_bundled_symbolic_icon() {
+        let task = FORMAT_CMDS
+            .iter()
+            .find(|c| c.target == "task-list")
+            .expect("a Task List command");
+        assert_eq!(task.icon, Some(Icon::TaskList));
+        assert_eq!(
+            task.icon.map(Icon::name),
+            Some("scribobulate-task-list-symbolic")
+        );
+    }
 
     /// The toolbar-layout list is Show first, then one toggle per section in canonical
     /// order, each naming the action its section is registered under.

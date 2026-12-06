@@ -12,7 +12,7 @@ use super::super::*;
 /// win.format action stays enabled at activation time.
 fn format_button(cmd: &crate::app::FmtCmd) -> gtk::Button {
     // `cmd.icon` is `None` for commands with no freedesktop icon (Code Span, Quote,
-    // Code Block, Task List, Horizontal Bar) — fall back to the short glyph. When
+    // Code Block, Horizontal Bar) — fall back to the short glyph. When
     // present, still verify the theme actually resolves it before using it, so a
     // missing name never renders the broken-image placeholder (GTK4Rs/AP-48).
     let icon_name = cmd.icon.map(crate::icons::Icon::name).filter(|name| {

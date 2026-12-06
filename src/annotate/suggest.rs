@@ -5,14 +5,19 @@
 //! does not cover it: what could end it early is the construct's own closer (`++}` for an
 //! addition, `~~}` for a replacement), and a line break, which the scanner refuses inside
 //! a construct once it makes a blank line (the construct would then read as literal
-//! text). A suggestion is inline text, so every line break becomes a space.
+//! text). A suggestion is inline text, so every line break becomes a space (TDD 17.56).
+//!
+//! A typed closer is different: CriticMarkup has no escape, so there is no lossless way
+//! to write one inside the construct. Rewriting an existing suggestion REFUSES such text
+//! ([`added_side_refusal`], TDD 17.78) rather than altering what the reader typed, and so
+//! does writing a new one ([`new_suggestion_refusal`], TDD 17.79).
 
 use super::scan::{DEL_CLOSE, DEL_OPEN, INS_CLOSE, INS_OPEN, SUB_ARROW, SUB_CLOSE, SUB_OPEN};
 use std::ops::Range;
 
 /// The closer of the construct that starts at `construct_start` in `source`, for the two
 /// kinds whose added side the reader can write; `None` for every other construct.
-fn added_side_closer(source: &str, construct_start: usize) -> Option<&'static str> {
+fn closer_at(source: &str, construct_start: usize) -> Option<&'static str> {
     let head = source.get(construct_start..)?;
     if head.starts_with(INS_OPEN) {
         Some(INS_CLOSE)
@@ -35,9 +40,40 @@ pub(crate) fn sanitize_suggestion(text: &str, closer: &str) -> String {
     flat.replace(closer, &format!("{head} {tail}"))
 }
 
+/// The closer of a suggested replacement (`replacement`) or addition: what the reader
+/// may not type into the side it adds.
+pub(crate) fn added_side_closer(replacement: bool) -> &'static str {
+    if replacement {
+        SUB_CLOSE
+    } else {
+        INS_CLOSE
+    }
+}
+
+/// Why Save must refuse `text` as what a suggestion closed by `closer` adds, or `None`
+/// when it can be written as typed (TDD 17.78). The closer would end the construct
+/// early, and CriticMarkup has no escape for it, so the only way to write it would be to
+/// change it — which the reader did not ask for.
+pub(crate) fn added_side_refusal(text: &str, closer: &str) -> Option<String> {
+    text.contains(closer).then(|| {
+        format!("Can't save: \u{201c}{closer}\u{201d} would end the suggestion early. Change it, or Cancel.")
+    })
+}
+
+/// [`added_side_refusal`] for a new suggestion of `kind` (TDD 17.79): an addition may not
+/// hold `++}`, a replacement `~~}`; a deletion types nothing, so nothing refuses it.
+pub(crate) fn new_suggestion_refusal(kind: SuggestKind, text: &str) -> Option<String> {
+    match kind {
+        SuggestKind::Add => added_side_refusal(text, INS_CLOSE),
+        SuggestKind::Replace => added_side_refusal(text, SUB_CLOSE),
+        SuggestKind::Delete => None,
+    }
+}
+
 /// Rewrite the added side `side` of the suggestion starting at `construct_start` with
 /// `text`. `None` when the construct is not an addition or a replacement, when `side` is
-/// not a slice of `source`, or when an addition would be left empty — an addition of
+/// not a slice of `source`, when `text` holds the construct's closer (refused, never
+/// altered: [`added_side_refusal`]), or when an addition would be left empty — an addition of
 /// nothing is not a suggestion; removing it is Remove's job. A replacement may propose
 /// nothing (`{~~old~>~~}`), which reads as a deletion.
 pub(crate) fn edit_added_side(
@@ -46,7 +82,10 @@ pub(crate) fn edit_added_side(
     side: Range<usize>,
     text: &str,
 ) -> Option<String> {
-    let closer = added_side_closer(source, construct_start)?;
+    let closer = closer_at(source, construct_start)?;
+    if added_side_refusal(text, closer).is_some() {
+        return None;
+    }
     let clean = sanitize_suggestion(text, closer);
     if closer == INS_CLOSE && clean.trim().is_empty() {
         return None;
@@ -105,15 +144,19 @@ pub(crate) fn landing(source: &str, range: Range<usize>) -> Option<Range<usize>>
 
 /// Write a new suggestion of `kind` over the selection `range` of `source`, with `text`
 /// as what an addition or replacement proposes. `None` (nothing written) when the
-/// selection may not take one ([`landing`]), when an addition proposes nothing, or when
-/// the selection itself holds a delimiter the construct would close on — selected text
-/// is written verbatim, never altered.
+/// selection may not take one ([`landing`]), when an addition proposes nothing, when the
+/// typed text holds the construct's closer ([`new_suggestion_refusal`] — refused, never
+/// altered), or when the selection itself holds a delimiter the construct would close on
+/// — selected text is written verbatim, never altered.
 pub(crate) fn insert_suggestion(
     source: &str,
     range: Range<usize>,
     kind: SuggestKind,
     text: &str,
 ) -> Option<String> {
+    if new_suggestion_refusal(kind, text).is_some() {
+        return None;
+    }
     let range = landing(source, range)?;
     let selected = source.get(range.clone())?;
     let (at, construct) = match kind {
@@ -197,11 +240,51 @@ mod tests {
         assert_eq!(edit_added_side(src, at, side, "  "), None);
     }
 
+    /// TDD 17.78, operator decision: a typed closer is refused, never altered. It used to
+    /// be written with a space in it (`a~~}b` saved as `a~~ }b`).
     #[test]
-    fn typed_closers_and_line_breaks_cannot_end_the_construct() {
+    fn a_typed_closer_is_refused_not_altered() {
         for (src, typed) in [
-            ("A {++dog++} sat.", "x++}y\n\nz"),
-            ("A {~~cat~>dog~~} sat.", "x~~}y\r\n\r\nz"),
+            ("A {++dog++} sat.", "x++}y"),
+            ("A {~~cat~>dog~~} sat.", "a~~}b"),
+        ] {
+            let (at, side) = added_side(src);
+            assert_eq!(edit_added_side(src, at, side, typed), None, "{typed:?}");
+        }
+        let replacement = added_side_closer(true);
+        assert!(added_side_refusal("a~~}b", replacement).is_some());
+        assert!(added_side_refusal("a~~ }b", replacement).is_none());
+        // Each kind refuses its own closer only.
+        assert!(added_side_refusal("x++}y", replacement).is_none());
+        assert!(added_side_refusal("x++}y", added_side_closer(false)).is_some());
+    }
+
+    /// TDD 17.79, operator decision: a new addition or replacement holding its own closer
+    /// is refused, not written with a space in the closer as it used to be.
+    #[test]
+    fn a_new_suggestion_holding_its_closer_is_refused() {
+        let src = "The cat sat.\n";
+        assert_eq!(
+            insert_suggestion(src, sel(src, "cat"), SuggestKind::Add, "x++}y"),
+            None
+        );
+        assert_eq!(
+            insert_suggestion(src, sel(src, "cat"), SuggestKind::Replace, "a~~}b"),
+            None
+        );
+        // Each kind refuses only its own closer.
+        assert!(insert_suggestion(src, sel(src, "cat"), SuggestKind::Add, "a~~}b").is_some());
+        assert!(new_suggestion_refusal(SuggestKind::Replace, "x++}y").is_none());
+        assert!(new_suggestion_refusal(SuggestKind::Delete, "a~~}b").is_none());
+    }
+
+    /// TDD 17.56: a line break (it can only arrive by paste) is written as a space, so it
+    /// cannot make a blank line that ends the construct.
+    #[test]
+    fn typed_line_breaks_cannot_end_the_construct() {
+        for (src, typed) in [
+            ("A {++dog++} sat.", "x\ny\n\nz"),
+            ("A {~~cat~>dog~~} sat.", "x\ry\r\n\r\nz"),
         ] {
             let (at, side) = added_side(src);
             let out = edit_added_side(src, at, side, typed).unwrap();
@@ -254,7 +337,7 @@ mod tests {
             (SuggestKind::Replace, AnnKind::Substitution),
             (SuggestKind::Delete, AnnKind::Deletion),
         ] {
-            let out = insert_suggestion(src, sel(src, "cat"), kind, "x~~}y++}z").unwrap();
+            let out = insert_suggestion(src, sel(src, "cat"), kind, "dog").unwrap();
             let marks = extract(&out).annotations;
             assert_eq!(marks.len(), 1, "{out:?}");
             assert_eq!(marks[0].kind, ann, "{out:?}");

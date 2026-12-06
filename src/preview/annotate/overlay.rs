@@ -727,13 +727,26 @@ pub(crate) fn wire_annotation_overlay(
     // Commit: read the captured span + comment, create, then hide. `CommentEntry` wires
     // this to BOTH Enter and the Save button, so the two routes cannot diverge — the
     // defect recorded on the third copy of this surface.
+    // Set once the field exists (below); the commit only runs after that.
+    let refusal: Rc<RefCell<Option<gtk::Label>>> = Rc::new(RefCell::new(None));
     let card = CommentEntry::new("", {
         let view = view.downgrade();
         let pending = pending.clone();
         let dismiss_entry = dismiss_entry.clone();
         let kind = kind.clone();
+        let refusal = refusal.clone();
         move |text: &str| {
             let Some(v) = view.upgrade() else { return };
+            // A suggestion holding its own closer is refused, not altered (TDD 17.79):
+            // nothing is written, the card stays open on the text as typed, and says why.
+            if let crate::preview::annotate::AnnotateKind::Suggest(k) = kind.get() {
+                if let Some(why) = crate::annotate::suggest::new_suggestion_refusal(k, text) {
+                    if let Some(label) = refusal.borrow().as_ref() {
+                        crate::widgets::comment_entry::refuse(label, &why);
+                    }
+                    return;
+                }
+            }
             // The selection was resolved into source space when the card was RAISED, so
             // nothing here consults a map that may have been replaced since.
             // `apply_annotation_edit` re-locates the target in the live source and
@@ -761,7 +774,13 @@ pub(crate) fn wire_annotation_overlay(
     card.style_as_card();
     let entry = card.field.clone();
     let hint = card.hint();
-    bar.append(&card.area);
+    // The field with the reason a Save was refused under it (TDD 17.79).
+    let refusal_label = crate::widgets::comment_entry::refusal_label(&card.field);
+    refusal.replace(Some(refusal_label.clone()));
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    column.append(&card.area);
+    column.append(&refusal_label);
+    bar.append(&column);
     bar.append(&card.save);
     bar.append(&card.close);
 
@@ -935,8 +954,13 @@ pub(crate) fn wire_annotation_overlay(
     let pending_after_paint: Rc<RefCell<Option<(gtk::gdk::FrameClock, glib::SignalHandlerId)>>> =
         Rc::new(RefCell::new(None));
     let raise_owed = RaiseOwed::default();
+    // Whether the latest selection change was the app's (`select_for_app`: a find
+    // match) rather than the reader's. The pop-up is for the reader's selections only
+    // (TDD 17.79), so an app selection takes it down and owes no raise.
+    let app_made = Rc::new(Cell::new(false));
     // Re-runs the show/hide decision, owing no raise: the map catch-up below.
     let arm = {
+        let app_made = app_made.clone();
         let raise_owed = raise_owed.clone();
         let view = view.downgrade();
         let pop = pop.clone();
@@ -965,6 +989,7 @@ pub(crate) fn wire_annotation_overlay(
             let anchor_gen = anchor_gen.clone();
             let pending_after_paint = pending_after_paint.clone();
             let raise_owed = raise_owed.clone();
+            let app_made = app_made.clone();
             let id = glib::timeout_add_local_once(Duration::from_millis(40), move || {
                 timer_inner.replace(None);
                 let Some(v) = view.upgrade() else { return };
@@ -1051,7 +1076,9 @@ pub(crate) fn wire_annotation_overlay(
                 // Marker popover open (table-cell annotation): a table-cell selection stays
                 // live when its margin marker is clicked, so the create popover must stay
                 // down rather than stack over the marker popover.
-                if v.marker_card_is_showing() {
+                // The app moved the selection (a find match): the card was not asked
+                // for, and one already up belongs to a selection that is gone.
+                if v.marker_card_is_showing() || app_made.get() {
                     raise_owed.pay();
                     pop.popdown();
                     return;
@@ -1143,10 +1170,19 @@ pub(crate) fn wire_annotation_overlay(
     // The same, for a reflow under an open card (the width hook below).
     let rearm = arm.clone();
     // Every selection change: owes the reader a raise, then decides.
+    // A selection the app made (`select_for_app`) owes nothing and cancels a debt a
+    // reader's selection left, which it has just replaced.
     let schedule = {
         let arm = arm.clone();
+        let view = view.downgrade();
         move || {
-            raise_owed.owe();
+            let by_app = view.upgrade().is_some_and(|v| v.is_selecting_for_app());
+            app_made.set(by_app);
+            if by_app {
+                raise_owed.pay();
+            } else {
+                raise_owed.owe();
+            }
             arm();
         }
     };

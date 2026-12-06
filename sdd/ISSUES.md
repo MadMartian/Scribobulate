@@ -70,6 +70,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [N](#n-the-editors-syntax-colours-do-not-follow-a-live-macos-appearance-switch) | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
+| [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 | [S](#s-the-previews-source-map-is-named-after-only-its-first-use) | Any | Production | The preview's source map is named "copy map" (`copymap`, `CopyTree`) after its first use, though it now resolves every preview selection to source | Low |
 
 ## Monitored issues
@@ -98,6 +99,7 @@ reused, and run in a series of their own apart from the IDs above.
 | [CLSD-05](#clsd-05-syntax-highlighting-depends-on-bincode-13-which-rustsec-marks-unmaintained) | Any | Upstream | Syntax highlighting depends on `bincode` 1.3, which RustSec marks unmaintained (RUSTSEC-2025-0141, informational): `syntect` reads its compiled-in syntax and theme dumps with it and no syntect release is off it. Waived in `deny.toml`; the data is never a user's file |
 | [CLSD-06](#clsd-06-on-windows-the-process-outlives-quit-while-the-shell-finishes-a-network-browse) | Windows | Upstream | After a native file dialog has been used, the process outlives Quit by about a second (network-dependent) while Windows tears down a shell thread blocked in network browsing; the app itself has exited |
 | [CLSD-07](#clsd-07-typing-over-a-selection-takes-two-undos) | Any | Upstream | Typing over a selection of two or more characters takes two Ctrl+Z to undo: GTK records the deletion and the insertion as separate steps by design |
+| [CLSD-08](#clsd-08-after-an-update-on-macos-the-app-waits-on-a-documents-folder-prompt) | Mac | Upstream | After an update, a restored document under ~/Documents raises macOS's folder-access prompt, and the app waits on it until answered |
 
 
 ## CLSD-01. Tables are selection islands
@@ -346,6 +348,11 @@ deliberately oversized report goes red.
 - run 47436042942 (`fix/test-flakes`): pass
 - run 47445351108 (`master`): pass
 - run 47445581645 (`fix/tab-close-leak`): pass
+- run 47450702674 (`fix/toolbar-menu-dismiss`): pass
+- run 47456078989 (`master`): pass
+- run 47469420307 (`docs/release-1.1.0-notes`): pass
+- run 47472537821 (`release/1.1.0`, packaging): pass
+- run 47477264628 (`release/1.1.0`, attempt 1): pass
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -449,6 +456,11 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 47436042942 (`fix/test-flakes`): pass
 - run 47445351108 (`master`): pass
 - run 47445581645 (`fix/tab-close-leak`): pass
+- run 47450702674 (`fix/toolbar-menu-dismiss`): pass
+- run 47456078989 (`master`): pass
+- run 47469420307 (`docs/release-1.1.0-notes`): pass
+- run 47472537821 (`release/1.1.0`, packaging): pass
+- run 47477264628 (`release/1.1.0`, attempt 1): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -508,6 +520,11 @@ through a test-only seam, so no CI test waits on a Space; the real misreport is 
 - run 47436042942 (`fix/test-flakes`): pass
 - run 47445351108 (`master`): pass
 - run 47445581645 (`fix/tab-close-leak`): pass
+- run 47450702674 (`fix/toolbar-menu-dismiss`): pass
+- run 47456078989 (`master`): pass
+- run 47469420307 (`docs/release-1.1.0-notes`): pass
+- run 47472537821 (`release/1.1.0`, packaging): pass
+- run 47477264628 (`release/1.1.0`, attempt 1): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -642,6 +659,12 @@ runs and runs that stopped before coverage do not count.
 
 **Falsified when**: the new test fails on code that has not changed the screen's scans.
 
+**Also seen** (run 47477264628 attempt 1, 2026-12-04, Linux coverage pass): the sibling
+wall-clock guard `imagedecode::xinclude::tests::many_commas_leading_a_signature_are_bounded_by_the_budget`
+overran its wall-clock bound (`src/imagedecode/xinclude/tests.rs`), on a commit that did not touch
+the screen; it passed in the plain passes of the same run. Same class as the old guard: a
+timed verdict under coverage. The counting guard above passed in the same run.
+
 **Tally**:
 - run 47258540657 (`fix/test-flakes`): pass
 - run 47266381854 (`fix/test-flakes`): pass
@@ -649,6 +672,11 @@ runs and runs that stopped before coverage do not count.
 - run 47436042942 (`fix/test-flakes`): pass
 - run 47445351108 (`master`): pass
 - run 47445581645 (`fix/tab-close-leak`): pass
+- run 47450702674 (`fix/toolbar-menu-dismiss`): pass
+- run 47456078989 (`master`): pass
+- run 47469420307 (`docs/release-1.1.0-notes`): pass
+- run 47472537821 (`release/1.1.0`, packaging): pass
+- run 47477264628 (`release/1.1.0`, attempt 1): pass
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
@@ -709,6 +737,25 @@ macOS appearance notification is the path that misses the editor.
 - Find where the editor's style scheme is chosen and make it follow the same appearance
   signal the title bar does.
 
+
+## O. Back from a search returns to a table's top after a scrollbar drag, with history already recorded
+
+**Severity**: Low (the reader lands somewhere other than where they left off; nothing is lost).
+
+**Observed** (2026-12-05, Linux, private Xvfb, GTK 4.6.9, a v1.1.0 release candidate):
+on a copy of `sdd/TDD.md` in Preview where earlier search-and-Back rounds had already
+recorded history, drag the scrollbar thumb about 30 px down from the contents table's top
+so §2.4 is at the top. Ctrl+F `navigation`, Enter, Find Next, Back, Back: the view goes to
+the contents table's top, not §2.4. 3 of 3 attempts, one with a 25 s wait before searching.
+Not reproduced from a fresh document (the same drag returned to §2.4, 1 of 1), nor after
+far wheel scrolls (150 and 40 clicks). Found during gate 8 re-tests; TDD 23.16 itself
+passes on all three platforms.
+
+**Mechanism**: not isolated. The departure position recorded for the search, or the
+reading line it is read from, appears stale after a scrollbar drag once history exists.
+macOS and Windows have not been driven.
+
+**Decision** (operator, 2026-12-05): deferred past v1.1.0.
 
 ## S. The preview's source map is named after only its first use
 
@@ -924,3 +971,21 @@ group from a capture-phase key controller when a printable key arrives over a se
 and close it on an idle, holding the group open across a main-loop turn, and it would do
 nothing for input-method composition. Reopen only if GTK changes the behaviour, or if a
 route appears that also covers composition.
+
+## CLSD-08. After an update on macOS the app waits on a Documents folder prompt
+
+**Status**: Closed (macOS privacy control on an ad-hoc signed app; the operator ruled it
+outside the app's control, 2026-12-04).
+
+**Platform**: Mac. Seen installing the v1.1.0 candidate over a running v1.1.0 install.
+
+Launch an updated copy whose saved session holds a document under `~/Documents`: macOS
+asks *"“Scribobulate.app” would like to access files in your Documents folder"* [Don't
+Allow | Allow] before the file can be read. The read blocks on the main thread until the
+prompt is answered, so the window does not respond (a quit times out) until then. The
+grant is keyed to the code signature; an ad-hoc signature changes with every build, so
+every update asks again.
+
+**Why not fixed**: the prompt is macOS's (TCC), and the app can neither answer nor
+pre-empt it. A stable grant needs a stable signing identity — the Developer ID signature
+whose absence `packaging/macos/README.md` records. Reopen when that signing lands.

@@ -47,8 +47,9 @@ fn document() -> String {
 
 fn open(suffix: &str, doc: &str) -> ApplicationWindow {
     let app = crate::window::testkit::test_app_suffixed(suffix);
-    let window = crate::window::new_window(&app, "IT", doc, None);
-    window.set_default_size(1000, 700);
+    // At the test's own size, not the default: one as wide as the screen opens maximized
+    // on macOS and the narrowing drag never takes (see the helper).
+    let window = crate::window::testkit::new_window_sized(&app, "IT", doc, 1000, 700);
     window.present();
     until(Clock::Idle, "the window to map", || window.is_mapped());
     window.change_action_state("view-mode", &"preview".to_variant());
@@ -228,7 +229,10 @@ fn a_reload_landing_in_a_narrowing_drag_holds_the_reading_line() {
     let narrowed = preview_view(&window).width();
     assert!(
         narrowed < 500,
-        "precondition: the drag narrowed the preview (width {narrowed})"
+        "precondition: the drag narrowed the preview (width {narrowed}; window {} px, \
+         maximized {})",
+        window.width(),
+        window.is_maximized()
     );
 
     // A buffer line is a logical line, so the wrap does not move it; what the defect does

@@ -46,8 +46,17 @@ pub(crate) fn setup_editor_focus_gate(
         // the find entry — without this the gate would disable win.format and grey
         // every overlay action. In preview mode the gate is already disabled (the
         // editor was never focused), so find there stays correctly disabled.
+        //
+        // Sticky for Format ONLY, though: Go To Line has no caret overlay to keep alive,
+        // and TDD 9.20 lists the find bar among the places it is disabled. So the find
+        // bar closes Go To Line alone, records no decision, and leaves Format as it was.
+        // A menu opened FROM the find bar then keeps it closed, as the sticky rule below
+        // keeps whatever the gate was.
+        if within(&focus, &find_w) {
+            set_action_enabled(win, "go-to-line", false);
+            return;
+        }
         if format_ws.iter().any(|anc| within(&focus, anc))
-            || within(&focus, &find_w)
             || focus.ancestor(gtk::PopoverMenuBar::static_type()).is_some()
             || focus.ancestor(gtk::PopoverMenu::static_type()).is_some()
             || focus.ancestor(gtk::Popover::static_type()).is_some()
@@ -139,6 +148,15 @@ pub(crate) fn restore_remembered_gate(window: &ApplicationWindow) {
     );
 }
 
+/// The window's keyboard focus is inside its find bar (either field or a button).
+fn focus_in_find_bar(window: &ApplicationWindow) -> bool {
+    let Some(focus) = GtkWindowExt::focus(window) else {
+        return false;
+    };
+    crate::winstate::chrome(window)
+        .is_some_and(|ch| within(&focus, ch.find_bar_revealer.upcast_ref()))
+}
+
 /// `focus` is `anc` or inside it.
 fn within(focus: &gtk::Widget, anc: &gtk::Widget) -> bool {
     focus == anc || focus.is_ancestor(anc)
@@ -156,9 +174,13 @@ fn set_gate(window: &ApplicationWindow, enabled: bool) {
 }
 
 /// Write the gated actions' enabled state, and dismiss the caret overlay on close.
+///
+/// Go To Line also stays closed while the find bar holds the focus (TDD 9.20), which
+/// matters for [`restore_remembered_gate`]: a tab switch made from the find bar re-reads
+/// an open gate with the focus still there.
 fn apply_gate(window: &ApplicationWindow, enabled: bool) {
     set_action_enabled(window, "format", enabled);
-    set_action_enabled(window, "go-to-line", enabled);
+    set_action_enabled(window, "go-to-line", enabled && !focus_in_find_bar(window));
     if !enabled {
         if let Some(st) = state(window) {
             crate::widgets::floating_card::FloatingCardExt::popdown(&st.chrome().format_overlay);
@@ -212,6 +234,95 @@ mod gtk_integration_tests {
     fn switching_back_to_a_tab_keeps_format_enabled_while_a_sticky_surface_holds_focus() {
         let _teardown = crate::window::testkit::Teardown::new();
         round_trip_keeps_format_enabled("fmtgate-tabswitch-sticky", true);
+    }
+
+    fn go_to_line_enabled(win: &ApplicationWindow) -> bool {
+        simple_action(win, "go-to-line")
+            .expect("win.go-to-line")
+            .is_enabled()
+    }
+
+    /// TDD 9.20 and 10.6 together: with the keyboard focus in the find bar, Go To Line
+    /// is disabled while Format stays enabled; a sticky surface that is not the find bar
+    /// (the Format toolbar here, standing in for the menu bar the View menu opens from)
+    /// leaves Go To Line enabled.
+    ///
+    /// The find bar was one of the gate's sticky surfaces for both actions, because
+    /// 10.6 keeps Format on there; 9.20 needs the opposite for Go To Line.
+    #[gtktest::test]
+    fn the_find_bar_disables_go_to_line_and_keeps_format() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = test_app_suffixed("gotoline-findbar");
+        let win = new_window(
+            &app,
+            "IT-gotoline-findbar",
+            "# A\n\nThe quick brown fox.",
+            None,
+        );
+        app.change_action_state(
+            &crate::window::toolbarchrome::section_action("format"),
+            &true.to_variant(),
+        );
+        change_action_state(&win, "view-mode", &"edit".to_variant());
+        win.present();
+        settle();
+        let st = state(&win).expect("a tab");
+        let find_bar = crate::winstate::chrome(&win)
+            .expect("chrome")
+            .find_bar_revealer
+            .clone();
+
+        GtkWindowExt::set_focus(&win, None::<&gtk::Widget>);
+        st.editor.grab_focus();
+        settle();
+        assert!(
+            go_to_line_enabled(&win) && format_enabled(&win),
+            "precondition: editor focus opens the gate for both"
+        );
+
+        simple_action(&win, "find")
+            .expect("win.find")
+            .activate(None);
+        settle();
+        let focus = GtkWindowExt::focus(&win).expect("something holds the focus");
+        assert!(
+            focus.is_ancestor(&find_bar),
+            "precondition: Find puts the focus in the find bar (got {})",
+            focus.type_().name()
+        );
+        assert!(
+            !go_to_line_enabled(&win),
+            "TDD 9.20: with the focus in the find bar, Go To Line is disabled"
+        );
+        assert!(
+            format_enabled(&win),
+            "TDD 10.6: the find bar is a sticky surface for Format"
+        );
+
+        // A tab switch re-reads the remembered gate; it must not reopen Go To Line
+        // while the find bar still holds the focus.
+        restore_remembered_gate(&win);
+        assert!(
+            !go_to_line_enabled(&win),
+            "the remembered gate must not reopen Go To Line over the find bar"
+        );
+
+        st.editor.grab_focus();
+        settle();
+        assert!(
+            go_to_line_enabled(&win),
+            "back in the editor, Go To Line is enabled again"
+        );
+
+        let bold = find_format_button(&win.child().expect("window child"), "bold")
+            .expect("a win.format::bold button is somewhere in the toolbar");
+        bold.grab_focus();
+        settle();
+        assert!(
+            go_to_line_enabled(&win),
+            "a sticky surface other than the find bar leaves Go To Line enabled, so the \
+             View menu opened from the editor still offers it"
+        );
     }
 
     /// The toolbar button for `win.format::<target>`, found by walking the live tree.

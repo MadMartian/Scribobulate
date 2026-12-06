@@ -17,6 +17,7 @@
 //! `preview::altsuppression` gives: a render needs a `GtkTextBuffer`. Its own module
 //! because `render.rs` and `build.rs` are past the file-size soft limit.
 
+use crate::window::testkit::ThemeSheet;
 use gtk::pango;
 use gtk::prelude::*;
 
@@ -324,38 +325,6 @@ fn the_coverage_probe_resolves_the_face_the_preview_draws() {
         wrong.is_empty(),
         "the coverage probe answered for the wrong face: {wrong:?}"
     );
-}
-
-/// The theme's generated sheet on the display, as `app::setup` installs it app-wide —
-/// which a render alone does not, so a view in a test is otherwise styled in GTK's
-/// default face. Removed when dropped, even on a panic: a display provider is
-/// process-global and libtest runs the suite in one process (POLICY § Unit tests).
-struct ThemeSheet(gtk::CssProvider);
-
-impl ThemeSheet {
-    /// At the app's own rung, `APPLICATION + 1` (`app::setup::theme_provider`).
-    fn install(theme: &crate::theme::Theme) -> Self {
-        let display = gtk::gdk::Display::default().expect("this test needs a display");
-        let provider = gtk::CssProvider::new();
-        provider.load_from_data(&crate::preview::theme_css(
-            theme,
-            &crate::palette::Palette::for_theme(theme),
-        ));
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
-        );
-        Self(provider)
-    }
-}
-
-impl Drop for ThemeSheet {
-    fn drop(&mut self) {
-        if let Some(display) = gtk::gdk::Display::default() {
-            gtk::style_context_remove_provider_for_display(&display, &self.0);
-        }
-    }
 }
 
 /// `md` rendered under the active theme and presented, so the view is styled — and its

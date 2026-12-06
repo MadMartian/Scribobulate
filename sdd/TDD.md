@@ -11,14 +11,14 @@
 | 7 | Window & layout | 7.0b – 7.30 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.41 |
-| 10 | Markdown formatting commands | 10.1 – 10.27 |
-| 11 | Find & replace | 11.1 – 11.21 |
+| 10 | Markdown formatting commands | 10.1 – 10.28 |
+| 11 | Find & replace | 11.1 – 11.22 |
 | 12 | Document outline | 12.1 – 12.29 |
 | 13 | Preview zoom | 13.1 – 13.12 |
 | 14 | Show Unsafe Images | 14.1 – 14.10 |
 | 15 | Tabbed documents | 15.1 – 15.23 |
 | 16 | Keyboard-shortcuts help & status surfaces | 16.1 – 16.19 |
-| 17 | Annotation & review (CriticMarkup) | 17.1 – 17.77 |
+| 17 | Annotation & review (CriticMarkup) | 17.1 – 17.81 |
 | 18 | Preview reading themes | 18.1 – 18.64 |
 | 19 | Local document-link navigation | 19.1 – 19.13 |
 | 20 | Annotations viewer | 20.1 – 20.25 |
@@ -1579,8 +1579,9 @@
 - **Given** edit or split mode, with the editor pane focused
 - **When** the user invokes View ▸ Go To Line… (menu, toolbar, or its shortcut where the platform's keymap gives it one) and enters a line number
 - **Then** a small dialog prompts for a line number, pre-filled with the caret's current line; confirming moves the caret to the start of that line and scrolls it into view, clamping an out-of-range number to the first/last line
-- **And given** pure-preview mode (no editor pane), or edit/split mode with focus outside the editor (e.g. the preview pane, find bar, or a menu/popover)
+- **And given** pure-preview mode (no editor pane), or edit/split mode with focus outside the editor (e.g. the preview pane or the find bar, or a menu or popover opened from there)
 - **Then** the command is disabled (menu item, toolbar button, and accelerator all inert) — there is no editor caret to place in preview mode, and no unambiguous "the editor" target without editor focus in split mode
+- **And** a menu opened from the editor (the View menu itself) is not leaving the editor, so it still offers the command
 
 ### 9.33 Ctrl+Home and Ctrl+End reach the ends of a document however large it is
 - **Given** edit or split mode with the editor pane focused, and a document large enough that GTK has not finished laying out every line — a freshly opened or reloaded one of tens of thousands of lines
@@ -1648,6 +1649,7 @@
 - **And** the window's content-derived minimum width is the widest **single** such unit, not the sum of the visible ones — so hiding sections (9.22) still lowers it, but showing them all no longer raises it past a screen
 - **And** no toolbar control's width may be decided by something unbounded — a document's file name, or a theme name out of a user-supplied theme file. Both are capped and ellipsised, because the toolbar's minimum is the widest item it holds, so an uncapped label would make the window's floor a property of whatever document or theme happened to be open
 - **And, the claim all of the above exists to support:** with **every** section shown, both sidebars open and headings long enough to stretch anything that stretches, the **window's own minimum width is exactly `MIN_WINDOW_WIDTH`** — no piece of chrome sets the floor. The toolbar is merely the largest contributor; the sidebars, the find bar and the status bar must stay under it too, or a narrow display stops fitting for a reason the toolbar tests would never catch
+- **And** a new window with no saved place opens wide enough for the toolbar's default sections (File, Edit, View) to sit on one row with an untitled document — 1435 px, with a margin over the toolbar's one-row width on the Linux default theme, which varies with the fonts installed — no wider than the widest monitor — as a starting size only: the reader can still drag it narrower, and the toolbar then wraps as above
 - **And** the toolbar takes its extra rows' height from the panes below it, which is the accepted trade: on a narrow window the reader gets a reachable toolbar and a shorter document view, rather than an unreachable toolbar and no way back
 - **And** every button on a wrapped row is still reachable by **keyboard** and still reports itself to assistive technology (16.7) — wrapping changes where a control is drawn, never whether it can be reached
 - **And** the **find bar** is held to the same rule as the toolbar: both its rows wrap, and both its text fields are width-capped where they are built — an uncapped field's natural width would become its row's minimum and therefore the window's, which on macOS is not merely ugly (a window is not grown to meet a risen minimum there, so the controls past the edge are silently not drawn)
@@ -2055,6 +2057,11 @@
 - **Then** none of 10.13, 10.25 or 10.26 acts on it: the text lands **verbatim and complete**, every line of a pasted block arriving, the last included, whether or not the copied region carried syntax highlighting and whether or not the destination line is itself a list item
 - **Rationale** a same-app paste arrives as several insertions, one of which is a bare newline, so "the inserted text is a newline" is not a test for "the user pressed Enter" (GTK4Rs/AP-73)
 
+### 10.28 Horizontal Bar never deletes selected text
+- **Given** text selected in the editor, on one line or across several
+- **When** the user invokes Horizontal Bar (menu, toolbar, overlay, or shortcut)
+- **Then** the selected text stays exactly as it was, still selected, and the `---` rule is inserted on its own line below the last line the selection spans (with the blank line 10.5 requires above it)
+
 ---
 
 ## 11. Find & replace
@@ -2240,6 +2247,11 @@
 - **Then** the search steps to the next or previous match exactly as the bar's own buttons do, in the pane 11.19 names
 - **And when** the find bar is closed, or open with nothing typed in it
 - **Then** the command opens the find bar with its field focused, as Find does: there is nothing to step to yet
+
+### 11.22 Replace All with nothing to replace is harmless
+- **Given** the replace row in use on the editor, with a search that matches nothing — including straight after a Replace All that replaced every match
+- **When** the reader invokes Replace All
+- **Then** the document is unchanged, the application keeps running, and the footer reports "0 replacements made", the same notice 11.17 uses for any count, so the reader learns there was nothing to replace rather than seeing nothing happen
 
 ## 12. Document outline
 
@@ -3025,6 +3037,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **When** the user consults the ways to annotate — the keyboard shortcut, the Edit menu's Annotate ▸ Comment item, the Comment button in the toolbar's Annotate section (17.80), and the right-click context menu's Annotate ▸ Comment item
 - **Then** all four drive the one `win.annotate` command and are enabled exactly when the active pane has a non-empty selection (disabled otherwise), never diverging from one another
 - **And** the Annotate submenu row, in the Edit menu and the context menu alike, is greyed exactly when its items are
+- **And** with nothing selected the keyboard shortcut does nothing at all — in either pane, and with a table cell focused — rather than reaching the pane's own meaning for the same keystroke (selecting the whole document). The same holds for every shortcut the application binds whose command is unavailable
 
 ### 17.24 The editor pane can annotate its own selection into the source
 - **Given** the editor pane (edit or split mode) with a span of source text selected
@@ -3378,7 +3391,8 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **Given** the card of a suggested addition `{++text++}` or replacement `{~~old~>new~~}` is open
 - **When** the reader chooses Edit Suggestion
 - **Then** the added text becomes a field in the card's place holding it as written in the file — formatting marks included — with Save and Cancel beneath; on Save the file's added text (`text`, or `new`) is replaced by what was typed and nothing else changes — the old side, the note and the rest of the document are untouched — the page shows the new text, and the card stays open on the edited suggestion; one Undo restores it
-- **And** what was typed cannot end the construct early: a typed closer (`++}`, `~~}`) is written so it no longer closes, and a line break is written as a space; a replacement saved empty proposes nothing (`{~~old~>~~}`), while an addition saved empty writes nothing
+- **And** what was typed is never altered to fit: text holding the construct's own closer (`++}` for an addition, `~~}` for a replacement), which CriticMarkup has no way to escape, is refused — Save writes nothing, the card stays open on the field with the text exactly as typed, and a message under it says the closer would end the suggestion early, until the reader changes the text or cancels
+- **And** a line break is written as a space, as in every comment field (17.56); a replacement saved empty proposes nothing (`{~~old~>~~}`), while an addition saved empty writes nothing
 - **And** Cancel writes nothing and brings the card back as it was; a deletion and a highlight offer no Edit Suggestion
 
 ### 17.79 A selection can become a suggested addition, replacement or deletion
@@ -3386,7 +3400,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **When** the reader looks at the pop-up over a preview selection, or at Annotate in the Edit menu or the right-click menu
 - **Then** the pop-up is titled "Annotate" and offers Comment, Add, Replace and Delete, each with its toolbar icon (17.80) beside its name; each item's shortcut is shown beside it in both menus; the Edit menu's and the right-click menu's Annotate is a submenu of the same four, each enabled exactly when Comment is (17.23)
 - **And when** the reader chooses Delete, the selection is wrapped `{--selection--}` at once, with no card; when they choose Replace, a card opens holding the selection as written in the file, and on Save it becomes `{~~selection~>typed~~}`; when they choose Add, an empty card opens, and on Save `{++typed++}` is written straight after the selection — each a suggested edit as in 17.71, with Undo removing it in one step
-- **And** a selection touching an inline construct (`**bold**`, a code span, a link) takes all of it, as a highlight does (17.39); what is typed cannot end the construct early (17.78), and an addition with nothing typed writes nothing
+- **And** a selection touching an inline construct (`**bold**`, a code span, a link) takes all of it, as a highlight does (17.39); typed text holding the new suggestion's own closer (`++}` for an addition, `~~}` for a replacement) is refused exactly as Edit Suggestion refuses it (17.78) — Save writes nothing, the card stays open with the text as typed, and a message under the field says the closer would end the suggestion early — while a line break is written as a space (17.56); an addition with nothing typed writes nothing
 - **But** a selection across blocks, into a code block, front matter, an HTML block or math, or touching an existing annotation, writes nothing, and the status bar says a suggested edit cannot go there — CriticMarkup does not nest
 
 ### 17.80 The toolbar has an Annotate section
@@ -3395,6 +3409,12 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **Then** an Annotate section between Format and View holds four icon buttons, named in their tooltips **Comment, Add, Replace, Delete**, each with its shortcut (17.79) — the same four commands, in the same order, as Edit ▸ Annotate (17.79); it is the only toolbar section with Comment, the Format section has none (the editor's formatting pop-up keeps its own Comment button, with the same icon)
 - **And** the icons are the app's own: Comment is the Annotations viewer's speech bubble holding a plus, and Add, Replace and Delete are lines of text with a plus, two opposed arrows and a cross in the corner; each draws in the theme's foreground colour on a light and a dark desktop alike
 - **And** each button is greyed exactly when its menu item is, and a click acts on the selection the reader made, as the menu item does: clicking does not take focus from the pane, so the selection survives the click
+
+### 17.81 The Annotate pop-up opens only for a selection the reader makes
+- **Given** Preview, with the find bar open on a query that matches
+- **When** Find, Enter or Find Next selects a match in the preview
+- **Then** the Annotate pop-up does not open over the match, and one already open over an earlier selection closes
+- **And** a selection the reader then makes still raises the pop-up as in 17.79
 
 ## 18. Preview reading themes
 
@@ -4070,7 +4090,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **Given** either sidebar pane, shown or hidden
 - **When** the reader presses that pane's filter shortcut
 - **Then** the pane is shown if it was hidden, its filter opens, and the keyboard focus is in the filter box
-- **And** from the box, Down moves into the list at its first match and goes there, as an arrow key in the list does; typing while the list is focused opens the filter with what was typed; Escape clears a non-empty filter and, on an empty one, closes the filter and returns focus to the list, at the row the list highlights (or the list itself when nothing is highlighted) — without navigating or scrolling away from it
+- **And** from the box, Down moves into the list at its first match and goes there, as an arrow key in the list does; typing while the list is focused opens the filter with what was typed; Escape clears a non-empty filter and, on an empty one, closes the filter and returns the keyboard to where the filter took it from: to the document pane (editor or preview) when the filter shortcut was pressed there, so the reader's next keystrokes go to the document and not back into the filter; otherwise to the list, at the row the list highlights (or the list itself when nothing is highlighted) — without navigating or scrolling away from it
 - **And** the search buttons and filter boxes have accessible names, the buttons' tooltips name their shortcuts, and the match count is announced to assistive technology
 
 ## 21. Crash forensics
@@ -4406,6 +4426,8 @@ created by an act of navigation, and traversing history is not one of them.**
 - **And** Forward returns to the match Back left
 - **And** when Back or Forward lands on a match the find field still finds there, that match becomes Find's current one, marked as a step would mark it, so the next Find Next goes to the match after it and Find Previous to the one before; when the search has changed or the match is gone, Find carries on from where it was, and neither case records history (23.3)
 - **And** a jump that lands on the match the reader is already on adds no entry
+- **And** each match is its own entry wherever it sits: two matches in one table are two entries, and Back or Forward onto a match in a table scrolls to that match's cell, not to the table's top; where the reader was before the search is where they were however they got there — the wheel, the scrollbar or the page and arrow keys — and to the row they were reading when that was inside a table
+- **And** in the side-by-side view, a reader who was reading the editor (the pane they last scrolled or clicked in) returns to the editor's line at the top and its caret, as in the editor-only view, with the preview following
 - **And** typing in the find field, which only highlights the matches, records nothing, and neither does Replace All
 - **And** a match's entry is a position in the document, so an edit between the jump and the Back press can shift where it lands by the edited amount, as a reading position does (Document-Reference CAM row 6)
 

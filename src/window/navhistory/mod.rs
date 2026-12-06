@@ -70,6 +70,27 @@ use crate::winstate::{
 use std::rc::Rc;
 use traverse::traverse;
 
+/// Whether the reader of `tab` is reading its editor: the editor-only view, or the
+/// split view while the editor leads the scroll sync (the reader last scrolled, clicked
+/// or typed in it). Where they stand is then the editor's top line and caret.
+///
+/// Not the preview's tracked reading line in the split view: the sync moves the preview
+/// by writing its adjustment, which that line deliberately ignores (it follows only
+/// the reader's own scrolling of the preview, and a programmatic scroll's target), so
+/// while the editor leads, it still names wherever the preview was last put — the top
+/// of the document, for a split opened fresh. MEASURED: an editor scrolled to line 120
+/// left the preview's reading line at 0 with its live top at 120, and Back from the
+/// first match of a search went to the top of the document (TDD 23.16).
+pub(super) fn reading_in_editor(tab: &TabState) -> bool {
+    match tab.view_mode.get() {
+        crate::winstate::ViewMode::Edit => true,
+        crate::winstate::ViewMode::Split => {
+            tab.scroll.driver.get() == crate::winstate::ScrollDriver::Editor
+        }
+        crate::winstate::ViewMode::Preview => false,
+    }
+}
+
 /// The pointer buttons a mouse's "back" thumb switch reports, and its "forward"
 /// sibling's. GDK numbers the same physical buttons differently per backend:
 ///

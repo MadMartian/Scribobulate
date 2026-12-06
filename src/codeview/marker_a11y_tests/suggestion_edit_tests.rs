@@ -88,3 +88,48 @@ fn only_an_addition_or_a_replacement_offers_edit_suggestion() {
         });
     }
 }
+
+/// TDD 17.78, operator decision: Save over text holding the construct's closer writes
+/// nothing, keeps the card on the field with the text exactly as typed, and says why.
+/// Before, `a~~}b` was saved as `a~~ }b` and the card closed.
+#[gtktest::test]
+fn a_typed_closer_is_refused_and_the_text_kept() {
+    let doc = "A {~~cat~>dog~~}{>>pet<<} sat.\n";
+    let (win, view) = open_card("editsuggest-closer", doc);
+    find_button(&card(&view), EDIT_SUGGESTION)
+        .expect("a replacement offers Edit Suggestion")
+        .emit_clicked();
+    let field = shown_field(&view);
+    crate::widgets::comment_entry::set_comment_text(&field, "a~~}b");
+    crate::widgets::comment_entry::press_key(&field, gtk::gdk::Key::Return);
+    crate::testpump::drain_for(
+        crate::testpump::Clock::Frame,
+        std::time::Duration::from_millis(400),
+    );
+    assert_eq!(
+        crate::window::document_source(&win).unwrap_or_default(),
+        doc,
+        "a refused Save writes nothing"
+    );
+    assert!(
+        view.has_open_marker_popover() && field.is_mapped(),
+        "the card stays open on the field"
+    );
+    assert_eq!(
+        crate::widgets::comment_entry::comment_text(&field),
+        "a~~}b",
+        "the typed text is untouched"
+    );
+    let why = find_descendant_where::<gtk::Label>(&card(&view), |l| {
+        l.widget_name() == crate::widgets::comment_entry::REFUSAL_LABEL && l.is_mapped()
+    })
+    .expect("the edit page shows a refusal message");
+    assert!(
+        why.is_mapped() && why.label().contains("~~}"),
+        "the card says why, naming the closer: {:?}",
+        why.label()
+    );
+    crate::testpump::destroy_after_tooltip_delay(win.upcast_ref(), || {
+        view.popdown_marker_popover()
+    });
+}

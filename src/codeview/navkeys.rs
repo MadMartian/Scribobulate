@@ -82,7 +82,7 @@ pub(crate) fn redirect_navigation_key(
     key: Key,
     mods: ModifierType,
 ) -> glib::Propagation {
-    if !focus_site(view).is_an_anchored_child() {
+    if !focus_site(view.upcast_ref()).is_an_anchored_child() {
         return glib::Propagation::Proceed;
     }
     let Some(Movement { step, count }) = keynav::document_movement(key, mods) else {
@@ -97,8 +97,8 @@ pub(crate) fn redirect_navigation_key(
 }
 
 /// Answer [`FocusSite`]'s four questions from the live widget tree — the one place
-/// that translates widgets into the data the rule is decided on.
-fn focus_site(view: &CodePreviewView) -> FocusSite {
+/// that translates widgets into the data the rule is decided on, for either pane.
+pub(crate) fn focus_site(view: &gtk::TextView) -> FocusSite {
     let focus = view.root().and_then(|root| RootExt::focus(&root));
     let Some(focus) = focus else {
         return FocusSite {
@@ -112,7 +112,7 @@ fn focus_site(view: &CodePreviewView) -> FocusSite {
     FocusSite {
         is_the_pane: &focus == pane,
         inside_the_pane: &focus == pane || focus.is_ancestor(pane),
-        shares_the_pane_surface: focus.native() == view.native(),
+        shares_the_pane_surface: focus.native() == pane.native(),
         // A text VIEW the reader types into (the annotation comment field) owns its keys
         // exactly as an entry does; the pane itself is never editable.
         editable: focus.is::<gtk::Editable>()

@@ -7,7 +7,8 @@ clicking the margin chip would. Open **View ▸ Annotations** (or the toolbar's 
 button) and work down — and up — the list, watching for a row that navigates to the
 wrong place, fails to open its card, or leaves the view snapped somewhere unexpected.
 
-Expected comment-bearing rows, in order (everything else must be **absent**):
+Expected comment-bearing rows, in order. The bare highlight and the three suggested edits
+in section 2 are listed too, as rows of their own in document order (TDD 20.2, 17.67):
 
 1. citation needed 2. which dataset 3. General note 4. vs which baseline (table cell)
 5. rollback owner 6. staffing 7. define "engagement" 8. p-hacking 9. sample size
@@ -38,17 +39,21 @@ voluptatem accusantium doloremque laudantium, totam rem aperiam.
 
 ## 2. The kinds the viewer lists differently
 
-The suggested-edit kinds below render in the document but must be **absent** from the
-annotations list (TDD 20.2). The bare highlight is the exception that is listed: a row
-with its claim and no comment, and a chip (TDD 17.67).
+Every kind below is listed in the annotations viewer as well as rendered in the document
+(TDD 20.2): the bare highlight as a row with its claim and no comment, and a chip (TDD
+17.67); each suggested edit as a row quoting its change, what goes struck through and what
+comes in italics.
 
 - A bare highlight with no comment: the sky is {==blue==} today. (Renders highlighted;
   listed as a row showing "blue" alone, with a chip.)
-- An insertion: we should {++add a staging gate++} here.
-- A deletion: remove {--the manual approval step--} from the flow.
-- A substitution: change the cache TTL from {~~30 seconds~>5 seconds~~}.
+- An insertion: we should {++add a staging gate++} here. (Listed: "add a staging gate"
+  in italics.)
+- A deletion: remove {--the manual approval step--} from the flow. (Listed: "the manual
+  approval step" struck through.)
+- A substitution: change the cache TTL from {~~30 seconds~>5 seconds~~}. (Listed: "30
+  seconds" struck through, an arrow, then "5 seconds" in italics.)
 
-If any of the four above show up as rows in the sidebar, that is a bug.
+If any of the four above is missing from the sidebar, or has no chip, that is a bug.
 
 Neque porro quisquam est, qui dolorem ipsum quia dolor sit amet, consectetur, adipisci
 velit, sed quia non numquam eius modi tempora incidunt ut labore et dolore magnam
