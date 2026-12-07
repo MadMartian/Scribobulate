@@ -72,7 +72,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 | [R](#r-the-macos-keyboard-shortcuts-window-spells-modifiers-as-words-beside-) | Mac | Production | On macOS the Keyboard Shortcuts window writes Shift, Ctrl and Alt as words next to a ⌘ symbol (`Ctrl + ⌘ + F`), where macOS menus use ⇧, ⌃ and ⌥ and say Option | Low |
 | [S](#s-the-previews-source-map-is-named-after-only-its-first-use) | Any | Production | The preview's source map is named "copy map" (`copymap`, `CopyTree`) after its first use, though it now resolves every preview selection to source | Low |
-| [AB](#ab-the-1435-pt-first-window-is-unmeasured-on-small-macbook-air-screens) | Mac | Production | A new window opens 1435 pt wide. On a 1280- or 1440-pt-wide MacBook Air screen that is the whole screen or more, and a window built at the screen's width can read as zoomed and ignore resizes (seen on 1024-px CI screens) | Low |
 
 ## Monitored issues
 
@@ -870,16 +869,6 @@ the `src/copymap.rs` line in `scripts/coverage.scope` (the coverage gate breaks 
 comments in the `xtask` lint; TECH.md's two rows; prose in eight ANTI-PATTERNS entries;
 MANUAL-TEST and one fixture's wording. Nothing user-visible, persisted or platform-specific;
 the pipeline alone ratifies it.
-## AB. The 1435-pt first window is unmeasured on small MacBook Air screens
-
-**Severity**: Low (unmeasured).
-
-A new window opens 1435 pt wide. On a 1280- or 1440-pt-wide MacBook Air screen that is the whole screen or more, and a window built at the screen's width can read as zoomed and ignore resizes (seen on 1024-px CI screens).
-
-**Observed**: Measured only on a 1728-pt screen (2026-12-05), where it opens 1435 × 752 and is not zoomed. Seen on macOS; not checked elsewhere.
-
-**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
-
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
 **Status**: Closed (no public API at the GTK 4.6 floor makes the layout report a width the
