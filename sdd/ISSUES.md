@@ -366,6 +366,21 @@ deliberately oversized report goes red.
 - run 47469420307 (`docs/release-1.1.0-notes`): pass
 - run 47472537821 (`release/1.1.0`, packaging): pass
 - run 47477264628 (`release/1.1.0`, attempt 1): pass
+- run 47481903002 (`release/1.1.0`): pass
+- run 47487064116 (`fix/memcheck-tuning`): pass
+- run 47502046533 (`release/1.1.0`): pass
+- run 47507167812 (`release/1.1.0`): pass
+- run 47511289239 (`release/1.1.0`): pass
+- run 47529582884 (`release/1.1.0`): pass
+- run 47537963954 (`release/1.1.0`): pass
+- run 47576500862 (`release/1.1.0, attempt 2`): pass
+- run 47594412441 (`release/1.1.0`): pass
+- run 47597318715 (`v1.1.0`): pass
+- run 47600490841 (`merge/1.1.0`): pass
+- run 47603439128 (`master`): pass
+- run 47682960214 (`docs/release-1.1.0-followups`): pass
+- run 47686343856 (`master`): pass
+- run 47758269405 (`splash-rekey`): pass
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -474,6 +489,20 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 47469420307 (`docs/release-1.1.0-notes`): pass
 - run 47472537821 (`release/1.1.0`, packaging): pass
 - run 47477264628 (`release/1.1.0`, attempt 1): pass
+- run 47481903002 (`release/1.1.0`): pass
+- run 47487064116 (`fix/memcheck-tuning`): pass
+- run 47502046533 (`release/1.1.0`): pass
+- run 47507167812 (`release/1.1.0`): pass
+- run 47511289239 (`release/1.1.0`): pass
+- run 47529582884 (`release/1.1.0`): pass
+- run 47576500862 (`release/1.1.0, attempt 2`): pass
+- run 47594412441 (`release/1.1.0`): pass
+- run 47597318715 (`v1.1.0`): pass
+- run 47600490841 (`merge/1.1.0`): pass
+- run 47603439128 (`master`): pass
+- run 47682960214 (`docs/release-1.1.0-followups`): pass
+- run 47686343856 (`master`): pass
+- run 47758269405 (`splash-rekey`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -538,6 +567,20 @@ through a test-only seam, so no CI test waits on a Space; the real misreport is 
 - run 47469420307 (`docs/release-1.1.0-notes`): pass
 - run 47472537821 (`release/1.1.0`, packaging): pass
 - run 47477264628 (`release/1.1.0`, attempt 1): pass
+- run 47481903002 (`release/1.1.0`): pass
+- run 47487064116 (`fix/memcheck-tuning`): pass
+- run 47502046533 (`release/1.1.0`): pass
+- run 47507167812 (`release/1.1.0`): pass
+- run 47511289239 (`release/1.1.0`): pass
+- run 47529582884 (`release/1.1.0`): pass
+- run 47576500862 (`release/1.1.0, attempt 2`): pass
+- run 47594412441 (`release/1.1.0`): pass
+- run 47597318715 (`v1.1.0`): pass
+- run 47600490841 (`merge/1.1.0`): pass
+- run 47603439128 (`master`): pass
+- run 47682960214 (`docs/release-1.1.0-followups`): pass
+- run 47686343856 (`master`): pass
+- run 47758269405 (`splash-rekey`): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -676,7 +719,8 @@ runs and runs that stopped before coverage do not count.
 wall-clock guard `imagedecode::xinclude::tests::many_commas_leading_a_signature_are_bounded_by_the_budget`
 overran its wall-clock bound (`src/imagedecode/xinclude/tests.rs`), on a commit that did not touch
 the screen; it passed in the plain passes of the same run. Same class as the old guard: a
-timed verdict under coverage. The counting guard above passed in the same run.
+timed verdict under coverage. The counting guard above passed in the same run. Seen again
+in run 47481903002 (`release/1.1.0`, coverage pass, 7 s bound), same pattern.
 
 **Tally**:
 - run 47258540657 (`fix/test-flakes`): pass
@@ -690,6 +734,21 @@ timed verdict under coverage. The counting guard above passed in the same run.
 - run 47469420307 (`docs/release-1.1.0-notes`): pass
 - run 47472537821 (`release/1.1.0`, packaging): pass
 - run 47477264628 (`release/1.1.0`, attempt 1): pass
+- run 47481903002 (`release/1.1.0`): pass (the wall-clock sibling failed; see Also seen)
+- run 47487064116 (`fix/memcheck-tuning`): pass
+- run 47502046533 (`release/1.1.0`): pass
+- run 47507167812 (`release/1.1.0`): pass
+- run 47511289239 (`release/1.1.0`): pass
+- run 47529582884 (`release/1.1.0`): pass
+- run 47537963954 (`release/1.1.0`): pass
+- run 47576500862 (`release/1.1.0, attempt 2`): pass
+- run 47594412441 (`release/1.1.0`): pass
+- run 47597318715 (`v1.1.0`): pass
+- run 47600490841 (`merge/1.1.0`): pass
+- run 47603439128 (`master`): pass
+- run 47682960214 (`docs/release-1.1.0-followups`): pass
+- run 47686343856 (`master`): pass
+- run 47758269405 (`splash-rekey`): pass
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
