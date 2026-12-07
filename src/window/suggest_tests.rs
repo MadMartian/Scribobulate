@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::testpump::{drain_for, until, Clock};
+use crate::widgets::comment_entry::OpenAt;
 use std::time::Duration;
 
 /// Long enough for a deferred write (an idle) to run.
@@ -49,8 +50,9 @@ fn suggest(win: &ApplicationWindow, kind: crate::annotate::suggest::SuggestKind)
     action.activate(Some(&kind.target().to_variant()));
 }
 
-/// The card's field, once it has the focus, holding `expected`; then `typed` + Enter.
-fn type_into_card(win: &ApplicationWindow, expected: &str, typed: &str) {
+/// The card's field, once it has the focus, holding `expected` and opened as `at` says;
+/// then `typed` as a reader types it, + Enter. Returns the card's width as it opened.
+fn type_into_card(win: &ApplicationWindow, expected: &str, at: OpenAt, typed: &str) -> i32 {
     until(Clock::Frame, "the card to take the focus", || {
         GtkWindowExt::focus(win)
             .is_some_and(|f| f.has_css_class(crate::widgets::comment_entry::COMMENT_FIELD_CLASS))
@@ -62,12 +64,30 @@ fn type_into_card(win: &ApplicationWindow, expected: &str, typed: &str) {
         crate::widgets::comment_entry::comment_text(&field),
         expected
     );
-    crate::widgets::comment_entry::set_comment_text(&field, typed);
+    crate::widgets::comment_entry::assert_opened_at(&field, at);
+    until(Clock::Frame, "the card to be laid out", || {
+        card_of(&field).width() > 0
+    });
+    let opened_width = card_of(&field).width();
+    crate::widgets::comment_entry::type_as_reader(&field, typed);
     assert!(crate::widgets::comment_entry::press_key(
         &field,
         gtk::gdk::Key::Return
     ));
     drain_for(Clock::Frame, SETTLE);
+    opened_width
+}
+
+/// The Create card holding `field`.
+fn card_of(field: &sourceview::View) -> gtk::Widget {
+    let mut at = field.parent();
+    while let Some(w) = at {
+        if w.has_css_class(crate::window::ANNOTATION_CARD_CLASS) {
+            return w;
+        }
+        at = w.parent();
+    }
+    panic!("the field sits in an annotation card")
 }
 
 fn source(win: &ApplicationWindow) -> String {
@@ -89,14 +109,14 @@ fn each_suggestion_is_written_from_the_preview() {
 
         select_in_preview(&view, "dog");
         suggest(&win, SuggestKind::Replace);
-        type_into_card(&win, "dog", "fox");
+        type_into_card(&win, "dog", OpenAt::SelectAll, "fox");
         until(Clock::Frame, "the replacement", || {
             source(&win).contains("A {~~dog~>fox~~} ran.")
         });
 
         select_in_preview(&view, "ran");
         suggest(&win, SuggestKind::Add);
-        type_into_card(&win, "", " away");
+        type_into_card(&win, "", OpenAt::End, " away");
         until(Clock::Frame, "the addition", || {
             source(&win).contains("ran{++ away++}.")
         });
@@ -134,7 +154,7 @@ fn a_suggestion_is_written_from_the_editor() {
         let at = DOC.find("cat").unwrap() as i32;
         buf.select_range(&buf.iter_at_offset(at), &buf.iter_at_offset(at + 3));
         suggest(&win, SuggestKind::Replace);
-        type_into_card(&win, "cat", "dog");
+        type_into_card(&win, "cat", OpenAt::SelectAll, "dog");
         until(Clock::Frame, "the replacement", || {
             source(&win).starts_with("The {~~cat~>dog~~} sat.")
         });
@@ -277,7 +297,7 @@ fn successive_replacements_in_one_table_each_land_on_their_cell() {
                 .expect("a cell reading P");
             cell.select_region(0, 1);
             suggest(&win, SuggestKind::Replace);
-            type_into_card(&win, "P", typed);
+            type_into_card(&win, "P", OpenAt::SelectAll, typed);
             until(Clock::Frame, "the replacement", || {
                 source(&win).contains(expected)
             });
@@ -317,9 +337,25 @@ fn shown_refusal(field: &sourceview::View) -> Option<gtk::Label> {
     None
 }
 
-/// After a Save of `typed` that must be refused: nothing written, the field still holding
-/// the focus and `typed`, and a message naming `closer` shown.
-fn assert_refused(win: &ApplicationWindow, before: &str, typed: &str, closer: &str, what: &str) {
+/// What a refused Save is checked against: the document before it, what was typed, the
+/// closer the message must name, and the card's width as it opened.
+struct Refused<'a> {
+    before: &'a str,
+    typed: &'a str,
+    closer: &'a str,
+    opened_width: i32,
+}
+
+/// After a Save that must be refused: nothing written, the field still holding the focus
+/// and the typed text, and a message naming the closer shown, wrapped within the card's
+/// width as it opened — the card does not widen to fit it.
+fn assert_refused(win: &ApplicationWindow, refused: &Refused, what: &str) {
+    let Refused {
+        before,
+        typed,
+        closer,
+        opened_width,
+    } = *refused;
     assert_eq!(source(win), before, "{what}: a refused Save writes nothing");
     let field = GtkWindowExt::focus(win)
         .and_downcast::<sourceview::View>()
@@ -334,6 +370,23 @@ fn assert_refused(win: &ApplicationWindow, before: &str, typed: &str, closer: &s
         why.label().contains(closer),
         "{what}: the message names the closer: {:?}",
         why.label()
+    );
+    until(Clock::Frame, "the message to be laid out", || {
+        why.width() > 0
+    });
+    let card = card_of(&field);
+    assert_eq!(
+        card.width(),
+        opened_width,
+        "{what}: the card keeps its width while the message shows"
+    );
+    let (_, one_line) = why.create_pango_layout(Some("0")).pixel_size();
+    assert!(
+        why.width() <= card.width() && why.height() > one_line,
+        "{what}: the message wraps within the card ({}x{} in a card {} wide)",
+        why.width(),
+        why.height(),
+        card.width()
     );
 }
 
@@ -350,8 +403,14 @@ fn a_new_suggestion_holding_its_closer_is_refused_and_the_text_kept() {
 
         select_in_preview(&view, "dog");
         suggest(&win, SuggestKind::Replace);
-        type_into_card(&win, "dog", "a~~}b");
-        assert_refused(&win, DOC, "a~~}b", "~~}", "preview replacement");
+        let opened_width = type_into_card(&win, "dog", OpenAt::SelectAll, "a~~}b");
+        let refused = Refused {
+            before: DOC,
+            typed: "a~~}b",
+            closer: "~~}",
+            opened_width,
+        };
+        assert_refused(&win, &refused, "preview replacement");
         crate::widgets::comment_entry::set_comment_text(
             &GtkWindowExt::focus(&win)
                 .and_downcast::<sourceview::View>()
@@ -377,8 +436,14 @@ fn a_new_suggestion_holding_its_closer_is_refused_and_the_text_kept() {
         let at = DOC.find("cat").unwrap() as i32;
         buf.select_range(&buf.iter_at_offset(at), &buf.iter_at_offset(at + 3));
         suggest(&win, SuggestKind::Add);
-        type_into_card(&win, "", "x++}y");
-        assert_refused(&win, DOC, "x++}y", "++}", "editor addition");
+        let opened_width = type_into_card(&win, "", OpenAt::End, "x++}y");
+        let refused = Refused {
+            before: DOC,
+            typed: "x++}y",
+            closer: "++}",
+            opened_width,
+        };
+        assert_refused(&win, &refused, "editor addition");
         // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
         crate::testpump::drain_for(
             crate::testpump::Clock::Frame,

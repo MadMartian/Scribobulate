@@ -39,18 +39,77 @@ pub(super) const COMMENT_MAX_LINES: i32 = 10;
 ///
 /// A wheel over it that it cannot use is handed to the rows' scroller through `wheel`
 /// (see [`RowWheel`]), shared by every capped area of one card.
+///
+/// # Exactly as tall as its text, until the cap
+///
+/// The vertical scrollbar is offered only while the text overflows the cap
+/// ([`scrollbar_policy`]). A `GtkScrolledWindow` whose vertical policy may show a
+/// scrollbar is never shorter than that scrollbar's minimum length, scrollbar shown or
+/// not (`gtk_scrolled_window_measure`, gtkscrolledwindow.c:1882-1891, 4.6.9): 46 px under
+/// the default theme, against a 19 px line. Every one-line claim, "Replace:", "With:" and
+/// comment sat in 46 px, and a suggestion with no note kept an empty 46 px above its
+/// buttons; a card of three suggestions ran past a short window. `External` keeps the
+/// area scrollable and capped but adds no scrollbar to the measure.
+///
+/// The choice is made from the TEXT's height at the area's width, never from the area's own
+/// size, so showing the scrollbar cannot feed back into the choice. It runs in an idle after
+/// the allocation that changed the adjustment: a policy change queues a resize, which an
+/// allocation in progress would drop (GTK4Rs/AP-29).
 pub(super) fn bounded_text(
     label: &gtk::Label,
     max_lines: i32,
     wheel: &RowWheel,
 ) -> gtk::ScrolledWindow {
     let scroller = gtk::ScrolledWindow::new();
-    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::External);
     scroller.set_propagate_natural_height(true);
-    scroller.set_max_content_height(line_px(label) * max_lines);
+    let cap = line_px(label) * max_lines;
+    scroller.set_max_content_height(cap);
     scroller.set_child(Some(label));
     wheel.install_area(&scroller);
+    let queued = Rc::new(Cell::new(false));
+    let weak_scroller = scroller.downgrade();
+    let weak_label = label.downgrade();
+    scroller.vadjustment().connect_changed(move |_| {
+        if queued.replace(true) {
+            return;
+        }
+        let (queued, weak_scroller, weak_label) =
+            (queued.clone(), weak_scroller.clone(), weak_label.clone());
+        glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+            queued.set(false);
+            if let (Some(scroller), Some(label)) = (weak_scroller.upgrade(), weak_label.upgrade()) {
+                fit_scrollbar(&scroller, &label, cap);
+            }
+            glib::ControlFlow::Break
+        });
+    });
     scroller
+}
+
+/// The vertical policy for a capped area whose text is `text_px` tall under a cap of
+/// `cap_px`: a scrollbar only when the text overflows (see [`bounded_text`]).
+fn scrollbar_policy(text_px: i32, cap_px: i32) -> gtk::PolicyType {
+    if text_px > cap_px {
+        gtk::PolicyType::Automatic
+    } else {
+        gtk::PolicyType::External
+    }
+}
+
+/// Set `scroller`'s vertical policy from `label`'s height at the scroller's full width.
+/// Measured at the full width, not at what a shown scrollbar would leave: text that fits
+/// the full width gets no scrollbar and so keeps that width.
+fn fit_scrollbar(scroller: &gtk::ScrolledWindow, label: &gtk::Label, cap: i32) {
+    let width = scroller.width();
+    if width <= 0 {
+        return;
+    }
+    let (_, text_px, _, _) = label.measure(gtk::Orientation::Vertical, width);
+    let policy = scrollbar_policy(text_px, cap);
+    if scroller.vscrollbar_policy() != policy {
+        scroller.set_policy(gtk::PolicyType::Never, policy);
+    }
 }
 
 /// The card's wheel routing: hands a wheel over a row's capped text to the scroller
@@ -273,6 +332,15 @@ fn line_px(label: &gtk::Label) -> i32 {
 #[cfg(test)]
 mod decision_tests {
     use super::*;
+
+    /// A capped area offers a scrollbar only when its text overflows the cap; text that
+    /// fits, up to the cap exactly, adds no scrollbar to the area's height (TDD 17.60).
+    #[test]
+    fn a_capped_area_offers_a_scrollbar_only_when_its_text_overflows() {
+        assert_eq!(scrollbar_policy(19, 76), gtk::PolicyType::External);
+        assert_eq!(scrollbar_policy(76, 76), gtk::PolicyType::External);
+        assert_eq!(scrollbar_policy(77, 76), gtk::PolicyType::Automatic);
+    }
 
     /// The rule (TDD 17.66): an area that can move keeps the wheel; one that cannot —
     /// at the end it is turned towards, or with nothing to scroll — gives it to the

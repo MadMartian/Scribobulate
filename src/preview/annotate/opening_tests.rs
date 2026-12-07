@@ -52,6 +52,34 @@ fn add_opens_empty_and_replace_opens_on_the_text_as_written() {
     assert!(add_hint != replace_hint && replace_hint != COMMENT_HINT);
 }
 
+/// How each card's field opens (TDD 17.40, 17.79): a comment, which may hold the
+/// comments it will merge, opens with the caret at the end so typing appends; a
+/// replacement opens on the text it replaces SELECTED, so typing replaces it (`sat` then
+/// `lay` reads `lay`, not `satlay`).
+#[test]
+fn only_a_replacement_opens_with_its_text_selected() {
+    use crate::widgets::comment_entry::OpenAt;
+    let open_at = |opening: Opening| match opening {
+        Opening::Card { open_at, .. } => open_at,
+        _ => panic!("a card"),
+    };
+    let src = "The {==cat==}{>>old<<} sat.\n";
+    assert_eq!(
+        open_at(over(src, "The {==cat").opening(AnnotateKind::Comment, src)),
+        OpenAt::End,
+        "a merged comment is amended, never replaced by the first keystroke"
+    );
+    let src = "The cat sat.\n";
+    assert_eq!(
+        open_at(over(src, "sat").opening(suggest(SuggestKind::Replace), src)),
+        OpenAt::SelectAll
+    );
+    assert_eq!(
+        open_at(over(src, "sat").opening(suggest(SuggestKind::Add), src)),
+        OpenAt::End
+    );
+}
+
 #[test]
 fn delete_is_written_at_once() {
     let src = "The cat sat.\n";

@@ -851,7 +851,7 @@ pub(crate) fn wire_annotation_overlay(
                 .and_then(|w| crate::window::document_source(&w))
                 .unwrap_or_else(|| render_data.borrow().original_owned.clone());
             let Some(target) = target else { return };
-            let (prefill, hint_text, field_name) = match target.opening(asked, &source) {
+            let (prefill, open_at, hint_text, field_name) = match target.opening(asked, &source) {
                 Opening::Refused(notice) => {
                     pop.popdown();
                     crate::window::announce_annotation_refused(&v, notice);
@@ -870,9 +870,10 @@ pub(crate) fn wire_annotation_overlay(
                 // it replaces, to be amended.
                 Opening::Card {
                     prefill,
+                    open_at,
                     hint,
                     name,
-                } => (prefill, hint, name),
+                } => (prefill, open_at, hint, name),
             };
             *pending.borrow_mut() = Some(target);
             kind.set(asked);
@@ -896,9 +897,10 @@ pub(crate) fn wire_annotation_overlay(
                 }
             }
             *anchor_sel.borrow_mut() = Some(raised_over);
-            // Caret to the END, unselected: a field that opened with the merged comment
-            // (or the replaced text) selected would lose it to the first keystroke.
-            crate::widgets::comment_entry::focus_at_end(&entry);
+            // As the opening decided: a merged comment opens with the caret at the END,
+            // unselected, so the first keystroke cannot erase it; a replacement opens on
+            // its text SELECTED, so typing replaces it (TDD 17.40, 17.79).
+            crate::widgets::comment_entry::focus_field(&entry, open_at);
         }
     });
     view.set_annotate_trigger(show_entry.clone());

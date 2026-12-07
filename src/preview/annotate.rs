@@ -169,10 +169,11 @@ pub(crate) enum Opening {
     Refused(&'static str),
     /// Written at once, with no card: a deletion has nothing to type.
     Write(CreateAnnotation),
-    /// The card opens with `prefill` in its field, `hint` shown while it is empty, and
-    /// the field named `name` to assistive technology.
+    /// The card opens with `prefill` in its field, placed as `open_at` says, `hint`
+    /// shown while it is empty, and the field named `name` to assistive technology.
     Card {
         prefill: String,
+        open_at: crate::widgets::comment_entry::OpenAt,
         hint: &'static str,
         name: &'static str,
     },
@@ -188,9 +189,11 @@ impl PendingTarget {
     /// `source`. A comment is refused only wholly inside a comment (TDD 17.59), and opens
     /// with the comments it will merge (so a merge is never silent); a suggestion is
     /// refused wherever it cannot be written ([`crate::annotate::suggest::landing`]) or
-    /// across blocks, and a replacement opens with the text it replaces (TDD 17.79).
+    /// across blocks, and a replacement opens with the text it replaces, selected, so
+    /// typing replaces it (TDD 17.79).
     pub(crate) fn opening(&self, kind: AnnotateKind, source: &str) -> Opening {
         use crate::annotate::suggest::{landing, SuggestKind};
+        use crate::widgets::comment_entry::OpenAt;
         let kind = match kind {
             AnnotateKind::Comment => {
                 if self.is_refused(source) {
@@ -202,6 +205,7 @@ impl PendingTarget {
                     .unwrap_or_default();
                 return Opening::Card {
                     prefill,
+                    open_at: OpenAt::End,
                     hint: COMMENT_HINT,
                     name: "Comment",
                 };
@@ -222,11 +226,13 @@ impl PendingTarget {
             }),
             SuggestKind::Replace => Opening::Card {
                 prefill: source.get(landed).unwrap_or_default().to_string(),
+                open_at: OpenAt::SelectAll,
                 hint: REPLACE_HINT,
                 name: "Replacement text",
             },
             SuggestKind::Add => Opening::Card {
                 prefill: String::new(),
+                open_at: OpenAt::End,
                 hint: ADD_HINT,
                 name: "Text to add",
             },
