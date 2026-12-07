@@ -234,6 +234,7 @@ src/theme/value.rs
 src/widgets/comment_entry.rs
 src/widgets/disclosure.rs
 src/widgets/floating_card.rs
+src/widgets/menuveil.rs
 src/widgets/mod.rs
 src/widgets/motionpref.rs
 src/widgets/rule.rs

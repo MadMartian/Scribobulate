@@ -34,6 +34,9 @@
 //!
 //! The cost: the card is clipped to the pane it floats over. [`place`] keeps it inside,
 //! moving it to the other side of its anchor when there is no room on the preferred one.
+//! And a menu, which IS a popover surface, opens over the window, so a card would show
+//! under it; every card is concealed while a menu of its window is open
+//! ([`menuveil`](super::menuveil)).
 //!
 //! # The API is a popover's, deliberately
 //!
@@ -333,6 +336,8 @@ mod imp {
             obj.set_halign(gtk::Align::Start);
             obj.set_valign(gtk::Align::Start);
             obj.set_visible(false);
+            // Concealed while a menu of its window is open (TDD 17.82).
+            crate::widgets::menuveil::register(&obj);
         }
 
         fn dispose(&self) {
@@ -652,6 +657,8 @@ pub(crate) trait FloatingCardExt: IsA<FloatingCard> + 'static {
             return;
         }
         card.set_visible(true);
+        // Raised under a menu that is already open, it comes up concealed (TDD 17.82).
+        crate::widgets::menuveil::sync(card.upcast_ref());
         card.queue_resize();
     }
 
