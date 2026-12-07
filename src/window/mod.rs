@@ -373,14 +373,13 @@ pub(crate) fn new_window(
 /// the chrome rather than of whatever theme happens to be loaded.
 const THEME_BUTTON_MAX_CHARS: usize = 22;
 
-/// The reading-theme combo's label — the theme's symbol and name, ellipsised to
-/// [`THEME_BUTTON_MAX_CHARS`]. The menu items it opens are NOT capped: a dropdown sizes
-/// itself and never constrains the window, so only the button needs bounding.
-pub(crate) fn theme_button_label(name: &str, symbol: Option<&str>) -> String {
-    crate::window::tabs::ellipsize(
-        &crate::theme::Themes::chooser_label(name, symbol),
-        THEME_BUTTON_MAX_CHARS,
-    )
+/// The reading-theme combo's label — the theme's name alone, ellipsised to
+/// [`THEME_BUTTON_MAX_CHARS`]. No picker symbol: the button sits among monochrome
+/// symbolic glyphs, and a colour emoji there reads as a stray icon (TDD 18.1). The
+/// menu items it opens keep their symbols and are NOT capped: a dropdown sizes itself
+/// and never constrains the window, so only the button needs bounding.
+pub(crate) fn theme_button_label(name: &str) -> String {
+    crate::window::tabs::ellipsize(name, THEME_BUTTON_MAX_CHARS)
 }
 
 pub(crate) fn new_window_from_source(
@@ -2089,19 +2088,7 @@ mod combo_label_tests {
 
     #[test]
     fn a_short_theme_name_is_left_exactly_as_it_is() {
-        assert_eq!(theme_button_label("Sepia", None), "Sepia");
-    }
-
-    #[test]
-    fn a_symbol_is_kept_and_counted_toward_the_cap() {
-        // The symbol and its separator are part of what the button has to draw, so a
-        // cap that measured the name alone would let the button grow past it.
-        let out = theme_button_label("Sepia", Some("\u{1f4d6}"));
-        assert!(
-            out.starts_with('\u{1f4d6}'),
-            "the symbol leads the label: {out}"
-        );
-        assert!(out.chars().count() <= THEME_BUTTON_MAX_CHARS);
+        assert_eq!(theme_button_label("Sepia"), "Sepia");
     }
 
     #[test]
@@ -2110,7 +2097,7 @@ mod combo_label_tests {
         // file, so without this the toolbar's widest item — and so the window's floor
         // — is whatever someone typed into a theme header.
         let absurd = "A Theme Whose Author Was Paid By The Character And Meant It";
-        let out = theme_button_label(absurd, None);
+        let out = theme_button_label(absurd);
         assert!(
             out.chars().count() <= THEME_BUTTON_MAX_CHARS,
             "label {out:?} is {} chars, past the {THEME_BUTTON_MAX_CHARS} cap",
@@ -2122,14 +2109,14 @@ mod combo_label_tests {
     #[test]
     fn a_name_exactly_at_the_cap_is_not_cut() {
         let exact: String = "x".repeat(THEME_BUTTON_MAX_CHARS);
-        assert_eq!(theme_button_label(&exact, None), exact);
+        assert_eq!(theme_button_label(&exact), exact);
     }
 
     #[test]
     fn a_multibyte_name_is_cut_on_a_character_never_inside_one() {
         // Sliced by char, never by byte — a cut that split a UTF-8 sequence would
         // panic rather than merely look wrong.
-        let out = theme_button_label(&"é".repeat(80), None);
+        let out = theme_button_label(&"é".repeat(80));
         assert!(out.chars().count() <= THEME_BUTTON_MAX_CHARS);
     }
 }

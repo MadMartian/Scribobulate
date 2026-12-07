@@ -2936,6 +2936,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **When** the user clicks the marker in the preview's right margin beside that line
 - **Then** a popover opens showing the claim and its comment text
 - **And** when the preview is wider than its pane and scrolled sideways, the marker stays at the pane's right edge and a click on it still opens it
+- **And** a click on the highlighted claim itself opens no card: the marker is the way to the comment, so the highlighted text stays ordinary preview text to click and select
 
 ### 17.4 Several annotations on one line share one marker with a count
 - **Given** a single visual line carrying two or more commented annotations
@@ -3289,6 +3290,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **When** its card opens
 - **Then** the whole card is inside its pane, and each annotation's Edit Note / Remove (or Save / Cancel while editing) sits directly under its own text, visible and clickable without scrolling past that text
 - **And** the long text scrolls inside the card rather than growing it; where several annotations share the card and still do not fit, their rows scroll together so every one stays reachable — the card never runs past the pane's edge and never closes itself because of its size
+- **And** a short annotation's card fits its content: no blank band sits between the text and its Edit Note / Remove, and an annotation with no note shows no empty note line
 
 ### 17.61 CriticMarkup written as code shows as code
 - **Given** a document that writes CriticMarkup inside code — inline code such as `` `{>>…<<}` `` or "between the `` `{>>` `` and `` `<<}` `` markers", or a fenced or indented code block showing a sample annotation
@@ -3441,6 +3443,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **When** the user opens the theme chooser (menu or toolbar)
 - **Then** at least "System" and "Sepia" are offered, with the active one indicated — and both surfaces always show the same choice
 - **And** a theme's **name and picker symbol are its own**: a theme that states no symbol is offered by name alone on *both* surfaces, never wearing the base theme's glyph on one of them
+- **And** the toolbar button names the active theme by name alone; the picker symbols appear only on the menu items it and the menu bar open, never on the button among the toolbar's monochrome glyphs
 - **And** on Windows the picker symbol is drawn without variation selectors, and a theme's `symbol_windows` replaces its `symbol` there (System shows `💻`, Pixel Quest `🎮`); on Linux and macOS every theme shows its `symbol` exactly as written
 
 ### 18.2 System renders exactly as it did before themes existed

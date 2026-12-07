@@ -75,8 +75,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [R](#r-the-macos-keyboard-shortcuts-window-spells-modifiers-as-words-beside-) | Mac | Production | On macOS the Keyboard Shortcuts window writes Shift, Ctrl and Alt as words next to a ⌘ symbol (`Ctrl + ⌘ + F`), where macOS menus use ⇧, ⌃ and ⌥ and say Option | Low |
 | [S](#s-the-previews-source-map-is-named-after-only-its-first-use) | Any | Production | The preview's source map is named "copy map" (`copymap`, `CopyTree`) after its first use, though it now resolves every preview selection to source | Low |
 | [V](#v-a-cancelled-open-panel-on-macos-lingers-and-swallows-the-first-q) | Mac | Production | After File ▸ Open is cancelled, the native panel can linger, and the next ⌘Q does nothing; the app quits on a second ⌘Q and logs a GDK frame-clock assertion | Low |
-| [Z](#z-the-reading-theme-drop-down-shows-a-multicolour-icon) | Any | Production | The reading-theme drop-down ("System") shows a multicolour icon in light and dark, where every other control's icon is a monochrome symbolic glyph (TDD 9.31) | Low |
-| [AA](#aa-clicking-highlighted-text-in-the-preview-does-not-open-its-card) | Any | Production | In the preview, clicking an annotation's highlighted text does nothing; only its margin marker opens the card. Possibly by design; no rubric says either way | Low |
 | [AB](#ab-the-1435-pt-first-window-is-unmeasured-on-small-macbook-air-screens) | Mac | Production | A new window opens 1435 pt wide. On a 1280- or 1440-pt-wide MacBook Air screen that is the whole screen or more, and a window built at the screen's width can read as zoomed and ignore resizes (seen on 1024-px CI screens) | Low |
 | [AC](#ac-the-zoom-toolbar-icons-are-filled-squares) | Windows, Linux | Production | Zoom In, Reset Zoom and Zoom Out draw as filled rounded squares, heavier than the thin line glyphs beside them; they still recolour under a dark desktop, so they are symbolic. The icons come from the host or bundled Adwaita theme | Low |
 
@@ -894,28 +892,6 @@ the pipeline alone ratifies it.
 After File ▸ Open is cancelled, the native panel can linger, and the next ⌘Q does nothing; the app quits on a second ⌘Q and logs a GDK frame-clock assertion.
 
 **Observed**: Observed once (2026-12-05, macOS, during TDD 15.10f). Not reproduced or traced; the assertion may be issue I's. Seen on macOS; not checked elsewhere.
-
-**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
-
-## Z. The reading-theme drop-down shows a multicolour icon
-
-**Severity**: Low (cosmetic).
-
-The reading-theme drop-down ("System") shows a multicolour icon in light and dark, where every other control's icon is a monochrome symbolic glyph (TDD 9.31).
-
-**Observed**: Observed (2026-12-05, Linux). Seen on Linux; not checked elsewhere.
-
-**Cause** (measured 2026-12-07, Linux, Adwaita light and dark): not an icon. It is the System theme's picker `symbol` (🪟, a colour emoji, from `data/themes.toml`), which `theme_button_label` writes into the toolbar button's label through `Themes::chooser_label`. TDD 18.1 and SCHEMA § `symbol` specify that symbol, so a change is a rubric decision, not a lookup fix.
-
-**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
-
-## AA. Clicking highlighted text in the preview does not open its card
-
-**Severity**: Low.
-
-In the preview, clicking an annotation's highlighted text does nothing; only its margin marker opens the card. Possibly by design; no rubric says either way.
-
-**Observed**: Observed (2026-12-05, Linux). Seen on Linux; not checked elsewhere.
 
 **Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
 

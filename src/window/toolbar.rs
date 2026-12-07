@@ -349,7 +349,6 @@ pub(super) fn build_toolbar() -> BuiltToolbar {
     let theme_btn = gtk::MenuButton::builder()
         .label(crate::window::theme_button_label(
             &crate::theme::active().name,
-            None,
         ))
         .focus_on_click(false)
         .menu_model(&crate::app::build_reading_theme_toolbar_menu())
