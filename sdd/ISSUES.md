@@ -70,7 +70,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
-| [R](#r-the-macos-keyboard-shortcuts-window-spells-modifiers-as-words-beside-) | Mac | Production | On macOS the Keyboard Shortcuts window writes Shift, Ctrl and Alt as words next to a ⌘ symbol (`Ctrl + ⌘ + F`), where macOS menus use ⇧, ⌃ and ⌥ and say Option | Low |
 | [S](#s-the-previews-source-map-is-named-after-only-its-first-use) | Any | Production | The preview's source map is named "copy map" (`copymap`, `CopyTree`) after its first use, though it now resolves every preview selection to source | Low |
 
 ## Monitored issues
@@ -823,6 +822,7 @@ outside presses ourselves (more code, loses the popover's grab).
 
 **Not yet checked**: Linux and Windows.
 
+**Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
 
 ## O. Back from a search returns to a table's top after a scrollbar drag, with history already recorded
 
@@ -842,16 +842,6 @@ reading line it is read from, appears stale after a scrollbar drag once history 
 macOS and Windows have not been driven.
 
 **Decision** (operator, 2026-12-05): deferred past v1.1.0.
-
-## R. The macOS Keyboard Shortcuts window spells modifiers as words beside ⌘
-
-**Severity**: Low (cosmetic).
-
-On macOS the Keyboard Shortcuts window writes Shift, Ctrl and Alt as words next to a ⌘ symbol (`Ctrl + ⌘ + F`), where macOS menus use ⇧, ⌃ and ⌥ and say Option.
-
-**Observed**: Observed (2026-12-05, macOS, TDD 28.1, 16.2 and 7.30). The menus themselves show the glyphs correctly. Seen on Mac; not checked elsewhere.
-
-**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
 
 ## S. The preview's source map is named after only its first use
 
