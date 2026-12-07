@@ -690,12 +690,39 @@ fn wrap_span_plain_selection_is_exact() {
 }
 
 #[test]
-fn wrap_span_touching_bold_extends_to_the_delimiters() {
-    // Selecting part of a bold word includes the WHOLE `**bold**` (no split).
+fn wrap_span_inside_bold_stays_inside_it() {
+    // A selection wholly inside a bold run splits no delimiter, so it is not widened
+    // (TDD 17.18): widening would carry an addition past the closing `**`.
     let (t, md, text) = render("a **bold** tail.");
     let a = woff(&text, "bold");
     let span = wrap_span(&t, &md, a, a + 3).unwrap(); // "bol"
-    assert_eq!(&md[span], "**bold**");
+    assert_eq!(&md[span], "bol");
+}
+
+#[test]
+fn wrap_span_crossing_bold_extends_to_the_delimiters() {
+    // A selection running out of a bold run includes the WHOLE `**bold**` (no split).
+    let (t, md, text) = render("a **bold** tail.");
+    let a = woff(&text, "bold") + 2; // "ld tai"
+    let span = wrap_span(&t, &md, a, a + 6).unwrap();
+    assert_eq!(&md[span], "**bold** tai");
+}
+
+#[test]
+fn wrap_span_inside_link_text_stays_inside_it() {
+    let (t, md, text) = render("see [the docs](https://example.com) ok");
+    let a = woff(&text, "docs");
+    let span = wrap_span(&t, &md, a, a + 4).unwrap();
+    assert_eq!(&md[span], "docs");
+}
+
+#[test]
+fn wrap_span_inside_a_code_span_takes_it_whole() {
+    // Code is read verbatim: markup inside one would show as code.
+    let (t, md, text) = render("run `cargo test` now");
+    let a = woff(&text, "test");
+    let span = wrap_span(&t, &md, a, a + 4).unwrap();
+    assert_eq!(&md[span], "`cargo test`");
 }
 
 #[test]

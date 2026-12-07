@@ -43,8 +43,8 @@ mod press;
 ///
 /// The wrap span comes from the render's **copymap** ([`crate::copymap::wrap_span`]),
 /// which returns the OUTER, balanced source range — any inline construct the selection
-/// touches (emphasis/strong/link/code) is included WHOLE, so the `{==…==}` delimiters can
-/// never split a `**`/`` ` ``/`[]()` (the inline-construct-split bug).
+/// crosses (emphasis/strong/link) or touches (code) is included WHOLE, so the `{==…==}`
+/// delimiters can never split a `**`/`` ` ``/`[]()` (the inline-construct-split bug).
 ///
 /// `None` for an empty or unmappable selection.
 pub(crate) fn capture_selection(

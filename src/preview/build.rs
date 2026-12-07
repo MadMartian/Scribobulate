@@ -2767,6 +2767,62 @@ mod gtk_integration_tests {
         );
     }
 
+    /// A suggested edit over text wholly inside a bold run is written INSIDE it,
+    /// against the real render (TDD 17.79): an addition straight after the selected
+    /// words, not after the closing `**`, and a replacement over those words only —
+    /// never the whole run, which would discard text the reader did not select.
+    #[gtktest::test]
+    fn a_suggestion_inside_a_bold_run_stays_inside_it() {
+        use crate::annotate::suggest::{insert_suggestion, SuggestKind};
+        use crate::preview::annotate::AnnotateKind;
+        let md = "- **Only the tab on screen is refreshed; other tabs catch up when shown**\n  (operator). A settings change bumps an epoch.\n";
+        let products = build_render_products(md, None, 1.0, false);
+        let text = buffer_slice(&products.buf);
+        let suggest = |needle: &str, kind: SuggestKind, typed: &str| {
+            let a = char_off(&text, needle);
+            let b = a + needle.chars().count() as i32;
+            let create = crate::preview::annotate::capture_selection(
+                &products.maps.copymap,
+                &products.maps.shifts,
+                &products.maps.md_owned,
+                &products.maps.original_owned,
+                a,
+                b,
+            )
+            .and_then(|target| target.with_text(AnnotateKind::Suggest(kind), typed));
+            let Some(crate::codeview::CreateAnnotation::Suggest { target, kind, text }) = create
+            else {
+                panic!("{needle:?}: expected a suggestion");
+            };
+            let range = target.resolve(md).expect("the selection is in the source");
+            insert_suggestion(md, range, kind, &text).expect("written")
+        };
+        let out = suggest(
+            "Only the tab on screen is refreshed",
+            SuggestKind::Add,
+            " in every window",
+        );
+        assert!(
+            out.starts_with("- **Only the tab on screen is refreshed{++ in every window++}; other tabs catch up when shown**\n"),
+            "the addition follows the selection, inside the bold run: {out:?}"
+        );
+        let out = suggest("refreshed", SuggestKind::Replace, "redrawn");
+        assert!(
+            out.contains("screen is {~~refreshed~>redrawn~~}; other"),
+            "the replacement covers the selected word only: {out:?}"
+        );
+        let out = suggest("other tabs", SuggestKind::Delete, "");
+        assert!(
+            out.contains("refreshed; {--other tabs--} catch up"),
+            "the deletion covers the selected words only: {out:?}"
+        );
+        // Each still renders as one bold run holding the suggestion.
+        let after = build_render_products(&out, None, 1.0, false);
+        assert!(
+            buffer_slice(&after.buf).starts_with("Only the tab on screen is refreshed; other tabs")
+        );
+    }
+
     /// Copy-as-Markdown still round-trips over annotated text: because the maps
     /// stay in cleaned coordinates, copying a highlighted claim yields the clean
     /// prose (no `{==…==}` cruft) and Select-All equals the cleaned document. This

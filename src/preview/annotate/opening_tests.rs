@@ -46,8 +46,13 @@ fn add_opens_empty_and_replace_opens_on_the_text_as_written() {
     let (prefill, replace_hint) =
         card(over(src, "bol").opening(suggest(SuggestKind::Replace), src));
     assert_eq!(
-        prefill, "**bold**",
-        "the whole construct, delimiters and all"
+        prefill, "bol",
+        "inside the bold run: only what was selected"
+    );
+    let (prefill, _) = card(over(src, "bold** wo").opening(suggest(SuggestKind::Replace), src));
+    assert_eq!(
+        prefill, "**bold** wo",
+        "crossing out of it: the whole construct, delimiters and all"
     );
     assert!(add_hint != replace_hint && replace_hint != COMMENT_HINT);
 }
