@@ -3,7 +3,7 @@
 //! passed the pre-pass: its constructor runs it, so "parse this without normalising
 //! first" is unrepresentable at a seam site rather than a rule each call site has to
 //! remember. The sites are ENUMERATED rather than summarised: `preview/build.rs`,
-//! `export/doc.rs`, `outline/mod.rs` and `copymap::balance_source_span`. The summary form
+//! `export/doc.rs`, `outline/mod.rs` and `sourcemap::balance_source_span`. The summary form
 //! ("used at every parse site") is what this comment used to say while reaching two
 //! of the four, and a claim like that terminates the audit it appears to serve — see
 //! `every_parse_site_reads_one_document` (below) for what still enforces it, and
@@ -13,14 +13,14 @@
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 /// Parser options used everywhere a document is walked (preview render, outline,
-/// copymap, and the tab-normalisation pre-pass).
+/// source map, and the tab-normalisation pre-pass).
 ///
 /// This is an **explicit allowlist of the extensions the renderer actually
 /// handles** — deliberately NOT `Options::all()` minus a few. The distinction is
 /// a silent-content-loss fix (QA M-1): `Options::all()` also turns on MATH,
 /// FOOTNOTES/OLD_FOOTNOTES, WIKILINKS, DEFINITION_LIST and the YAML/`+++` METADATA
 /// blocks, none of which the renderer has a handler for. pulldown then emits their
-/// events, the dispatcher's `_ => {}` (renderer/events.rs) drops them, and copymap
+/// events, the dispatcher's `_ => {}` (renderer/events.rs) drops them, and source map
 /// `classify` returns `None` — so `$E=mc^2$` rendered EMPTY, `[^1]` vanished, and
 /// `---`/`+++` frontmatter leaked as a stray paragraph. Enabling only what we
 /// support makes every unsupported construct degrade to its literal source text
@@ -79,7 +79,7 @@ pub(crate) fn as_written_options() -> Options {
 /// enters a parse-adjacent function — never a callee further down the call chain.**
 /// This is the one discipline all four sites now share. Before this type existed,
 /// three of the four normalised as callers (`preview/build.rs`, `export/doc.rs`,
-/// `outline/mod.rs`) and the fourth, `copymap::balance_source_span`, normalised
+/// `outline/mod.rs`) and the fourth, `sourcemap::balance_source_span`, normalised
 /// internally as a callee — so a reader of one file could not infer the rule from
 /// the other, and nothing said which was authoritative. Caller-normalises was kept
 /// over callee-normalises for two reasons: it was already the majority shape, and a
@@ -95,7 +95,7 @@ pub(crate) fn as_written_options() -> Options {
 /// step deletes bytes and its callers need the returned shift table alongside the
 /// cleaned text, not just an iterator. [`parse`](Self::parse) hands back a fresh,
 /// [`md_options`]-configured `pulldown_cmark::Parser` for a caller with nothing left
-/// to do before parsing — `copymap::balance_source_span` is the one site that reads
+/// to do before parsing — `sourcemap::balance_source_span` is the one site that reads
 /// this way, calling it once per fixpoint pass; a `Parser` cannot be cloned or
 /// replayed, so `parse()` builds a new one each call rather than caching.
 ///
@@ -178,14 +178,14 @@ impl<'a> NormalizedMd<'a> {
 /// paragraph, and smart-punctuation even turns each `---` into an em-dash. The
 /// substitution is **length- and position-preserving** (a tab and a space are both a
 /// single ASCII byte at the same offset), so every source byte offset the renderer /
-/// `copymap` / `waypoint_map` capture emits still indexes the same logical position in
+/// `sourcemap` / `waypoint_map` capture emits still indexes the same logical position in
 /// the editor's text — no scroll-sync or copy-offset drift. See ScrAP-75.
 ///
 /// **Module-private.** [`NormalizedMd::new`] is the only caller, anywhere in the
 /// crate — every parse site goes through that constructor now, so "call this
 /// first" is enforced by privacy rather than remembered as a rule. All four sites
 /// read one document this way: `preview/build.rs`, `export/doc.rs`,
-/// `outline::extract_headings` and `copymap::balance_source_span`. Before
+/// `outline::extract_headings` and `sourcemap::balance_source_span`. Before
 /// `NormalizedMd` existed, two of them called this function directly and two did
 /// not, and the divergence was user-visible on both — the outline listed a phantom
 /// heading the page never showed, and an editor annotation wrapped a span across a
@@ -427,7 +427,7 @@ mod normalize_inline_tabs_tests {
             "outline/mod.rs: a heading the rendered page does not have"
         );
 
-        // copymap::balance_source_span — `**a` and `b**` sit in DIFFERENT cells, so
+        // sourcemap::balance_source_span — `**a` and `b**` sit in DIFFERENT cells, so
         // there is no inline construct to widen to. Unnormalised the block was a
         // paragraph, pulldown emitted one Strong over `**a\t| b**`, and the selection
         // widened across the cell boundary. The caller normalises (the discipline
@@ -437,9 +437,9 @@ mod normalize_inline_tabs_tests {
         let sel = at..at + 3;
         let normalized = NormalizedMd::new(TAB_TABLE);
         assert_eq!(
-            crate::copymap::balance_source_span(&normalized, sel.clone()),
+            crate::sourcemap::balance_source_span(&normalized, sel.clone()),
             sel,
-            "copymap: widened across a table cell boundary"
+            "sourcemap: widened across a table cell boundary"
         );
 
         // renderer/disclosure.rs — a collapsed disclosure's body is searched by the

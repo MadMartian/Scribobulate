@@ -46,7 +46,7 @@
 //!
 //! The narrow scope buys a property worth having: replacing a lone `\r` with `\n` is
 //! **byte-length- and position-preserving**, one ASCII byte for one ASCII byte, so
-//! every source offset the renderer, `copymap`, `waypoint_map` and the scroll sync
+//! every source offset the renderer, `sourcemap`, `waypoint_map` and the scroll sync
 //! capture still indexes the same logical position. That is the same contract
 //! `renderer::NormalizedMd`'s pre-pass states, and for the same reason.
 //!
@@ -66,7 +66,7 @@
 //!
 //! 1. **`docio`'s readers**, beside the BOM strip, for text arriving from a file. This
 //!    is the load-bearing one, because it produces the *source string* — and the
-//!    preview, the outline and `copymap` are all built from that string, never from the
+//!    preview, the outline and `sourcemap` are all built from that string, never from the
 //!    editor buffer. Repairing the buffer alone (via `window::actions::load_into_editor`)
 //!    therefore fixed the editor, which already looked right, and left the preview
 //!    rendering the whole document as one heading. Every automated test still passed;
@@ -524,7 +524,7 @@ mod tests {
     fn substitution_is_length_and_position_preserving() {
         // The property every source-offset consumer depends on. Asserted directly
         // rather than left as a comment, because it is what makes this repair safe
-        // to perform underneath `copymap` / `waypoint_map` without touching them.
+        // to perform underneath `sourcemap` / `waypoint_map` without touching them.
         for src in [
             "a\rb",
             "# h\r\rtext\r",

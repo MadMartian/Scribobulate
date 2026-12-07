@@ -182,7 +182,7 @@ cd "$(dirname "$0")/.."
 #
 # The trap that costs an afternoon: those unit tests count ONLY while they live inside a
 # `#[cfg(test)] mod tests` in the file itself. Split them into a sibling `navhistory/
-# tests.rs` and cargo-llvm-cov stops reporting the file at all (`copymap/tests.rs` is
+# tests.rs` and cargo-llvm-cov stops reporting the file at all (`sourcemap/tests.rs` is
 # likewise absent from the summary) — 132 covered lines silently leave the denominator and
 # the gate fails with nothing about the product having changed. Weigh that against the
 # file-size soft limit before splitting a test module out; `preview/scroll.rs` and
@@ -714,7 +714,7 @@ FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-1800}"
 #                   condition chains inside `start_tag`, a ~287-line dispatcher over a
 #                   live buffer that this gate cannot see. The decision moved here, the
 #                   application stayed there. A wrong answer is a missing or doubled
-#                   blank line — the renderer and the copy map then disagreeing about how
+#                   blank line — the renderer and the source map then disagreeing about how
 #                   many characters a block occupies — which is why it is worth reaching
 #                   directly rather than through a rendered document.
 #   the disclosure  The fold/splice feature arrived as a group of modules and the split

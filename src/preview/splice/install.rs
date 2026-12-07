@@ -1053,7 +1053,7 @@ mod gtk_integration_tests {
         let crate::preview::qdata::RenderData {
             waypoint_map,
             waypoint_map_inv,
-            copymap,
+            sourcemap,
             md_owned,
             links,
             heading_map,
@@ -1069,7 +1069,7 @@ mod gtk_integration_tests {
 
         assert_eq!(waypoint_map, &built.maps.waypoint_map, "waypoint_map");
         assert_eq!(waypoint_map_inv, &built_inv, "waypoint_map_inv");
-        assert_eq!(copymap, &built.maps.copymap, "copymap");
+        assert_eq!(sourcemap, &built.maps.sourcemap, "sourcemap");
         assert_eq!(md_owned, &built.maps.md_owned, "md_owned");
         assert_eq!(links, &built.maps.links, "links");
         assert_eq!(heading_map, &built.maps.heading_map, "heading_map");

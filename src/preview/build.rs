@@ -1,10 +1,10 @@
 //! The shared parse-and-render core: parse `md` and render it into a
-//! `GtkTextBuffer`, capturing the waypoint map and the char-precise copymap, and
+//! `GtkTextBuffer`, capturing the waypoint map and the char-precise source map, and
 //! return the renderer's typed outputs. Both `render` (a fresh view, hence a fresh
 //! buffer) and `re_render` (the existing view's own buffer, rebuilt in place) build
 //! this identically.
 
-use super::cells::attach_cell_copymaps;
+use super::cells::attach_cell_sourcemaps;
 use super::waypoints::{finalize_waypoint_map, waypoint_src_offset};
 use crate::codeview::CodePreviewView;
 use crate::config::config;
@@ -105,7 +105,7 @@ pub(super) struct InstallWidgets {
 pub(super) struct RenderMaps {
     pub(super) waypoint_map: Vec<(i32, usize)>,
     /// The character-precise copy-as-Markdown tree for this render.
-    pub(super) copymap: crate::copymap::CopyTree,
+    pub(super) sourcemap: crate::sourcemap::SourceMap,
     pub(super) md_owned: String,
     pub(super) links: Vec<(i32, i32, String)>,
     /// One entry per heading the SOURCE declares, in the outline's own document
@@ -559,14 +559,14 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
     let mut hl_evs: Vec<(usize, usize, i32, i32)> = Vec::new();
     // Character-precise copy-as-Markdown: capture each event's live
     // buffer char range + source byte range as the renderer fills the buffer, so
-    // the copymap is a pure function of THIS render (never re-derived from source
+    // the source map is a pure function of THIS render (never re-derived from source
     // — the renderer strips syntax and synthesises content; TDD 2.8).
-    let mut raw_evs: Vec<crate::copymap::RawEv> = Vec::new();
-    // Per-table-cell copymaps (document order = row-major cell order), so cell
+    let mut raw_evs: Vec<crate::sourcemap::RawEv> = Vec::new();
+    // Per-table-cell sourcemaps (document order = row-major cell order), so cell
     // copy is char-precise Markdown like the body. A cell's "buffer" is its label's
     // plain text (what `label.selection_bounds()` indexes); its offset basis is the
-    // rendered width of each inner event (`copymap::cell_width`).
-    let mut cell_maps: Vec<crate::copymap::CopyTree> = Vec::new();
+    // rendered width of each inner event (`sourcemap::cell_width`).
+    let mut cell_maps: Vec<crate::sourcemap::SourceMap> = Vec::new();
     // Per-cell cleaned-source extent (row-major, same order as `cell_maps` / table
     // children): the range pulldown-cmark gives the cell itself, i.e. everything between
     // its pipes. Used to pair markers with cell labels after widgets exist (cell-marker
@@ -576,7 +576,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
     let mut cell_src_spans: Vec<std::ops::Range<usize>> = Vec::new();
     let mut cell_extent: std::ops::Range<usize> = 0..0;
     let mut cell_active = false;
-    let mut cell_evs: Vec<crate::copymap::RawEv> = Vec::new();
+    let mut cell_evs: Vec<crate::sourcemap::RawEv> = Vec::new();
     let mut cell_off: i32 = 0;
 
     let mut r = prepared.renderer(buf.clone());
@@ -603,13 +603,13 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
         // changes during the very event that closes such a block.
         //
         // Everything below builds a map from the source onto the buffer — the copy
-        // map, the per-cell copy maps, the waypoint map, the heading index — and a
+        // map, the per-cell source maps, the waypoint map, the heading index — and a
         // collapsed body reaches the buffer as nothing at all. An entry recorded for
         // content that was never written does not merely go unused: it claims buffer
         // positions belonging to whatever came NEXT, shifting every later claim by
         // the length of the body. MEASURED, before this gate existed: a selection
         // after a collapsed block copied the block's source instead of its own, and
-        // `copymap::debug_verify` reported 1:1 leaf drift on every such document.
+        // `sourcemap::debug_verify` reported 1:1 leaf drift on every such document.
         let site = r.collapsed_site();
         let collapsed = site.is_some();
         // Asked BEFORE the renderer processes the event, like `collapsed_site` above
@@ -619,7 +619,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
         if !collapsed {
             waypoint_map.push((before, waypoint_src_offset(&ev, &src_range)));
         }
-        let copy_kind = crate::copymap::classify(&ev);
+        let copy_kind = crate::sourcemap::classify(&ev);
         r.event_src = src_range.clone();
         // Only CONTENT runs anchor highlight tags / markers. A block-structure
         // event (e.g. Start(Paragraph)) can emit the inter-paragraph "\n\n"
@@ -637,17 +637,17 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
         let is_content_run = is_code_block_end
             || matches!(
                 copy_kind,
-                Some(crate::copymap::RawKind::Text(_))
-                    | Some(crate::copymap::RawKind::Code(_))
-                    | Some(crate::copymap::RawKind::Break)
+                Some(crate::sourcemap::RawKind::Text(_))
+                    | Some(crate::sourcemap::RawKind::Code(_))
+                    | Some(crate::sourcemap::RawKind::Break)
             );
         // Per-cell capture (cells insert no buffer text — their content lives in the
         // label widgets — so this runs on a separate cell-plain offset counter).
         //
         // Skipped wholesale inside a collapsed body: a table in there builds no cell
         // widgets, so a cell map produced for it would make `cell_maps` longer than
-        // the rendered cell list and `attach_cell_copymaps` would pair every LATER
-        // table's cells with the wrong map — the same off-by-N as the copy map above,
+        // the rendered cell list and `attach_cell_sourcemaps` would pair every LATER
+        // table's cells with the wrong map — the same off-by-N as the source map above,
         // one list over.
         //
         // Hoisted OUT of the match rather than added to it as a guard arm: an
@@ -670,7 +670,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
                     cell_off = 0;
                 }
                 Event::End(TagEnd::TableCell) => {
-                    let mut cell_map = crate::copymap::build(md, &cell_evs, cell_off, &r.scripts);
+                    let mut cell_map = crate::sourcemap::build(md, &cell_evs, cell_off, &r.scripts);
                     cell_map.omit(prepared.copy_omits());
                     cell_maps.push(cell_map);
                     cell_src_spans.push(std::mem::replace(&mut cell_extent, 0..0));
@@ -678,15 +678,15 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
                 }
                 // dispatch-selector: selects on whether the walk is INSIDE a table
                 // cell, not on which variant arrived. Which variants carry copyable
-                // width is decided by `copymap::classify` above, which is itself
+                // width is decided by `sourcemap::classify` above, which is itself
                 // exhaustive — so a new variant reaches this arm already classified,
                 // and adding an arm per variant here would restate that decision in a
                 // second place free to disagree with the first.
                 _ if cell_active => {
                     if let Some(kind) = &copy_kind {
-                        let w = crate::copymap::cell_width(&r.scripts, src_start, kind);
-                        cell_evs.push(crate::copymap::RawEv {
-                            buf: crate::copymap::BufSpan::new(cell_off, cell_off + w),
+                        let w = crate::sourcemap::cell_width(&r.scripts, src_start, kind);
+                        cell_evs.push(crate::sourcemap::RawEv {
+                            buf: crate::sourcemap::BufSpan::new(cell_off, cell_off + w),
                             src: src_range.clone(),
                             kind: kind.clone(),
                         });
@@ -774,7 +774,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
                     // raw-HTML block the key names. Logged rather than ignored: the
                     // consequence is a copy that silently omits the block's body.
                     None => log::error!(
-                        "copymap: collapsed disclosure in the raw-HTML block at source byte \
+                        "sourcemap: collapsed disclosure in the raw-HTML block at source byte \
                          {block_start} closed with no node covering its summary line; a copy \
                          across it will omit the body"
                     ),
@@ -786,8 +786,8 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
             (MapClaim::WidenOpening, None) => {}
             (MapClaim::OwnNode, _) => {
                 if let Some(kind) = copy_kind {
-                    raw_evs.push(crate::copymap::RawEv {
-                        buf: crate::copymap::BufSpan::new(before, after),
+                    raw_evs.push(crate::sourcemap::RawEv {
+                        buf: crate::sourcemap::BufSpan::new(before, after),
                         src: src_range,
                         kind,
                     });
@@ -800,21 +800,21 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
     r.mark_wide_runs(0, r.end_offset());
     let char_count = buf.char_count();
     let waypoint_map = finalize_waypoint_map(waypoint_map, char_count, md_owned.len());
-    let mut copymap = crate::copymap::build(md, &raw_evs, char_count, &r.scripts);
-    copymap.omit(prepared.copy_omits());
-    attach_cell_copymaps(&r.anchored, &cell_maps);
-    // Build-time drift guard (debug only): assert the copymap's 1:1 leaves match
+    let mut sourcemap = crate::sourcemap::build(md, &raw_evs, char_count, &r.scripts);
+    sourcemap.omit(prepared.copy_omits());
+    attach_cell_sourcemaps(&r.anchored, &cell_maps);
+    // Build-time drift guard (debug only): assert the source map's 1:1 leaves match
     // the buffer the renderer just filled (copy-as-Markdown consistency guard).
     #[cfg(debug_assertions)]
     {
         // Use `slice` (NOT `text`): `slice` includes a U+FFFC placeholder for each
         // anchored child (tables/images), so its char offsets match `char_count()`
-        // and `GtkTextIter::offset()` — the exact basis the copymap capture and the
+        // and `GtkTextIter::offset()` — the exact basis the source map capture and the
         // copy-clipboard `selection_bounds()` use. `text` OMITS anchors entirely,
         // which would misalign the check by one char per anchored child.
         let slice = buf.slice(&buf.start_iter(), &buf.end_iter(), true);
         let chars: Vec<char> = slice.chars().collect();
-        crate::copymap::debug_verify(&copymap, md, &chars, Some(&buf));
+        crate::sourcemap::debug_verify(&sourcemap, md, &chars, Some(&buf));
     }
 
     // Paint the CriticMarkup highlight tag over each annotated claim's exact
@@ -847,7 +847,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
             collapsed_blocks: std::mem::take(&mut r.collapsed_blocks),
             disclosure_extents,
             waypoint_map,
-            copymap,
+            sourcemap,
             md_owned,
             links: r.links,
             heading_sites,
@@ -1418,7 +1418,7 @@ mod pure_tests {
 
 /// GTK-object integration tests for the copy-as-Markdown pipeline (POLICY.md
 /// §Testing). These drive the REAL renderer/`GtkTextBuffer` capture that the pure
-/// `copymap` unit tests can only simulate — the exact surface where both the
+/// `sourcemap` unit tests can only simulate — the exact surface where both the
 /// anchor-offset drift (get_text vs get_slice, ScrAP-74) and the
 /// table-cell-formatting regression (TDD 2.8f) lived. They need a live GDK
 /// display and are excluded from the default `cargo test` via the
@@ -1477,7 +1477,7 @@ mod map_claim_tests {
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
     use super::build_render_products;
-    use crate::preview::cells::{cell_copymap, collect_cell_labels, collect_table_anchors};
+    use crate::preview::cells::{cell_sourcemap, collect_cell_labels, collect_table_anchors};
     use gtk::prelude::*;
     use gtk::TextBuffer;
 
@@ -1493,7 +1493,7 @@ mod gtk_integration_tests {
             .to_string()
     }
 
-    /// The copymap capture must stay aligned with the real buffer PAST an
+    /// The source map capture must stay aligned with the real buffer PAST an
     /// anchored child. The `debug_verify` guard inside `build_render_products`
     /// fires on drift (regression for ScrAP-74 — an anchor-free doc
     /// would not exercise it), and the resolved copy of text after the table is
@@ -1508,12 +1508,12 @@ mod gtk_integration_tests {
         // back to its own source (it would drift if capture used get_text).
         let a = char_off(&text, "bold");
         assert_eq!(
-            crate::copymap::resolve(&products.maps.copymap, md, a, a + 4),
+            crate::sourcemap::resolve(&products.maps.sourcemap, md, a, a + 4),
             "bold"
         );
         // Crossing out of the bold run reconstructs the delimiters.
         assert_eq!(
-            crate::copymap::resolve(&products.maps.copymap, md, a, a + 10),
+            crate::sourcemap::resolve(&products.maps.sourcemap, md, a, a + 10),
             "**bold** table"
         );
     }
@@ -1525,12 +1525,12 @@ mod gtk_integration_tests {
         let products = build_render_products(md, None, 1.0, false);
         let n = products.buf.char_count();
         assert_eq!(
-            crate::copymap::resolve(&products.maps.copymap, md, 0, n),
+            crate::sourcemap::resolve(&products.maps.sourcemap, md, 0, n),
             md
         );
     }
 
-    /// A real table cell's label carries its own copymap (attached as qdata), and
+    /// A real table cell's label carries its own source map (attached as qdata), and
     /// resolving an in-cell selection preserves Markdown formatting (TDD 2.8f) —
     /// the end-to-end regression for the cell-plain-text bug.
     #[gtktest::test]
@@ -1540,12 +1540,12 @@ mod gtk_integration_tests {
         let labels = collect_cell_labels(&products.anchored);
         let label = labels.first().expect("first cell is a selectable label");
         let n = label.layout().text().chars().count() as i32; // plain "bold cell" = 9
-        let cmap = cell_copymap(label).expect("cell label carries a per-cell copymap");
+        let cmap = cell_sourcemap(label).expect("cell label carries a per-cell sourcemap");
         assert_eq!(
-            crate::copymap::resolve_cell(&cmap, md, 0, n),
+            crate::sourcemap::resolve_cell(&cmap, md, 0, n),
             "**bold** cell"
         );
-        assert_eq!(crate::copymap::resolve_cell(&cmap, md, 0, 4), "bold"); // within → no **
+        assert_eq!(crate::sourcemap::resolve_cell(&cmap, md, 0, 4), "bold"); // within → no **
     }
 
     /// Multi-line blockquotes (Q2) and list items (L3) are char-precise against
@@ -1557,16 +1557,16 @@ mod gtk_integration_tests {
         let md = "> qa\n> qb\n\n- li one\n- li two";
         let products = build_render_products(md, None, 1.0, false);
         let slice = buffer_slice(&products.buf);
-        let cmap = &products.maps.copymap;
+        let cmap = &products.maps.sourcemap;
         // within the 2nd quote line → bare text, continuation `> ` suppressed.
         let a = char_off(&slice, "qb");
-        assert_eq!(crate::copymap::resolve(cmap, md, a, a + 2), "qb");
+        assert_eq!(crate::sourcemap::resolve(cmap, md, a, a + 2), "qb");
         // within a list item → bare text, no `- ` marker.
         let b = char_off(&slice, "li two");
-        assert_eq!(crate::copymap::resolve(cmap, md, b, b + 6), "li two");
+        assert_eq!(crate::sourcemap::resolve(cmap, md, b, b + 6), "li two");
         // Select-All keeps every marker (Copy Document).
         let n = products.buf.char_count();
-        assert_eq!(crate::copymap::resolve(cmap, md, 0, n), md);
+        assert_eq!(crate::sourcemap::resolve(cmap, md, 0, n), md);
     }
 
     /// A code block is char-precise against the REAL renderer (ScrAP-255).
@@ -1575,7 +1575,7 @@ mod gtk_integration_tests {
     /// simulation is the whole risk: a code block's body is the one construct
     /// whose glyphs no interior event inserts — the renderer accumulates it and
     /// flushes it through **syntect** at `TagEnd::CodeBlock`, one buffer insertion
-    /// per highlighted token. The copymap re-derives the body's buffer layout from
+    /// per highlighted token. The source map re-derives the body's buffer layout from
     /// that flush's range, so if the real insertion ever stops matching the rule
     /// (`insert_code_block`: trailing blank lines trimmed, one `\n` per line), the
     /// block silently degrades back to opaque and only this test can see it.
@@ -1584,22 +1584,22 @@ mod gtk_integration_tests {
         let md = "intro\n\n```rust\nlet a = 1;\nlet b = 2;\n```\n\nafter";
         let products = build_render_products(md, None, 1.0, false);
         let slice = buffer_slice(&products.buf);
-        let cmap = &products.maps.copymap;
+        let cmap = &products.maps.sourcemap;
         // Within the body: the reported bug — this used to copy the whole block.
         let a = char_off(&slice, "a = 1");
-        assert_eq!(crate::copymap::resolve(cmap, md, a, a + 5), "a = 1");
+        assert_eq!(crate::sourcemap::resolve(cmap, md, a, a + 5), "a = 1");
         // A whole line of it, still fence-free.
         let l = char_off(&slice, "let b = 2;");
-        assert_eq!(crate::copymap::resolve(cmap, md, l, l + 10), "let b = 2;");
+        assert_eq!(crate::sourcemap::resolve(cmap, md, l, l + 10), "let b = 2;");
         // Crossing out of the block reconstructs BOTH fences (2.8b).
         let x = char_off(&slice, "after");
         assert_eq!(
-            crate::copymap::resolve(cmap, md, l, x + 5),
+            crate::sourcemap::resolve(cmap, md, l, x + 5),
             "```rust\nlet b = 2;\n```\n\nafter"
         );
         // And Select-All is still byte-identical Copy Document (2.8c).
         let n = products.buf.char_count();
-        assert_eq!(crate::copymap::resolve(cmap, md, 0, n), md);
+        assert_eq!(crate::sourcemap::resolve(cmap, md, 0, n), md);
     }
 
     /// Nested / loose list items are char-precise against the REAL renderer
@@ -1612,19 +1612,19 @@ mod gtk_integration_tests {
         let md = "x\n\n- a\n  - nested\n- b";
         let products = build_render_products(md, None, 1.0, false);
         let slice = buffer_slice(&products.buf);
-        let cmap = &products.maps.copymap;
+        let cmap = &products.maps.sourcemap;
         // within the nested item → bare text, no `- ` marker.
         let a = char_off(&slice, "nested");
-        assert_eq!(crate::copymap::resolve(cmap, md, a, a + 6), "nested");
+        assert_eq!(crate::sourcemap::resolve(cmap, md, a, a + 6), "nested");
         // crossing from the outer item's "a" into the nested item's "nested"
         // reconstructs the nested marker + indent, no spurious trailing newline.
         let o = char_off(&slice, "a\nnested");
         assert_eq!(
-            crate::copymap::resolve(cmap, md, o, o + "a\nnested".chars().count() as i32),
+            crate::sourcemap::resolve(cmap, md, o, o + "a\nnested".chars().count() as i32),
             "a\n  - nested"
         );
         let n = products.buf.char_count();
-        assert_eq!(crate::copymap::resolve(cmap, md, 0, n), md); // Copy Document
+        assert_eq!(crate::sourcemap::resolve(cmap, md, 0, n), md); // Copy Document
 
         // Edge 3: a bare escaped char keeps its backslash against the real render.
         let esc = "a \\* b";
@@ -1632,7 +1632,7 @@ mod gtk_integration_tests {
         let etext = buffer_slice(&ep.buf);
         let s = char_off(&etext, "*");
         assert_eq!(
-            crate::copymap::resolve(&ep.maps.copymap, esc, s, s + 1),
+            crate::sourcemap::resolve(&ep.maps.sourcemap, esc, s, s + 1),
             "\\*"
         );
     }
@@ -1643,7 +1643,7 @@ mod gtk_integration_tests {
     /// starts immediately with its text. Assert the buffer holds neither a bullet glyph
     /// nor an anchor (U+FFFC) for these items, that the `ListMarker` seam still records
     /// each item's kind (incl. Task + checked state — the gutter draw consumes it), and
-    /// that copy still reconstructs the exact `- [ ]`/`- [x]`/`- ` source from the copymap.
+    /// that copy still reconstructs the exact `- [ ]`/`- [x]`/`- ` source from the sourcemap.
     #[gtktest::test]
     fn list_items_insert_no_inline_marker_or_checkbox_anchor() {
         use crate::renderer::ListMarkerKind::{Bullet, Task};
@@ -1692,9 +1692,9 @@ mod gtk_integration_tests {
             ]
         );
         // Copy is exact: Select-All reconstructs the source, task boxes and all.
-        let cmap = &products.maps.copymap;
+        let cmap = &products.maps.sourcemap;
         let n = products.buf.char_count();
-        assert_eq!(crate::copymap::resolve(cmap, md, 0, n), md);
+        assert_eq!(crate::sourcemap::resolve(cmap, md, 0, n), md);
     }
 
     /// The list-marker data seam: the render walk records one
@@ -1933,7 +1933,7 @@ mod gtk_integration_tests {
             // Copy still reconstructs the byte-exact source across the break.
             let n = buf.char_count();
             assert_eq!(
-                crate::copymap::resolve(&products.maps.copymap, md, 0, n),
+                crate::sourcemap::resolve(&products.maps.sourcemap, md, 0, n),
                 md
             );
         }
@@ -2404,7 +2404,8 @@ mod gtk_integration_tests {
         let text = buffer_slice(&products.buf);
         assert_eq!(text, "Dear sir,: hello old world again.");
         let cleaned = &products.maps.md_owned;
-        let copy = |a: i32, b: i32| crate::copymap::resolve(&products.maps.copymap, cleaned, a, b);
+        let copy =
+            |a: i32, b: i32| crate::sourcemap::resolve(&products.maps.sourcemap, cleaned, a, b);
         let n = products.buf.char_count();
         assert_eq!(copy(0, n), "Dear sir: hello world again.");
         let at = char_off(&text, "sir");
@@ -2573,8 +2574,9 @@ mod gtk_integration_tests {
         let text = buffer_slice(&products.buf);
         let a = char_off(&text, "verification");
         let b = a + "verification".len() as i32; // ascii
-        let span = crate::copymap::wrap_span(&products.maps.copymap, &products.maps.md_owned, a, b)
-            .expect("a wrap span");
+        let span =
+            crate::sourcemap::wrap_span(&products.maps.sourcemap, &products.maps.md_owned, a, b)
+                .expect("a wrap span");
         assert_eq!(&md[span], "verification");
     }
 
@@ -2591,8 +2593,9 @@ mod gtk_integration_tests {
         let text = buffer_slice(&products.buf);
         let a = char_off(&text, "verification");
         let b = a + "verification".len() as i32; // ascii
-        let span = crate::copymap::wrap_span(&products.maps.copymap, &products.maps.md_owned, a, b)
-            .expect("a wrap span");
+        let span =
+            crate::sourcemap::wrap_span(&products.maps.sourcemap, &products.maps.md_owned, a, b)
+                .expect("a wrap span");
         assert_eq!(
             &md[span], "verification",
             "a single word in the first paragraph must not engulf the block"
@@ -2668,7 +2671,7 @@ mod gtk_integration_tests {
             let text = buffer_slice(&products.buf);
             let a = char_off(&text, word);
             let create = crate::preview::annotate::capture_selection(
-                &products.maps.copymap,
+                &products.maps.sourcemap,
                 &products.maps.shifts,
                 &products.maps.md_owned,
                 &products.maps.original_owned,
@@ -2725,7 +2728,7 @@ mod gtk_integration_tests {
     /// Annotating a selection that spans inline code + bold produces ONE
     /// well-formed highlight whose `{==…==}` wraps both constructs WHOLE — never
     /// splitting a `` ` `` or `**` (the inline-construct-split regression). Drives
-    /// the real render's copymap through `capture_selection` end-to-end.
+    /// the real render's source map through `capture_selection` end-to-end.
     #[gtktest::test]
     fn annotate_across_inline_constructs_is_wellformed() {
         let md = "start with `code span` and **bold word** at end.";
@@ -2736,7 +2739,7 @@ mod gtk_integration_tests {
         let a = char_off(&text, "with");
         let b = char_off(&text, "word") + 4; // end of "word"
         let create = crate::preview::annotate::capture_selection(
-            &products.maps.copymap,
+            &products.maps.sourcemap,
             &products.maps.shifts,
             &products.maps.md_owned,
             &products.maps.original_owned,
@@ -2782,7 +2785,7 @@ mod gtk_integration_tests {
             let a = char_off(&text, needle);
             let b = a + needle.chars().count() as i32;
             let create = crate::preview::annotate::capture_selection(
-                &products.maps.copymap,
+                &products.maps.sourcemap,
                 &products.maps.shifts,
                 &products.maps.md_owned,
                 &products.maps.original_owned,
@@ -2835,12 +2838,12 @@ mod gtk_integration_tests {
         assert_eq!(buffer_slice(&products.buf), cleaned);
         let b = char_off(cleaned, "beta");
         assert_eq!(
-            crate::copymap::resolve(&products.maps.copymap, cleaned, b, b + 4),
+            crate::sourcemap::resolve(&products.maps.sourcemap, cleaned, b, b + 4),
             "beta"
         );
         let n = products.buf.char_count();
         assert_eq!(
-            crate::copymap::resolve(&products.maps.copymap, cleaned, 0, n),
+            crate::sourcemap::resolve(&products.maps.sourcemap, cleaned, 0, n),
             cleaned
         );
     }
@@ -4104,11 +4107,11 @@ mod gtk_integration_tests {
     const HIDDEN: &str =
         "# A\n\n<details>\n<summary>S</summary>\n\n## Hidden\n\nbody text\n\n</details>\n\n# B\n";
 
-    /// **Rubric 2.8i / the copy map's alignment.** A collapsed body reaches the
+    /// **Rubric 2.8i / the source map's alignment.** A collapsed body reaches the
     /// buffer as nothing, so nothing it contains may claim a buffer position.
     ///
     /// The strongest assertion here is the one with no `assert!` in front of it:
-    /// `build_render_products` runs `copymap::debug_verify`, which is FATAL under
+    /// `build_render_products` runs `sourcemap::debug_verify`, which is FATAL under
     /// test, so a map that claims buffer ranges for unrendered content fails this
     /// test before it reaches a line of its own. MEASURED before the fix: the guard
     /// reported `1:1 leaf source/buffer drift at buffer (7, 16): "body text" != ""` —
@@ -4118,7 +4121,7 @@ mod gtk_integration_tests {
     /// Mutation-tested: skipping the `collapsed` gate in the build loop makes the
     /// guard fire and this test die at construction.
     #[gtktest::test]
-    fn a_collapsed_body_claims_no_buffer_positions_in_the_copy_map() {
+    fn a_collapsed_body_claims_no_buffer_positions_in_the_source_map() {
         let products = build_render_products(HIDDEN, None, 1.0, false);
         let slice = buffer_slice(&products.buf);
         // The body's OPENING text now previews on the summary line (TDD 2.26) — not a
@@ -4141,7 +4144,7 @@ mod gtk_integration_tests {
         // disclosure's source.
         let b = char_off(&slice, "B");
         assert_eq!(
-            crate::copymap::resolve(&products.maps.copymap, HIDDEN, b, b + 1),
+            crate::sourcemap::resolve(&products.maps.sourcemap, HIDDEN, b, b + 1),
             "B",
             "text after a collapsed disclosure must copy as itself"
         );
@@ -4156,7 +4159,7 @@ mod gtk_integration_tests {
         let products = build_render_products(HIDDEN, None, 1.0, false);
         let slice = buffer_slice(&products.buf);
         let s = char_off(&slice, "S");
-        let copied = crate::copymap::resolve(&products.maps.copymap, HIDDEN, s, s + 1);
+        let copied = crate::sourcemap::resolve(&products.maps.sourcemap, HIDDEN, s, s + 1);
         for expected in [
             "<details>",
             "<summary>S</summary>",
@@ -4605,7 +4608,7 @@ mod gtk_integration_tests {
         // Row 5 — a copy across the whole page reproduces the author's document,
         // fences and all, with no rendering artefact introduced.
         let n = products.buf.char_count();
-        let copied = crate::copymap::resolve(&products.maps.copymap, MD, 0, n);
+        let copied = crate::sourcemap::resolve(&products.maps.sourcemap, MD, 0, n);
         assert!(
             copied.contains("---\nname: dev\nmodel: opus\n---"),
             "the collapsed block copies as the front matter the author wrote: {copied:?}"
@@ -5403,10 +5406,10 @@ mod gtk_integration_tests {
     }
 
     /// A table inside a collapsed body builds no cell widgets, so it must contribute
-    /// no cell copy map either — otherwise `attach_cell_copymaps` pairs every LATER
+    /// no cell source map either — otherwise `attach_cell_sourcemaps` pairs every LATER
     /// table's cells with the map belonging to the invisible one.
     #[gtktest::test]
-    fn a_table_in_a_collapsed_body_does_not_shift_the_cell_copy_maps() {
+    fn a_table_in_a_collapsed_body_does_not_shift_the_cell_source_maps() {
         let md = concat!(
             "<details>\n<summary>S</summary>\n\n",
             "| h |\n|---|\n| hidden |\n\n",
@@ -5427,9 +5430,9 @@ mod gtk_integration_tests {
             texts.iter().any(|t| t == "shown"),
             "the visible table's own cells: {texts:?}"
         );
-        // Its cells carry the VISIBLE table's copy map, not the hidden table's.
-        let map = cell_copymap(&labels[1]).expect("the visible table's cell has a copy map");
-        assert_eq!(crate::copymap::resolve_cell(&map, md, 0, 5), "shown");
+        // Its cells carry the VISIBLE table's source map, not the hidden table's.
+        let map = cell_sourcemap(&labels[1]).expect("the visible table's cell has a source map");
+        assert_eq!(crate::sourcemap::resolve_cell(&map, md, 0, 5), "shown");
     }
 
     // ── the body-opening PREVIEW (item 3 / TDD 2.26) ──────────────────────────
@@ -5572,7 +5575,7 @@ mod gtk_integration_tests {
         assert!(slice.contains('…'), "and end in an ellipsis: {slice:?}");
 
         let s = char_off(&slice, "S");
-        let copied = crate::copymap::resolve(&products.maps.copymap, md, s, s + 1);
+        let copied = crate::sourcemap::resolve(&products.maps.sourcemap, md, s, s + 1);
         for expected in ["<details>", "</details>", "UNIQUEBODYWORD trailing prose."] {
             assert!(
                 copied.contains(expected),

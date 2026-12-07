@@ -609,8 +609,8 @@ fn everything_below_a_toggled_block_still_addresses_its_own_text_in_the_live_pan
     const TAIL: &str = "a distinctive tail paragraph";
     let at = off(TAIL);
     assert_eq!(
-        crate::copymap::resolve(
-            &rd.copymap,
+        crate::sourcemap::resolve(
+            &rd.sourcemap,
             &rd.md_owned,
             at,
             at + TAIL.chars().count() as i32

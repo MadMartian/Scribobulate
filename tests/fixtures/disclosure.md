@@ -187,7 +187,7 @@ Filler prose 11.
 | Survivor | Why it is here |
 |---|---|
 | below the fold | it must not be rebuilt when the block above it toggles |
-| anchored | it holds a `U+FFFC` the copy map has to keep accounting for |
+| anchored | it holds a `U+FFFC` the source map has to keep accounting for |
 
 A [link below the fold](https://example.invalid/below-the-fold) — rubric 2.26j asks
 that activating it opens **its own** target after a toggle above it, which is the

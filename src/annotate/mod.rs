@@ -4,7 +4,7 @@
 //! knows how to write a CriticMarkup annotation *into* a Markdown source string
 //! ([`mutate`]) and — later — how to scan annotations back *out* of it. Keeping
 //! it pure (no widget access, no GTK types) mirrors the discipline of
-//! [`crate::copymap`] and makes the risky offset/string surgery exhaustively
+//! [`crate::sourcemap`] and makes the risky offset/string surgery exhaustively
 //! unit-testable with plain `cargo test`.
 //!
 //! # Storage format

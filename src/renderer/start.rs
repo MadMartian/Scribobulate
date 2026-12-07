@@ -484,7 +484,7 @@ impl Renderer {
     /// below it, which is why this asks about the whole stack rather than the top.
     ///
     /// Visible beyond the renderer because the buffer is not the only thing built
-    /// from the event stream: the copy map, the per-cell copy maps, the waypoint map
+    /// from the event stream: the source map, the per-cell source maps, the waypoint map
     /// and the heading index are built alongside it by `preview::build`, from the
     /// SAME events, and every one of them is wrong if it records an event the buffer
     /// never received. Asking the renderer is what keeps that one decision in one

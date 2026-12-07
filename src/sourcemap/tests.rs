@@ -68,7 +68,7 @@ impl Sim {
 /// `code` is the accumulated code-block body: inside a code block `Text` inserts
 /// nothing and is buffered here, then flushed at `End(CodeBlock)` exactly as
 /// `renderer::emit::insert_code_block` does (trailing blank lines trimmed, one
-/// `\n` per line). That fidelity is the point — the copymap has to re-derive the
+/// `\n` per line). That fidelity is the point — the source map has to re-derive the
 /// block's buffer layout from that rule (ScrAP-255), so a stand-in body would test
 /// nothing.
 fn apply(
@@ -144,7 +144,7 @@ fn apply(
         Event::Code(t) => sim.insert(t),
         // The task checkbox is drawn in the gutter — it inserts
         // NO buffer char (previously an anchored U+FFFC). Its `[ ]`/`[x]` source is still
-        // reconstructed by the copymap from the classified event's source span.
+        // reconstructed by the source map from the classified event's source span.
         Event::TaskListMarker(_) => {}
         // CommonMark line breaks, as the renderer draws them (TDD 2.20): a soft break
         // is a space, a hard break a newline — one buffer char either way.
@@ -159,7 +159,7 @@ fn apply(
         // dispatch-selector: TEST-ONLY infrastructure, deliberately narrower than the
         // real renderer (module doc above: "mirrors renderer.rs ... for the constructs
         // these tests use"). Unlike a PRODUCTION `_ => return None` (check 15's own
-        // motivating defect — copymap::classify swallowed raw HTML into no copy node
+        // motivating defect — sourcemap::classify swallowed raw HTML into no copy node
         // for as long as `<picture>` existed, gate green throughout), a variant missing
         // here does not render invisibly — it desyncs this sim's buffer char count from
         // the real render the gtk-integration-tests compare it against, so the gap
@@ -168,9 +168,9 @@ fn apply(
     }
 }
 
-/// Parse `md`, simulate the render, and build the copymap plus the buffer slice
+/// Parse `md`, simulate the render, and build the source map plus the buffer slice
 /// (anchors as U+FFFC) — the pure pipeline a real render drives (minus GTK).
-fn render(md: &str) -> (CopyTree, String, String) {
+fn render(md: &str) -> (SourceMap, String, String) {
     let mut sim = Sim::new();
     let (mut code, mut opaque_depth) = (None, 0);
     let mut evs = Vec::new();
@@ -196,7 +196,7 @@ fn render(md: &str) -> (CopyTree, String, String) {
     )
 }
 
-fn tree(md: &str) -> (CopyTree, String) {
+fn tree(md: &str) -> (SourceMap, String) {
     let (t, md, _slice) = render(md);
     (t, md)
 }
@@ -263,7 +263,7 @@ fn strikethrough_trace_c() {
 /// A fence that WRAPS other inline markup is one construct across three events.
 ///
 /// pulldown splits `~~a **bold** b~~` into `"~~a "`, `Strong("bold")`, `" b~~"`, so
-/// the copymap sees the opening `~~` and the closing `~~` in different events with
+/// the source map sees the opening `~~` and the closing `~~` in different events with
 /// the Strong's own nodes between them. The markers are stripped from the buffer,
 /// so this map is what has to put them back — and each half is reconstructed from
 /// the event that owns it.
@@ -380,7 +380,7 @@ fn entity_token_is_atomic() {
 fn escaped_char_keeps_its_backslash_atomically() {
     // pulldown DROPS the escaping backslash from every token's source (for `a \* b`
     // the tokens are "a " and "* b"; byte 2, the `\`, belongs to no event — ScrAP-73).
-    // The copymap folds it back onto its char as an ATOMIC `\x` leaf, so a
+    // The source map folds it back onto its char as an ATOMIC `\x` leaf, so a
     // selection confined to the bare escaped char copies the backslash too.
     let (t, md) = tree(r"a \* b");
     // buffer "a * b": a0 sp1 *2 sp3 b4
@@ -398,11 +398,11 @@ fn escaped_char_keeps_its_backslash_atomically() {
 
 // ── table cells: char-precise Markdown per cell (formatting preserved) ─────────
 
-/// Build the per-cell copymaps for a table, mirroring `preview.rs`'s capture:
-/// a cell's offset basis is its label's plain text (`copymap::cell_width`), and
+/// Build the per-cell sourcemaps for a table, mirroring `preview.rs`'s capture:
+/// a cell's offset basis is its label's plain text (`sourcemap::cell_width`), and
 /// each cell is its own root (no Copy-Document special case). Returns one tree
 /// per `TableCell` in document (row-major) order.
-fn cell_trees(md: &str) -> Vec<CopyTree> {
+fn cell_trees(md: &str) -> Vec<SourceMap> {
     let mut maps = Vec::new();
     let mut active = false;
     let mut evs: Vec<RawEv> = Vec::new();
@@ -436,7 +436,7 @@ fn cell_trees(md: &str) -> Vec<CopyTree> {
                 }
             }
             // dispatch-selector: sibling of the arm above — document content OUTSIDE
-            // any table cell is irrelevant to a per-cell copymap builder, regardless of
+            // any table cell is irrelevant to a per-cell source map builder, regardless of
             // its variant, so this discards on the same `active` axis, not on identity.
             _ => {}
         }
@@ -502,7 +502,7 @@ fn whole(md: &str) -> String {
 #[test]
 fn multi_line_blockquote_within_excludes_all_markers() {
     // Constraint A: within the quote, exclude its `>` delimiters — including the
-    // CONTINUATION `> ` on line 2 (the copymap suppresses that inter-line gap).
+    // CONTINUATION `> ` on line 2 (the source map suppresses that inter-line gap).
     let md = "pre\n\n> a\n> b\n\npost";
     assert_eq!(pick(md, "a"), "a"); // line 1 fragment
     assert_eq!(pick(md, "b"), "b"); // line 2 fragment — no leaked `> `
@@ -599,7 +599,7 @@ fn debug_verify_walks_a_consistent_render_without_panicking() {
 fn debug_verify_stays_aligned_when_an_anchor_precedes_text() {
     // Regression (live crash on a doc with tables): an anchored child (table)
     // occupies one U+FFFC in the buffer's *slice* but is OMITTED from its *text*.
-    // The copymap capture is char_count-/slice-based (anchor = 1 char), so the
+    // The source map capture is char_count-/slice-based (anchor = 1 char), so the
     // buffer passed to `debug_verify` MUST be the slice — otherwise every 1:1
     // leaf after an anchor is off by one char per preceding anchor. Two tables +
     // trailing prose reproduces the accumulating drift.
@@ -751,7 +751,7 @@ fn wrap_span_inside_an_in_crate_construct_includes_its_markers() {
     // The PREVIEW path's half of the "never split an inline construct" rule, for the
     // four constructs pulldown-cmark does not parse (`==mark==`, `~~strike~~`,
     // `^sup^`, `~sub~` — tokenised by `renderer::scan_script_spans`). This path
-    // resolves against the copymap, which models the stripped markers as inline
+    // resolves against the source map, which models the stripped markers as inline
     // nodes, so it balances them without consulting pulldown — MEASURED here rather
     // than assumed, because the editor path with the same contract did not
     // (ScrAP-195). Selecting inside the content must yield the whole construct.
@@ -771,7 +771,7 @@ fn wrap_span_inside_an_in_crate_construct_includes_its_markers() {
 
 /// The EDITOR path's half of the same rule (Document Rendering CAM row 3).
 ///
-/// `wrap_span` above resolves against the copymap; this resolves against the
+/// `wrap_span` above resolves against the sourcemap; this resolves against the
 /// source, and the two balance through different code — which is exactly how
 /// `~~`/`==` came to be handled on one path and not the other (ScrAP-195).
 #[test]
@@ -1063,7 +1063,7 @@ fn a_code_block_flush_that_does_not_reconcile_degrades_to_opaque() {
             src: 0..18,
             kind: RawKind::End(Construct::CodeBlock),
         };
-        CopyTree {
+        SourceMap {
             scripts: std::rc::Rc::new(crate::renderer::BlockScripts::default()),
             root: code_block_node(md, &start, &end, &texts, true),
             char_count: flushed_chars,
@@ -1092,7 +1092,7 @@ fn a_code_block_with_an_unmodelled_interior_event_degrades_to_opaque() {
         src: 0..18,
         kind: RawKind::End(Construct::CodeBlock),
     };
-    let tree = CopyTree {
+    let tree = SourceMap {
         scripts: std::rc::Rc::new(crate::renderer::BlockScripts::default()),
         root: code_block_node(md, &start, &end, &texts, false),
         char_count: 11,
@@ -1115,7 +1115,7 @@ fn a_code_block_with_an_unmodelled_interior_event_degrades_to_opaque() {
 // stream as data. A hand-built stream is not a worse test than a parsed one here —
 // it is the only way to express a stream a parser will not emit.
 
-/// Build a copymap from a hand-written event stream, then copy `[a, b)` from it.
+/// Build a source map from a hand-written event stream, then copy `[a, b)` from it.
 fn resolve_raw(md: &str, evs: &[RawEv], char_count: i32, a: i32, b: i32) -> String {
     resolve(
         &build(
@@ -1376,7 +1376,7 @@ fn nested_list(depth: usize) -> String {
 
 /// A node's source range used to be asked of each child as a WHOLE range, one end kept,
 /// so every level of a delimiter-free chain (list, item, list, item …) did the work
-/// twice. The cost doubled per level of nesting, and the copy map is built once per
+/// twice. The cost doubled per level of nesting, and the source map is built once per
 /// render: a document nested thirty deep held the main loop for minutes at 300 items,
 /// where depth 20 took a fraction of a second.
 ///
@@ -1385,7 +1385,7 @@ fn nested_list(depth: usize) -> String {
 /// under the nine times a quadratic walk would — never the thousands an exponential one
 /// does. The pre-fix code needed ~2^24 node visits for the deep chain.
 #[test]
-fn building_the_copy_map_of_deeply_nested_lists_grows_with_depth_not_exponentially() {
+fn building_the_source_map_of_deeply_nested_lists_grows_with_depth_not_exponentially() {
     let time = |depth: usize| {
         let source = nested_list(depth);
         // The best of several runs: noise only ever adds time.

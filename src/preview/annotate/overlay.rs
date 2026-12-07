@@ -14,7 +14,7 @@
 use super::{bar_placement, capture_selection, AnnotateKind, Opening, PendingTarget};
 use crate::annotate::suggest::SuggestKind;
 use crate::codeview::CodePreviewView;
-use crate::preview::cell_copymap;
+use crate::preview::cell_sourcemap;
 use crate::preview::qdata::RenderData;
 use crate::saferizer::{pin_above, Viewport, ViewportRect};
 use crate::widgets::comment_entry::CommentEntry;
@@ -657,7 +657,7 @@ pub(crate) fn wire_annotation_overlay(
     // crossed into SOURCE space and carrying its own text — see
     // [`super::PendingTarget`]. It used to hold two buffer offsets plus, for a table
     // cell, a second slot with the label and cell-local offsets; both were resolved at
-    // Save against a `copymap` that any render or fold splice reinstalls wholesale while
+    // Save against a `sourcemap` that any render or fold splice reinstalls wholesale while
     // the card sits open. One slot now, because a cell selection and a body selection
     // produce the same kind of answer once the crossing happens at capture.
     let entry_open = Rc::new(Cell::new(false));
@@ -828,13 +828,13 @@ pub(crate) fn wire_annotation_overlay(
             let (target, raised_over) = {
                 let rd = render_data.borrow();
                 if let Some((label, a, b)) = cell {
-                    let target = cell_copymap(&label).and_then(|tree| {
+                    let target = cell_sourcemap(&label).and_then(|tree| {
                         capture_selection(&tree, &rd.shifts, &rd.md_owned, &rd.original_owned, a, b)
                     });
                     (target, AnchorSel::Cell(label, a, b))
                 } else if let Some((a, b)) = buffer_sel {
                     let target = capture_selection(
-                        &rd.copymap,
+                        &rd.sourcemap,
                         &rd.shifts,
                         &rd.md_owned,
                         &rd.original_owned,

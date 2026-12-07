@@ -1,21 +1,21 @@
 //! Table-cell helpers: collecting the selectable `GtkLabel` cells of the anchored
-//! `ScribTableWidget`s, attaching each cell's per-cell copymap as qdata, and
+//! `ScribTableWidget`s, attaching each cell's per-cell source map as qdata, and
 //! enumerating per-cell find targets. Cells are selection islands (ScrAP-10)
 //! whose text lives in `GtkLabel` children, not the buffer.
 
 use super::qdata::scrib_render_data;
 use crate::codeview::CodePreviewView;
-use crate::copymap::CopyTree;
 use crate::saferizer::qdata_key::QdataKey;
+use crate::sourcemap::SourceMap;
 use crate::widgets::table::ScribTableWidget;
 use gtk::prelude::*;
 use gtk::{Label, TextChildAnchor};
 use std::rc::Rc;
 
-/// Each table cell's own char-precise copymap, stored on its cell `GtkLabel`.
+/// Each table cell's own char-precise source map, stored on its cell `GtkLabel`.
 /// `None` for a label that was never tagged (e.g. a link-only cell). This key
 /// lives here, not in `preview/qdata.rs`, because the payload is per-cell.
-const CELL_COPYMAP: QdataKey<Rc<CopyTree>> = QdataKey::new("scrib-cell-copymap");
+const CELL_SOURCEMAP: QdataKey<Rc<SourceMap>> = QdataKey::new("scrib-cell-sourcemap");
 
 /// Collect every selectable `GtkLabel` cell from the anchored table widgets, so the
 /// copy action can track per-cell selections (tables are selection islands — ScrAP-10).
@@ -38,14 +38,14 @@ pub(super) fn collect_cell_labels(anchored: &[(TextChildAnchor, gtk::Widget)]) -
     labels
 }
 
-/// Attach each table cell's own copymap to its cell label as qdata, so the
+/// Attach each table cell's own source map to its cell label as qdata, so the
 /// copy-clipboard handler can resolve an in-cell selection to char-precise
 /// Markdown (bold/italic/code/link preserved). `cell_maps` is one tree per
 /// `TableCell` in document (row-major) order — the exact order the cell widgets
 /// are parented, so the k-th direct child pairs with `cell_maps[k]`.
-pub(super) fn attach_cell_copymaps(
+pub(super) fn attach_cell_sourcemaps(
     anchored: &[(TextChildAnchor, gtk::Widget)],
-    cell_maps: &[CopyTree],
+    cell_maps: &[SourceMap],
 ) {
     let mut k = 0usize;
     for (_, widget) in anchored {
@@ -57,7 +57,7 @@ pub(super) fn attach_cell_copymaps(
             let next = c.next_sibling();
             if let Some(tree) = cell_maps.get(k) {
                 if let Ok(label) = c.clone().downcast::<Label>() {
-                    set_cell_copymap(&label, tree.clone());
+                    set_cell_sourcemap(&label, tree.clone());
                 }
             }
             k += 1;
@@ -66,9 +66,9 @@ pub(super) fn attach_cell_copymaps(
     }
 }
 
-/// Store a cell's copymap on its label under the [`CELL_COPYMAP`] key.
-fn set_cell_copymap(label: &Label, tree: CopyTree) {
-    CELL_COPYMAP.set(label, Rc::new(tree));
+/// Store a cell's source map on its label under the [`CELL_SOURCEMAP`] key.
+fn set_cell_sourcemap(label: &Label, tree: SourceMap) {
+    CELL_SOURCEMAP.set(label, Rc::new(tree));
 }
 
 // Mapping a cell's buffer-space Y (the ZZ/N seam): to place chrome (a marker chip,
@@ -84,18 +84,18 @@ fn set_cell_copymap(label: &Label, tree: CopyTree) {
 // helper, used by BOTH `CodePreviewView::snapshot_layer` (marker chips) and
 // `scroll_to_cell_offset` (find's cell scroll-to-hit).
 
-/// Give the LIVE cell `live` the copymap a fresh render built for its counterpart
+/// Give the LIVE cell `live` the source map a fresh render built for its counterpart
 /// `fresh`, or none when `fresh` has none — the in-place annotation refresh keeps the
 /// live labels, so their maps are the ones that must change. A suggestion in a cell
 /// changes the cell's text (the old side struck, the new side added) while the body
 /// buffer stays identical, so a live cell left with the previous render's map resolves
 /// every later selection in it, and in each cell after it, against offsets the edit
 /// moved.
-pub(super) fn adopt_cell_copymap(live: &Label, fresh: &Label) {
-    match CELL_COPYMAP.get(fresh) {
-        Some(tree) => CELL_COPYMAP.set(live, tree),
+pub(super) fn adopt_cell_sourcemap(live: &Label, fresh: &Label) {
+    match CELL_SOURCEMAP.get(fresh) {
+        Some(tree) => CELL_SOURCEMAP.set(live, tree),
         None => {
-            CELL_COPYMAP.steal(live);
+            CELL_SOURCEMAP.steal(live);
         }
     }
 }
@@ -126,7 +126,7 @@ pub(super) fn marker_in_cell(
 
 /// Pair each marker that lives in a table cell with a weak ref to that
 /// cell's `GtkLabel` (cell-marker pairing; table cells). `cell_src_spans` is
-/// row-major per table-child (same order as [`attach_cell_copymaps`]); a marker
+/// row-major per table-child (same order as [`attach_cell_sourcemaps`]); a marker
 /// matches by [`marker_in_cell`]. Call AFTER the table
 /// widgets are parented (post `install_products_into_view`); the Y refine itself
 /// is a cell→table transform done at draw time in `snapshot_layer`.
@@ -166,10 +166,10 @@ pub(super) fn attach_cell_marker_widgets(
     }
 }
 
-/// The per-cell copymap stored on a cell `label` by [`attach_cell_copymaps`], if
+/// The per-cell source map stored on a cell `label` by [`attach_cell_sourcemaps`], if
 /// any. `None` for an untagged label.
-pub(crate) fn cell_copymap(label: &Label) -> Option<Rc<CopyTree>> {
-    CELL_COPYMAP.get(label)
+pub(crate) fn cell_sourcemap(label: &Label) -> Option<Rc<SourceMap>> {
+    CELL_SOURCEMAP.get(label)
 }
 
 /// Pair each rendered table widget with its `GtkTextChildAnchor` (a subset of

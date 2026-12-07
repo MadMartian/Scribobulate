@@ -234,7 +234,7 @@ impl Renderer {
             // CommonMark line breaks (TDD 2.20). A single source newline inside a
             // paragraph (a SOFT break) renders as a space, so lines flow and wrap to
             // the pane; a HARD break (two trailing spaces, or a backslash) is a real
-            // line break. Both stay ONE buffer char, which is what keeps the copymap,
+            // line break. Both stay ONE buffer char, which is what keeps the source map,
             // the waypoint map and every other buffer-offset map aligned with the
             // events they were built from.
             //

@@ -2,7 +2,7 @@
 //!
 //! Everything decidable without a display lives in [`crate::export`]; this file owns
 //! only what needs GTK: the `win.export` action, the destination chooser, dispatching
-//! the write, and the outcome notice. The split is the same one `copymap` and
+//! the write, and the outcome notice. The split is the same one `sourcemap` and
 //! `affordance` make, and it is what puts the export's correctness inside the
 //! coverage gate rather than resting on a human opening the file.
 //!

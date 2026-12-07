@@ -119,7 +119,7 @@
 
   <rect class="box" x="666" y="288" width="296" height="52" rx="4" stroke-width="1"/>
   <text class="t mono" x="676" y="301" font-size="9.5">preview::build_render_products</text>
-  <text class="lbl" x="676" y="312" font-size="9">buffer · waypoint map · copy map · links · anchored</text>
+  <text class="lbl" x="676" y="312" font-size="9">buffer · waypoint map · source map · links · anchored</text>
   <text class="lbl" x="676" y="323" font-size="9">children · code/quote ranges · headings · markers</text>
   <text class="lbl" x="676" y="334" font-size="9">— the typed outputs the view installs in lockstep</text>
 

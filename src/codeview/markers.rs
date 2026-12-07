@@ -53,7 +53,7 @@ pub(crate) struct MarkerSource {
 /// **Do NOT "upgrade" this to an inline anchored `GtkTextChildAnchor` marker.**
 /// That was tried and rejected: a claim boundary is almost always *mid* pulldown
 /// text-event, so the anchor char (`U+FFFC`) would land at a mid-event buffer
-/// position and **shift every buffer-offset-based feature after it** — copymap,
+/// position and **shift every buffer-offset-based feature after it** — source map,
 /// waypoint map (scroll-sync), link ranges, heading offsets, outline scroll-spy,
 /// find/replace, image-tint selection. The margin marker inserts no buffer char
 /// at all, so all those maps stay pristine. Accepted trade-off: a self-drawn

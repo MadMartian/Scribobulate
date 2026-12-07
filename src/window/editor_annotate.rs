@@ -1,7 +1,7 @@
 //! The editor-pane Annotate card — the editor's in-surface
 //! comment-entry card, the sibling of the preview's create overlay
 //! (`preview/annotate/overlay.rs`). Unlike the preview, the editor buffer holds the RAW
-//! Markdown source, so there is **no copymap/shift indirection**: a selection's char
+//! Markdown source, so there is **no sourcemap/shift indirection**: a selection's char
 //! offsets convert directly to source byte offsets ([`capture_editor_selection`]),
 //! and the created annotation is written straight into the editor buffer via the shared
 //! [`apply_annotation_edit`](crate::window::apply_annotation_edit) path (which the normal

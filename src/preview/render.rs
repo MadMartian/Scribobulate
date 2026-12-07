@@ -417,7 +417,7 @@ pub(crate) fn refresh_annotations_in_place(
     // which reset+restored the scroll and made the pane visibly JUMP on every annotation
     // add/remove — the exact bug GTK4Rs/AP-90's in-place path exists to avoid), repaint the
     // LIVE cell labels IN PLACE from the freshly rendered products' cell labels, with
-    // their copy maps. Structural identity was just confirmed, so live↔products
+    // their source maps. Structural identity was just confirmed, so live↔products
     // cell labels line up 1:1 (row-major; link cells skipped consistently).
     //
     // ALWAYS reconcile — do NOT gate on "does a current annotation land in a cell". Removing
@@ -439,9 +439,9 @@ pub(crate) fn refresh_annotations_in_place(
             if live_l.label() != new_markup {
                 live_l.set_markup(new_markup.as_str());
             }
-            // The cell's copy map travels with its markup, unconditionally: the source
+            // The cell's source map travels with its markup, unconditionally: the source
             // under every cell moved even where this one's markup did not (ScrAP-111).
-            super::cells::adopt_cell_copymap(live_l, new_l);
+            super::cells::adopt_cell_sourcemap(live_l, new_l);
         }
     }
 

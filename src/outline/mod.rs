@@ -395,7 +395,7 @@ fn walk_headings_sited(
             // nothing to a heading's label — spelled out per variant, not `_`, so a
             // parser upgrade that adds one fails to COMPILE here rather than
             // rendering as nothing (the failure mode check 15 exists to catch:
-            // `copymap::classify` swallowed raw HTML into copied source this same
+            // `sourcemap::classify` swallowed raw HTML into copied source this same
             // way, for as long as `<picture>` had existed, every gate green).
             // Mirrors `renderer::events::process`'s own exhaustive match.
             Event::Start(

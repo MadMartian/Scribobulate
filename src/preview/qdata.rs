@@ -33,7 +33,7 @@ pub(crate) struct RenderData {
     /// consumed by `connect_copy_clipboard`'s spanning-selection branch. A pure
     /// function of the rendered source, rebuilt wholesale by every `re_render`
     /// (never incrementally mutated) so it is always consistent with the buffer.
-    pub copymap: crate::copymap::CopyTree,
+    pub sourcemap: crate::sourcemap::SourceMap,
     pub md_owned: String,
     pub links: Vec<(i32, i32, String)>,
     pub heading_map: crate::anchors::HeadingAnchors<i32>,
@@ -131,7 +131,7 @@ impl RenderData {
     pub(super) fn adopt_maps(&mut self, maps: crate::preview::build::RenderMaps) {
         let crate::preview::build::RenderMaps {
             waypoint_map,
-            copymap,
+            sourcemap,
             md_owned,
             links,
             heading_sites,
@@ -143,7 +143,7 @@ impl RenderData {
         } = maps;
         self.waypoint_map_inv = super::waypoints::invert_waypoint_map(&waypoint_map);
         self.waypoint_map = waypoint_map;
-        self.copymap = copymap;
+        self.sourcemap = sourcemap;
         self.md_owned = md_owned;
         self.links = links;
         self.heading_sites = heading_sites;

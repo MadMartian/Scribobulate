@@ -120,7 +120,7 @@ use std::path::Path;
 /// MEASURED on the real command, twice in four runs; one line came out
 ///
 /// ```text
-/// test copymap::tests::within_link_caption_excludes_brackets_and_url ... SKIPPED [TDD 24.13 stored spelling]: ok
+/// test sourcemap::tests::within_link_caption_excludes_brackets_and_url ... SKIPPED [TDD 24.13 stored spelling]: ok
 /// ```
 ///
 /// — the announcement that a rubric went **unverified**, rendered as a pass, in the

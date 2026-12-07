@@ -18,7 +18,7 @@
 //!    exporter would sit permanently outside the coverage number with its
 //!    correctness resting on a human opening the file.
 //!
-//! The precedent is [`crate::copymap`], a pure second consumer of the same event
+//! The precedent is [`crate::sourcemap`], a pure second consumer of the same event
 //! stream for exactly these reasons (GTK4Rs/AP-5).
 //!
 //! # One pipeline, two sinks

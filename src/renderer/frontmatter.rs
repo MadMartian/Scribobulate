@@ -33,7 +33,7 @@
 //! source bytes it stands for.
 //!
 //! **Synthetic events, not a rewritten document.** The preview's waypoint map, the
-//! char-precise copymap and the fold keys are all built from event source ranges, so a
+//! char-precise source map and the fold keys are all built from event source ranges, so a
 //! rewrite that inserted `<details>` text would shift every offset below it and put the
 //! editor and the preview into different coordinate systems. The nine events below tile
 //! the front matter's real bytes exactly — opening fence line, body, closing fence line

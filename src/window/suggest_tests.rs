@@ -268,7 +268,7 @@ fn the_toolbar_annotate_section_drives_the_same_commands() {
 /// A replacement in one table cell, then another in the next row's cell: each card opens
 /// holding its own cell's text and writes over it. A suggestion changes a cell's text
 /// while the body buffer stays identical (the table is one anchor), so the preview's
-/// in-place refresh must hand every live cell its new copy map — a cell left with the
+/// in-place refresh must hand every live cell its new source map — a cell left with the
 /// old one resolved the second selection one byte early, onto the space before it.
 #[gtktest::test]
 fn successive_replacements_in_one_table_each_land_on_their_cell() {

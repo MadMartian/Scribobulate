@@ -1357,7 +1357,7 @@ fn land_on_hit(
 /// Where `hit` is in the source: the place a Back/Forward entry names a preview match by
 /// (TDD 23.16), and the one [`adopt_preview_match`] compares against.
 ///
-/// A cell hit maps through its own cell's copy map, as Focus Here does. Its buffer
+/// A cell hit maps through its own cell's source map, as Focus Here does. Its buffer
 /// position is the table's anchor, which every cell of the table shares, so naming it by
 /// that made two matches in one table one entry: the second step "landed on the match
 /// already current", recorded nothing, and Back skipped the first (release testing).
@@ -1373,7 +1373,7 @@ fn preview_hit_doc_position(
             byte_start,
             byte_end,
             ..
-        } => crate::preview::cell_copymap(label).map(|tree| {
+        } => crate::preview::cell_sourcemap(label).map(|tree| {
             let text = label.text();
             let chars =
                 |r: std::ops::Range<usize>| text.get(r).map_or(0, |t| t.chars().count()) as i32;
@@ -1386,7 +1386,7 @@ fn preview_hit_doc_position(
     let rd = crate::preview::scrib_render_data(view)?;
     let rd = rd.borrow();
     if let Some((tree, a, b)) = cell {
-        if let Some(span) = crate::copymap::select_span(&tree, &rd.md_owned, a, b) {
+        if let Some(span) = crate::sourcemap::select_span(&tree, &rd.md_owned, a, b) {
             return Some(crate::readingpos::DocPosition::new(
                 crate::annotate::cleaned_to_original(
                     &rd.shifts,
@@ -1426,8 +1426,8 @@ pub(crate) fn preview_to_match_cell(st: &TabState, at: crate::readingpos::DocPos
     let cell = crate::preview::cell_search_targets(&view)
         .into_iter()
         .find(|(_, label)| {
-            crate::preview::cell_copymap(label).is_some_and(|tree| {
-                crate::copymap::buffer_span(&tree, &md, cleaned, cleaned + 1).is_some()
+            crate::preview::cell_sourcemap(label).is_some_and(|tree| {
+                crate::sourcemap::buffer_span(&tree, &md, cleaned, cleaned + 1).is_some()
             })
         });
     let Some((anchor_off, label)) = cell else {

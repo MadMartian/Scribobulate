@@ -722,7 +722,7 @@ pub fn prose_prescriptions(files: &[(String, String)]) -> Vec<ProseHit> {
 /// # Why this is discovered rather than enumerated
 ///
 /// The obvious implementation is a list of the dispatcher functions to check. That
-/// list is the bug: `copymap::classify` was a fourth dispatcher over this exact
+/// list is the bug: `sourcemap::classify` was a fourth dispatcher over this exact
 /// vocabulary that nobody had counted among the three TDD 2.25 names, and it ended in
 /// `_ => return None` for as long as it existed — so raw HTML put a `U+FFFC` in the
 /// buffer, earned no copy node, and silently omitted its construct from copied source.
@@ -964,7 +964,7 @@ pub fn parser_dispatch_wildcards(text: &str) -> Vec<usize> {
         // the moment the file contains a multi-byte character — and this tree's
         // comments are full of box-drawing rules and em dashes. The first version of
         // this predicate did exactly that: it reported the first offending dispatcher
-        // in `copymap.rs` and missed the textually identical one below it, because by
+        // in `sourcemap.rs` and missed the textually identical one below it, because by
         // then the indices had drifted past the arms. An ASCII-only corpus cannot see
         // this, which is why one of the cases below is deliberately not ASCII.
         let lead = line_starts[index] + (line.chars().count() - trimmed.chars().count());

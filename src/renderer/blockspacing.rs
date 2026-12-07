@@ -11,7 +11,7 @@
 //!
 //! They are also the classic silent render defect: a wrong answer here is a missing or
 //! doubled blank line, which looks like a styling quibble and is actually the renderer
-//! and the copy map disagreeing about how many characters a block occupies.
+//! and the source map disagreeing about how many characters a block occupies.
 //!
 //! POLICY's coverage scope rule names this extraction as the mechanism by which the
 //! floor rises: the GTK half stays in `start.rs` and applies the answer, the decision

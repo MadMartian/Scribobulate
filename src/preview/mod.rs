@@ -13,8 +13,8 @@
 //!   (`waypoint_src_offset`, `invert_waypoint_map`, `finalize_waypoint_map`).
 //! * [`qdata`] — the [`RenderData`] per-render state struct and the typed
 //!   `scrib_*` GLib-qdata accessors that store/read it on the view.
-//! * [`cells`] — table-cell label/copymap helpers (`collect_cell_labels`,
-//!   `attach_cell_copymaps`, `cell_search_targets`, …).
+//! * [`cells`] — table-cell label/sourcemap helpers (`collect_cell_labels`,
+//!   `attach_cell_sourcemaps`, `cell_search_targets`, …).
 //! * [`build`] — the shared parse-and-render core: [`RenderProducts`] +
 //!   `build_render_products` + `apply_preview_margins`.
 //! * [`interactions`] — the buffer/gesture wiring split out of `render`
@@ -49,7 +49,7 @@ pub(crate) mod waypoints;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod wrapchar_tests;
 
-pub(crate) use cells::{cell_copymap, cell_search_targets};
+pub(crate) use cells::{cell_search_targets, cell_sourcemap};
 /// Re-exported for `widgets::disclosure`'s vocabulary guard only — the sheet is the sole
 /// production consumer, so the export carries the same cfg as its caller rather than
 /// standing as dead code under `-D warnings` (POLICY § GTK-object integration tests).

@@ -31,7 +31,7 @@
 //! ## Well-formedness: a fence that INTERLEAVES is rejected
 //!
 //! `~~a **b~~ c**` closes its fence inside a `Strong` that opened inside the
-//! fence. That is not a tree, and every consumer here builds one — `copymap`'s
+//! fence. That is not a tree, and every consumer here builds one — `sourcemap`'s
 //! node tree most sharply. Such a span is refused and its markers stay literal,
 //! which is the pre-existing behaviour rather than a new failure mode. Proper
 //! nesting in either direction (the fence inside the markup, or the markup
@@ -48,7 +48,7 @@ use std::ops::Range;
 /// `range` indexes **that event's own rendered string**, so a consumer slices its
 /// own `t` and never needs the document. The segments of one event partition it
 /// completely and in order — including the `marker` ones — which is what lets
-/// `copymap` reconstruct the event's source by concatenating them all while the
+/// `sourcemap` reconstruct the event's source by concatenating them all while the
 /// renderer emits only the rest.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Seg {
@@ -69,7 +69,7 @@ impl Seg {
 /// piece of it belongs to.
 ///
 /// Built once per parse of a given text and consulted per event, so the renderer,
-/// the copymap, the outline and the export walk all segment a run identically —
+/// the source map, the outline and the export walk all segment a run identically —
 /// the same single-definition discipline `scan_script_spans` already carries, one
 /// level up.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -405,7 +405,7 @@ impl BlockAcc {
     /// surrounding text — puts the `~~` in ITS OWN `Text` event (`"~~"`, a real
     /// chunk, not filler) and the content in the construct's *separate* `Text`
     /// event. That is a DIFFERENT chunk, not a MISSING one: the delimiter's own
-    /// chunk is exactly the node `copymap` hangs its source on (a single marker
+    /// chunk is exactly the node `sourcemap` hangs its source on (a single marker
     /// `Seg` spanning it), so requiring it to match the content's chunk too
     /// rejected a fence that nests cleanly for no reason this module's own
     /// invariants need — `nests_cleanly` already refuses the shapes that

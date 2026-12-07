@@ -69,7 +69,6 @@ src/app/openselection.rs
 src/app/shortcuts.rs
 src/atomic_io.rs
 src/config.rs
-src/copymap.rs
 src/cssfrag.rs
 src/decorplan.rs
 src/docio/budget.rs
@@ -168,10 +167,10 @@ src/preview/interactions.rs
 src/preview/qdata.rs
 src/preview/render.rs
 src/preview/scroll.rs
-src/preview/waypoints.rs
 src/preview/splice.rs
 src/preview/splice/install.rs
 src/preview/splice/regionwriter.rs
+src/preview/waypoints.rs
 src/readingpos.rs
 src/renderer/blockquote.rs
 src/renderer/blockspacing.rs
@@ -208,6 +207,7 @@ src/session/mod.rs
 src/session/schema.rs
 src/session/statedir.rs
 src/sidebarfilter.rs
+src/sourcemap.rs
 src/span.rs
 src/sprite.rs
 src/strbound.rs

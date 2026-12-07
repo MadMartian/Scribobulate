@@ -32,7 +32,7 @@ mod press;
 /// typing a comment, and meanwhile a fold toggle, an external reload or a theme
 /// re-render can rebuild the preview's offset maps wholesale (Document-Reference CAM
 /// row 8). Holding the two BUFFER offsets and mapping them at Save resolved them against
-/// a `copymap` describing a different render — the longest-held reference in the
+/// a `sourcemap` describing a different render — the longest-held reference in the
 /// application, resolved against the most replaceable map in it, and the failure WRITES
 /// into the document rather than mis-positioning a view.
 ///
@@ -41,14 +41,14 @@ mod press;
 /// [`PendingTarget`]: the construct's own text, re-findable in a document that has
 /// changed (ScrAP-187's mechanism, applied to the CREATE path).
 ///
-/// The wrap span comes from the render's **copymap** ([`crate::copymap::wrap_span`]),
+/// The wrap span comes from the render's **source map** ([`crate::sourcemap::wrap_span`]),
 /// which returns the OUTER, balanced source range — any inline construct the selection
 /// crosses (emphasis/strong/link) or touches (code) is included WHOLE, so the `{==…==}`
 /// delimiters can never split a `**`/`` ` ``/`[]()` (the inline-construct-split bug).
 ///
 /// `None` for an empty or unmappable selection.
 pub(crate) fn capture_selection(
-    copymap: &crate::copymap::CopyTree,
+    sourcemap: &crate::sourcemap::SourceMap,
     shifts: &[(usize, usize)],
     cleaned: &str,
     original: &str,
@@ -57,12 +57,12 @@ pub(crate) fn capture_selection(
 ) -> Option<PendingTarget> {
     PendingTarget::capture(
         original,
-        selection_target(copymap, shifts, cleaned, buf_a, buf_b)?,
+        selection_target(sourcemap, shifts, cleaned, buf_a, buf_b)?,
     )
 }
 
 /// The editor-side sibling of [`capture_selection`]: the editor buffer holds the raw
-/// Markdown verbatim, so there is no copymap indirection — only char→byte and the same
+/// Markdown verbatim, so there is no source map indirection — only char→byte and the same
 /// balancing.
 pub(crate) fn capture_editor_selection(
     source: &str,
@@ -276,7 +276,7 @@ pub(crate) enum SelectionTarget {
 ///
 /// Returns `None` for an empty/degenerate selection.
 pub(crate) fn selection_target(
-    copymap: &crate::copymap::CopyTree,
+    sourcemap: &crate::sourcemap::SourceMap,
     shifts: &[(usize, usize)],
     cleaned: &str,
     buf_a: i32,
@@ -287,14 +287,14 @@ pub(crate) fn selection_target(
     } else {
         (buf_b, buf_a)
     };
-    let span = crate::copymap::wrap_span(copymap, cleaned, lo, hi)?;
+    let span = crate::sourcemap::wrap_span(sourcemap, cleaned, lo, hi)?;
     if span.start >= span.end {
         return None;
     }
     // `span` is a range in CLEANED bytes (from `wrap_span` over `cleaned`); the
     // SelectionTarget holds ORIGINAL bytes — the N1-typed cleaned→original crossing.
     // `.get()`, not a raw slice (QA round 3, P-3). `span` comes back from
-    // `wrap_span` over a copymap built from a DIFFERENT (cleaned) string than the
+    // `wrap_span` over a source map built from a DIFFERENT (cleaned) string than the
     // one indexed here, and its ends are byte arithmetic — nothing has proved
     // they land on char boundaries. A raw slice panics on that, and a panic on a
     // selection handler is a process abort. Treating an unusable span as
@@ -355,7 +355,7 @@ pub(crate) fn editor_selection_target(
     // normalises (ScrAP-75, `NormalizedMd`'s doc): the substitution is length- and
     // position-preserving, so the returned range still indexes `source` unchanged.
     let normalized = crate::renderer::NormalizedMd::new(source);
-    let span = crate::copymap::balance_source_span(&normalized, start..end);
+    let span = crate::sourcemap::balance_source_span(&normalized, start..end);
     // Same reasoning as the cleaned-side sibling above (QA round 3, P-3):
     // `balance_source_span` returns byte arithmetic over the source, not a
     // proven char boundary.

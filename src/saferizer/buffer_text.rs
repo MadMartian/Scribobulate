@@ -75,7 +75,7 @@ impl BufferText {
 ///
 /// # Why this exists rather than three open-codings (QA round 3, P-1)
 ///
-/// Buffer↔source byte offsets come from shift tables, waypoint maps and copymap
+/// Buffer↔source byte offsets come from shift tables, waypoint maps and source map
 /// arithmetic. **Nothing in any of those proves the result lands between
 /// characters** — one non-ASCII character anywhere earlier is enough for the
 /// arithmetic to address the middle of a multi-byte sequence. Three call sites

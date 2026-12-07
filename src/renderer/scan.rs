@@ -39,7 +39,7 @@ pub(crate) struct ScriptSpan {
 ///
 /// **This is the single definition of what these four constructs are**, and it is
 /// deliberately span-shaped rather than string-shaped: [`super::segments`] cuts
-/// rendered runs from it, and `copymap::balance_source_span` decides annotation
+/// rendered runs from it, and `sourcemap::balance_source_span` decides annotation
 /// boundaries from it.
 /// A consumer that walks only pulldown-cmark's event stream cannot see these
 /// constructs at all — they arrive as plain `Text` — so anything reasoning about

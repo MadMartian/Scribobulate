@@ -157,12 +157,12 @@ fn preview_line_source(sw: &gtk::ScrolledWindow, line: i32) -> crate::readingpos
             let cells: Vec<_> = view
                 .cells_on_top_row(line)
                 .iter()
-                .filter_map(crate::preview::cell_copymap)
+                .filter_map(crate::preview::cell_sourcemap)
                 .collect();
             let rd = crate::preview::scrib_render_data(&view)?;
             let rd = rd.borrow();
             let in_cell = cells.iter().find_map(|tree| {
-                let span = crate::copymap::select_span(tree, &rd.md_owned, 0, 1)?;
+                let span = crate::sourcemap::select_span(tree, &rd.md_owned, 0, 1)?;
                 Some(crate::readingpos::DocPosition::new(
                     crate::annotate::cleaned_to_original(
                         &rd.shifts,

@@ -30,12 +30,12 @@
 //! rather than re-reason — the measurement procedure is in the doc comment precisely
 //! so it can be repeated.
 
-/// Maximum construct-nesting depth the copymap will build a char-precise tree
+/// Maximum construct-nesting depth the source map will build a char-precise tree
 /// for. Beyond this a construct is recorded as one opaque node: selection and
 /// copy still work over it (the whole construct's source is reproduced), they
 /// are simply not character-precise *inside* it.
 ///
-/// **The hazard.** `copymap::Builder::construct` recurses once per nesting
+/// **The hazard.** `sourcemap::Builder::construct` recurses once per nesting
 /// level. Nothing upstream bounds nesting: `pulldown_cmark` is iterative and
 /// parses arbitrary depth happily (measured: 20 000 levels, 40 003 events, no
 /// growth in stack use), so the parser hands us a depth no one has limited and
@@ -65,7 +65,7 @@
 /// what makes the consumers safe; capping in a consumer would not.
 ///
 /// **And it does not bound the seventh** — say so, rather than let "six sites"
-/// read as "all of them" (QA round 3, R3). `copymap::text_nodes` recursed over a
+/// read as "all of them" (QA round 3, R3). `sourcemap::text_nodes` recursed over a
 /// single Text event's *contents*, not over the built tree, so no construction
 /// cap could reach it. It is no longer a recursion at all: the argument for the
 /// cap here is that a depth driven by a document is a depth an attacker chooses,

@@ -11,8 +11,8 @@
 //!   screen and holds a selection. In Edit mode it switches to Preview.
 //!
 //! The span is carried through the original source, the one coordinate both panes
-//! resolve (`readingpos`): the preview side through the render's copy map, precisely
-//! (`copymap::select_span` / `copymap::buffer_span`), and CriticMarkup's cleaned ↔
+//! resolve (`readingpos`): the preview side through the render's source map, precisely
+//! (`sourcemap::select_span` / `sourcemap::buffer_span`), and CriticMarkup's cleaned ↔
 //! original shift table, exactly as the annotation commands cross it.
 //!
 //! * `win.focus-here` — the Edit menu's one item, the Edit toolbar button and `Ctrl+J`:
@@ -145,7 +145,7 @@ fn to_editor(window: &ApplicationWindow) {
             let Some((label, a, b)) = crate::preview::annotate::selected_cell_label(&view) else {
                 return;
             };
-            let Some(tree) = crate::preview::cell_copymap(&label) else {
+            let Some(tree) = crate::preview::cell_sourcemap(&label) else {
                 return;
             };
             (Some(tree), a, b)
@@ -153,8 +153,8 @@ fn to_editor(window: &ApplicationWindow) {
     };
     let (span, original) = {
         let rd = rd.borrow();
-        let tree = tree.as_deref().unwrap_or(&rd.copymap);
-        let Some(span) = crate::copymap::select_span(tree, &rd.md_owned, a, b) else {
+        let tree = tree.as_deref().unwrap_or(&rd.sourcemap);
+        let Some(span) = crate::sourcemap::select_span(tree, &rd.md_owned, a, b) else {
             return;
         };
         // Each end on its own side of any CriticMarkup cleaned away there: the start
@@ -262,11 +262,11 @@ fn to_preview(window: &ApplicationWindow) {
     }
     let span = {
         let rd = rd.borrow();
-        crate::copymap::buffer_span(&rd.copymap, &rd.md_owned, cs, ce).unwrap_or_else(|| {
+        crate::sourcemap::buffer_span(&rd.sourcemap, &rd.md_owned, cs, ce).unwrap_or_else(|| {
             // Markup alone (a `## `, a lone `**`): no text to select, so the caret goes
             // where that markup's block begins.
             let at = crate::readingpos::src_byte_to_buf_char(&rd.waypoint_map_inv, cs);
-            crate::copymap::BufSpan::new(at, at)
+            crate::sourcemap::BufSpan::new(at, at)
         })
     };
     let buf = view.buffer();
@@ -309,8 +309,8 @@ fn to_cell(
     let hit = crate::preview::cell_search_targets(view)
         .into_iter()
         .find_map(|(anchor_off, label)| {
-            let tree = crate::preview::cell_copymap(&label)?;
-            let span = crate::copymap::buffer_span(&tree, md, cs, ce)?;
+            let tree = crate::preview::cell_sourcemap(&label)?;
+            let span = crate::sourcemap::buffer_span(&tree, md, cs, ce)?;
             Some((anchor_off, label, span))
         });
     let Some((anchor_off, label, span)) = hit else {

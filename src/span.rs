@@ -9,7 +9,7 @@
 //! through the same layout/draw code, and nothing stopped the two ends being swapped.
 //!
 //! Offsets are **buffer char offsets** (the `GtkTextIter::offset()` basis — the same
-//! one `slice()` and the copymap use, where each anchored child counts as one
+//! one `slice()` and the source map use, where each anchored child counts as one
 //! `U+FFFC` char), NOT byte offsets and NOT source offsets. The range is half-open:
 //! `start` is the first char in the span, `end` the first char after it.
 

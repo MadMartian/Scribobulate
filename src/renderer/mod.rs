@@ -355,7 +355,7 @@ pub(crate) struct TableState {
     /// Content-event records for the current cell: `(src_start, src_end, buf_lo, buf_hi)`
     /// with cell-local `buf` coords (table-cell annotation display mapping).
     pub(crate) cell_content_evs: Vec<(usize, usize, i32, i32)>,
-    /// Running cell-local char offset (matches `copymap::cell_width` accumulation).
+    /// Running cell-local char offset (matches `sourcemap::cell_width` accumulation).
     pub(crate) cell_off: i32,
     /// This table's column alignments, as its delimiter row stated them
     /// (`|:---|---:|:---:|`). Carried from `Tag::Table`'s payload, which the renderer
@@ -514,7 +514,7 @@ pub(crate) struct Renderer {
     ///
     /// Scanned ONCE here rather than per event, because a `~~ … ~~` / `== … ==`
     /// fence may wrap other inline markup and is therefore invisible from inside
-    /// any single event (`segments`, ScrAP-66). Shared with the copymap build by
+    /// any single event (`segments`, ScrAP-66). Shared with the source map build by
     /// `Rc` so the buffer the renderer fills and the map that indexes it cannot
     /// disagree about which bytes were delimiters.
     pub(crate) scripts: std::rc::Rc<BlockScripts>,
@@ -704,7 +704,7 @@ pub(crate) struct DisclosureFrame {
     ///
     /// Distinct from [`Self::key`] since two `<details>` can share a block, and both
     /// are needed: the key identifies the disclosure, the block start identifies the
-    /// EVENT it was written in — which is what `copymap` matches a node on, and what
+    /// EVENT it was written in — which is what `sourcemap` matches a node on, and what
     /// the pre-scan's cross-check compares.
     pub block_start: usize,
     /// The summary label, once `<summary>` has supplied one. `None` until then, which
@@ -922,7 +922,7 @@ pub(crate) struct CollapsedSite {
     /// in the buffer any of this content owns, and the nearest one a reader can see.
     pub summary_offset: i32,
     /// Source offset of the raw-HTML BLOCK the outermost collapsed disclosure was
-    /// written in — which is the offset a `copymap` node carries, and is not the
+    /// written in — which is the offset a `sourcemap` node carries, and is not the
     /// disclosure's own key when two share a block.
     pub block_start: usize,
 }

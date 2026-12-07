@@ -343,7 +343,7 @@ pub(super) fn splice(
 
     // Build-time drift guard (debug only), the same shape and the same near-total
     // oracle `build_products` runs on every full render (`preview::build`): assert
-    // PASS A's copymap — a map built for the SCRATCH buffer — still matches the
+    // PASS A's source map — a map built for the SCRATCH buffer — still matches the
     // buffer this splice just mutated. A one-character error anywhere in the
     // splice (a wrong deletion boundary, a mis-seeded region render) leaves every
     // individual map internally well-formed and only THIS check catches it.
@@ -351,8 +351,8 @@ pub(super) fn splice(
     {
         let slice = buf.slice(&buf.start_iter(), &buf.end_iter(), true);
         let chars: Vec<char> = slice.chars().collect();
-        crate::copymap::debug_verify(
-            &products.maps.copymap,
+        crate::sourcemap::debug_verify(
+            &products.maps.sourcemap,
             &products.maps.md_owned,
             &chars,
             Some(buf),
@@ -373,7 +373,7 @@ pub(super) fn splice(
     //
     // Reported as `RegionLost`: the buffer HAS been mutated and is now inconsistent, so
     // the caller's obligation is the same as a failed region write — re-render whole.
-    let expected = products.maps.copymap.char_count();
+    let expected = products.maps.sourcemap.char_count();
     if buf.char_count() != expected {
         log::error!(
             "preview::splice: after splicing key {key:?} the buffer holds {} characters \

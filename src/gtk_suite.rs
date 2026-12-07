@@ -10,8 +10,8 @@
 //! tree is `pub(crate)` throughout, and `pub use` cannot widen that — E0364). A root
 //! placed *here*, beside `lib.rs`, is compiled `--cfg test` from the same sources, so
 //! it sees every gated module, every private item, and the dev-dependencies they use,
-//! with no visibility changes and no `#[path]` anywhere: `mod copymap;` resolves to
-//! `src/copymap.rs` and its children to `src/copymap/`, exactly as `lib.rs` resolves
+//! with no visibility changes and no `#[path]` anywhere: `mod sourcemap;` resolves to
+//! `src/sourcemap.rs` and its children to `src/sourcemap/`, exactly as `lib.rs` resolves
 //! them — placing a second crate root anywhere *other* than beside `lib.rs` reopens
 //! `#[path]`'s child-resolution trap (GEP-34).
 //!
@@ -65,7 +65,7 @@
 //! ```sh
 //! xvfb-run -a dbus-run-session -- cargo test --features gtk-integration-tests --test gtk_suite
 //! xvfb-run -a dbus-run-session -- cargo test --features gtk-integration-tests --test gtk_suite -- --list
-//! xvfb-run -a dbus-run-session -- cargo test --features gtk-integration-tests --test gtk_suite -- copymap
+//! xvfb-run -a dbus-run-session -- cargo test --features gtk-integration-tests --test gtk_suite -- source map
 //! ```
 #![allow(dead_code, unused_imports, unused_macros)]
 
@@ -91,7 +91,6 @@ mod codeview;
 #[cfg(any(windows, target_os = "macos"))]
 mod colorscheme;
 mod config;
-mod copymap;
 mod cssfrag;
 mod decorplan;
 mod docio;
@@ -102,6 +101,7 @@ mod focusrelease;
 mod fold;
 mod forensics;
 mod format;
+mod sourcemap;
 // Test-only in `lib.rs` (gated on `test` + the GTK-suite feature); this root is
 // always built `--cfg test` under that same feature, so it needs no gate here —
 // but it does need the declaration, or `install_once` below drops out with
@@ -813,16 +813,23 @@ fn parse_args_excludes_skipped_cases_instead_of_selecting_them() {
 
     // `--skip=NAME`, repeated, alongside a real filter and a value-taking flag whose
     // value is also a bare word.
-    let args = argv(&["--skip=one", "--skip", "two", "--timeout", "30", "copymap"]);
+    let args = argv(&[
+        "--skip=one",
+        "--skip",
+        "two",
+        "--timeout",
+        "30",
+        "sourcemap",
+    ]);
     let cli = parse_args(&args).expect("a well-formed invocation must parse");
     assert_eq!(cli.skips, ["one", "two"]);
-    assert_eq!(cli.filters, ["copymap"]);
+    assert_eq!(cli.filters, ["sourcemap"]);
     assert_eq!(cli.timeout, 30);
 
     // An unknown flag is ignored, but its value must not be read as a filter either.
-    let args = argv(&["--nocapture", "copymap"]);
+    let args = argv(&["--nocapture", "sourcemap"]);
     let cli = parse_args(&args).expect("an unknown flag is not an error");
-    assert_eq!(cli.filters, ["copymap"]);
+    assert_eq!(cli.filters, ["sourcemap"]);
     assert_eq!(cli.timeout, DEFAULT_CASE_TIMEOUT_SECS);
     assert!(cli.run_cases.is_empty());
     assert!(!cli.per_case);
@@ -833,14 +840,14 @@ fn parse_args_excludes_skipped_cases_instead_of_selecting_them() {
         REPORT_FLAG,
         "/tmp/r",
         RUN_CASE_FLAG,
-        "copymap::tests::a_case",
+        "sourcemap::tests::a_case",
         RUN_CASE_FLAG,
-        "copymap::tests::b_case",
+        "sourcemap::tests::b_case",
     ]);
     let cli = parse_args(&args).expect("the driver's own child argv must parse");
     assert_eq!(
         cli.run_cases,
-        ["copymap::tests::a_case", "copymap::tests::b_case"]
+        ["sourcemap::tests::a_case", "sourcemap::tests::b_case"]
     );
     assert_eq!(cli.report, Some("/tmp/r"));
     assert!(cli.filters.is_empty(), "{:?}", cli.filters);
@@ -867,7 +874,7 @@ fn parse_args_excludes_skipped_cases_instead_of_selecting_them() {
         "the inline form must reject the same values as the spaced form"
     );
 
-    let args = argv(&["copymap", "--skip"]);
+    let args = argv(&["sourcemap", "--skip"]);
     assert!(
         parse_args(&args).is_err(),
         "--skip with no value must be rejected: silently ignoring it runs the very \

@@ -966,7 +966,7 @@ fn an_extension_does_not_make_the_id_a_different_one() {
 // ── check: parser-vocabulary dispatchers are exhaustive ──────────────────────
 //
 // The gate on this gate. The predicate has to fire on the shape that actually
-// shipped (`copymap::classify`'s `_ => return None`) and stay silent on the three
+// shipped (`sourcemap::classify`'s `_ => return None`) and stay silent on the three
 // shapes that look like it and are not: an exhaustive dispatcher, a wildcard in a
 // match over some OTHER type, and the vocabulary named in prose.
 

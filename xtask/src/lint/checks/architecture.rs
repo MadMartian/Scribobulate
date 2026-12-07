@@ -280,7 +280,7 @@ pub fn ps1_encoding_violation(bytes: &[u8]) -> Option<(usize, u8)> {
 /// TDD 2.25 already requires the renderer's event dispatchers to match `Event`, `Tag`
 /// and `TagEnd` EXHAUSTIVELY, so that a parser upgrade adding a construct fails to
 /// compile rather than rendering it as nothing. The rule was sound and its MEMBERSHIP
-/// was not: `copymap::classify` is a fourth dispatcher over the same vocabulary that
+/// was not: `sourcemap::classify` is a fourth dispatcher over the same vocabulary that
 /// nobody had counted among the three, and it ended in `_ => return None`. Raw HTML
 /// therefore put a `U+FFFC` in the buffer, earned no copy node, and silently omitted
 /// its construct from copied source — for as long as `<picture>` had existed, with

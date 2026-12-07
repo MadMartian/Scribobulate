@@ -1,7 +1,7 @@
 //! Which disclosure blocks are collapsed — the display-free fold model.
 //!
 //! Kept free of any GTK type so it can be unit-tested under POLICY's no-live-display
-//! coverage gate, like `outline/` and `copymap.rs`. The renderer reads it as a render
+//! coverage gate, like `outline/` and `sourcemap.rs`. The renderer reads it as a render
 //! INPUT; nothing here knows what a buffer or a widget is.
 //!
 //! # Why a render input rather than hidden text

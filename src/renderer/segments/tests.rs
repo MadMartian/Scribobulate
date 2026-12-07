@@ -198,7 +198,7 @@ fn a_fence_inside_a_link_label_is_accepted() {
 #[test]
 fn segments_partition_the_event_completely() {
     // Concatenating EVERY segment (markers included) must rebuild the run —
-    // this is the invariant `copymap` reconstructs an event's source from.
+    // this is the invariant `sourcemap` reconstructs an event's source from.
     for text in ["plain", "~~x~~", "E=mc^2^", "a ==b c== d", "H~2~O"] {
         let rebuilt: String = segments_of(text)
             .iter()

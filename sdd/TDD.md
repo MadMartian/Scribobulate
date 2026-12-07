@@ -684,7 +684,7 @@
 - **Given** a selection that spans a collapsed disclosure block
 - **When** the user copies
 - **Then** the clipboard contains the Markdown source **including** the collapsed body and its `<details>`/`<summary>` markup — a copy reflects the document, not what happens to be on screen
-- **And** this holds for every anchored affordance the construct introduces: a widget anchored in the buffer contributes a `U+FFFC` that the copy map must account for, and an unaccounted one silently omits the construct's source rather than failing loudly
+- **And** this holds for every anchored affordance the construct introduces: a widget anchored in the buffer contributes a `U+FFFC` that the source map must account for, and an unaccounted one silently omits the construct's source rather than failing loudly
 ### 2.17b A document can name a place with an HTML anchor
 - **Given** a document holding an HTML anchor, spelled `<a id="x"></a>` or `<a name="x"></a>`, as GitHub honours it
 - **When** the reader activates a link to `#x`, from the same document or from another one
@@ -3104,7 +3104,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **Given** the editor pane with a selection that starts or ends *inside* an inline construct — e.g. `bol` within `**bold**`, part of a `` `code span` ``, the text of a `[link](url)`, **or any of the tight constructs this app tokenises itself: `==highlight==`, `~~strikethrough~~`, `^superscript^`, `~subscript~`**
 - **When** the user invokes Annotate, types a comment, and Saves
 - **Then** the CriticMarkup never lands between a delimiter and its partner — for **every** construct kind, whichever parser owns it: a selection running out of a construct wraps the WHOLE construct (`{==**bold** b==}{>>…<<}`); a code span or tight construct is wrapped whole on any touch, since code is read verbatim and a tight construct's delimiters collide with CriticMarkup's (`{===mark==…==}`, never inside the `==` pair); and a selection lying wholly inside bold, italic or a link's text stays inside it (`**{==bol==}{>>…<<}d**`), since it splits nothing there; a selection touching no construct stays character-precise (prose where `==`/`^`/`~` are literal, like `a == b` or `2^10`, is never widened), one already covering a construct exactly is not widened, and a selection running from inside one construct into another swallows both
-- **Because** the editor buffer is raw source with no copymap to balance against, so the raw byte span is balanced by `copymap::balance_source_span` — the editor-side sibling of the preview's `wrap_span` — before wrapping; the preview path already balanced via `wrap_span`. The balanced span is also what the blank-line/point-comment test runs on, since widening can cross a block boundary
+- **Because** the editor buffer is raw source with no source map to balance against, so the raw byte span is balanced by `sourcemap::balance_source_span` — the editor-side sibling of the preview's `wrap_span` — before wrapping; the preview path already balanced via `wrap_span`. The balanced span is also what the blank-line/point-comment test runs on, since widening can cross a block boundary
 
 ---
 
@@ -3799,7 +3799,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **And** its box takes its HEIGHT from `heading_marker_size` and its width from the sprite's aspect, so a non-square marker is not stretched
 - **And** it aligns with the heading's capitals: box bottom on the text baseline
 - **And** it scales with the page's zoom
-- **And** copied source is unaffected — the marker contributes no characters to copied Markdown, and the copymap raises no drift
+- **And** copied source is unaffected — the marker contributes no characters to copied Markdown, and the source map raises no drift
 - **And** the same marker reaches the HTML artefact and the PDF page
 
 ### 18.56 A theme can put a curated SCENE in a quote panel
@@ -4061,7 +4061,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **And** the reader then commits the comment
 - **Then** the annotation lands on **the text they selected**, or on nothing at all if that text is gone; it never lands on a different range
 - **And** the comments the card offered back as the ones a commit would merge are the comments that commit actually merges — one reference, resolved the same way at both ends
-- **Rationale** the captured offsets used to index the preview **buffer** and were resolved at Save against the render's copymap, which every render and splice reinstalls wholesale (Document-Reference CAM row 8). The card is open across an unbounded number of main-loop turns — the reader is typing — which makes it the longest-held reference in the application, and its failure **writes into the document** rather than merely mis-positioning a view (ScrAP-187 is the same defect on the Remove/Edit path). The selection is therefore crossed into source space and anchored to its own text at the moment the card is raised, and resolved once, at the point the mutation is applied
+- **Rationale** the captured offsets used to index the preview **buffer** and were resolved at Save against the render's source map, which every render and splice reinstalls wholesale (Document-Reference CAM row 8). The card is open across an unbounded number of main-loop turns — the reader is typing — which makes it the longest-held reference in the application, and its failure **writes into the document** rather than merely mis-positioning a view (ScrAP-187 is the same defect on the Remove/Edit path). The selection is therefore crossed into source space and anchored to its own text at the moment the card is raised, and resolved once, at the point the mutation is applied
 
 ### 20.18 Tab switch scrolls the annotations list to its selected row
 - **Given** two tabs whose annotations lists are long enough to scroll, tab A with a selected annotation row that is not the first, and the shared annotations scroller left showing a different part of the list (e.g. after visiting a shorter list, or parked at the top)

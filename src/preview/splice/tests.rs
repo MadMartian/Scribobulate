@@ -1,5 +1,5 @@
 //! Tests for [`super`] — split out of `splice.rs` past the file-size soft limit
-//! (POLICY § Code style), same shape as `copymap/tests.rs`. The whole file is
+//! (POLICY § Code style), same shape as `sourcemap/tests.rs`. The whole file is
 //! `#[cfg(all(test, feature = "gtk-integration-tests"))]`, applied once at the
 //! `mod tests;` declaration in `splice.rs` rather than repeated here.
 
@@ -582,7 +582,7 @@ fn everything_below_a_toggled_block_still_addresses_its_own_text() {
     // Copy, at a position BELOW the toggled block.
     let tail = off("a distinctive tail paragraph");
     assert_eq!(
-        crate::copymap::resolve(&outcome.products.maps.copymap, MD, tail, tail + 28),
+        crate::sourcemap::resolve(&outcome.products.maps.sourcemap, MD, tail, tail + 28),
         "a distinctive tail paragraph",
         "text below the block copies as ITSELF, not as its neighbour"
     );

@@ -3,7 +3,7 @@
 //! nested closures. Each `wire_*` installs one self-contained interaction; all
 //! read the live `RenderData` at fire time (so `re_render` never re-wires them).
 
-use super::cells::cell_copymap;
+use super::cells::cell_sourcemap;
 use super::qdata::RenderData;
 use crate::codeview::CodePreviewView;
 use crate::links::anchor_target;
@@ -642,7 +642,7 @@ pub(super) fn wire_checkbox_toggle_gesture(
 /// square, far larger than the checkbox the slop exists for, so a release that drifted
 /// off it genuinely left it.
 ///
-/// What it does NOT do is route through `copymap`: this copies the code, not the
+/// What it does NOT do is route through `sourcemap`: this copies the code, not the
 /// Markdown construct that produced it — see `CodePreviewView::code_block_text`.
 ///
 /// Wired unconditionally per render (it reads the live view at fire time), so
@@ -678,7 +678,7 @@ pub(super) fn wire_copy_button_gesture(view: &CodePreviewView) {
 }
 
 /// copy-clipboard (Ctrl+C and the scrib.copy/scrib.cut actions). Priority:
-/// (1) spanning buffer selection → Markdown source via the copymap;
+/// (1) spanning buffer selection → Markdown source via the sourcemap;
 /// (2) within-cell GtkLabel selection → the cell's own Markdown; (3) nothing
 /// selected → copy nothing. `stop_signal_emission_by_name` in all branches prevents
 /// the default GTK handler from overwriting the clipboard with plain rendered text.
@@ -695,10 +695,10 @@ pub(super) fn wire_copy_clipboard(
         // Character-precise, boundary-aware delimiter reconstruction
         // (TDD 2.8) — replaces the block-granular
         // `source_slice` snap. `waypoint_map` is retained for scroll-sync /
-        // outline; only this copy branch consumes the copymap.
+        // outline; only this copy branch consumes the sourcemap.
         if let Some((start_it, end_it)) = view.buffer().selection_bounds() {
-            let md_slice = crate::copymap::resolve(
-                &rd.copymap,
+            let md_slice = crate::sourcemap::resolve(
+                &rd.sourcemap,
                 &rd.md_owned,
                 start_it.offset(),
                 end_it.offset(),
@@ -709,8 +709,8 @@ pub(super) fn wire_copy_clipboard(
         }
         // Branch 2: within-cell GtkLabel selection → copy the cell's Markdown
         // source, char-precise (formatting preserved) via the cell's own
-        // copymap. Falls back to rendered plain text if a cell somehow lacks a
-        // captured copymap.
+        // sourcemap. Falls back to rendered plain text if a cell somehow lacks a
+        // captured sourcemap.
         for label in tl_c.borrow().iter() {
             let Some((start, end)) = label.selection_bounds() else {
                 continue;
@@ -718,8 +718,8 @@ pub(super) fn wire_copy_clipboard(
             if start >= end {
                 continue;
             }
-            let out = if let Some(cmap) = cell_copymap(label) {
-                crate::copymap::resolve_cell(&cmap, &rd.md_owned, start, end)
+            let out = if let Some(cmap) = cell_sourcemap(label) {
+                crate::sourcemap::resolve_cell(&cmap, &rd.md_owned, start, end)
             } else {
                 label
                     .layout()

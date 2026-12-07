@@ -21,18 +21,18 @@
 //!
 //! # Staleness safety
 //!
-//! The [`CopyTree`] is a **pure function of the rendered source**, rebuilt
+//! The [`SourceMap`] is a **pure function of the rendered source**, rebuilt
 //! wholesale in the same pass that fills the preview buffer
 //! (`preview::build_render_products`). It is never incrementally mutated to track
 //! edits, so buffer and tree are always mutually consistent — the same contract
-//! the existing `waypoint_map` honours (the copymap is purely additive to it).
+//! the existing `waypoint_map` honours (the source map is purely additive to it).
 
 use crate::limits;
 use crate::renderer::{BlockScripts, Script, Seg};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::ops::Range;
 
-/// Marks a child anchor as DECORATION — it stands for no source, so no copymap node
+/// Marks a child anchor as DECORATION — it stands for no source, so no source map node
 /// claims its `U+FFFC` and copy is right to omit it. Read by [`debug_verify`]'s
 /// unclaimed-character check.
 const DECORATION_ANCHOR: crate::saferizer::qdata_key::QdataKey<bool> =
@@ -69,7 +69,7 @@ pub(crate) enum Construct {
     Image,
 }
 
-/// One render event, classified for the copymap and carrying the two facts only
+/// One render event, classified for the source map and carrying the two facts only
 /// the live render knows: the **buffer** char range it produced and its
 /// **source** byte range.
 #[derive(Clone, Debug)]
@@ -154,7 +154,7 @@ pub(crate) struct RawEv {
     pub kind: RawKind,
 }
 
-/// Classify a pulldown event for the copymap, or `None` to ignore it (events
+/// Classify a pulldown event for the source map, or `None` to ignore it (events
 /// that produce no buffer text in this renderer, or table-internal structure
 /// that an opaque `Table` skips). The caller pairs this with the live buffer
 /// range and source range to build a [`RawEv`].
@@ -258,7 +258,7 @@ tag_constructs! {
     // nothing.
     unmapped {
         // Table structure. A cell's CONTENT is reconstructed through its own
-        // per-cell copymap (`preview::build`'s cell capture), so the structural tags
+        // per-cell source map (`preview::build`'s cell capture), so the structural tags
         // own no buffer range of their own to map.
         (
             Tag::TableHead | Tag::TableRow | Tag::TableCell,
@@ -450,7 +450,7 @@ impl Node {
 /// nothing produces one), and it exists so `RenderData` can be composed from its default
 /// rather than assembled field by field in two places (F-DRY-A-004).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct CopyTree {
+pub(crate) struct SourceMap {
     root: Node,
     char_count: i32,
     /// The tight constructs of the document this map was built from.
@@ -466,7 +466,7 @@ pub(crate) struct CopyTree {
     omit: Vec<Range<usize>>,
 }
 
-impl Default for CopyTree {
+impl Default for SourceMap {
     /// The tree of an empty document: no nodes, no characters, no tight constructs.
     ///
     /// Hand-written rather than derived because [`Node`] carries no meaningful default —
@@ -490,7 +490,7 @@ impl Default for CopyTree {
 
 // ── building ──────────────────────────────────────────────────────────────────
 
-impl CopyTree {
+impl SourceMap {
     /// Leave `ranges` (source bytes) out of every copy resolved through this map.
     pub(crate) fn omit(&mut self, mut ranges: Vec<Range<usize>>) {
         ranges.retain(|r| r.start < r.end);
@@ -509,14 +509,14 @@ impl CopyTree {
     }
 }
 
-/// Build the copymap from the classified render-event stream. `char_count` is
+/// Build the source map from the classified render-event stream. `char_count` is
 /// the finished buffer's char count. Pure: no GTK, fully unit-testable.
 pub(crate) fn build(
     md: &str,
     evs: &[RawEv],
     char_count: i32,
     scripts: &std::rc::Rc<BlockScripts>,
-) -> CopyTree {
+) -> SourceMap {
     let mut b = Builder {
         md,
         evs,
@@ -532,7 +532,7 @@ pub(crate) fn build(
         kind: BranchKind::Container,
         children,
     };
-    CopyTree {
+    SourceMap {
         root,
         char_count,
         scripts: std::rc::Rc::clone(scripts),
@@ -540,13 +540,13 @@ pub(crate) fn build(
     }
 }
 
-/// Report a copymap drift: **fatal under test, loud everywhere else.**
+/// Report a source map drift: **fatal under test, loud everywhere else.**
 ///
 /// QA round 3, P-9. `debug_verify`'s assertions are driven by DOCUMENT content,
 /// so in a debug build of the application they turn a malformed or merely
 /// unanticipated document into a process abort. That is not theoretical — the
 /// regression test titled *"live crash on a doc with tables"* in
-/// `copymap/tests.rs` exists because it happened.
+/// `sourcemap/tests.rs` exists because it happened.
 ///
 /// The check itself is valuable and stays: it is what catches drift between the
 /// renderer's insertions and the offset capture, and losing it would cost more
@@ -561,11 +561,11 @@ macro_rules! drift {
     ($left:expr, $right:expr, $($msg:tt)+) => {
         if $left != $right {
             if cfg!(test) {
-                panic!("copymap {}: {:?} != {:?}", format_args!($($msg)+), $left, $right);
+                panic!("source map {}: {:?} != {:?}", format_args!($($msg)+), $left, $right);
             } else {
                 log::error!(
-                    "copymap drift — {}: {:?} != {:?}. Copy may be imprecise here; \
-                     this is a renderer/copymap consistency bug, please report it.",
+                    "sourcemap drift — {}: {:?} != {:?}. Copy may be imprecise here; \
+                     this is a renderer/sourcemap consistency bug, please report it.",
                     format_args!($($msg)+),
                     $left,
                     $right
@@ -586,7 +586,7 @@ macro_rules! drift {
 /// running debug build. See that macro for why.
 #[cfg(debug_assertions)]
 pub(crate) fn debug_verify(
-    tree: &CopyTree,
+    tree: &SourceMap,
     md: &str,
     buffer_chars: &[char],
     buf: Option<&gtk::TextBuffer>,
@@ -689,7 +689,7 @@ pub(crate) fn debug_verify(
             drift!(
                 "claimed",
                 "unclaimed",
-                "anchored child at buffer offset {i} has no copymap node — its \
+                "anchored child at buffer offset {i} has no source map node — its \
                  construct would be silently omitted from copied source"
             );
         }
@@ -1310,7 +1310,7 @@ fn escaped_at(md: &str, pos: usize) -> bool {
 
 /// Translate a preview buffer selection `[a, b)` (char offsets) into the
 /// Markdown source it should copy, per the uniform boundary rule.
-pub(crate) fn resolve(tree: &CopyTree, md: &str, a: i32, b: i32) -> String {
+pub(crate) fn resolve(tree: &SourceMap, md: &str, a: i32, b: i32) -> String {
     // Whole-buffer selection = Copy Document (constraint B): return all source,
     // exactly (guarantees byte-identical leading/trailing source).
     let src = Kept::new(md, &tree.omit);
@@ -1320,11 +1320,11 @@ pub(crate) fn resolve(tree: &CopyTree, md: &str, a: i32, b: i32) -> String {
     resolve_node(&src, &tree.root, a, b, true)
 }
 
-/// Resolve a selection within a single table cell's copymap (`a`/`b` are char
+/// Resolve a selection within a single table cell's source map (`a`/`b` are char
 /// offsets into the cell label's plain text). Unlike [`resolve`] there is no
 /// whole-buffer = Copy-Document special case — a cell has no "whole document", so
 /// a whole-cell selection reconstructs the cell's own Markdown (with delimiters).
-pub(crate) fn resolve_cell(tree: &CopyTree, md: &str, a: i32, b: i32) -> String {
+pub(crate) fn resolve_cell(tree: &SourceMap, md: &str, a: i32, b: i32) -> String {
     resolve_node(&Kept::new(md, &tree.omit), &tree.root, a, b, true)
 }
 
@@ -1363,7 +1363,7 @@ impl<'a> Kept<'a> {
 }
 
 /// The number of rendered (plain-text) characters a classified cell event
-/// contributes to its table-cell label — the offset basis a per-cell copymap is
+/// contributes to its table-cell label — the offset basis a per-cell source map is
 /// built on (the label's plain text, which `label.selection_bounds()` indexes).
 /// Only `Text`/`Code` add glyphs; construct wrappers add none.
 pub(crate) fn cell_width(scripts: &BlockScripts, src_start: usize, kind: &RawKind) -> i32 {
@@ -1391,7 +1391,7 @@ pub(crate) fn cell_width(scripts: &BlockScripts, src_start: usize, kind: &RawKin
 /// lying wholly inside an emphasis/strong/link's content stays inside it. Block containers
 /// (paragraph/list/heading) are recursed into, contributing only their touched
 /// content. `None` when the selection overlaps nothing.
-pub(crate) fn wrap_span(tree: &CopyTree, md: &str, a: i32, b: i32) -> Option<Range<usize>> {
+pub(crate) fn wrap_span(tree: &SourceMap, md: &str, a: i32, b: i32) -> Option<Range<usize>> {
     let span = wrap_span_node(md, &tree.root, a, b)?;
     Some(widen_to_constructs(&tree.scripts, span))
 }
@@ -1406,7 +1406,7 @@ pub(crate) fn wrap_span(tree: &CopyTree, md: &str, a: i32, b: i32) -> Option<Ran
 /// construct (table, image) still map whole: their interior has no character map.
 /// `None` when the selection overlaps no text-bearing node — the caller falls back to
 /// [`wrap_span`].
-pub(crate) fn select_span(tree: &CopyTree, md: &str, a: i32, b: i32) -> Option<Range<usize>> {
+pub(crate) fn select_span(tree: &SourceMap, md: &str, a: i32, b: i32) -> Option<Range<usize>> {
     let (a, b) = (a.min(b), a.max(b));
     select_span_node(md, &tree.root, a, b).or_else(|| wrap_span(tree, md, a, b))
 }
@@ -1433,7 +1433,7 @@ fn select_span_node(md: &str, node: &Node, a: i32, b: i32) -> Option<Range<usize
 /// buffer extent. Source that renders as nothing — a `## ` marker, a `**` alone —
 /// touches no node; when the whole range is like that the answer is `None`, and the
 /// caller places the caret at the nearest waypoint instead.
-pub(crate) fn buffer_span(tree: &CopyTree, md: &str, s: usize, e: usize) -> Option<BufSpan> {
+pub(crate) fn buffer_span(tree: &SourceMap, md: &str, s: usize, e: usize) -> Option<BufSpan> {
     let (s, e) = (s.min(e), s.max(e));
     buffer_span_node(md, &tree.root, s, e)
 }
@@ -1583,7 +1583,7 @@ fn union(acc: Option<Range<usize>>, r: &Range<usize>) -> Range<usize> {
 /// a tight construct's `=`/`~`/`^` delimiters collide with CriticMarkup's own.
 ///
 /// **Why this is not [`wrap_span`].** `wrap_span` resolves a *rendered preview*
-/// selection and therefore needs a [`CopyTree`], whose construction routes through
+/// selection and therefore needs a [`SourceMap`], whose construction routes through
 /// `text_nodes` — and that helper is intrinsically about the buffer DIFFERING from
 /// the source: it peels an escaped `\x` into a 1-buffer-char / 2-source-char atom
 /// (ScrAP-73) and re-splits `~~`/`^`/`~` runs whose markers the renderer stripped
@@ -1894,7 +1894,7 @@ mod anchor_coverage_guard_tests {
 
     /// A tree built from events that never claim the anchor position — the exact
     /// shape raw HTML produced before `classify` was taught about it.
-    fn tree_without_anchor_node() -> CopyTree {
+    fn tree_without_anchor_node() -> SourceMap {
         let md = "ab";
         let evs = vec![RawEv {
             buf: BufSpan::new(0, 2),
@@ -1906,7 +1906,7 @@ mod anchor_coverage_guard_tests {
     }
 
     #[test]
-    #[should_panic(expected = "has no copymap node")]
+    #[should_panic(expected = "has no source map node")]
     fn an_unclaimed_anchored_child_is_caught() {
         // MUTATION TEST for the guard itself. Before this existed, the check here
         // compared the root's buf against the value the root was constructed with,

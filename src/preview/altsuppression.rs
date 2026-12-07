@@ -130,7 +130,7 @@ fn a_link_in_an_image_alt_records_no_clickable_range() {
     );
 }
 
-/// Document Rendering CAM rows 2 and 5 — the container context, and its copy map.
+/// Document Rendering CAM rows 2 and 5 — the container context, and its source map.
 ///
 /// A table cell renders through a `GtkLabel` rather than the buffer, and it counts
 /// its own offsets: the alt must contribute no cell TEXT (the leak) and no cell
@@ -147,11 +147,11 @@ fn an_image_alt_in_a_table_cell_contributes_no_text_and_no_offset() {
         "the body cell holds only the text OUTSIDE the image; the alt — plain words \
          and backtick span alike — reaches no label"
     );
-    // The cell's own copy map must agree with what the label holds: resolving the
+    // The cell's own source map must agree with what the label holds: resolving the
     // whole cell may not reach back into the alt for characters that are not there.
-    let map = super::cells::cell_copymap(&labels[1]).expect("the body cell has a copy map");
+    let map = super::cells::cell_sourcemap(&labels[1]).expect("the body cell has a source map");
     assert_eq!(
-        crate::copymap::resolve_cell(&map, &md, 0, 5),
+        crate::sourcemap::resolve_cell(&map, &md, 0, 5),
         " tail",
         "a copy of the cell's five rendered characters is its five rendered \
          characters — an alt counted into the cell's offsets shifts this right"

@@ -70,7 +70,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
-| [S](#s-the-previews-source-map-is-named-after-only-its-first-use) | Any | Production | The preview's source map is named "copy map" (`copymap`, `CopyTree`) after its first use, though it now resolves every preview selection to source | Low |
 
 ## Monitored issues
 
@@ -122,7 +121,7 @@ child's text. There is no cross-widget continuous selection in GTK 4.6. (Blockqu
 moved into buffer text precisely to get continuous selection where it *was* possible;
 tables can't, because they need 2-D widget layout.) A drag cannot span from body
 text into a cell, but selecting text *within* a cell copies that cell's own Markdown
-source character-precisely (each cell carries its own `copymap`, formatting preserved
+source character-precisely (each cell carries its own `sourcemap`, formatting preserved
 — TDD 2.8f); a buffer selection overlapping the table anchor copies the whole table
 source.
 
@@ -855,22 +854,6 @@ macOS and Windows have not been driven.
 
 **Decision** (operator, 2026-12-05): deferred past v1.1.0.
 
-## S. The preview's source map is named after only its first use
-
-**Severity**: Low (naming debt; no behaviour).
-
-The map from preview positions back to Markdown source was built for copy-as-Markdown and named
-for it (`copymap.rs`, `CopyTree`, the per-cell `CELL_COPYMAP`). Annotations, suggested edits and
-Focus Here now resolve preview selections through it too, so the name misleads.
-
-**Decided** (operator, 2026-12-04): rename it to **source map**, after the test-flake work lands,
-on its own branch, as one rename commit.
-
-**Blast radius**: ~330 code mentions in ~40 files, plus the module and its tests (a file move);
-the `src/copymap.rs` line in `scripts/coverage.scope` (the coverage gate breaks if it is missed);
-comments in the `xtask` lint; TECH.md's two rows; prose in eight ANTI-PATTERNS entries;
-MANUAL-TEST and one fixture's wording. Nothing user-visible, persisted or platform-specific;
-the pipeline alone ratifies it.
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
 **Status**: Closed (no public API at the GTK 4.6 floor makes the layout report a width the

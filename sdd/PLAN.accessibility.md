@@ -49,7 +49,7 @@ reasons are two, both **quantitative rather than categorical**:
   the §23 viewport-column bound around it).
 - **(b) Offset shift at density.** Each anchor inserts a `U+FFFC` into the buffer, so
   converting per-item elements — list markers, task checkboxes, annotation chips, one
-  per item — shifts every buffer-offset consumer. The copy map compounds it: it holds no
+  per item — shifts every buffer-offset consumer. The source map compounds it: it holds no
   node for an anchor it was not explicitly taught about, so an untaught one silently
   omits its construct from copied source.
 

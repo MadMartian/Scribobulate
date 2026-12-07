@@ -51,7 +51,6 @@ pub(crate) mod codeview;
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) mod colorscheme;
 pub(crate) mod config;
-pub(crate) mod copymap;
 pub(crate) mod cssfrag;
 pub(crate) mod decorplan;
 pub(crate) mod docio;
@@ -98,6 +97,7 @@ pub(crate) mod logrepeat;
 /// Not shipped: a production build has no reader for these numbers.
 #[cfg(test)]
 pub(crate) mod memgate;
+pub(crate) mod sourcemap;
 // Option+Left/Right word navigation in the editor — a macOS-only convention GTK
 // itself does not bind on any backend (see the module doc comment). Top-level rather
 // than under `platform/mac/`: that directory's contract (below) is narrow plumbing,

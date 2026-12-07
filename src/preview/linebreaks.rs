@@ -72,14 +72,14 @@ fn copy_across_a_soft_break_yields_the_source() {
     let products = render(md);
     let n = products.buf.char_count();
     assert_eq!(
-        crate::copymap::resolve(&products.maps.copymap, md, 0, n),
+        crate::sourcemap::resolve(&products.maps.sourcemap, md, 0, n),
         md
     );
     let text = slice(&products);
     let a = text.find("one").expect("rendered") as i32;
     let b = a + "one Line".chars().count() as i32;
     assert_eq!(
-        crate::copymap::resolve(&products.maps.copymap, md, a, b),
+        crate::sourcemap::resolve(&products.maps.sourcemap, md, a, b),
         "one\nLine"
     );
 }
@@ -103,7 +103,7 @@ fn a_multi_line_heading_renders_on_one_line_and_slugs_with_a_hyphen() {
 
 /// A Windows checkout gives every source line break as `\r\n`. pulldown-cmark reports
 /// the same break events with two-byte ranges, and splits a code block's line endings
-/// into their own `Text("\n")` events (MEASURED 0.13.4), so the page, the copy map and
+/// into their own `Text("\n")` events (MEASURED 0.13.4), so the page, the source map and
 /// its debug consistency check must hold under CRLF exactly as under LF. The CRLF is
 /// embedded here rather than read from a checkout, whose line endings vary.
 #[gtktest::test]
@@ -111,7 +111,7 @@ fn a_crlf_document_renders_and_copies_as_an_lf_one_does() {
     let md = "Line one\r\nLine two\r\n\r\n- item\r\n  wrap\r\n\r\n> quoted\r\n> wrap\r\n\r\n\
               Foo\r\nbar\r\n===\r\n\r\n```\r\ncode\r\n\r\nmore\r\n```\r\n\r\ntwo  \r\nlines\r\n";
     // The render's own debug consistency check runs inside the build and panics on
-    // drift, so reaching the assertions is itself the guard on the copy map.
+    // drift, so reaching the assertions is itself the guard on the source map.
     let products = render(md);
     let text = slice(&products);
     for shown in [
@@ -135,7 +135,7 @@ fn a_crlf_document_renders_and_copies_as_an_lf_one_does() {
     let a = text.find("one Line").expect("rendered") as i32;
     let b = a + "one Line".chars().count() as i32;
     assert_eq!(
-        crate::copymap::resolve(&products.maps.copymap, md, a, b),
+        crate::sourcemap::resolve(&products.maps.sourcemap, md, a, b),
         "one\r\nLine"
     );
 }

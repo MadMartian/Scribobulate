@@ -1322,7 +1322,7 @@ impl CodePreviewView {
     /// The code block at `idx`'s text, exactly as it is rendered: the code, without
     /// the fence lines and without a trailing blank line.
     ///
-    /// Deliberately NOT routed through `copymap`. A preview *selection* inside a code
+    /// Deliberately NOT routed through `sourcemap`. A preview *selection* inside a code
     /// block copies the whole fenced construct, delimiters included, because a
     /// selection is being mapped back to Markdown source (ScrAP-255). This affordance
     /// answers the other question a reader has — "give me the code to run" — so it

@@ -2,24 +2,24 @@
 
 use super::*;
 use crate::codeview::CreateAnnotation;
-use crate::copymap::{build, Construct, CopyTree, RawEv, RawKind};
+use crate::sourcemap::{build, Construct, RawEv, RawKind, SourceMap};
 
-/// A copymap for a single plain-text paragraph (no inline constructs).
-fn plain_tree(md: &str) -> CopyTree {
+/// A source map for a single plain-text paragraph (no inline constructs).
+fn plain_tree(md: &str) -> SourceMap {
     let n = md.chars().count() as i32;
     let evs = vec![
         RawEv {
-            buf: crate::copymap::BufSpan::new(0, 0),
+            buf: crate::sourcemap::BufSpan::new(0, 0),
             src: 0..md.len(),
             kind: RawKind::Start(Construct::Paragraph),
         },
         RawEv {
-            buf: crate::copymap::BufSpan::new(0, n),
+            buf: crate::sourcemap::BufSpan::new(0, n),
             src: 0..md.len(),
             kind: RawKind::Text(md.to_string()),
         },
         RawEv {
-            buf: crate::copymap::BufSpan::new(n, n),
+            buf: crate::sourcemap::BufSpan::new(n, n),
             src: 0..md.len(),
             kind: RawKind::End(Construct::Paragraph),
         },
@@ -32,45 +32,45 @@ fn plain_tree(md: &str) -> CopyTree {
     )
 }
 
-/// A copymap for two plain paragraphs "para one\n\npara two" (the `\n\n` separator
+/// A source map for two plain paragraphs "para one\n\npara two" (the `\n\n` separator
 /// sits in the inter-paragraph buffer gap, buf 8→10).
-fn two_para_tree() -> (CopyTree, String) {
+fn two_para_tree() -> (SourceMap, String) {
     two_para_tree_between("\n\n")
 }
 
 /// `para one`, `between`, `para two`, rendered as two paragraphs: the buffer holds
 /// its own `\n\n` between them whatever separates them in the source.
-fn two_para_tree_between(between: &str) -> (CopyTree, String) {
+fn two_para_tree_between(between: &str) -> (SourceMap, String) {
     let md = format!("para one{between}para two");
     let p2 = 8 + between.len();
     let evs = vec![
         RawEv {
-            buf: crate::copymap::BufSpan::new(0, 0),
+            buf: crate::sourcemap::BufSpan::new(0, 0),
             src: 0..8,
             kind: RawKind::Start(Construct::Paragraph),
         },
         RawEv {
-            buf: crate::copymap::BufSpan::new(0, 8),
+            buf: crate::sourcemap::BufSpan::new(0, 8),
             src: 0..8,
             kind: RawKind::Text("para one".into()),
         },
         RawEv {
-            buf: crate::copymap::BufSpan::new(8, 8),
+            buf: crate::sourcemap::BufSpan::new(8, 8),
             src: 0..8,
             kind: RawKind::End(Construct::Paragraph),
         },
         RawEv {
-            buf: crate::copymap::BufSpan::new(8, 10),
+            buf: crate::sourcemap::BufSpan::new(8, 10),
             src: p2..p2 + 8,
             kind: RawKind::Start(Construct::Paragraph),
         },
         RawEv {
-            buf: crate::copymap::BufSpan::new(10, 18),
+            buf: crate::sourcemap::BufSpan::new(10, 18),
             src: p2..p2 + 8,
             kind: RawKind::Text("para two".into()),
         },
         RawEv {
-            buf: crate::copymap::BufSpan::new(18, 18),
+            buf: crate::sourcemap::BufSpan::new(18, 18),
             src: p2..p2 + 8,
             kind: RawKind::End(Construct::Paragraph),
         },
@@ -537,12 +537,12 @@ fn ww_balanced_span_that_grows_across_a_blank_line_becomes_a_point_comment() {
     assert_eq!(target.resolve(src).map(|r| r.end), Some(15));
 }
 
-/// A two-paragraph copymap over CLEANED text whose second paragraph carries an
+/// A two-paragraph source map over CLEANED text whose second paragraph carries an
 /// existing `{==flat==}{>>cite<<}` (stripped to bare "flat" in cleaned, as the real
-/// render pipeline does). Returns `(copymap, shifts, cleaned, original)`; buffer
+/// render pipeline does). Returns `(source map, shifts, cleaned, original)`; buffer
 /// offsets are identity with cleaned offsets for plain paragraphs (the `\n\n`
 /// separator is two chars in both), matching `two_para_tree`.
-fn two_para_with_highlight() -> (CopyTree, Vec<(usize, usize)>, String, String) {
+fn two_para_with_highlight() -> (SourceMap, Vec<(usize, usize)>, String, String) {
     let original = "First para.\n\nThe earth is {==flat==}{>>cite<<} today.".to_string();
     let ext = crate::annotate::extract(&original);
     let cleaned = ext.cleaned.clone();
@@ -551,32 +551,32 @@ fn two_para_with_highlight() -> (CopyTree, Vec<(usize, usize)>, String, String) 
     let n = cleaned.chars().count() as i32;
     let evs = vec![
         RawEv {
-            buf: crate::copymap::BufSpan::new(0, 0),
+            buf: crate::sourcemap::BufSpan::new(0, 0),
             src: 0..p1_end,
             kind: RawKind::Start(Construct::Paragraph),
         },
         RawEv {
-            buf: crate::copymap::BufSpan::new(0, p1_end as i32),
+            buf: crate::sourcemap::BufSpan::new(0, p1_end as i32),
             src: 0..p1_end,
             kind: RawKind::Text(cleaned[..p1_end].to_string()),
         },
         RawEv {
-            buf: crate::copymap::BufSpan::new(p1_end as i32, p1_end as i32),
+            buf: crate::sourcemap::BufSpan::new(p1_end as i32, p1_end as i32),
             src: 0..p1_end,
             kind: RawKind::End(Construct::Paragraph),
         },
         RawEv {
-            buf: crate::copymap::BufSpan::new(p1_end as i32, p2_start as i32),
+            buf: crate::sourcemap::BufSpan::new(p1_end as i32, p2_start as i32),
             src: p2_start..cleaned.len(),
             kind: RawKind::Start(Construct::Paragraph),
         },
         RawEv {
-            buf: crate::copymap::BufSpan::new(p2_start as i32, n),
+            buf: crate::sourcemap::BufSpan::new(p2_start as i32, n),
             src: p2_start..cleaned.len(),
             kind: RawKind::Text(cleaned[p2_start..].to_string()),
         },
         RawEv {
-            buf: crate::copymap::BufSpan::new(n, n),
+            buf: crate::sourcemap::BufSpan::new(n, n),
             src: p2_start..cleaned.len(),
             kind: RawKind::End(Construct::Paragraph),
         },
@@ -718,19 +718,19 @@ fn a_selection_across_any_blank_line_is_a_point_comment() {
     }
 }
 
-// ── table-cell annotation validation: cell copymap + capture_selection composition ──
+// ── table-cell annotation validation: cell source map + capture_selection composition ──
 //
 // Mirrors `preview/build.rs` cell capture: buf is 0-based cell-local, src is
-// cleaned-document-absolute. NO mocks — real `copymap::{build,classify,cell_width}`
+// cleaned-document-absolute. NO mocks — real `sourcemap::{build,classify,cell_width}`
 // and real `capture_selection` / `annotate::extract`.
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
-/// Per-cell `(CopyTree, content events for display mapping, plain label text)`.
+/// Per-cell `(SourceMap, content events for display mapping, plain label text)`.
 /// Content events are `(src_start, src_end, buf_before, buf_after)` — Text/Code/Break
 /// only, same filter as body `hl_evs`.
 #[allow(clippy::type_complexity)]
-fn cell_products(cleaned: &str) -> Vec<(CopyTree, Vec<(usize, usize, i32, i32)>, String)> {
+fn cell_products(cleaned: &str) -> Vec<(SourceMap, Vec<(usize, usize, i32, i32)>, String)> {
     let mut out = Vec::new();
     let mut active = false;
     let mut evs: Vec<RawEv> = Vec::new();
@@ -739,7 +739,7 @@ fn cell_products(cleaned: &str) -> Vec<(CopyTree, Vec<(usize, usize, i32, i32)>,
     let mut off = 0i32;
     let scripts = std::rc::Rc::new(crate::renderer::BlockScripts::scan(cleaned));
     for (ev, src) in Parser::new_ext(cleaned, crate::renderer::md_options()).into_offset_iter() {
-        let kind = crate::copymap::classify(&ev);
+        let kind = crate::sourcemap::classify(&ev);
         match &ev {
             Event::Start(Tag::TableCell) => {
                 active = true;
@@ -760,14 +760,14 @@ fn cell_products(cleaned: &str) -> Vec<(CopyTree, Vec<(usize, usize, i32, i32)>,
             // (`active`), not by which Event/Tag/TagEnd variant arrived —
             // `classify(&ev)` above is the real, already-exhaustive dispatcher;
             // this arm only decides whether an already-classified event belongs
-            // to the cell being built (mirrors copymap::tests::cell_trees).
+            // to the cell being built (mirrors sourcemap::tests::cell_trees).
             _ if active => {
                 if let Some(k) = &kind {
-                    let w = crate::copymap::cell_width(&scripts, src.start, k);
+                    let w = crate::sourcemap::cell_width(&scripts, src.start, k);
                     let before = off;
                     let after = off + w;
                     evs.push(RawEv {
-                        buf: crate::copymap::BufSpan::new(before, after),
+                        buf: crate::sourcemap::BufSpan::new(before, after),
                         src: src.clone(),
                         kind: k.clone(),
                     });
@@ -829,7 +829,7 @@ fn xx_cell_selection_maps_to_original_via_capture_selection() {
 
 #[test]
 fn xx_cell_selection_translates_through_real_shift_table() {
-    // CriticMarkup BEFORE the table shifts cleaned→original; the cell copymap is
+    // CriticMarkup BEFORE the table shifts cleaned→original; the cell source map is
     // built against cleaned, so capture_selection must compose both maps.
     let original =
         "{==prior==}{>>p<<}\n\n| the earth is flat here | x |\n| --- | --- |\n| y | z |\n";

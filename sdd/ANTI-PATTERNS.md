@@ -184,20 +184,20 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 ## 73. Reconstructing character-precise copied Markdown from sparse parser waypoints, and mis-reading pulldown-cmark offset semantics
 **Symptom**: copying a *partial* preview selection returned the WHOLE enclosing block's Markdown source (four letters of a heading → the entire `# Heading` line).
 **Root cause**: the sparse waypoint map records source offsets only at pulldown event boundaries and snaps outward — block-granular by construction. A block's Start/End range includes the TRAILING newline, an escaped char's `Text` token DROPS the backslash, and an entity tokenises apart from its rendered char.
-**Resolution**: the copy-map builder constructs a buffer-annotated construct TREE in the same render pass that fills the buffer, reconstructing delimiters from source only when a selection crosses a construct's content boundary; leaf runs interpolate char-precisely.
+**Resolution**: the source-map builder constructs a buffer-annotated construct TREE in the same render pass that fills the buffer, reconstructing delimiters from source only when a selection crosses a construct's content boundary; leaf runs interpolate char-precisely.
 **Lesson**: to reconstruct *balanced* source from a rendered selection you need a construct tree annotated with real render offsets, not a flat source-offset map.
 **Case (scroll sync, 2026-10-11)**: mapping the editor's top line into the preview by the nearest waypoint at-or-before the line start landed on the block ABOVE a heading (88 px of the previous section showing). A block's waypoints begin after its markup (`### `), and whether one sits exactly on the line's first byte depends on the PREVIOUS block: after a list it does, pointing at the last bullet's end. The fix (`readingpos::line_to_preview_char`) takes the first waypoint strictly past the line start. A "first waypoint inside the line" rule passed a paragraph-before-heading fixture and was still wrong after a list — test every preceding block kind.
 
 ## 74. Aligning char offsets with `GtkTextBuffer::get_text()` — it omits anchored children
 **Symptom**: a debug assertion (and any offset-indexed logic) drifted between the buffer's character offsets and a `buf.text()` string — by one char per anchored child.
 **Root cause**: `gtk_text_buffer_get_text()`/`get_iter_text()` silently OMIT anchored children, but `char_count()`, `iter.offset()`, `slice()`/`get_slice()`, and `selection_bounds()` all count each as one `U+FFFC`. A `get_text`-derived char array and any iter/`char_count`-derived offset diverge silently, only on documents that HAVE anchors.
-**Scribobulate**: the copymap drift guard and the copy path both use `buf.slice()`, never `text()`, when correlating with iter/char_count offsets.
+**Scribobulate**: the source map drift guard and the copy path both use `buf.slice()`, never `text()`, when correlating with iter/char_count offsets.
 **See**: gtk4-rs skill → state-and-subclassing (GTK4Rs/AP-5).
 
 ## 75. A hard tab in a GFM table breaks table recognition; normalise tabs — but length-preservingly
 **Symptom**: a table pasted from a spreadsheet, cells separated by hard TABS, rendered as a literal paragraph (`---` even turned into an em-dash via smart punctuation) — the byte-identical table with spaces parsed fine.
 **Root cause**: a GFM delimiter row's grammar admits only `-`, `:`, `|`, spaces — a tab is a CommonMark/GFM-conformant rejection, not a pulldown bug.
-**Resolution**: a dedicated tab-normalization step replaces a hard tab with ONE space — LENGTH- and POSITION-preserving (so copymap/scroll-sync byte offsets never drift) — exempting leading indentation and verbatim code regions (found via a structural pre-parse).
+**Resolution**: a dedicated tab-normalization step replaces a hard tab with ONE space — LENGTH- and POSITION-preserving (so source-map/scroll-sync byte offsets never drift) — exempting leading indentation and verbatim code regions (found via a structural pre-parse).
 **See**: pulldown-cmark 0.13 `ENABLE_TABLES`; GFM spec §Tables; CommonMark §2.2/§6.2.
 
 ## 77. UI-testing a formatter over the selectable read-only Preview pane
@@ -228,13 +228,13 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 ## 97. Inferring "inline vs block" from non-empty source delimiter bytes engulfs whole paragraphs
 **Symptom**: annotating a single plain word in a paragraph highlighted the ENTIRE paragraph.
 **Root cause**: `wrap_span` inferred "inline" from whether a node's source open/close delimiter byte-ranges were non-empty — a paragraph ALSO has non-empty trailing "close" bytes, so it was mis-flagged inline and taken whole.
-**Resolution**: the copy-map's branch-node representation carries an explicit kind set from the CONSTRUCT KIND at build time, never inferred from byte shape (originally an `inline: bool`; now the `BranchKind` enum — see ScrAP-255 for why the boolean pair became one enum).
+**Resolution**: the source-map's branch-node representation carries an explicit kind set from the CONSTRUCT KIND at build time, never inferred from byte shape (originally an `inline: bool`; now the `BranchKind` enum — see ScrAP-255 for why the boolean pair became one enum).
 
 ## 111. The in-place buffer-tag refresh can't repaint an anchored-child cell decoration — reconcile the cell labels in place, unconditionally
 **Symptom**: creating a cell annotation didn't show its amber highlight; removing the last cell annotation didn't clear it — both fixed only by an unrelated full re-render.
 **Scribobulate**: none — a discipline lesson with no implementation in this tree. (Stated, not omitted: an absent field and a dropped one look identical.)
 **See**: project-specific; the fix + rationale live in a code comment at the in-place annotation-refresh site (the anchored-child cell-label reconciliation).
-**Second case — everything the render attached to the label, not only its markup**: the reconciliation copied each cell's markup but kept the live label's old copy map. A suggested replacement in one cell changes that cell's text while the body buffer stays identical, so the fast path ran; the next replacement in a later cell of the same table then resolved one byte early, onto the space before its text (`{~~ ~>GP~~}P`). Reconciling a live label means carrying over every per-render datum the fresh render attached to it (`preview::cells::adopt_cell_copymap`).
+**Second case — everything the render attached to the label, not only its markup**: the reconciliation copied each cell's markup but kept the live label's old source map. A suggested replacement in one cell changes that cell's text while the body buffer stays identical, so the fast path ran; the next replacement in a later cell of the same table then resolved one byte early, onto the space before its text (`{~~ ~>GP~~}P`). Reconciling a live label means carrying over every per-render datum the fresh render attached to it (`preview::cells::adopt_cell_sourcemap`).
 
 ## 114. An in-place live-buffer edit that skips the canonical source-of-truth vanishes on the next fresh render
 **Symptom**: an annotation created in preview-only mode vanished on a mode switch, then reappeared on the next toggle.
@@ -312,10 +312,10 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 
 ## 195. A decision driven off one parser's event stream cannot see the constructs a second tokeniser owns
 **Symptom**: annotating a *partial* selection inside `==highlight==`, `~~strike~~`, `^sup^` or `~sub~` spliced the CriticMarkup **between** the delimiters — `a ==m{==ar==}{>>note<<}k== b` — markup that parses as neither construct.
-**Root cause**: `copymap::balance_source_span` decided what to swallow by walking pulldown-cmark's event stream and matching `Code`, `Emphasis`, `Strong`, `Strikethrough`, `Link`, `Image`. The four failing constructs are **not pulldown constructs here**: pulldown has no highlight/mark option at all, and its caret/tilde flanking rules never match the tight Pandoc forms authors type, so this crate tokenises all fou…
+**Root cause**: `sourcemap::balance_source_span` decided what to swallow by walking pulldown-cmark's event stream and matching `Code`, `Emphasis`, `Strong`, `Strikethrough`, `Link`, `Image`. The four failing constructs are **not pulldown constructs here**: pulldown has no highlight/mark option at all, and its caret/tilde flanking rules never match the tight Pandoc forms authors type, so this crate tokenises all fou…
 **Lesson**: when a project parses *some* of its syntax with a library and *some* itself, every decision derived from the library's output inherits a blind spot exactly the shape of the syntax you own — and it fails silently, because your constructs are indistinguishable from prose in that stream.
 **Scribobulate**: make the second tokeniser span-shaped and consult it. - `renderer::scan_script_spans(text) -> Vec<ScriptSpan { outer, inner, script }>` is now the primitive — the **single definition** of what these four constructs are — returning the whole-construct (`outer`, delimiters included) and content (`inne…
-**See**: TDD 17.33 / 17.18; CAM Document Rendering row 3 (widened to name both tokenisers and both paths); `renderer::scan_script_spans`; `copymap::balance_source_span`; sibling pulldown quirks #66/#75/#147/#1…
+**See**: TDD 17.33 / 17.18; CAM Document Rendering row 3 (widened to name both tokenisers and both paths); `renderer::scan_script_spans`; `sourcemap::balance_source_span`; sibling pulldown quirks #66/#75/#147/#1…
 
 ## 196. A fallback keyed on a symptom, not a cause, silently swallows the next cause that shares the symptom
 **Symptom**: found on the live display while verifying #194/#195, not by any test. An annotation's amber claim highlight covered the **whole** text run instead of the claim, on any line holding one of the four in-crate constructs.
@@ -348,8 +348,8 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 
 ## 255. A construct whose glyphs are buffered at its `End` event is not opaque — it is char-precise in a coordinate space nobody wrote down
 **Symptom**: Selecting a couple of words inside a rendered code block and choosing Copy — from the context menu, the Edit menu, or Ctrl+C, all one `win.copy` action — put the **entire fenced block, fences included** on the clipboard.
-**Root cause**: The copymap captures each render event's live buffer range as `(before, after)` around that event's processing. That is exact for every construct whose interior events insert their own glyphs — and a code block's do not: `Renderer` *accumulates* the body while the `Text` events go by (inserting nothing, so each captured range is **zero-width**) and flushes the whole block in one syntect-highlighte…
-**Resolution**: `copymap::code_block_node` lays the interior events' source runs out across the `End` event's buffer range, in order, producing one leaf per run — and **proves the layout before trusting it**: the flushed char count must equal the body's, mirroring `insert_code_block`'s own rule (trailing blank line…
+**Root cause**: The source map captures each render event's live buffer range as `(before, after)` around that event's processing. That is exact for every construct whose interior events insert their own glyphs — and a code block's do not: `Renderer` *accumulates* the body while the `Text` events go by (inserting nothing, so each captured range is **zero-width**) and flushes the whole block in one syntect-highlighte…
+**Resolution**: `sourcemap::code_block_node` lays the interior events' source runs out across the `End` event's buffer range, in order, producing one leaf per run — and **proves the layout before trusting it**: the flushed char count must equal the body's, mirroring `insert_code_block`'s own rule (trailing blank line…
 
 ## 261. A derived-state hook installed at the producer misses the rebuild shape the producer also has
 **Symptom**: a hook that keeps state consistent with the rendered document fires for every re-render *except* the one the feature exists for. The headless test — which drives the in-place re-render — passes; on the live display the same scenario leaves the state stale, silently, with no warning and no log line.
@@ -476,8 +476,8 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 **See**: `sdd/THEMING.md`; kin GTK4Rs/AP-173; GEP-57.
 
 ## 346. Assuming every `U+FFFC` in the preview buffer is an anchored child
-**Root cause**: decoration enters as a Pango shape (`insert_paintable`), or animated as an anchored widget — same character, opposite verdict. Ask the buffer (no anchor, or one `copymap::mark_decoration_anchor` marked), never render-time offsets; splices re-base them.
-**See**: `copymap::debug_verify`; kin ScrAP-74; GEP-4; GEP-19.
+**Root cause**: decoration enters as a Pango shape (`insert_paintable`), or animated as an anchored widget — same character, opposite verdict. Ask the buffer (no anchor, or one `sourcemap::mark_decoration_anchor` marked), never render-time offsets; splices re-base them.
+**See**: `sourcemap::debug_verify`; kin ScrAP-74; GEP-4; GEP-19.
 
 ## 347. A legibility gate measuring an ink against a surface its level can never show
 **Root cause**: `band_surfaces` short-circuited to the page for ANY sprite-bearing band, but a band degrades to its FILL, rejecting a legible ink at 1.03:1. Deleted — `Band::without_sprite` is that chain.
@@ -703,6 +703,6 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 ## 383. Naming a place inside a table by its preview buffer position — every cell shares the table's one anchor
 **Symptom**: two find matches in one table made one history entry, so Back skipped the first; a reading position saved inside a table restored to the table's header (v1.1.0, 2026-12-05).
 **Root cause**: a table is a widget on one child anchor, one character on one buffer line however tall it draws. Every position inside it has the same buffer offset and line, so an identity or a reading position built from them cannot tell two cells or two rows apart (Find's cursor already worked around this).
-**Resolution**: name a place in a table by the source position of its cell, mapped through the cell's copy map (as Focus Here does); for a reading position, the first cell with text on the top row.
+**Resolution**: name a place in a table by the source position of its cell, mapped through the cell's source map (as Focus Here does); for a reading position, the first cell with text on the top row.
 **Lesson**: any identity or position taken from the preview buffer is per table, not per cell; map into the cell before comparing.
 **Scribobulate**: `src/winstate/navhistory/`, `CodePreviewView::cells_on_top_row`; tests `two_matches_in_one_table_are_two_history_entries`, `back_returns_to_the_row_of_a_table_the_reader_was_reading`.

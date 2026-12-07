@@ -10,7 +10,7 @@
 //! - `shifts` — a sorted `(cleaned_off, original_off)` table so any offset
 //!   pulldown reports (which is in *cleaned* space) can be translated back to the
 //!   original source the editor buffer holds (`cleaned_to_original`), keeping the
-//!   render's waypoint-map/copymap aligned with the editor for scroll-sync + copy;
+//!   render's waypoint-map/sourcemap aligned with the editor for scroll-sync + copy;
 //! - `annotations` — each construct with its **cleaned** content range (to apply
 //!   the highlight tag / place the comment marker during render) and its
 //!   **original** span + comment-body range (for the Remove/Edit mutations).

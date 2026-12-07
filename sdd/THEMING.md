@@ -397,14 +397,14 @@ question instead of answering it: Pango places the shape past the final glyph ru
 soft-wrapped heading carries its marker onto the LAST display row for free.
 
 > ⚠️ **The cost is a `U+FFFC` in the buffer that owns no child anchor**, which the
-> copymap guard must tell apart from an anchored child by asking the buffer, never by a
+> source map guard must tell apart from an anchored child by asking the buffer, never by a
 > list of render-time offsets (ScrAP-346).
 
 > ⚠️ **An ANIMATED marker is an anchored `SpriteIcon` instead, at the same size and
 > place** (TDD 27.9): GTK caches a text line's render node and re-snapshots a buffer
 > paintable only after its `invalidate-contents`, which re-wraps and revalidates the
 > line — per frame, restarting the text view's validation idles. An anchored child
-> repaints alone. Its anchor carries a decoration mark, so the copymap guard gives it
+> repaints alone. Its anchor carries a decoration mark, so the source map guard gives it
 > the paintable's verdict (ScrAP-346).
 
 > ⚠️ Sized by a themed metric rather than font metrics, and that is only safe because

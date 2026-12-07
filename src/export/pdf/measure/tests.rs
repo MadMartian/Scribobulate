@@ -1,7 +1,7 @@
 //! Layout tests for the PDF measurement pass.
 //!
 //! In their own file rather than an inline `#[cfg(test)] mod`, following
-//! `copymap/tests.rs`: they outweigh the code they exercise, and a reader opening
+//! `sourcemap/tests.rs`: they outweigh the code they exercise, and a reader opening
 //! `measure.rs` to change the measurement pass should meet the pass, not scroll past
 //! seven hundred lines of fixtures to reach it.
 
