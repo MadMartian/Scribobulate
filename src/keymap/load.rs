@@ -3,7 +3,7 @@
 //! "Limits and refusals"): it is read only if it is a regular file within
 //! [`super::MAX_FILE_BYTES`], through the project's one admission test.
 
-use super::{FileError, Outcome};
+use super::{FileError, Outcome, Wording};
 use crate::accel::Platform;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -66,8 +66,8 @@ fn admit(meta: &std::fs::Metadata) -> Result<(), FileError> {
 const MAX_LOGGED_PROBLEMS: usize = 20;
 
 /// Log what the merge found: the file error, or each problem up to
-/// [`MAX_LOGGED_PROBLEMS`] lines and a count of the rest.
-pub(crate) fn log_outcome(outcome: &Outcome, path: &Path) {
+/// [`MAX_LOGGED_PROBLEMS`] lines and a count of the rest, worded by `w`.
+pub(crate) fn log_outcome(outcome: &Outcome, path: &Path, w: &Wording<'_>) {
     if let Some(e) = &outcome.file_error {
         log::warn!(
             "keymap: {} not read because {e}; using the usual shortcuts",
@@ -88,7 +88,7 @@ pub(crate) fn log_outcome(outcome: &Outcome, path: &Path) {
         outcome.problems.len()
     );
     for p in outcome.problems.iter().take(MAX_LOGGED_PROBLEMS) {
-        log::warn!("keymap:   {p}");
+        log::warn!("keymap:   {}", p.describe(w));
     }
     if outcome.problems.len() > MAX_LOGGED_PROBLEMS {
         log::warn!(
@@ -100,11 +100,12 @@ pub(crate) fn log_outcome(outcome: &Outcome, path: &Path) {
 
 /// The keymap a startup puts in force, and the status-bar sentence it earns: the
 /// shipped keymap for `platform` with the reader's file at `path` (if any) merged over
-/// it. Pure apart from reading `path`, so it is tested against a real file.
+/// it. `label` gives a command's menu label, and `None` for a name no command has. Pure
+/// apart from reading `path`, so it is tested against a real file.
 pub(crate) fn startup_keymap(
     path: Option<&Path>,
     platform: Platform,
-    known: &dyn Fn(&str) -> bool,
+    label: &dyn Fn(&str) -> Option<String>,
 ) -> (super::Keymap, Option<String>) {
     let base = super::shipped(platform);
     let Some(path) = path else {
@@ -113,18 +114,20 @@ pub(crate) fn startup_keymap(
     let Some(user) = read_user_file(path) else {
         return (base, None);
     };
-    let outcome = super::resolve(&base, Some(user), platform, known);
-    log_outcome(&outcome, path);
+    let known = |name: &str| label(name).is_some();
+    let outcome = super::resolve(&base, Some(user), platform, &known);
+    log_outcome(&outcome, path, &Wording { platform, label });
     let notice = super::notice(&outcome);
     (outcome.keymap, notice)
 }
 
 /// Read the reader's keymap, merge it over this platform's shipped keymap, put the
 /// result in force, and return the status-bar sentence it earns, if any. Called once
-/// from application startup, before anything binds or shows a shortcut.
-pub(crate) fn install_for_startup(known: &dyn Fn(&str) -> bool) -> Option<String> {
+/// from application startup, before anything binds or shows a shortcut. `label` is as
+/// for [`startup_keymap`].
+pub(crate) fn install_for_startup(label: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let path = user_keymap_path();
-    let (keymap, notice) = startup_keymap(path.as_deref(), Platform::host(), known);
+    let (keymap, notice) = startup_keymap(path.as_deref(), Platform::host(), label);
     if super::install(keymap) {
         notice
     } else {

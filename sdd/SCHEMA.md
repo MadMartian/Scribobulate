@@ -742,9 +742,14 @@ those either never fires or is answered by the widget first.
 | A reader's keystroke that a shipped command holds | The reader's command gets it; the other command loses it |
 
 Everything ignored or moved is logged (at most 20 problem lines) and summed up in one
-status-bar notice on the first window, which quotes nothing from the file. Text the log
-quotes from the file is cut to 60 characters, and it and the file's path have control,
-line-separator and bidirectional-override characters escaped.
+status-bar notice in the window in front once the launch's windows are built (with
+several restored, the last one built, unless the desktop has focused another), which
+quotes nothing from the file. A log line writes a keystroke as this file does on this
+platform (`Ctrl+S`, `Cmd+Shift+J`, `Ctrl+Page Down`), never as a GTK accelerator, and a
+command by its menu label with its name beside it (`Save ("win.save")`); a keystroke
+that could not be read is quoted as written. Text the log quotes from the file is cut to
+60 characters, and it and the file's path have control, line-separator and
+bidirectional-override characters escaped.
 
 ### Across machines, versions and layouts
 

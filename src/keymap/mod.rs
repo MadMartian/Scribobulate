@@ -150,40 +150,65 @@ impl Problem {
     }
 }
 
-impl std::fmt::Display for Problem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+/// How a problem names what it is about, for the reader of the log, who is the person
+/// writing `keymap.toml`: a keystroke in that file's own spelling on `platform`
+/// (`Ctrl+S`, never GTK's `<Control>s`), and a command as its menu labels it, with the
+/// name the file uses beside it (`Save ("win.save")`).
+pub(crate) struct Wording<'a> {
+    pub(crate) platform: Platform,
+    /// A command's label (`"win.save"` → `Save`), or `None` for a name no command has.
+    pub(crate) label: &'a dyn Fn(&str) -> Option<String>,
+}
+
+impl Wording<'_> {
+    fn keystroke(&self, accel: &str) -> String {
+        echo(&spelling::to_written(accel, self.platform))
+    }
+
+    fn command(&self, name: &str) -> String {
+        match (self.label)(name) {
+            Some(label) => format!("{} (\"{}\")", echo(&label), echo(name)),
+            None => format!("\"{}\"", echo(name)),
+        }
+    }
+}
+
+impl Problem {
+    /// The problem as one log line, worded by `w`. Everything quoted from the
+    /// reader's file is escaped ([`echo`]).
+    pub(crate) fn describe(&self, w: &Wording<'_>) -> String {
         match self {
             Self::UnknownCommand { command } => {
-                write!(f, "\"{}\": no command has that name", echo(command))
+                format!("{}: no command has that name", w.command(command))
             }
-            Self::Unquoted { name } => write!(
-                f,
+            Self::Unquoted { name } => format!(
                 "\"{}\": write command names in quotes, like \"win.save\" = [\"Ctrl+S\"]",
                 echo(name)
             ),
-            Self::NotAList { command } => write!(
-                f,
-                "\"{}\": the value must be a list of up to {MAX_SHORTCUTS} keystrokes, \
+            Self::NotAList { command } => format!(
+                "{}: the value must be a list of up to {MAX_SHORTCUTS} keystrokes, \
                  like [\"Ctrl+S\"]",
-                echo(command)
+                w.command(command)
             ),
-            Self::TooMany { command } => write!(
-                f,
-                "\"{}\": more than {MAX_SHORTCUTS} shortcuts",
-                echo(command)
-            ),
+            Self::TooMany { command } => {
+                format!(
+                    "{}: more than {MAX_SHORTCUTS} shortcuts",
+                    w.command(command)
+                )
+            }
+            // The reader's own text, quoted as they wrote it: it did not parse, so it
+            // has no other spelling.
             Self::BadKeystroke { command, text, why } => {
-                write!(f, "\"{}\": \"{}\" is {why}", echo(command), echo(text))
+                format!("{}: \"{}\" is {why}", w.command(command), echo(text))
             }
             Self::SharedInFile {
                 keystroke,
                 commands,
             } => {
-                let names: Vec<String> = commands.iter().map(|c| echo(c)).collect();
-                write!(
-                    f,
+                let names: Vec<String> = commands.iter().map(|c| w.command(c)).collect();
+                format!(
                     "{} is given to {}; none of them gets it",
-                    echo(keystroke),
+                    w.keystroke(keystroke),
                     names.join(", ")
                 )
             }
@@ -191,12 +216,11 @@ impl std::fmt::Display for Problem {
                 keystroke,
                 from,
                 to,
-            } => write!(
-                f,
-                "{} now invokes \"{}\" and no longer \"{}\"",
-                echo(keystroke),
-                echo(to),
-                echo(from)
+            } => format!(
+                "{} now invokes {} and no longer {}",
+                w.keystroke(keystroke),
+                w.command(to),
+                w.command(from)
             ),
         }
     }
@@ -323,8 +347,12 @@ fn parse(
 pub(crate) fn shipped(platform: Platform) -> Keymap {
     match parse(shipped_text(platform), platform, &|_| true) {
         Ok((entries, problems)) => {
+            let w = Wording {
+                platform,
+                label: &|_| None,
+            };
             for p in &problems {
-                log::error!("keymap: shipped {platform:?} keymap: {p}");
+                log::error!("keymap: shipped {platform:?} keymap: {}", p.describe(&w));
             }
             Keymap { entries }
         }

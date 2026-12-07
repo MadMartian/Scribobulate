@@ -850,17 +850,47 @@ pub(crate) fn heading_command(level: u8) -> String {
     format!("win.format::h{level}")
 }
 
-/// Every command name a keymap may bind: each descriptor's detailed action name.
+/// Every command name a keymap may bind, for the guards; the application asks
+/// [`command_label`], which answers the same question for one name.
 /// A keymap line naming anything else is that line's mistake (TDD 28.5).
+#[cfg(test)]
 pub(crate) fn command_names() -> Vec<String> {
+    command_labels().into_iter().map(|(name, _)| name).collect()
+}
+
+/// The label of the command a keymap names `name`, or `None` when no command has that
+/// name.
+pub(crate) fn command_label(name: &str) -> Option<String> {
+    command_labels()
+        .into_iter()
+        .find_map(|(n, label)| (n == name).then_some(label))
+}
+
+/// The label the menus and the Keyboard Shortcuts window give heading level `level`.
+pub(crate) fn heading_label(level: u8) -> String {
+    format!("Heading {level}")
+}
+
+/// Every command name a keymap may bind, with the label its menu (or the Keyboard
+/// Shortcuts window) gives it: the one list [`command_names`] and the keymap's log both
+/// read.
+pub(crate) fn command_labels() -> Vec<(String, String)> {
     FILE_CMDS
         .iter()
         .chain(EDIT_CMDS.iter())
-        .map(|c| c.action.to_string())
-        .chain(VIEW_CMDS.iter().map(ViewCmd::command))
-        .chain(FORMAT_CMDS.iter().map(FmtCmd::command))
-        .chain((1..=6).map(heading_command))
-        .chain(INLINE_ACCEL_CMDS.iter().map(|c| c.action.to_string()))
+        .map(|c| (c.action.to_string(), c.label.to_string()))
+        .chain(VIEW_CMDS.iter().map(|c| (c.command(), c.label.to_string())))
+        .chain(
+            FORMAT_CMDS
+                .iter()
+                .map(|c| (c.command(), c.label.to_string())),
+        )
+        .chain((1..=6).map(|n| (heading_command(n), heading_label(n))))
+        .chain(
+            INLINE_ACCEL_CMDS
+                .iter()
+                .map(|c| (c.action.to_string(), c.label.to_string())),
+        )
         .collect()
 }
 

@@ -223,7 +223,7 @@ fn group_rows(
     let headings: Vec<String> = (1..=6u8)
         .filter_map(|n| {
             let accel = crate::keymap::all(&crate::app::heading_command(n));
-            (!accel.is_empty()).then(|| shortcut_xml(&format!("Heading {n}"), &accel))
+            (!accel.is_empty()).then(|| shortcut_xml(&crate::app::heading_label(n), &accel))
         })
         .collect();
     vec![
