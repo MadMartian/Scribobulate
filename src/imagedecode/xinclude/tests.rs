@@ -926,6 +926,25 @@ fn the_helpers_decode_what_they_claim() {
     assert_eq!(find_ci(b"ab", b"xinclude", 0), None);
 }
 
+/// Screen `text` with the work counter `EXAMINED` zeroed and its ceiling at `ceiling`,
+/// returning the verdict and the byte positions examined. Charging past the ceiling
+/// panics inside the screen, so a regression fails in steps instead of hanging; the
+/// ceiling is lifted again on return.
+fn screen_counted(what: &str, text: &str, ceiling: usize) -> (Option<Reason>, usize) {
+    // Shown if the ceiling's panic fails the test, to name the shape.
+    println!("{what}: screening {} bytes", text.len());
+    EXAMINED.with(|n| n.set(0));
+    EXAMINED_CEILING.with(|c| c.set(ceiling));
+    let verdict = refused(text);
+    EXAMINED_CEILING.with(|c| c.set(usize::MAX));
+    let examined = EXAMINED.with(std::cell::Cell::get);
+    println!(
+        "{what}: examined {examined} ({:.2} per byte)",
+        examined as f64 / text.len() as f64
+    );
+    (verdict, examined)
+}
+
 /// Overlapping declarations made three scans quadratic: `<!doctype ` repeated before one
 /// `>` (each scanned to the end, outside any budget), and `<?xml` repeated with no `?>`
 /// (each searched to the end for its `?>`, and again for the markup the style-element
@@ -963,18 +982,7 @@ fn cap_sized_runs_of_declarations_are_screened_in_linear_work() {
     ];
     let examined = |what: &str, unit: &str, tail: &str, bytes: usize| {
         let text = unit.repeat(bytes / unit.len()) + tail;
-        let ceiling = PER_BYTE * text.len();
-        // Shown if the ceiling's panic fails the test, to name the shape.
-        println!("{what}: screening {} bytes", text.len());
-        EXAMINED.with(|n| n.set(0));
-        EXAMINED_CEILING.with(|c| c.set(ceiling));
-        let _ = refused(&text);
-        EXAMINED_CEILING.with(|c| c.set(usize::MAX));
-        let examined = EXAMINED.with(std::cell::Cell::get);
-        println!(
-            "{what}: examined {examined} ({:.2} per byte)",
-            examined as f64 / text.len() as f64
-        );
+        let (_, examined) = screen_counted(what, &text, PER_BYTE * text.len());
         examined
     };
     for (what, unit, tail) in shapes {
@@ -1044,19 +1052,43 @@ fn a_comma_produced_by_an_escape_does_not_hide_a_payload_known_by_its_first_byte
 }
 
 /// Each later comma that leads a signature gets a whole reading of its own, so a text
-/// of many of them must be refused by the budget before those readings are built. The
-/// text is small enough to screen in well under a second when each reading is charged
-/// as it is built, and large enough that building them all first (about 2 GiB here)
-/// takes far longer than the bound, even in an instrumented build.
+/// of many of them must be refused by the budget before those readings are built.
+///
+/// Judged by work, not time (a wall-clock bound here failed under coverage on code that
+/// had not changed): `EXAMINED` counts the byte positions the screen examines, and
+/// building a reading examines every byte of it. Charged as each is built, the readings
+/// stop at the inspection budget, so the screen examines a few linear passes of the text
+/// plus that budget at most. Built first and charged later, they examine every later
+/// comma's tail in full (about 2 GiB here), a sum asserted below to dwarf the ceiling,
+/// and the ceiling stops the screen part way.
 #[test]
 fn many_commas_leading_a_signature_are_bounded_by_the_budget() {
+    /// The linear passes every byte of the text takes, as in the linear-work test.
+    const PER_BYTE: usize = 32;
+    /// How many times the ceiling building every reading first must examine, so the
+    /// verdict separates charged from uncharged readings by far more than the ceiling's
+    /// own slack.
+    const SEPARATION: usize = 10;
     let text = format!(
         r#"<svg><image href="data:a\2c,{}"/></svg>"#,
         ",%1F%8B".repeat(25_000)
     );
-    let started = std::time::Instant::now();
-    assert_eq!(refused(&text), Some(Reason::TooLarge));
-    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    let ceiling = PER_BYTE * text.len() + SCAN_BUDGET;
+    // Every literal comma but the first leads a signature, and its reading is its tail.
+    let uncharged: usize = text
+        .bytes()
+        .enumerate()
+        .filter(|&(_, b)| b == b',')
+        .skip(1)
+        .map(|(at, _)| text.len() - at - 1)
+        .sum();
+    assert!(
+        uncharged > SEPARATION * ceiling,
+        "too small to separate charged from uncharged readings: building every reading \
+         examines {uncharged} positions, the ceiling is {ceiling}"
+    );
+    let (verdict, _) = screen_counted("many commas leading a signature", &text, ceiling);
+    assert_eq!(verdict, Some(Reason::TooLarge));
 }
 
 /// A context that expands no references (an `<?xml-stylesheet?>` pseudo-attribute)
