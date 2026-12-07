@@ -69,12 +69,9 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [N](#n-the-editors-syntax-colours-do-not-follow-a-live-macos-appearance-switch) | Mac | Production | The editor's syntax colours do not follow a live macOS light/dark switch: the title bar flips, the editor's colours stay as they were until relaunch | Low |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
-| [P](#p-the-keymap-notice-goes-to-the-first-window-built-not-the-frontmost-one) | Mac | Production | With several windows restored, a keymap problem's notice ("Keymap moved 1 shortcut; see the log.") appears on the first window built, which may sit behind the frontmost, and lasts about 3 seconds, so a reader can miss it | Low |
 | [R](#r-the-macos-keyboard-shortcuts-window-spells-modifiers-as-words-beside-) | Mac | Production | On macOS the Keyboard Shortcuts window writes Shift, Ctrl and Alt as words next to a ⌘ symbol (`Ctrl + ⌘ + F`), where macOS menus use ⇧, ⌃ and ⌥ and say Option | Low |
 | [S](#s-the-previews-source-map-is-named-after-only-its-first-use) | Any | Production | The preview's source map is named "copy map" (`copymap`, `CopyTree`) after its first use, though it now resolves every preview selection to source | Low |
-| [V](#v-a-cancelled-open-panel-on-macos-lingers-and-swallows-the-first-q) | Mac | Production | After File ▸ Open is cancelled, the native panel can linger, and the next ⌘Q does nothing; the app quits on a second ⌘Q and logs a GDK frame-clock assertion | Low |
 | [AB](#ab-the-1435-pt-first-window-is-unmeasured-on-small-macbook-air-screens) | Mac | Production | A new window opens 1435 pt wide. On a 1280- or 1440-pt-wide MacBook Air screen that is the whole screen or more, and a window built at the screen's width can read as zoomed and ignore resizes (seen on 1024-px CI screens) | Low |
 
 ## Monitored issues
@@ -543,6 +540,8 @@ the reader's and is stored.
   position notify.
 - Accept: the case needs a restart at a squeezed size and a wait before growing.
 
+**Related sighting** (2026-12-05, macOS, during TDD 15.10f, which uses maximized and full-screen windows): after a cancelled File ▸ Open the panel lingered, the first ⌘Q did nothing, and a second ⌘Q quit with a GDK frame-clock assertion. Not reproduced (2026-12-07, `mac` seat, GTK 4.24.1: 5 tries with a plain window, 3 in full screen; the panel left and the first ⌘Q quit every time). Read as this entry's assertion until it recurs.
+
 ## J. A macOS lifecycle test's positive control sometimes reads the zoomed window as maximized
 
 **Severity**: Low (test-only; passed on a re-run of the failed job).
@@ -826,22 +825,6 @@ outside presses ourselves (more code, loses the popover's grab).
 **Not yet checked**: Linux and Windows.
 
 
-## N. The editor's syntax colours do not follow a live macOS appearance switch
-
-**Severity**: Low (colours are correct after a relaunch).
-
-**Observed** (2026-11-26, macOS, v1.0.1 release pass, MANUAL-TEST 4.2a): switching macOS
-between light and dark while the app runs flips the window's title bar, but the editor's
-syntax colours stay those of the appearance it was launched under. Launched under the new
-appearance, they are correct. Linux and Windows not yet checked for the same live switch;
-Windows' 4.2a pass flipped the app mode and found the colours correct, which suggests the
-macOS appearance notification is the path that misses the editor.
-
-**Mitigation options**:
-- Find where the editor's style scheme is chosen and make it follow the same appearance
-  signal the title bar does.
-
-
 ## O. Back from a search returns to a table's top after a scrollbar drag, with history already recorded
 
 **Severity**: Low (the reader lands somewhere other than where they left off; nothing is lost).
@@ -860,18 +843,6 @@ reading line it is read from, appears stale after a scrollbar drag once history 
 macOS and Windows have not been driven.
 
 **Decision** (operator, 2026-12-05): deferred past v1.1.0.
-
-## P. The keymap notice goes to the first window built, not the frontmost one
-
-**Severity**: Low (the log still has it).
-
-With several windows restored, a keymap problem's notice ("Keymap moved 1 shortcut; see the log.") appears on the first window built, which may sit behind the frontmost, and lasts about 3 seconds, so a reader can miss it.
-
-**Observed**: Observed (2026-12-05, macOS, v1.1.0 candidates, TDD 28.2a and 28.5): with eight restored windows the notice went to `annotations.md` on one launch and `kb.md` on the other; on the second launch `annotations.md` was frontmost, so the notice sat on a window behind it. Only capturing each window by id caught it. Seen on Mac; not checked elsewhere.
-
-**Fix landed, unconfirmed on macOS** (2026-12-07): the notice now goes to the application's active window once restore settles (`front_window`). Linux and Windows (three restored windows) show it on the front window only. macOS may activate restored windows after that idle; re-drive MANUAL-TEST 28.5a there with eight windows, capturing each by id, and delete this entry if it passes.
-
-**Filed** 2026-12-06 from v1.1.0 release testing.
 
 ## R. The macOS Keyboard Shortcuts window spells modifiers as words beside ⌘
 
@@ -899,16 +870,6 @@ the `src/copymap.rs` line in `scripts/coverage.scope` (the coverage gate breaks 
 comments in the `xtask` lint; TECH.md's two rows; prose in eight ANTI-PATTERNS entries;
 MANUAL-TEST and one fixture's wording. Nothing user-visible, persisted or platform-specific;
 the pipeline alone ratifies it.
-## V. A cancelled Open panel on macOS lingers and swallows the first ⌘Q
-
-**Severity**: Low (a second ⌘Q works).
-
-After File ▸ Open is cancelled, the native panel can linger, and the next ⌘Q does nothing; the app quits on a second ⌘Q and logs a GDK frame-clock assertion.
-
-**Observed**: Observed once (2026-12-05, macOS, during TDD 15.10f). Not reproduced or traced; the assertion may be issue I's. Seen on macOS; not checked elsewhere.
-
-**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
-
 ## AB. The 1435-pt first window is unmeasured on small MacBook Air screens
 
 **Severity**: Low (unmeasured).
