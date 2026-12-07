@@ -205,7 +205,7 @@ pub(crate) fn wire_editor_annotate_card(
             // decision is made from the CAPTURED target, the same reference the commit acts
             // on, and `merged_comment_for` shares the merge rule with the mutation — so the
             // card and the mutation cannot disagree about what will be merged.
-            let (prefill, hint_text, field_name) = match opening {
+            let (prefill, open_at, hint_text, field_name) = match opening {
                 // Refused — a comment wholly inside a comment (TDD 17.59), a suggestion
                 // where none can be written (TDD 17.79): say so rather than raising a card
                 // whose commit would write nothing.
@@ -222,9 +222,10 @@ pub(crate) fn wire_editor_annotate_card(
                 }
                 Opening::Card {
                     prefill,
+                    open_at,
                     hint,
                     name,
-                } => (prefill, hint, name),
+                } => (prefill, open_at, hint, name),
             };
             *pending.borrow_mut() = target;
             kind.set(asked);
@@ -238,10 +239,10 @@ pub(crate) fn wire_editor_annotate_card(
             // (GTK4Rs/AP-87), both handled inside `position_card`.
             bar.set_visible(true);
             position_card(&editor, &overlay, bar.upcast_ref());
-            // Caret to the END, unselected: a merged comment or a replacement's text is
-            // being AMENDED, and a field that opened with it selected would lose it to the
-            // first keystroke.
-            crate::widgets::comment_entry::focus_at_end(&entry);
+            // As the opening decided: a merged comment is being AMENDED, so the caret goes
+            // to the END unselected and the first keystroke cannot erase it; a
+            // replacement's text opens SELECTED, so typing replaces it (TDD 17.40, 17.79).
+            crate::widgets::comment_entry::focus_field(&entry, open_at);
         }
     });
 

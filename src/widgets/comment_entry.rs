@@ -266,6 +266,43 @@ pub(crate) fn set_comment_text(field: &sourceview::View, text: &str) {
     buffer.insert(&mut buffer.start_iter(), text);
 }
 
+/// Type `text` into `field` as a reader's keystrokes land: over the selection when there is
+/// one, at the caret otherwise — the delete-then-insert `GtkTextView` performs for typed
+/// text. Unlike [`set_comment_text`] it depends on where the field put the caret, which is
+/// what a test of how a field OPENS needs.
+#[cfg(test)]
+pub(crate) fn type_as_reader(field: &sourceview::View, text: &str) {
+    let buffer = field.buffer();
+    buffer.delete_selection(true, true);
+    buffer.insert_at_cursor(text);
+}
+
+/// Assert `field` holds the caret and selection [`focus_field`] gives `at`: the whole
+/// text selected for [`OpenAt::SelectAll`], nothing selected and the caret at the end for
+/// [`OpenAt::End`].
+#[cfg(test)]
+pub(crate) fn assert_opened_at(field: &sourceview::View, at: OpenAt) {
+    let buffer = field.buffer();
+    let len = buffer.char_count();
+    let selected = buffer
+        .selection_bounds()
+        .map(|(a, b)| (a.offset(), b.offset()));
+    let caret = buffer.iter_at_mark(&buffer.get_insert()).offset();
+    match at {
+        OpenAt::SelectAll if len > 0 => assert_eq!(
+            selected,
+            Some((0, len)),
+            "the field opens with its whole text selected, so typing replaces it"
+        ),
+        // Nothing to select in an empty field.
+        OpenAt::SelectAll => assert_eq!(selected, None),
+        OpenAt::End => {
+            assert_eq!(selected, None, "the field opens with nothing selected");
+            assert_eq!(caret, len, "the caret at the end, so typing appends");
+        }
+    }
+}
+
 /// Fill `field` with the comment a card opens on — `""` for a new annotation, the
 /// stored comment for an edit — and make that the baseline [`holds_draft`] measures from.
 pub(crate) fn open_comment(field: &sourceview::View, text: &str) {
@@ -282,14 +319,45 @@ pub(crate) fn holds_draft(field: &sourceview::View) -> bool {
     field.buffer().is_modified()
 }
 
-/// Focus `field` with the caret at the end, so typing APPENDS: a pre-filled field holds
-/// a comment the user is amending (an Edit, or the comments a merge will fold in), and
-/// must never open with its text selected for replacement.
-pub(crate) fn focus_at_end(field: &sourceview::View) {
+/// How a card's field opens on the text it was pre-filled with — the one decision every
+/// card surface takes from what the field holds, rather than each deciding for itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpenAt {
+    /// The caret at the end, nothing selected, so typing APPENDS. For a comment: the
+    /// stored note an Edit Note amends, or the comments a merge will fold in (TDD 17.40,
+    /// 17.57), which the first keystroke must never erase.
+    End,
+    /// The whole text selected, so typing REPLACES it. For the text a suggested edit
+    /// proposes in place of the original — Replace's prefill and Edit Suggestion's added
+    /// side (TDD 17.78, 17.79): the reader is most often writing a different word, and
+    /// appending to it gave `sat` + `lay` = `satlay`. Every route that keeps it still
+    /// works from here: an arrow key drops the selection with the text intact.
+    SelectAll,
+}
+
+/// Focus `field` and place its caret as `at` says.
+///
+/// The focus comes FIRST, then the caret. This field is a `GtkTextView`, which does no
+/// select-on-focus of its own, but the order is the one GTK4Rs/AP-124 requires of a
+/// `GtkText`, and holding to it here means neither arm depends on which widget the field
+/// is. The selection claims PRIMARY and so clears the pane's own selection under the card
+/// (`gtk_text_buffer_content_detach`, 4.6.9); the cards already treat a selection that
+/// merely becomes empty as noise, not as the reader choosing elsewhere (TDD 17.39).
+pub(crate) fn focus_field(field: &sourceview::View, at: OpenAt) {
     field.grab_focus();
     let buf = field.buffer();
-    buf.place_cursor(&buf.end_iter());
+    match at {
+        OpenAt::End => buf.place_cursor(&buf.end_iter()),
+        // The insert mark at the START, so a text longer than the field opens showing its
+        // beginning, as every other opening does (TDD 17.57).
+        OpenAt::SelectAll => buf.select_range(&buf.start_iter(), &buf.end_iter()),
+    }
     scroll_caret_into_view_once_laid_out(field);
+}
+
+/// [`focus_field`] with [`OpenAt::End`]: the caret at the end, so typing appends.
+pub(crate) fn focus_at_end(field: &sourceview::View) {
+    focus_field(field, OpenAt::End);
 }
 
 /// Bring `field`'s caret into view, but never before the field has a layout to scroll.
@@ -383,15 +451,27 @@ fn rows_px(field: &sourceview::View, rows: i32) -> i32 {
 /// The widget name of a card's refusal message (TDD 17.78, 17.79), for tests to find it.
 pub(crate) const REFUSAL_LABEL: &str = "scrib-edit-refusal";
 
+/// The refusal message's `max-width-chars` until [`refuse`] measures its place: the
+/// smallest natural width it can ask for, so the card's width is never its to set (see
+/// [`refusal_label`]).
+const REFUSAL_NATURAL_CHARS: i32 = 1;
+
 /// A card's message saying why its last Save was refused — text the app will not write
 /// as typed and will not alter to fit (TDD 17.78, 17.79). Hidden until [`refuse`] shows
 /// it, and hidden again as soon as `field`'s text changes: the reason stands only for the
 /// text it was given about. An alert, so a screen reader speaks it while the focus stays
 /// in the field.
+///
+/// The message wraps within the width the card already has and never widens it. A
+/// wrapping `GtkLabel` with no `max-width-chars` asks for its whole text on one line as
+/// its NATURAL width (`get_default_widths` answers -1 and the layout is measured
+/// unwrapped, gtklabel.c 4.6.9), so showing the message grew the card to fit it — and on
+/// macOS, where the card could not grow, clipped it at the edge.
 pub(crate) fn refusal_label(field: &sourceview::View) -> gtk::Label {
     let label = gtk::Label::builder()
         .accessible_role(gtk::AccessibleRole::Alert)
         .wrap(true)
+        .max_width_chars(REFUSAL_NATURAL_CHARS)
         .xalign(0.0)
         .visible(false)
         .build();
@@ -408,10 +488,39 @@ pub(crate) fn refusal_label(field: &sourceview::View) -> gtk::Label {
     label
 }
 
-/// Show `why` on a [`refusal_label`].
+/// Show `why` on a [`refusal_label`], wrapped to the width its card already gives it.
+///
+/// Its natural width is set to that width, in characters, rather than left at one
+/// character. A natural width does more than bound the card: a `GtkScrolledWindow`
+/// measures its child at NO width (`gtk_scrolled_window_measure`, 4.6.9), and the marker
+/// card's rows sit in one, so the message's height is asked at its natural width. At one
+/// character that is a word per line, and the card grew by a dozen empty lines (measured
+/// 203 → 425 px for a two-line message). At the card's own width it is the height the
+/// message is drawn at.
 pub(crate) fn refuse(label: &gtk::Label, why: &str) {
+    if let Some(width) = label.parent().map(|p| p.width()).filter(|w| *w > 0) {
+        label.set_max_width_chars(chars_within(width, char_units(label)));
+    }
     label.set_label(why);
     label.set_visible(true);
+}
+
+/// How many characters `char_units` wide (Pango units) fit in `width_px`, at least one.
+/// Counted in Pango units, as GTK multiplies them back: a character width rounded to whole
+/// pixels first would overcount, and the natural width would come out wider than
+/// `width_px`.
+fn chars_within(width_px: i32, char_units: i32) -> i32 {
+    (width_px.saturating_mul(gtk::pango::SCALE) / char_units.max(1)).max(1)
+}
+
+/// The width, in Pango units, GTK counts one character of `label` as for
+/// `max-width-chars`: the wider of the font's approximate character and digit widths
+/// (`get_char_pixels`, gtklabel.c 4.6.9).
+fn char_units(label: &gtk::Label) -> i32 {
+    let metrics = label.pango_context().metrics(None, None);
+    metrics
+        .approximate_char_width()
+        .max(metrics.approximate_digit_width())
 }
 
 /// Press `keyval` on a comment `field` the way GTK delivers it: through the field's own
@@ -663,7 +772,21 @@ mod tests {
 
 #[cfg(test)]
 mod pure_tests {
-    use super::flatten_comment;
+    use super::{chars_within, flatten_comment};
+
+    /// The refusal message's natural width never comes out wider than the width it is
+    /// given: counted in Pango units, a fractional character width does not overcount.
+    #[test]
+    fn a_refusal_counts_only_the_characters_that_fit() {
+        let scale = gtk::pango::SCALE;
+        // 7.5 px characters in 300 px: 40 of them, not the 42 a 7 px rounding gives.
+        assert_eq!(chars_within(300, 15 * scale / 2), 40);
+        assert!(chars_within(300, 15 * scale / 2) * (15 * scale / 2) <= 300 * scale);
+        // At least one, however narrow; and no division by a zero width from a font with
+        // no metrics.
+        assert_eq!(chars_within(3, 8 * scale), 1);
+        assert_eq!(chars_within(300, 0), 300 * scale);
+    }
 
     #[test]
     fn flattening_turns_every_line_break_into_one_space() {

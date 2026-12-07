@@ -1438,6 +1438,11 @@ fn add_follow_up_appears_once_there_is_a_comment_and_writes_a_reply_beneath_it()
         view.has_open_marker_popover() && find_button(&card(), "Add Follow-up").is_some()
     });
     assert_eq!(source(), "A {==claim==}{>>first<<} here.\n");
+    // A card with no comment shows no line for one; its first comment is shown once saved.
+    settle("the saved comment to show on the card", || {
+        find_descendant_where::<gtk::Label>(&card(), |l| l.label() == "first" && l.is_mapped())
+            .is_some()
+    });
 
     // Cancel writes nothing and brings the card back.
     find_button(&card(), "Add Follow-up")

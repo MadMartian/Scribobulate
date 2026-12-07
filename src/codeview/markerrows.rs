@@ -6,7 +6,7 @@
 use super::card::AnnotationCard;
 use super::cardscroll;
 use super::markers::{AnnotationEdit, AnnotationSink, MarkerData};
-use crate::widgets::comment_entry::CommentEntry;
+use crate::widgets::comment_entry::{CommentEntry, OpenAt};
 use gtk::glib;
 use gtk::prelude::*;
 use std::cell::RefCell;
@@ -97,6 +97,10 @@ pub(super) fn build_annotation_row(
     // source document if a user wants to copy it.
 
     let comment = cardscroll::bounded_text(&comment_label, cardscroll::COMMENT_MAX_LINES, wheel);
+    // No note, no line for one: an empty label still takes a line's height, which left a
+    // blank gap between a note-less suggestion's change and its buttons (TDD 17.67: such
+    // a card shows no comment text).
+    comment.set_visible(!m.comment.is_empty());
     let Some(sink) = sink else {
         row.append(&comment);
         return row.upcast();
@@ -236,7 +240,8 @@ fn append_edit_remove_controls(
             }
         },
     );
-    wire_open_page(&edit, &stack, NOTE_PAGE, &note_field);
+    // A note is amended: the caret at its end (TDD 17.57).
+    wire_open_page(&edit, &stack, NOTE_PAGE, &note_field, OpenAt::End);
 
     // A suggested addition or replacement can have what it adds rewritten (TDD 17.78),
     // pre-filled with the Markdown as written, not as the card quotes it, so formatting in
@@ -279,7 +284,15 @@ fn append_edit_remove_controls(
             },
         );
         crate::a11y::name_field(&field, "Suggested text");
-        wire_open_page(&edit_suggestion, &stack, SUGGESTION_PAGE, &field);
+        // What a suggestion proposes is most often rewritten outright: it opens selected,
+        // so typing replaces it (TDD 17.78).
+        wire_open_page(
+            &edit_suggestion,
+            &stack,
+            SUGGESTION_PAGE,
+            &field,
+            OpenAt::SelectAll,
+        );
     }
     stack.set_visible_child_name(READ_PAGE);
     row.append(&stack);
@@ -405,14 +418,15 @@ fn add_edit_page(
     ce.field
 }
 
-/// Wire `button` to show the editor page `name` and focus its `field`, so typing (and the
-/// popover's Escape controller) reach it. Deferred off the active press gesture
-/// (GTK4Rs/AP-30): flipping the stack mutates this button's own ancestor mid-click.
+/// Wire `button` to show the editor page `name` and focus its `field` as `at` says, so
+/// typing (and the popover's Escape controller) reach it. Deferred off the active press
+/// gesture (GTK4Rs/AP-30): flipping the stack mutates this button's own ancestor mid-click.
 fn wire_open_page(
     button: &gtk::Button,
     stack: &gtk::Stack,
     name: &'static str,
     field: &sourceview::View,
+    at: OpenAt,
 ) {
     let stack = stack.clone();
     let field = field.clone();
@@ -421,7 +435,7 @@ fn wire_open_page(
         let field = field.clone();
         glib::idle_add_local_once(move || {
             stack.set_visible_child_name(name);
-            crate::widgets::comment_entry::focus_at_end(&field);
+            crate::widgets::comment_entry::focus_field(&field, at);
         });
     });
 }
