@@ -158,19 +158,25 @@ fn the_preview_annotate_card_is_not_drawn_under_a_menu() {
             true,
         );
 
-        let bar = state(&win)
-            .and_then(|st| st.chrome().menubar.clone())
-            .expect("an in-window menu bar off macOS");
-        let menu = first_menu(bar.upcast_ref()).expect("the menu bar holds its menus");
-        assert_menu_veils(
-            || {
-                menu.popup();
-                menu.clone().upcast()
-            },
-            &card,
-            "Annotate (menu bar)",
-            true,
-        );
+        // macOS has no in-window menu bar: its Edit menu is the system NSMenu, which no
+        // GTK popover hook sees (MANUAL-TEST 17.82 records that difference).
+        if let Some(bar) = state(&win).and_then(|st| st.chrome().menubar.clone()) {
+            let menu = first_menu(bar.upcast_ref()).expect("the menu bar holds its menus");
+            assert_menu_veils(
+                || {
+                    menu.popup();
+                    menu.clone().upcast()
+                },
+                &card,
+                "Annotate (menu bar)",
+                true,
+            );
+        } else {
+            if !cfg!(target_os = "macos") {
+                panic!("an in-window menu bar off macOS");
+            }
+            println!("SKIPPED [TDD 17.82]: the menu-bar half; macOS menus are the system's");
+        }
         assert!(buf.has_selection(), "the selection is untouched");
     });
 }
