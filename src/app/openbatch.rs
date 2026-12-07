@@ -144,11 +144,7 @@ fn report_unmatched(app: &Application, patterns: &[String]) {
     if patterns.is_empty() {
         return;
     }
-    let window = app
-        .active_window()
-        .or_else(|| app.windows().into_iter().next())
-        .and_then(|w| w.downcast::<gtk::ApplicationWindow>().ok());
-    if let Some(window) = window {
+    if let Some(window) = super::setup::front_window(app) {
         crate::window::show_unmatched_patterns_notice(&window, patterns);
     }
 }

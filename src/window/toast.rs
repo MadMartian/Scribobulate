@@ -342,7 +342,7 @@ pub(crate) fn show_unmatched_patterns_notice(window: &ApplicationWindow, pattern
 }
 
 /// The reader's keymap was not read, or some of its entries were not applied
-/// (TDD 28.5): one notice, on the first window, with the details in the log
+/// (TDD 28.5): one notice, in the window in front, with the details in the log
 /// (SCHEMA § Keymap file). A timed notice, CAM Status-notice row 3. The
 /// text quotes nothing from the file (the log does, escaped), and is shown as plain
 /// text.

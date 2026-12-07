@@ -311,32 +311,59 @@ pub(crate) fn register_accelerators(app: &Application) {
 }
 
 /// Read the reader's keymap and put the merged keymap in force, then queue its one
-/// status-bar notice (if any) for the first window (SCHEMA § Keymap file).
+/// status-bar notice (if any) for the window in front once the launch's windows exist
+/// (SCHEMA § Keymap file).
 fn install_keymap(app: &Application) {
-    let names = super::command_names();
-    let known = |name: &str| names.iter().any(|n| n == name);
-    let Some(notice) = crate::keymap::load::install_for_startup(&known) else {
+    let Some(notice) = crate::keymap::load::install_for_startup(&super::command_label) else {
         return;
     };
-    // The first window is built after startup; tell the reader there.
+    show_keymap_notice_once_windows_exist(app, notice);
+}
+
+/// Show `notice` in the window in front ([`front_window`]) as soon as the launch has
+/// built its windows. The windows are built after startup, so this waits for the first
+/// document window and then for idle.
+///
+/// Not on that first window: a session restore builds ALL its windows in one
+/// synchronous pass, so by idle the first one built sits at the bottom of the stack and
+/// the last one is in front. Telling the first one put the notice behind the reader
+/// (measured on Linux with a window manager, and seen on macOS with eight windows).
+fn show_keymap_notice_once_windows_exist(app: &Application, notice: String) {
     let handler: std::rc::Rc<std::cell::Cell<Option<glib::SignalHandlerId>>> =
         std::rc::Rc::default();
     let slot = std::rc::Rc::clone(&handler);
     let id = app.connect_window_added(move |app, window| {
-        // The first DOCUMENT window: anything else added first keeps the wait going.
-        let Ok(window) = window.clone().downcast::<gtk::ApplicationWindow>() else {
+        // A DOCUMENT window: anything else added first keeps the wait going.
+        if !window.is::<ApplicationWindow>() {
             return;
-        };
+        }
         if let Some(id) = slot.take() {
             app.disconnect(id);
         }
         let notice = notice.clone();
-        // After the window's own construction finishes, so its status bar exists.
+        let app = app.downgrade();
+        // After the launch's construction finishes, so every window and its status bar
+        // exists.
         glib::idle_add_local_once(move || {
-            crate::window::show_keymap_notice(&window, &notice);
+            if let Some(window) = app.upgrade().as_ref().and_then(front_window) {
+                crate::window::show_keymap_notice(&window, &notice);
+            }
         });
     });
     handler.set(Some(id));
+}
+
+/// The window the reader is looking at, where a notice about the whole application
+/// goes: GTK's active window — the most recently focused, or, before any window has
+/// been focused, the most recently added — else any document window.
+pub(super) fn front_window(app: &Application) -> Option<ApplicationWindow> {
+    app.active_window()
+        .and_downcast::<ApplicationWindow>()
+        .or_else(|| {
+            app.windows()
+                .into_iter()
+                .find_map(|w| w.downcast::<ApplicationWindow>().ok())
+        })
 }
 
 /// GApplication `activate`: a bare launch/re-activation with no file arguments.
@@ -508,5 +535,45 @@ mod gtk_integration_tests {
             !active.needs_render.get() && active.split.preview_scroller().is_some(),
             "the active tab must be re-rendered in place, never re-armed"
         );
+    }
+
+    /// **A keymap's notice is shown in the window in front, not the first one built
+    /// (TDD 28.5).** Three windows are built in one pass, as a session restore builds
+    /// them; with no window focused yet, the one in front is the last built.
+    /// Mutation: showing on the window `window-added` reported (the first built) puts
+    /// the notice on `first` and fails both assertions.
+    #[gtktest::test]
+    fn a_keymap_notice_goes_to_the_window_in_front() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let notice = "Keymap moved 1 shortcut; see the log.";
+        let app = crate::window::testkit::test_app_suffixed("keymapnotice");
+        show_keymap_notice_once_windows_exist(&app, notice.to_string());
+        let windows: Vec<ApplicationWindow> = ["first", "second", "last"]
+            .into_iter()
+            .map(|title| new_window(&app, title, "body\n", None))
+            .collect();
+        let front = front_window(&app).expect("a window in front");
+        let shows = |w: &ApplicationWindow| {
+            winstate::chrome(w)
+                .is_some_and(|ch| ch.status.borrow().label_text().contains("Keymap moved"))
+        };
+        assert!(
+            crate::docio::settle(|| windows.iter().any(shows)),
+            "the notice is shown somewhere"
+        );
+        assert!(shows(&front), "the notice is in the window in front");
+        assert_eq!(
+            windows.iter().filter(|w| shows(w)).count(),
+            1,
+            "and only there"
+        );
+        if front != windows[2] {
+            // A windowing system that focuses windows itself may have moved the front;
+            // the routing rule above still held, but the restore shape was not tested.
+            println!(
+                "SKIPPED [28.5]: the windowing system put {front:?} in front, not the last built"
+            );
+        }
+        crate::window::testkit::teardown(windows, front);
     }
 }

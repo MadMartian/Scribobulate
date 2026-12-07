@@ -10,6 +10,18 @@ fn known(name: &str) -> bool {
     crate::app::command_names().iter().any(|n| n == name)
 }
 
+fn label(name: &str) -> Option<String> {
+    crate::app::command_label(name)
+}
+
+/// The log's wording on `platform`, with the real command labels.
+fn words(platform: Platform) -> Wording<'static> {
+    Wording {
+        platform,
+        label: &label,
+    }
+}
+
 fn linux(text: &str) -> Result<String, KeystrokeError> {
     to_gtk(text, Platform::Linux)
 }
@@ -163,6 +175,132 @@ fn unreadable_keystrokes_are_refused() {
     assert_eq!(linux(&long), Err(KeystrokeError::TooLong));
 }
 
+// ── the way back: keystrokes as the reader writes them (the keymap's log) ──────
+
+/// The log writes a keystroke as `keymap.toml` does, not as GTK spells it.
+#[test]
+fn a_keystroke_is_written_back_as_a_keymap_file_writes_it() {
+    let w = spelling::to_written;
+    assert_eq!(w("<Control>s", Platform::Linux), "Ctrl+S");
+    assert_eq!(w("<Control><Shift>f", Platform::Windows), "Ctrl+Shift+F");
+    assert_eq!(w("<Control><Alt>r", Platform::Linux), "Ctrl+Alt+R");
+    assert_eq!(w("<Shift><Meta>j", Platform::Mac), "Cmd+Shift+J");
+    assert_eq!(w("<Control><Meta>f", Platform::Mac), "Cmd+Ctrl+F");
+    assert_eq!(w("<Alt><Meta>s", Platform::Mac), "Cmd+Option+S");
+    assert_eq!(w("<Super>s", Platform::Linux), "Super+S");
+    assert_eq!(w("<Control>Page_Down", Platform::Linux), "Ctrl+Page Down");
+    assert_eq!(w("<Control>KP_Multiply", Platform::Linux), "Ctrl+Num*");
+    assert_eq!(w("<Control>KP_5", Platform::Linux), "Ctrl+Num5");
+    assert_eq!(w("<Control>asterisk", Platform::Linux), "Ctrl+*");
+    assert_eq!(w("<Control>plus", Platform::Linux), "Ctrl++");
+    assert_eq!(w("<Control>bracketleft", Platform::Linux), "Ctrl+[");
+    assert_eq!(w("<Control>ssharp", Platform::Linux), "Ctrl+ß");
+    assert_eq!(w("<Shift>F7", Platform::Linux), "Shift+F7");
+    assert_eq!(w("XF86Back", Platform::Linux), "Back");
+    assert_eq!(w("<Control>space", Platform::Linux), "Ctrl+Space");
+    // Not an accelerator the keymap could hold: unchanged, not guessed at.
+    assert_eq!(
+        w("<Control>NoSuchKey", Platform::Linux),
+        "<Control>NoSuchKey"
+    );
+}
+
+/// What the log writes reads back as the same keystroke: every shipped keystroke on
+/// every platform survives the round trip, so the reader can paste a log line's key
+/// into their file.
+#[test]
+fn a_written_back_keystroke_reads_as_the_same_keystroke() {
+    let extra = ["<Control>ssharp", "<Control>KP_5", "<Control>space"];
+    for platform in Platform::ALL {
+        let keymap = shipped(platform);
+        let accels = keymap
+            .entries()
+            .flat_map(|(_, keys)| keys.iter().map(String::as_str))
+            .chain(extra);
+        for accel in accels {
+            let written = spelling::to_written(accel, platform);
+            assert_eq!(
+                to_gtk(&written, platform).as_deref(),
+                Ok(accel),
+                "{platform:?}: {accel} was written {written}"
+            );
+        }
+    }
+}
+
+/// Every command a keymap may name has a label for the log to use.
+#[test]
+fn every_command_has_a_label() {
+    for name in crate::app::command_names() {
+        assert!(
+            label(&name).is_some_and(|l| !l.is_empty()),
+            "{name} has no label"
+        );
+    }
+    assert_eq!(label("win.format::h2").as_deref(), Some("Heading 2"));
+    assert_eq!(label("win.nosuch"), None);
+}
+
+/// The log names keys as the reader writes them and commands as the menus label them
+/// (with the name the file uses beside it), on each platform in that platform's terms.
+#[test]
+fn the_log_words_problems_in_the_readers_terms() {
+    let moved = merge(r#""win.reload" = ["Ctrl+S"]"#);
+    assert_eq!(
+        moved.problems[0].describe(&words(Platform::Linux)),
+        "Ctrl+S now invokes Reload (\"win.reload\") and no longer Save (\"win.save\")"
+    );
+    let shared = merge(
+        r#"
+"win.copy-document" = ["Ctrl+Alt+R"]
+"win.find" = ["ctrl+alt+r"]
+"#,
+    );
+    assert_eq!(
+        shared.problems[0].describe(&words(Platform::Linux)),
+        "Ctrl+Alt+R is given to Copy Document (\"win.copy-document\"), Find (\"win.find\"); \
+         none of them gets it"
+    );
+    let bad = merge(r#""win.go-to-line" = ["Ctrl+Bogus"]"#);
+    assert!(
+        bad.problems[0]
+            .describe(&words(Platform::Linux))
+            .starts_with("Go To Line (\"win.go-to-line\"): \"Ctrl+Bogus\" is "),
+        "{:?}",
+        bad.problems
+    );
+    let unknown = merge(r#""win.nosuch" = ["Ctrl+Alt+R"]"#);
+    assert_eq!(
+        unknown.problems[0].describe(&words(Platform::Linux)),
+        "\"win.nosuch\": no command has that name"
+    );
+
+    let mac = resolve(
+        &shipped(Platform::Mac),
+        Some(Ok(r#"
+"win.reload" = ["Cmd+S"]
+"win.copy-document" = ["Shift+Cmd+J"]
+"win.find" = ["Cmd+Shift+J"]
+"#
+        .to_string())),
+        Platform::Mac,
+        &known,
+    );
+    let lines: Vec<String> = mac
+        .problems
+        .iter()
+        .map(|p| p.describe(&words(Platform::Mac)))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "Cmd+Shift+J is given to Copy Document (\"win.copy-document\"), Find (\"win.find\"); \
+             none of them gets it",
+            "Cmd+S now invokes Reload (\"win.reload\") and no longer Save (\"win.save\")",
+        ]
+    );
+}
+
 // ── echo ──────────────────────────────────────────────────────────────────
 
 #[test]
@@ -222,7 +360,7 @@ fn every_problem_message_escapes_what_it_quotes() {
             | Problem::SharedInFile { .. }
             | Problem::Displaced { .. } => {}
         }
-        let shown = p.to_string();
+        let shown = p.describe(&words(Platform::Linux));
         assert!(
             !shown.contains('\n') && !shown.contains('\u{202E}'),
             "{shown:?}"
@@ -408,7 +546,9 @@ fn an_unquoted_command_name_is_explained() {
         "{:?}",
         out.problems
     );
-    assert!(out.problems[0].to_string().contains("quotes"));
+    assert!(out.problems[0]
+        .describe(&words(Platform::Linux))
+        .contains("quotes"));
 }
 
 /// A byte-order mark is not part of the text.
@@ -693,19 +833,19 @@ fn startup_reads_the_readers_file_over_the_shipped_keymap() {
     let path = dir.path().join("keymap.toml");
     let base = shipped(Platform::Linux);
 
-    let (keymap, notice) = load::startup_keymap(Some(&path), Platform::Linux, &known);
+    let (keymap, notice) = load::startup_keymap(Some(&path), Platform::Linux, &label);
     assert_eq!((keymap, notice), (base.clone(), None), "no file");
 
     std::fs::write(&path, "\"win.reload\" = [\"Ctrl+Alt+R\"]\n").unwrap();
-    let (keymap, notice) = load::startup_keymap(Some(&path), Platform::Linux, &known);
+    let (keymap, notice) = load::startup_keymap(Some(&path), Platform::Linux, &label);
     assert_eq!(keymap.primary("win.reload"), Some("<Control><Alt>r"));
     assert_eq!(notice, None);
 
     std::fs::write(&path, b"\xff").unwrap();
-    let (keymap, notice) = load::startup_keymap(Some(&path), Platform::Linux, &known);
+    let (keymap, notice) = load::startup_keymap(Some(&path), Platform::Linux, &label);
     assert_eq!(keymap, base);
     assert_eq!(notice.as_deref(), Some(NOT_READ_NOTICE));
 
-    let (keymap, notice) = load::startup_keymap(None, Platform::Linux, &known);
+    let (keymap, notice) = load::startup_keymap(None, Platform::Linux, &label);
     assert_eq!((keymap, notice), (base, None), "no configuration directory");
 }

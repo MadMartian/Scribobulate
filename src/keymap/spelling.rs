@@ -10,6 +10,12 @@
 //! The output is **canonical**: modifiers in one fixed order, the key lower-cased, so
 //! two spellings of one keystroke (`ctrl+s`, `Control+S`; `Ctrl+=`, `Ctrl+equal`) come
 //! out as one string, and comparing strings is comparing keystrokes.
+//!
+//! [`to_written`] is the way back: a canonical accelerator in the keymap file's own
+//! spelling (`<Control>s` → `Ctrl+S`, `<Shift><Meta>j` → `Cmd+Shift+J` on macOS), for
+//! the keymap's log, whose reader is the person writing `keymap.toml`. It is not the
+//! menus' spelling (`app::accel_hint`, `⇧⌘J` on macOS), which a reader cannot paste back
+//! into the file.
 
 use crate::accel::Platform;
 use gtk::gdk;
@@ -43,6 +49,50 @@ impl Mods {
             (self.alt, "<Alt>"),
             (self.super_, "<Super>"),
             (self.meta, "<Meta>"),
+        ] {
+            if on {
+                s.push_str(name);
+            }
+        }
+        s
+    }
+
+    /// The modifiers [`Mods::gtk_prefix`] wrote at the front of `accel`, and the key's
+    /// name after them.
+    fn from_gtk_prefix(mut accel: &str) -> (Self, &str) {
+        let mut mods = Mods::default();
+        while let Some(rest) = accel.strip_prefix('<') {
+            let Some((name, after)) = rest.split_once('>') else {
+                break;
+            };
+            match name {
+                "Control" => mods.control = true,
+                "Shift" => mods.shift = true,
+                "Alt" => mods.alt = true,
+                "Super" => mods.super_ = true,
+                "Meta" => mods.meta = true,
+                _ => break,
+            }
+            accel = after;
+        }
+        (mods, accel)
+    }
+
+    /// The keymap file's spelling, `Name+` per modifier, in the order the shipped
+    /// files write them: the platform's command modifier first (`Cmd+Shift+O`,
+    /// `Ctrl+Shift+F`), then Shift, then Alt (Option on macOS). Each name reads back
+    /// through [`modifier`] as the same modifier on `platform`.
+    fn written_prefix(self, platform: Platform) -> String {
+        let mac = platform == Platform::Mac;
+        let mut s = String::new();
+        for (on, name) in [
+            // GTK's `<Meta>` is `Cmd` only on macOS. Elsewhere `Cmd` means Super and
+            // nothing the keymap reads makes a Meta, so GTK's word stands.
+            (self.meta, if mac { "Cmd+" } else { "Meta+" }),
+            (self.control, "Ctrl+"),
+            (self.shift, "Shift+"),
+            (self.alt, if mac { "Option+" } else { "Alt+" }),
+            (self.super_, "Super+"),
         ] {
             if on {
                 s.push_str(name);
@@ -111,37 +161,47 @@ fn modifier(name: &str, platform: Platform) -> Option<Mods> {
 }
 
 /// Readable key names that keysyms spell differently. Matched case-insensitively,
-/// with spaces and underscores ignored (`Page Down`, `PageDown`, `page_down`).
+/// with spaces and underscores ignored (`Page Down`, `PageDown`, `page_down`). The
+/// FIRST name listed for a keysym is the one [`to_written`] writes, spelt as SCHEMA §
+/// Keymap file prints it.
 const NAMED_KEYS: &[(&str, &str)] = &[
-    ("pageup", "Page_Up"),
-    ("pagedown", "Page_Down"),
-    ("pgup", "Page_Up"),
-    ("pgdn", "Page_Down"),
-    ("left", "Left"),
-    ("right", "Right"),
-    ("up", "Up"),
-    ("down", "Down"),
-    ("home", "Home"),
-    ("end", "End"),
-    ("insert", "Insert"),
-    ("delete", "Delete"),
-    ("del", "Delete"),
-    ("backspace", "BackSpace"),
-    ("space", "space"),
-    ("tab", "Tab"),
-    ("enter", "Return"),
-    ("return", "Return"),
-    ("escape", "Escape"),
-    ("esc", "Escape"),
-    ("back", "XF86Back"),
-    ("forward", "XF86Forward"),
-    ("num*", "KP_Multiply"),
-    ("num+", "KP_Add"),
-    ("num-", "KP_Subtract"),
-    ("num/", "KP_Divide"),
-    ("num.", "KP_Decimal"),
-    ("numenter", "KP_Enter"),
+    ("Page Up", "Page_Up"),
+    ("Page Down", "Page_Down"),
+    ("PgUp", "Page_Up"),
+    ("PgDn", "Page_Down"),
+    ("Left", "Left"),
+    ("Right", "Right"),
+    ("Up", "Up"),
+    ("Down", "Down"),
+    ("Home", "Home"),
+    ("End", "End"),
+    ("Insert", "Insert"),
+    ("Delete", "Delete"),
+    ("Del", "Delete"),
+    ("Backspace", "BackSpace"),
+    ("Space", "space"),
+    ("Tab", "Tab"),
+    ("Enter", "Return"),
+    ("Return", "Return"),
+    ("Escape", "Escape"),
+    ("Esc", "Escape"),
+    ("Back", "XF86Back"),
+    ("Forward", "XF86Forward"),
+    ("Num*", "KP_Multiply"),
+    ("Num+", "KP_Add"),
+    ("Num-", "KP_Subtract"),
+    ("Num/", "KP_Divide"),
+    ("Num.", "KP_Decimal"),
+    ("NumEnter", "KP_Enter"),
 ];
+
+/// A key's name folded for matching: lower case, spaces and underscores dropped.
+fn fold(name: &str) -> String {
+    name.chars()
+        .filter(|c| *c != ' ' && *c != '_')
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
 
 /// The keyval a key's text names, or `None`.
 fn keyval(text: &str) -> Option<gdk::Key> {
@@ -155,12 +215,8 @@ fn keyval(text: &str) -> Option<gdk::Key> {
         let key = unsafe { gdk::Key::from_glib(raw) };
         return Some(key.to_lower());
     }
-    let folded: String = text
-        .chars()
-        .filter(|c| *c != ' ' && *c != '_')
-        .collect::<String>()
-        .to_ascii_lowercase();
-    if let Some((_, sym)) = NAMED_KEYS.iter().find(|(name, _)| *name == folded) {
+    let folded = fold(text);
+    if let Some((_, sym)) = NAMED_KEYS.iter().find(|(name, _)| fold(name) == folded) {
         return gdk::Key::from_name(*sym);
     }
     if let Some(digit) = folded.strip_prefix("num") {
@@ -261,4 +317,39 @@ pub(crate) fn to_gtk(text: &str, platform: Platform) -> Result<String, Keystroke
         return Err(KeystrokeError::UnknownKey);
     }
     Ok(format!("{}{name}", mods.gtk_prefix()))
+}
+
+/// A canonical accelerator ([`to_gtk`]'s output, as the keymap holds it) in the keymap
+/// file's own spelling on `platform`: `<Control>s` → `Ctrl+S`, `<Control>Page_Down` →
+/// `Ctrl+Page Down`, `<Control>asterisk` → `Ctrl+*`, `<Shift><Meta>j` → `Cmd+Shift+J`
+/// on macOS. [`to_gtk`] reads what it writes back as the same accelerator.
+///
+/// Text that is not a canonical accelerator comes back unchanged rather than guessed
+/// at; the keymap holds none.
+pub(crate) fn to_written(accel: &str, platform: Platform) -> String {
+    let (mods, name) = Mods::from_gtk_prefix(accel);
+    let Some(key) = gdk::Key::from_name(name) else {
+        return accel.to_string();
+    };
+    format!(
+        "{}{}",
+        mods.written_prefix(platform),
+        written_key(key, name)
+    )
+}
+
+/// How a person writes `key`, whose keysym name is `name`, in a keymap file.
+fn written_key(key: gdk::Key, name: &str) -> String {
+    if let Some((written, _)) = NAMED_KEYS.iter().find(|(_, sym)| *sym == name) {
+        return (*written).to_string();
+    }
+    if let Some(digit) = name.strip_prefix("KP_").filter(|d| d.len() == 1) {
+        return format!("Num{digit}");
+    }
+    // A character key is written as its character, a letter in upper case as the key
+    // is printed (an upper-case letter never means Shift in a keymap).
+    match key.to_upper().to_unicode() {
+        Some(c) if !c.is_whitespace() && !c.is_control() => c.to_string(),
+        _ => name.to_string(),
+    }
 }
