@@ -317,11 +317,15 @@ fn a_menu_bar_item_taking_the_focus_as_the_menu_closes_gives_it_back() {
         until(Clock::Frame, "the formatting bar to come up", || {
             bar.is_mapped()
         });
-        let menubar = st
-            .chrome()
-            .menubar
-            .clone()
-            .expect("an in-window menu bar off macOS");
+        // macOS has no in-window menu bar (its menus are the system's), so there is no
+        // menu-bar item for the X11 crossing this test plants to land on.
+        let Some(menubar) = st.chrome().menubar.clone() else {
+            if !cfg!(target_os = "macos") {
+                panic!("an in-window menu bar off macOS");
+            }
+            println!("SKIPPED [TDD 9.42]: the menu-bar focus half; macOS menus are the system's");
+            return;
+        };
         let item = menubar.first_child().expect("the menu bar's first item");
 
         let menu = open_context_menu(editor.upcast_ref());
