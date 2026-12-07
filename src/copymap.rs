@@ -354,10 +354,16 @@ enum BranchKind {
     /// it crosses out. That gate runs over the whole subtree. Its `close` is a line
     /// terminator, as `Container`'s is.
     LineMarker,
-    /// A **paired inline construct** — emphasis/strong/link, an inline code span, a
-    /// `^sup^`/`~~s~~` script marker: two halves of a delimiter that must never be
-    /// separated.
+    /// A **paired inline construct** whose content is read verbatim or whose
+    /// delimiters collide with CriticMarkup's — an inline code span, a
+    /// `^sup^`/`~~s~~`/`==m==` script marker: two halves of a delimiter that must
+    /// never be separated, and nothing may be written between them.
     Paired,
+    /// A **paired inline construct over ordinary inline text** — emphasis, strong,
+    /// a link's text. Its delimiters must never be separated either, but a span
+    /// lying wholly inside its content splits nothing, so [`wrap_span`] enters it
+    /// rather than taking it whole (TDD 17.18).
+    Enterable,
     /// A **fenced code block**: paired exactly like `Paired`, plus one rule of its
     /// own — a closing fence only closes the block when it *begins a line*, so a
     /// selection that stops mid-line takes a newline before the fence.
@@ -368,11 +374,15 @@ impl BranchKind {
     /// Whether the delimiters are a matched pair that must never be split. Two
     /// consequences, both of "the pair is indivisible": [`resolve_node`]
     /// reconstructs the `close` on *any* crossing (so a copy out of the construct
-    /// is balanced, 2.8b), and [`wrap_span`] takes the construct WHOLE (so a
+    /// is balanced, 2.8b), and [`wrap_span`] takes the construct WHOLE when the
+    /// selection crosses it, or touches it at all unless it is `Enterable` (so a
     /// `{==…==}` annotation never lands between a `**`, a `` ` `` or a
     /// ```` ``` ```` and its partner).
     fn paired(self) -> bool {
-        matches!(self, BranchKind::Paired | BranchKind::Fence)
+        matches!(
+            self,
+            BranchKind::Paired | BranchKind::Enterable | BranchKind::Fence
+        )
     }
 
     /// Whether the construct's markers live in its inter-sibling gaps and are
@@ -863,7 +873,7 @@ impl Builder<'_> {
                 Construct::Heading | Construct::BlockQuote | Construct::Item => {
                     BranchKind::LineMarker
                 }
-                Construct::Emphasis | Construct::Strong | Construct::Link => BranchKind::Paired,
+                Construct::Emphasis | Construct::Strong | Construct::Link => BranchKind::Enterable,
                 _ => BranchKind::Container,
             },
             children,
@@ -1374,10 +1384,11 @@ pub(crate) fn cell_width(scripts: &BlockScripts, src_start: usize, kind: &RawKin
 
 /// The CLEANED-source byte span to WRAP for an annotation over buffer selection
 /// `[a, b)` (the CriticMarkup cleaned↔original mapping). Unlike [`resolve`] (which reconstructs balanced
-/// copy *text* and CLIPS inline content), this returns the OUTER source range: any
-/// inline construct — emphasis/strong/link, or an atomic code span — that the
-/// selection touches is included WHOLE, so wrapping the range in `{==…==}` can
-/// never split its `**`/`*`/`` ` ``/`[]()` delimiters. Block containers
+/// copy *text* and CLIPS inline content), this returns the OUTER source range: an
+/// emphasis/strong/link the selection crosses, and an atomic code span or tight
+/// construct it touches at all, is included WHOLE, so wrapping the range in
+/// `{==…==}` can never split its `**`/`*`/`` ` ``/`[]()` delimiters; a selection
+/// lying wholly inside an emphasis/strong/link's content stays inside it. Block containers
 /// (paragraph/list/heading) are recursed into, contributing only their touched
 /// content. `None` when the selection overlaps nothing.
 pub(crate) fn wrap_span(tree: &CopyTree, md: &str, a: i32, b: i32) -> Option<Range<usize>> {
@@ -1528,10 +1539,16 @@ fn wrap_span_node(md: &str, node: &Node, a: i32, b: i32) -> Option<Range<usize>>
         Node::Opaque { src, .. } => Some(src.clone()),
         Node::Branch { kind, children, .. } => {
             // A paired-delimiter construct (emphasis/strong/link, a code span, a
-            // fenced code block) is included WHOLE so its `**`/`*`/`[]()`/```` ``` ````
-            // never split; a container (paragraph/list) or a leading-marker block
-            // (heading/blockquote/item) recurses.
-            if kind.paired() {
+            // fenced code block) the selection CROSSES is included WHOLE so its
+            // `**`/`*`/`[]()`/```` ``` ```` never split. One over ordinary text that
+            // the selection lies wholly inside is entered instead: a span within its
+            // content splits no delimiter, and taking it whole would move an
+            // addition past the closer and make a replacement or deletion swallow
+            // text the reader never selected (TDD 17.18). A container
+            // (paragraph/list) or a leading-marker block (heading/blockquote/item)
+            // recurses.
+            let inside = *kind == BranchKind::Enterable && c0 <= a && b <= c1;
+            if kind.paired() && !inside {
                 let s = node.src();
                 Some(s.start..s.end)
             } else {
@@ -1548,10 +1565,22 @@ fn wrap_span_node(md: &str, node: &Node, a: i32, b: i32) -> Option<Range<usize>>
     }
 }
 
+/// An open tag in [`balance_source_span`]'s walk: the whole range to swallow when it
+/// is an emphasis, strong or link (`None` for any other tag), and its content so far.
+type OpenTag = (Option<Range<usize>>, Option<Range<usize>>);
+
+/// The smallest range covering `acc` (when there is one) and `r`.
+fn union(acc: Option<Range<usize>>, r: &Range<usize>) -> Range<usize> {
+    acc.map_or(r.clone(), |c| c.start.min(r.start)..c.end.max(r.end))
+}
+
 /// The EDITOR-pane sibling of [`wrap_span`]: expand a raw source-byte selection
 /// `[sel.start, sel.end)` outward until it cannot SPLIT an inline construct, so
 /// wrapping the result in `{==…==}` can never land between a `**`/`*`/`~~`/`` ` ``/
-/// `[]()` and its partner.
+/// `[]()` and its partner. A selection lying wholly inside an emphasis, strong or
+/// link text is left inside it (TDD 17.33): it splits nothing there. A code span or
+/// a tight construct is still swallowed on any touch — code is read verbatim, and
+/// a tight construct's `=`/`~`/`^` delimiters collide with CriticMarkup's own.
 ///
 /// **Why this is not [`wrap_span`].** `wrap_span` resolves a *rendered preview*
 /// selection and therefore needs a [`CopyTree`], whose construction routes through
@@ -1561,7 +1590,8 @@ fn wrap_span_node(md: &str, node: &Node, a: i32, b: i32) -> Option<Range<usize>>
 /// (ScrAP-66). The editor pane is the **identity render** (every source char IS a
 /// buffer char), so both of those would corrupt a tree built over it — silently, and
 /// exactly on the escaped/script text where offsets matter most. Hence the shared
-/// *rule* ("an inline construct the selection touches is included WHOLE") is applied
+/// *rule* ("an inline construct the selection crosses is included WHOLE; code and
+/// tight constructs on any touch") is applied
 /// here directly against pulldown's source ranges instead. Keep the two adjacent:
 /// if the boundary rule changes, it must change in BOTH.
 ///
@@ -1617,18 +1647,57 @@ pub(crate) fn balance_source_span(
                 next.end = next.end.max(src.end);
             }
         };
+        // Every open tag, innermost last: the whole range to swallow when it is an
+        // emphasis, strong or link the selection does not lie inside (`None` for
+        // any other tag), and its content — the union of every event inside it.
+        let mut open: Vec<OpenTag> = Vec::new();
         for (ev, src) in md.parse().into_offset_iter() {
-            // `into_offset_iter` reports a Start tag's range as the WHOLE construct
-            // (delimiters included), which is exactly the span to swallow.
-            if matches!(
-                &ev,
-                Event::Code(_)
-                    | Event::Start(
-                        Tag::Emphasis | Tag::Strong | Tag::Link { .. } | Tag::Image { .. }
-                    )
-            ) {
-                swallow(src, &mut next);
-                continue;
+            match &ev {
+                Event::Start(tag) => {
+                    for (_, content) in &mut open {
+                        *content = Some(union(content.take(), &src));
+                    }
+                    // `into_offset_iter` reports a Start tag's range as the WHOLE
+                    // construct (delimiters included), which is exactly the span to
+                    // swallow. An image shows no text to select inside: whole.
+                    if matches!(tag, Tag::Image { .. }) {
+                        swallow(src.clone(), &mut next);
+                    }
+                    let enterable = matches!(tag, Tag::Emphasis | Tag::Strong | Tag::Link { .. });
+                    open.push((enterable.then_some(src), None));
+                }
+                Event::End(_) => {
+                    if let Some((Some(whole), content)) = open.pop() {
+                        let inside =
+                            content.is_some_and(|c| c.start <= next.start && next.end <= c.end);
+                        if !inside {
+                            swallow(whole, &mut next);
+                        }
+                    }
+                }
+                // A code span is read verbatim: swallowed on any touch.
+                Event::Code(_) => {
+                    for (_, content) in &mut open {
+                        *content = Some(union(content.take(), &src));
+                    }
+                    swallow(src, &mut next);
+                }
+                // Every other leaf is content of the tags around it, and has no
+                // delimiters of its own to keep whole here (math is landing's).
+                Event::Text(_)
+                | Event::InlineMath(_)
+                | Event::DisplayMath(_)
+                | Event::Html(_)
+                | Event::InlineHtml(_)
+                | Event::FootnoteReference(_)
+                | Event::SoftBreak
+                | Event::HardBreak
+                | Event::Rule
+                | Event::TaskListMarker(_) => {
+                    for (_, content) in &mut open {
+                        *content = Some(union(content.take(), &src));
+                    }
+                }
             }
         }
         for outer in outers.outers() {

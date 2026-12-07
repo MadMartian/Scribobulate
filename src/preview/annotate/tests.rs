@@ -358,16 +358,32 @@ fn editor_selection_rejects_empty_comment_and_degenerate_range() {
 // ── an editor annotation must not split an inline construct ──
 
 #[test]
-fn ww_editor_selection_inside_strong_wraps_the_whole_construct() {
-    // The exact case: selecting "bol" inside `**bold**` used to
-    // produce `**{==bol==}{>>note<<}d**`, splitting the emphasis run.
+fn ww_editor_selection_inside_strong_stays_inside_it() {
+    // "bol" strictly inside `**bold**` splits no delimiter: `**{==bol==}{>>…<<}d**`
+    // is well-formed for every tool, so it is not widened (TDD 17.33).
     let src = "a **bold** b";
-    // chars 4..7 = "bol", strictly inside the `**` delimiters.
     match editor_highlight(src, 4, 7) {
-        Some(range) => {
-            assert_eq!(&src[range.clone()], "**bold**");
-            assert_eq!(range, 2..10);
-        }
+        Some(range) => assert_eq!(range, 4..7),
+        other => panic!("expected a highlight, got {other:?}"),
+    }
+}
+
+#[test]
+fn ww_editor_selection_crossing_strong_wraps_the_whole_construct() {
+    // chars 6..12 = "ld** b" — runs out of the bold run, so it must take it whole.
+    let src = "a **bold** b";
+    match editor_highlight(src, 6, 12) {
+        Some(range) => assert_eq!(&src[range], "**bold** b"),
+        other => panic!("expected a balanced highlight, got {other:?}"),
+    }
+}
+
+#[test]
+fn ww_editor_selection_starting_on_a_delimiter_wraps_the_whole_construct() {
+    // chars 3..7 = "*bol" — begins on the opening `**`'s second star.
+    let src = "a **bold** b";
+    match editor_highlight(src, 3, 7) {
+        Some(range) => assert_eq!(&src[range], "**bold**"),
         other => panic!("expected a balanced highlight, got {other:?}"),
     }
 }
@@ -413,14 +429,22 @@ fn ww_editor_selection_straddling_a_code_span_swallows_it_whole() {
 }
 
 #[test]
-fn ww_editor_selection_straddling_a_link_swallows_the_whole_target() {
-    // Splitting `[]()` would leave a dangling destination.
+fn ww_editor_selection_inside_link_text_stays_inside_it() {
     let src = "see [the docs](https://example.com) ok";
     // chars 6..12 = "he doc" — inside the link TEXT only.
     match editor_highlight(src, 6, 12) {
-        Some(range) => {
-            assert_eq!(&src[range], "[the docs](https://example.com)");
-        }
+        Some(range) => assert_eq!(&src[range], "he doc"),
+        other => panic!("expected a highlight, got {other:?}"),
+    }
+}
+
+#[test]
+fn ww_editor_selection_straddling_a_link_swallows_the_whole_target() {
+    // Splitting `[]()` would leave a dangling destination.
+    let src = "see [the docs](https://example.com) ok";
+    // chars 2..8 = "e [the" — runs into the link from before it.
+    match editor_highlight(src, 2, 8) {
+        Some(range) => assert_eq!(&src[range], "e [the docs](https://example.com)"),
         other => panic!("expected a highlight, got {other:?}"),
     }
 }
@@ -430,11 +454,15 @@ fn ww_editor_balancing_reaches_a_fixpoint_through_nesting() {
     // Swallowing the inner link must then straddle — and swallow — the outer
     // strong, which a single non-iterating pass would miss.
     let src = "x **a [link](u) b** y";
-    // chars 8..11 = "ink" — deep inside the nested link.
-    match editor_highlight(src, 8, 11) {
-        Some(range) => {
-            assert_eq!(&src[range], "**a [link](u) b**");
-        }
+    // chars 8..17 = "ink](u) b" — from inside the link to inside the strong's tail:
+    // the link is crossed, and swallowing it stays inside the strong.
+    match editor_highlight(src, 8, 17) {
+        Some(range) => assert_eq!(&src[range], "[link](u) b"),
+        other => panic!("expected a highlight, got {other:?}"),
+    }
+    // chars 8..21 = "ink](u) b** y" — crossing both: the link, then the strong.
+    match editor_highlight(src, 8, 21) {
+        Some(range) => assert_eq!(&src[range], "**a [link](u) b** y"),
         other => panic!("expected a highlight, got {other:?}"),
     }
 }
@@ -841,8 +869,8 @@ fn xx_cell_selection_translates_through_real_shift_table() {
 }
 
 #[test]
-fn xx_cell_selection_over_bold_wraps_the_whole_construct() {
-    // wrap_span must still balance **…** when the selection is cell-local.
+fn xx_cell_selection_inside_bold_stays_inside_it() {
+    // wrap_span enters **…** when the cell-local selection lies wholly inside it.
     let original = "| see **flat** here | x |\n| --- | --- |\n| y | z |\n";
     let ext = crate::annotate::extract(original);
     let cells = cell_products(&ext.cleaned);
@@ -857,7 +885,7 @@ fn xx_cell_selection_over_bold_wraps_the_whole_construct() {
             let range = target
                 .resolve(original)
                 .expect("the claim is in the source");
-            assert_eq!(&original[range], "**flat**");
+            assert_eq!(&original[range], "flat");
         }
         other => panic!("expected highlight, got {other:?}"),
     }
