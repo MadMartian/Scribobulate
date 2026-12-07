@@ -26,9 +26,11 @@
 #   xwd      x11-apps                      (x11-apps)       window capture
 #   magick   ImageMagick **7** (see below) 7.1.1-27 Q16     composite/crop/scale
 #   ffmpeg   ffmpeg (>= 4.3)               4.4.2            xfade + webp/gif
+#   cwebp    webp                          1.3.2            hold-frame re-key
+#   webpmux  webp                          1.3.2            hold-frame re-key
 #   the app  cargo build --release         —                target/release/scribobulate
 #
-#   sudo apt install xvfb xdotool x11-apps ffmpeg
+#   sudo apt install xvfb xdotool x11-apps ffmpeg webp
 #
 # ⚠ ImageMagick 7 is REQUIRED and apt alone is NOT enough on Ubuntu 22.04:
 #   the `imagemagick` package there is version **6**, which ships `convert` and
@@ -186,6 +188,8 @@ declare -A TOOL_PKG=(
   [xdotool]="apt install xdotool"
   [xwd]="apt install x11-apps"
   [ffmpeg]="apt install ffmpeg   (needs >= 4.3 for xfade, and a libwebp build)"
+  [cwebp]="apt install webp"
+  [webpmux]="apt install webp"
   [magick]="ImageMagick 7 — NOT apt's 'imagemagick', which is v6 and has no 'magick' binary; install IM7 from source or a PPA"
 )
 require() {
@@ -481,11 +485,69 @@ WEBP_Q=95              # WebP quality — the THRESHOLD for a clean drop shadow,
                        #      (~0.0197) while the streaks are plainly visible: the
                        #      error is tiny but STRUCTURED. Judge by eye or a lossless
                        #      control, never a global metric.
+                       #
+                       # HOLD FRAMES ARE RE-KEYED (rekey_holds, below). libwebp
+                       # encodes each hold after the first as a lossy delta blended
+                       # over the LAST CROSSFADE FRAME, so that frame's fade residue
+                       # (a ghost of the outgoing slide) persists for the whole
+                       # hold — the dedup keeps the bad frame on screen 2.2 s. Only
+                       # frame 1 is a keyframe. ffmpeg's libwebp_anim cannot force a
+                       # keyframe at a chosen frame, so encode() replaces each hold
+                       # afterwards with a standalone full-canvas encode (blend off)
+                       # of the pristine composite. Tell: `webpmux -info` shows a
+                       # long-duration frame with blend:yes. The GIF has no deltas
+                       # and needs none of this.
 XFADE_KIND=fade        # any ffmpeg xfade transition (fade|dissolve|slideleft…)
 # Final artifacts land in the tracked, versioned assets/ dir (the README points
 # here); the shots/ and frames/ scratch stays under git-ignored target/.
 WEBP="$ROOT/assets/splash.webp"
 GIF="$ROOT/assets/splash.gif"
+
+# rekey_holds — rebuild $WEBP so every hold frame is a standalone keyframe (see
+# "HOLD FRAMES ARE RE-KEYED" in WEBP_Q's notes). A hold is any frame whose
+# duration exceeds one frame interval (libwebp merges the identical hold frames
+# into one); the Nth hold is FRAME_ORDER[N]. Every other frame is copied through
+# with its own rect, duration, dispose and blend. The frames after a hold were
+# delta-coded against the lossy hold, so they now blend over a cleaner base: the
+# unchanged pixels they leave transparent show the pristine slide instead.
+quiet() {  # run "$@" silently (webpmux chats "Saved file" on stderr); show it on failure
+  local log; log="$("$@" 2>&1)" || { echo "$log" >&2; return 1; }
+}
+rekey_holds() {
+  require cwebp; require webpmux
+  local tmp="$OUT/rekey"; rm -rf "$tmp"; mkdir -p "$tmp"
+  local info; info="$(webpmux -info "$WEBP")"
+  local canvas; canvas="$(sed -n 's/^Canvas size: \([0-9]*\) x \([0-9]*\)$/\1x\2/p' <<<"$info")"
+  [ -n "$canvas" ] || { echo "rekey_holds: no canvas size in webpmux -info" >&2; return 1; }
+  local tick; tick="$(awk "BEGIN{print int(1000/$FPS)}")"
+
+  local args=() holds=0 n w h x y d disp blend
+  # Frame rows: "  n:  width height alpha x y duration dispose blend size compression"
+  while read -r n w h _ x y d disp blend _; do
+    n="${n%:}"
+    quiet webpmux -get frame "$n" "$WEBP" -o "$tmp/$n.webp" || return 1
+    local m=0 b=+b
+    [ "$disp" = background ] && m=1
+    [ "$blend" = no ] && b=-b
+    if (( d > tick )); then
+      (( holds < ${#FRAME_ORDER[@]} )) || { echo "rekey_holds: more holds than FRAME_ORDER" >&2; return 1; }
+      local f="${FRAME_ORDER[$holds]}"
+      magick "$FRAMES/$f.png" -filter Lanczos -resize "${canvas}!" -alpha off "$tmp/$f.png"
+      cwebp -quiet -q "$WEBP_Q" -preset drawing "$tmp/$f.png" -o "$tmp/$n.webp" || return 1
+      args+=(-frame "$tmp/$n.webp" "+$d+0+0+0-b")
+      holds=$((holds + 1))
+    else
+      args+=(-frame "$tmp/$n.webp" "+$d+$x+$y+$m$b")
+    fi
+  done < <(grep -E '^ *[0-9]+:' <<<"$info")
+
+  (( holds == ${#FRAME_ORDER[@]} )) || {
+    echo "rekey_holds: found $holds hold frames, expected ${#FRAME_ORDER[@]}" >&2; return 1; }
+  quiet webpmux "${args[@]}" -loop 0 -bgcolor 255,255,255,255 -o "$tmp/out.webp" || return 1
+  mv "$tmp/out.webp" "$WEBP"
+  rm -rf "$tmp"
+  echo "re-keyed $holds hold frames in $WEBP"
+}
 
 # encode — tween the keyframes with xfade and encode a looping WebP + GIF.
 # The cycle is FRAME_ORDER with the first frame appended (A B C D A) so the final
@@ -534,6 +596,7 @@ encode() {
   ffmpeg -y "${inputs[@]}" -filter_complex "${chain},fps=$FPS,format=yuva420p[out]" \
     -map "[out]" -t "$total" -c:v libwebp_anim -loop 0 -lossless 0 -q "$WEBP_Q" \
     -preset drawing "$WEBP" -loglevel error
+  rekey_holds || return 1
   echo "encoding GIF  -> $GIF (${total}s loop)"
   ffmpeg -y "${inputs[@]}" -filter_complex \
     "${chain},fps=$GIF_FPS[z];[z]split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3[out]" \
