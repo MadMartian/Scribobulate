@@ -310,21 +310,91 @@ fn interface_xml() -> String {
     )
 }
 
+use crate::app::commands::MAC_MODIFIER_GLYPHS;
+
+/// One keystroke's modifier keycaps respelled as macOS menus spell them: each is the
+/// glyph for the modifier it names (by its index in `words`, which pairs with
+/// [`MAC_MODIFIER_GLYPHS`]), all in the menus' order. `None` when a cap is not a
+/// modifier `words` knows, so the keystroke is left as GTK drew it.
+fn mac_modifier_caps(caps: &[String], words: &[String; 4]) -> Option<Vec<&'static str>> {
+    let mut idx = caps
+        .iter()
+        .map(|c| words.iter().position(|w| w == c))
+        .collect::<Option<Vec<_>>>()?;
+    idx.sort_unstable();
+    Some(idx.into_iter().map(|i| MAC_MODIFIER_GLYPHS[i]).collect())
+}
+
+/// On macOS, rewrite every keycap row in `root` so its modifiers read as the menus'
+/// ⌃⌥⇧⌘. `GtkShortcutLabel` draws `<Meta>` as ⌘ there but Shift, Ctrl and Alt as
+/// words (`Ctrl + ⌘ + F`), and has no property to change that, so the labels it built
+/// are respelled in place. Its words are GTK's own translations (`keyboard label`
+/// context, `gtk40` domain), matched as such so a non-English locale is respelled too.
+///
+/// A row is the label's children in order: `keycap` labels joined by `+` `dim-label`s
+/// into one keystroke, keystrokes split by any other `dim-label` (`/`). Every keycap of
+/// a keystroke but its last is a modifier.
+fn respell_mac_modifiers(root: &gtk::Widget) {
+    use gtk::prelude::*;
+    let tr = |w: &str| gtk::glib::dpgettext2(Some("gtk40"), "keyboard label", w).to_string();
+    let words = [tr("Ctrl"), tr("Alt"), tr("Shift"), "\u{2318}".to_string()];
+    let flush = |run: &mut Vec<gtk::Label>| {
+        if let Some((_key, mods)) = run.split_last() {
+            let caps: Vec<String> = mods.iter().map(|l| l.text().to_string()).collect();
+            if let Some(glyphs) = mac_modifier_caps(&caps, &words) {
+                for (l, g) in mods.iter().zip(glyphs) {
+                    l.set_text(g);
+                }
+            }
+        }
+        run.clear();
+    };
+    let mut stack = vec![root.clone()];
+    while let Some(w) = stack.pop() {
+        if !w.is::<gtk::ShortcutLabel>() {
+            let mut c = w.first_child();
+            while let Some(ch) = c {
+                c = ch.next_sibling();
+                stack.push(ch);
+            }
+            continue;
+        }
+        let mut run = Vec::new();
+        let mut c = w.first_child();
+        while let Some(ch) = c {
+            c = ch.next_sibling();
+            let Some(l) = ch.downcast_ref::<gtk::Label>() else {
+                continue;
+            };
+            if l.has_css_class("keycap") {
+                run.push(l.clone());
+            } else if l.text() != "+" {
+                flush(&mut run);
+            }
+        }
+        flush(&mut run);
+    }
+}
+
 /// Build a fresh `GtkShortcutsWindow` for one application window. Called once per
 /// window; `window::new_window` passes it to `set_help_overlay`, which owns it,
 /// creates the per-window `win.show-help-overlay` action, and hides (not
 /// destroys) it on close so it can reopen.
 pub(crate) fn make_shortcuts_window() -> gtk::ShortcutsWindow {
-    use gtk::prelude::ObjectExt;
+    use gtk::prelude::*;
     let builder = gtk::Builder::from_string(&interface_xml());
     // One re-layout, from a single page, in declaration order (see BUILD_MAX_HEIGHT).
     builder
         .object::<gtk::ShortcutsSection>("section")
         .expect("shortcuts section is defined in the interface XML")
         .set_property("max-height", MAX_HEIGHT); // GObject property; no typed setter below 4.14
-    builder
+    let window = builder
         .object::<gtk::ShortcutsWindow>("shortcuts")
-        .expect("shortcuts window is defined in the interface XML")
+        .expect("shortcuts window is defined in the interface XML");
+    if crate::accel::Platform::host() == crate::accel::Platform::Mac {
+        respell_mac_modifiers(window.upcast_ref());
+    }
+    window
 }
 
 #[cfg(test)]
@@ -344,6 +414,24 @@ mod tests {
     /// No group may be taller than MAX_GROUP_ROWS: the tallest group sets the
     /// window's minimum height, and the window cannot shrink below it (issue found
     /// at 22 rows → 1095 px, switcher off a laptop screen).
+    /// GTK's keycap words become the menus' glyphs, in the menus' order; anything
+    /// else leaves the keystroke as GTK drew it.
+    #[test]
+    fn mac_modifier_caps_respell_and_reorder() {
+        let words = ["Ctrl", "Alt", "Shift", "\u{2318}"].map(String::from);
+        let caps = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            mac_modifier_caps(&caps(&["Shift", "Alt", "\u{2318}"]), &words),
+            Some(vec!["\u{2325}", "\u{21E7}", "\u{2318}"])
+        );
+        assert_eq!(
+            mac_modifier_caps(&caps(&["Ctrl", "\u{2318}"]), &words),
+            Some(vec!["\u{2303}", "\u{2318}"])
+        );
+        assert_eq!(mac_modifier_caps(&caps(&[]), &words), Some(vec![]));
+        assert_eq!(mac_modifier_caps(&caps(&["Hyper"]), &words), None);
+    }
+
     #[test]
     fn no_shortcut_group_is_taller_than_the_cap() {
         let file: Vec<(&str, String)> = FILE_CMDS
@@ -752,6 +840,40 @@ mod gtk_integration_tests {
     }
 
     /// The interface XML must actually parse into a `GtkShortcutsWindow` (the 4.6
+    /// Every keycap a `GtkShortcutLabel` in `w` draws, as text.
+    fn keycap_texts(w: &gtk::Widget, inside: bool, out: &mut Vec<String>) {
+        let inside = inside || w.is::<gtk::ShortcutLabel>();
+        if inside {
+            if let Some(l) = w.downcast_ref::<gtk::Label>() {
+                out.push(l.text().to_string());
+            }
+        }
+        let mut c = w.first_child();
+        while let Some(ch) = c {
+            keycap_texts(&ch, inside, out);
+            c = ch.next_sibling();
+        }
+    }
+
+    /// On macOS the window draws modifiers as the menus do, ⇧ ⌃ ⌥ ⌘, never as the
+    /// words GTK's own keycaps use beside a ⌘ glyph (`Ctrl + ⌘ + F`).
+    #[gtktest::test]
+    fn macos_keycaps_spell_modifiers_as_menu_glyphs() {
+        if crate::accel::Platform::host() != crate::accel::Platform::Mac {
+            println!("SKIPPED [TDD 16.2]: modifier glyphs are the macOS spelling");
+            return;
+        }
+        let window = make_shortcuts_window();
+        let mut caps = Vec::new();
+        keycap_texts(window.upcast_ref(), false, &mut caps);
+        assert!(caps.iter().any(|c| c == "⌘"), "no ⌘ keycap in {caps:?}");
+        let words: Vec<&String> = caps
+            .iter()
+            .filter(|c| ["Shift", "Ctrl", "Alt", "Option", "Meta", "Super"].contains(&c.as_str()))
+            .collect();
+        assert!(words.is_empty(), "modifier words on macOS: {words:?}");
+    }
+
     /// Builder-XML construction path — a malformed group/section would make
     /// `builder.object` return `None`, so `make_shortcuts_window`'s `.expect`
     /// would panic here). Constructing it without a panic is the assertion.
