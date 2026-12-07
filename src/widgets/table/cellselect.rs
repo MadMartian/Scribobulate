@@ -65,6 +65,9 @@ pub(crate) fn make_cell_selectable(label: &Label) {
 
     // Press count of the press in progress, read by the drag handler.
     let presses = Rc::new(Cell::new(1));
+    // The word a double press selects, decided by our press handler (primary button
+    // only, Shift excluded) and applied after the label's own, which got it wrong.
+    let double_word: Rc<Cell<Option<(i32, i32)>>> = Rc::new(Cell::new(None));
     // Whether this press is one the label would drag out (so ours to take over), and
     // whether its drag has been taken yet.
     let armed = Rc::new(Cell::new(false));
@@ -81,19 +84,46 @@ pub(crate) fn make_cell_selectable(label: &Label) {
         armed,
         #[strong]
         taken,
+        #[strong]
+        double_word,
         move |gesture, n_press, x, y| {
             let shift = gesture
                 .current_event_state()
                 .contains(gdk::ModifierType::SHIFT_MASK);
+            let layout = label.layout();
             let (ox, oy) = label.layout_offsets();
-            let at = char_at(&label.layout(), ox, oy, x, y);
+            let at = char_at(&layout, ox, oy, x, y);
             let inside = press_inside_selection(label.selection_bounds(), at);
             presses.set(n_press);
             armed.set(takes_over(n_press, shift, inside));
             taken.set(false);
+            double_word.set(
+                (n_press == 2 && !shift)
+                    .then(|| double_press_word(&word_edges(&layout.text()), at)),
+            );
         }
     ));
     label.add_controller(click.clone());
+
+    // The label's own double press selects the word under the pointer AND its neighbour
+    // whenever the pointer is on a word's edge or the space beside it: GTK's
+    // `gtk_label_select_word` steps one character off the press position before looking
+    // for a word boundary (`gtk_label_move_forward_word` / `_backward_word`, GTK 4.6.9
+    // `gtklabel.c:4226-4294`, unchanged at 4.22.4), so a press at a word's end finds the
+    // NEXT word's end. Body text is a `GtkTextView` and does not do this. Connected after
+    // GTK's own handler on the same gesture (handlers run in connection order), so this
+    // replaces its selection in the same press, before anything paints or reads PRIMARY.
+    own_click.connect_pressed(glib::clone!(
+        #[weak]
+        label,
+        #[strong]
+        double_word,
+        move |_, _, _, _| {
+            if let Some((lo, hi)) = double_word.take() {
+                label.select_region(lo, hi);
+            }
+        }
+    ));
 
     let drag = GestureDrag::new();
     drag.set_button(gdk::BUTTON_PRIMARY);
@@ -303,6 +333,14 @@ pub(crate) fn drag_selection(
 
 pub(crate) use crate::words::word_edges;
 
+/// What a double press at character position `at` selects, as `(anchor, end)` for
+/// `gtk_label_select_region`: the word containing it, or the gap between words it sits
+/// in, never a neighbour as well (TDD 2.9a). The same word a double-press drag starts
+/// from ([`drag_selection`]), so pressing and then dragging never jumps.
+pub(crate) fn double_press_word(words: &[WordEdge], at: usize) -> (i32, i32) {
+    drag_selection(2, at, at, words)
+}
+
 /// The word containing position `at`: back to the nearest word start at or before it,
 /// forward to the nearest word end at or after it. A position between words answers
 /// the gap it sits in, as GTK's label does.
@@ -328,6 +366,35 @@ mod tests {
         drag_selection, drag_step, point_in, press_inside_selection, takes_over,
         word_edges as edges, DragEffects, DragStep,
     };
+
+    /// TDD 2.9a: a double press on a word's edge, or on the single space beside it,
+    /// selects that one word — never its neighbour as well, which is what GTK's own label
+    /// selects there (MEASURED, Linux 4.6.9: the right half of `brown`'s `n` in
+    /// `quick brown fox jumps` selected `brown fox`).
+    #[test]
+    fn a_double_press_on_a_words_edge_selects_only_that_word() {
+        let words = edges("quick brown fox jumps");
+        for (at, want, what) in [
+            (8, (6, 11), "inside `brown`"),
+            (
+                11,
+                (6, 11),
+                "`brown`'s end (right half of `n`, left half of the space)",
+            ),
+            (6, (6, 11), "`brown`'s start (left half of `b`)"),
+            (12, (12, 15), "the right half of the space: `fox`"),
+            (21, (16, 21), "the cell's last word's end"),
+            (0, (0, 5), "the cell's start"),
+        ] {
+            assert_eq!(super::double_press_word(&words, at), want, "{what}");
+        }
+        let words = edges("lazy dog, sleeps");
+        assert_eq!(
+            super::double_press_word(&words, 8),
+            (5, 8),
+            "`dog`'s end, before the comma"
+        );
+    }
 
     /// A double-press in the gap between two words selects the gap, as GTK's label does,
     /// not both neighbouring words.
@@ -552,6 +619,75 @@ mod gtk_integration_tests {
         // by the NEXT claim — a later test focusing a label — as a dead widget
         // (`gtk_widget_queue_draw: assertion 'GTK_IS_WIDGET (widget)' failed`, fatal
         // under the suite's criticals; measured, intermittent on CI).
+        label.select_region(0, 0);
+    }
+
+    /// TDD 2.9a: the cell's double press replaces the selection the label's own handler
+    /// made with the one word under the press. GTK's handler on the label's click gesture
+    /// is blocked here (it reads the press's real event, which an emitted signal has
+    /// not got) and its two-word result is planted instead, so this checks exactly what
+    /// the cell adds: a handler that runs after GTK's, on GTK's gesture, and corrects it.
+    ///
+    /// Mutation: drop the `own_click.connect_pressed` handler and the planted two words
+    /// stay; drop the `n_press == 2` gate and the single press below changes the
+    /// selection.
+    #[gtktest::test]
+    fn a_double_press_on_a_words_edge_leaves_only_that_word_selected() {
+        let label = Label::new(Some("alpha beta gamma"));
+        make_cell_selectable(&label);
+        let clicks = gestures::<GestureClick>(&label);
+        let (ours, own) = (&clicks[0], &clicks[1]);
+        // GTK's own handlers on its gesture carry the label as their data.
+        // SAFETY: valid instance and data pointers; matching on data only.
+        let blocked = unsafe {
+            use gtk::glib::translate::ToGlibPtr;
+            gtk::glib::gobject_ffi::g_signal_handlers_block_matched(
+                own.as_ptr() as *mut _,
+                gtk::glib::gobject_ffi::G_SIGNAL_MATCH_DATA,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                ToGlibPtr::<*mut gtk::ffi::GtkLabel>::to_glib_none(&label).0 as *mut _,
+            )
+        };
+        assert!(
+            blocked > 0,
+            "precondition: GTK's own handlers were found and blocked"
+        );
+
+        // The left half of the space after `alpha`: the press position is `alpha`'s end.
+        let layout = label.layout();
+        let (ox, oy) = label.layout_offsets();
+        let space = layout.index_to_pos(5);
+        let x = f64::from(ox) + f64::from(space.x()) / f64::from(gtk::pango::SCALE) + 0.5;
+        let y = f64::from(oy)
+            + f64::from(space.y() + space.height() / 2) / f64::from(gtk::pango::SCALE);
+        assert_eq!(
+            super::char_at(&layout, ox, oy, x, y),
+            5,
+            "precondition: the press is at `alpha`'s end"
+        );
+
+        let press = |n: i32| {
+            for g in [ours, own] {
+                g.emit_by_name::<()>("pressed", &[&n, &x, &y]);
+            }
+        };
+        label.select_region(0, 10); // GTK's answer to a double press there: `alpha beta`
+        press(1);
+        assert_eq!(
+            label.selection_bounds(),
+            Some((0, 10)),
+            "a single press is GTK's alone"
+        );
+        press(2);
+        assert_eq!(
+            label.selection_bounds(),
+            Some((0, 5)),
+            "a double press at a word's end must leave that word alone selected"
+        );
+        // Release PRIMARY before the label dies (see the test above).
         label.select_region(0, 0);
     }
 

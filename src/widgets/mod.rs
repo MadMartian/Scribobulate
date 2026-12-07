@@ -43,6 +43,7 @@ use gtk::prelude::*;
 pub(crate) mod comment_entry;
 pub(crate) mod disclosure;
 pub(crate) mod floating_card;
+pub(crate) mod menuveil;
 pub(crate) mod motionpref;
 pub(crate) mod rule;
 pub(crate) mod spotlight;

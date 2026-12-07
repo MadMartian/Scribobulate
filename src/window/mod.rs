@@ -41,6 +41,8 @@ mod filter_escape_tests;
 mod find;
 mod foldreveal;
 mod foldsplice;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod menuveil_tests;
 mod outline_nav;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod outline_reload_tests;

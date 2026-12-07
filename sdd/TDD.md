@@ -18,7 +18,7 @@
 | 14 | Show Unsafe Images | 14.1 – 14.10 |
 | 15 | Tabbed documents | 15.1 – 15.23 |
 | 16 | Keyboard-shortcuts help & status surfaces | 16.1 – 16.19 |
-| 17 | Annotation & review (CriticMarkup) | 17.1 – 17.81 |
+| 17 | Annotation & review (CriticMarkup) | 17.1 – 17.82 |
 | 18 | Preview reading themes | 18.1 – 18.64 |
 | 19 | Local document-link navigation | 19.1 – 19.13 |
 | 20 | Annotations viewer | 20.1 – 20.25 |
@@ -3415,6 +3415,13 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **When** Find, Enter or Find Next selects a match in the preview
 - **Then** the Annotate pop-up does not open over the match, and one already open over an earlier selection closes
 - **And** a selection the reader then makes still raises the pop-up as in 17.79
+
+### 17.82 A selection's pop-up is not drawn under an open menu
+- **Given** a selection's pop-up up over the document — the Annotate pop-up over a preview selection (17.79), or the editor's formatting pop-up
+- **When** the reader opens a menu of the same window: the right-click menu, or a menu of the menu bar
+- **Then** the pop-up is not drawn while the menu is open, so no part of it shows behind or beside the menu
+- **And** when the menu closes, the pop-up is drawn again exactly as it was — its selection and its place unchanged — unless the menu's command itself closed it
+- **And** a menu opened from inside the pop-up (the formatting pop-up's heading menu) leaves it drawn
 
 ## 18. Preview reading themes
 
