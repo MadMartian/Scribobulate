@@ -316,12 +316,21 @@ fn release_after_close(popover: &gtk::Popover) {
 /// before `closed`). GTK 4.6.9's menu bar focuses an item on any enter
 /// (`gtkpopovermenubar.c` `item_enter_cb` → `set_active_item` → `gtk_widget_grab_focus`),
 /// so "File" took the keyboard and the next arrow key walked the menu bar.
+///
+/// With GTK's select-on-focus off for the grab: a table cell is a selectable label,
+/// and a programmatic grab on one selects all of its text (`gtk-label-select-on-focus`,
+/// GTK 4.6.9 `gtklabel.c` `gtk_label_grab_focus`, GTK4Rs/AP-107), so a reader's partial
+/// selection in the cell became the whole cell on Escape (MEASURED on Linux 4.6.9 and
+/// macOS 4.24.1). The label keeps its selection while it loses the focus, so with the
+/// setting off the grab leaves it as it was.
 fn return_focus_to_pane(menu: &gtk::Popover, pane: &gtk::Widget) {
     let Some(focus) = pane.root().and_then(|r| r.focus()) else {
         return;
     };
     if (focus.is_ancestor(menu) || on_an_idle_menubar(&focus)) && pane.is_mapped() {
-        pane.grab_focus();
+        super::pointergrab::without_select_on_focus(pane, || {
+            pane.grab_focus();
+        });
     }
 }
 

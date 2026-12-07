@@ -15,10 +15,15 @@ const MD: &str = "# Heading\n\nSome prose to select in either pane.\n";
 
 /// A presented window over [`MD`] whose preview has laid out, under its own app id.
 fn document_window(id: &str) -> (ApplicationWindow, CodePreviewView) {
+    document_window_over(id, MD)
+}
+
+/// A presented window over `md` whose preview has laid out, under its own app id.
+fn document_window_over(id: &str, md: &str) -> (ApplicationWindow, CodePreviewView) {
     let app = crate::window::testkit::test_app(&format!(
         "com.extollit.scribobulate.integrationtest.{id}"
     ));
-    let win = crate::window::new_window(&app, "IT-menuveil", MD, None);
+    let win = crate::window::new_window(&app, "IT-menuveil", md, None);
     win.present();
     let view = crate::window::zoom::get_preview_view(&win).expect("a preview");
     until(Clock::Frame, "the preview to lay out", || view.height() > 0);
@@ -343,6 +348,64 @@ fn a_menu_bar_item_taking_the_focus_as_the_menu_closes_gives_it_back() {
         assert!(
             bar.is_mapped() && !is_concealed(&bar),
             "the formatting bar must still be up over the selection"
+        );
+    });
+}
+
+/// **Escape on the preview's menu leaves a partial selection in a table cell as it was
+/// (TDD 9.42).** The cell is a selectable label that kept the focus through the
+/// right-click, so the menu hands the focus back to it as it closes. A programmatic
+/// grab on such a label selects all of its text (`gtk-label-select-on-focus`,
+/// `gtklabel.c` `gtk_label_grab_focus`), which turned "conten" into the whole cell.
+///
+/// Mutation: dropping `without_select_on_focus` from the focus return reads (0, 14).
+#[gtktest::test]
+fn escape_on_the_menu_keeps_a_partial_selection_in_a_table_cell() {
+    const TABLE: &str = "| Width | Note |\n|---|---|\n| 814 | content column |\n";
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (win, view) = document_window_over("menuveilcell", TABLE);
+        let labels = crate::preview::scrib_labels(&view).expect("the preview's cell labels");
+        let cell = labels
+            .borrow()
+            .iter()
+            .find(|l| l.text() == "content column")
+            .cloned()
+            .expect("the 'content column' cell");
+        until(Clock::Frame, "the cell to map", || cell.is_mapped());
+        cell.grab_focus();
+        until(Clock::Frame, "the cell to take the focus", || {
+            cell.has_focus()
+        });
+        // What a drag over "conten" leaves.
+        cell.select_region(0, 6);
+        assert_eq!(cell.selection_bounds(), Some((0, 6)), "precondition");
+
+        let press = view
+            .observe_controllers()
+            .into_iter()
+            .filter_map(|c| c.ok().and_downcast::<gtk::GestureClick>())
+            .find(|g| g.button() == 3)
+            .expect("the pane carries the right-click gesture");
+        press.emit_by_name::<()>("pressed", &[&1i32, &20f64, &20f64]);
+        let root = view.root().expect("a rooted pane").upcast::<gtk::Widget>();
+        until(Clock::Frame, "the right-click menu to open", || {
+            open_popover(&root).is_some()
+        });
+        let menu = open_popover(&root).expect("the menu is open");
+        until(Clock::Frame, "the menu to take the focus", || {
+            gtk::prelude::GtkWindowExt::focus(&win).is_some_and(|f| f.is_ancestor(&menu))
+        });
+        // What Escape does: GTK's popover binding pops it down.
+        menu.popdown();
+        drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+
+        assert!(cell.has_focus(), "the focus must come back to the cell");
+        assert_eq!(
+            cell.selection_bounds(),
+            Some((0, 6)),
+            "the cell's partial selection must be kept as it was"
         );
     });
 }

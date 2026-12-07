@@ -174,7 +174,11 @@ fn selections_within(widget: &gtk::Widget, kept: &mut Vec<Selection>) {
 
 /// Run `regrab` with GTK's select-all-on-focus settings for labels and entries off,
 /// handing both back to the platform afterwards rather than pinning them.
-fn without_select_on_focus(widget: &gtk::Widget, regrab: impl FnOnce()) {
+///
+/// For any programmatic grab that hands the focus back to where the reader left it (a
+/// table cell's selectable label holding a partial selection, a `GtkText`), which a
+/// select-all on focus would overwrite (GTK4Rs/AP-107, GTK4Rs/AP-124).
+pub(super) fn without_select_on_focus(widget: &gtk::Widget, regrab: impl FnOnce()) {
     let settings = widget.settings();
     let label = settings.is_gtk_label_select_on_focus();
     let entry = settings.is_gtk_entry_select_on_focus();

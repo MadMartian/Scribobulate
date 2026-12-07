@@ -1822,6 +1822,7 @@
 - **Given** the reader right-clicked the preview or the editor (a table cell included)
 - **When** the menu closes, by Escape, a click outside it, or a command that does not itself move the keyboard elsewhere
 - **Then** the keyboard is back in the pane, or the table cell, the menu was opened on, so the next key goes there and the editor's formatting pop-up stays up over a selection that is still there
+- **And** a partial selection in the pane, including in a table cell, is kept as it was
 - **But** a command that takes the keyboard somewhere else (Focus Here, Annotate's card, the emoji chooser) keeps it there
 
 ## 10. Markdown formatting commands
