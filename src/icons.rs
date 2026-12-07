@@ -107,11 +107,17 @@ pub(crate) enum Icon {
     ObjectFlipHorizontal,
     /// Toolbar split "vertical split" toggle.
     ObjectFlipVertical,
-    /// Toolbar zoom-in.
+    /// Toolbar zoom-in: a magnifier outline holding a plus. An APP-OWNED name
+    /// (`scribobulate-*`), bundled in the GResource. Adwaita's own `zoom-in-symbolic`
+    /// (41 and 43) is a filled rounded square with the glyph cut out, far heavier than
+    /// the line glyphs beside it, and a host theme beats a bundled icon of the same
+    /// name (GTK4Rs/AP-102), so only an app-owned name lets the line art draw.
     ZoomIn,
-    /// Toolbar zoom-reset (original size).
+    /// Toolbar zoom-reset: the same magnifier holding "1:1". APP-OWNED and bundled,
+    /// for the reason given on [`Icon::ZoomIn`].
     ZoomOriginal,
-    /// Toolbar zoom-out.
+    /// Toolbar zoom-out: the same magnifier holding a minus. APP-OWNED and bundled,
+    /// for the reason given on [`Icon::ZoomIn`].
     ZoomOut,
 
     // ── command-descriptor-table icons (crate::app::commands) ─────────────────
@@ -253,9 +259,9 @@ impl Icon {
             Icon::UnsafeImages => "scribobulate-unsafe-images-symbolic",
             Icon::ObjectFlipHorizontal => "object-flip-horizontal-symbolic",
             Icon::ObjectFlipVertical => "object-flip-vertical-symbolic",
-            Icon::ZoomIn => "zoom-in-symbolic",
-            Icon::ZoomOriginal => "zoom-original-symbolic",
-            Icon::ZoomOut => "zoom-out-symbolic",
+            Icon::ZoomIn => "scribobulate-zoom-in-symbolic",
+            Icon::ZoomOriginal => "scribobulate-zoom-original-symbolic",
+            Icon::ZoomOut => "scribobulate-zoom-out-symbolic",
             Icon::DocumentNew => "document-new-symbolic",
             Icon::DocumentOpen => "document-open-symbolic",
             Icon::DocumentSaveAs => "document-save-as-symbolic",
@@ -599,6 +605,53 @@ mod tests {
             Resolution::GlyphFallback,
             "format-bar icons degrade to a glyph rather than a placeholder"
         );
+    }
+
+    /// Every app-owned (`scribobulate-*`) name is bundled: its SVG is in `data/icons`
+    /// and listed in the GResource manifest. No host theme carries these names, so the
+    /// bundle is their only source; `tests/icon_resolution.rs` catches a miss only on a
+    /// run with a display, and this catches it on every `cargo test`.
+    #[test]
+    fn every_app_owned_icon_is_bundled() {
+        use super::Icon;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+        let manifest = std::fs::read_to_string(root.join("resources.gresource.xml")).unwrap();
+        let owned: Vec<&str> = Icon::every()
+            .map(Icon::name)
+            .filter(|n| n.starts_with("scribobulate-"))
+            .collect();
+        assert!(owned.len() >= 3, "found only {owned:?}");
+        let unbundled: Vec<&str> = owned
+            .into_iter()
+            .filter(|name| {
+                let listed = ["actions", "emblems"].iter().find(|dir| {
+                    manifest.contains(&format!("<file>scalable/{dir}/{name}.svg</file>"))
+                });
+                !listed.is_some_and(|dir| {
+                    root.join(format!("icons/scalable/{dir}/{name}.svg"))
+                        .is_file()
+                })
+            })
+            .collect();
+        assert!(
+            unbundled.is_empty(),
+            "app-owned icon names with no bundled SVG in the manifest: {unbundled:?}"
+        );
+    }
+
+    /// The zoom buttons draw our own line-art magnifiers. Adwaita's stock zoom glyphs
+    /// are filled squares, and a host theme beats a bundled icon of the same name
+    /// (GTK4Rs/AP-102), so these must stay app-owned names.
+    #[test]
+    fn the_zoom_icons_carry_app_owned_names() {
+        use super::Icon;
+        for icon in [Icon::ZoomIn, Icon::ZoomOriginal, Icon::ZoomOut] {
+            assert!(
+                icon.name().starts_with("scribobulate-"),
+                "{icon:?} is {} — a host theme would draw it",
+                icon.name()
+            );
+        }
     }
 
     /// Every bundled icon file decodes through gdk-pixbuf, the loader GTK's icon theme

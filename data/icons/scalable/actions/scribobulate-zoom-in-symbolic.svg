@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+<!--
+  scribobulate-zoom-in-symbolic — View ▸ Zoom In: a magnifier outline holding a plus.
+
+  An APP-OWNED name on purpose. Adwaita's own zoom-in-symbolic (41 and 43 checked)
+  is a filled rounded rectangle with the glyph cut out, far heavier than the thin
+  line glyphs beside it on the toolbar, and a host theme beats a bundled icon of the
+  same name (GTK4Rs/AP-102), so bundling art under `zoom-in-symbolic` changes
+  nothing where Adwaita is installed. No host carries a `scribobulate-*` name.
+
+  Drawn to the rules spelled out in scribobulate-annotations-symbolic.svg: fills
+  only (GTK's symbolic stylesheet forces `fill` with `!important`, so a stroke
+  changes shape), the lens ring ONE closed path with its hole cut by
+  `fill-rule="evenodd"`, the bars on integer edges, and this comment INSIDE <svg>
+  so gdk-pixbuf's sniffer still finds `<svg` in the file's first bytes. The lens
+  and handle are shared with the zoom-out and zoom-original icons.
+-->
+ <g fill="#2e3436">
+  <path fill-rule="evenodd" d="M6.5 0.5 A6 6 0 1 1 6.5 12.5 A6 6 0 1 1 6.5 0.5 Z M6.5 2 A4.5 4.5 0 1 0 6.5 11 A4.5 4.5 0 1 0 6.5 2 Z"/>
+  <path d="M10.6 9.2 L15.6 14.2 L14.2 15.6 L9.2 10.6 Z"/>
+  <path d="M4 6 H9 V7 H4 Z"/>
+  <path d="M6 4 H7 V9 H6 Z"/>
+ </g>
+</svg>

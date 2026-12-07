@@ -76,7 +76,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [S](#s-the-previews-source-map-is-named-after-only-its-first-use) | Any | Production | The preview's source map is named "copy map" (`copymap`, `CopyTree`) after its first use, though it now resolves every preview selection to source | Low |
 | [V](#v-a-cancelled-open-panel-on-macos-lingers-and-swallows-the-first-q) | Mac | Production | After File ▸ Open is cancelled, the native panel can linger, and the next ⌘Q does nothing; the app quits on a second ⌘Q and logs a GDK frame-clock assertion | Low |
 | [AB](#ab-the-1435-pt-first-window-is-unmeasured-on-small-macbook-air-screens) | Mac | Production | A new window opens 1435 pt wide. On a 1280- or 1440-pt-wide MacBook Air screen that is the whole screen or more, and a window built at the screen's width can read as zoomed and ignore resizes (seen on 1024-px CI screens) | Low |
-| [AC](#ac-the-zoom-toolbar-icons-are-filled-squares) | Windows, Linux | Production | Zoom In, Reset Zoom and Zoom Out draw as filled rounded squares, heavier than the thin line glyphs beside them; they still recolour under a dark desktop, so they are symbolic. The icons come from the host or bundled Adwaita theme | Low |
 
 ## Monitored issues
 
@@ -902,18 +901,6 @@ After File ▸ Open is cancelled, the native panel can linger, and the next ⌘Q
 A new window opens 1435 pt wide. On a 1280- or 1440-pt-wide MacBook Air screen that is the whole screen or more, and a window built at the screen's width can read as zoomed and ignore resizes (seen on 1024-px CI screens).
 
 **Observed**: Measured only on a 1728-pt screen (2026-12-05), where it opens 1435 × 752 and is not zoomed. Seen on macOS; not checked elsewhere.
-
-**Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
-
-## AC. The zoom toolbar icons are filled squares
-
-**Severity**: Low (cosmetic).
-
-Zoom In, Reset Zoom and Zoom Out draw as filled rounded squares, heavier than the thin line glyphs beside them; they still recolour under a dark desktop, so they are symbolic. The icons come from the host or bundled Adwaita theme.
-
-**Observed**: Observed (2026-12-05, TDD 9.31) on Windows and on Linux with the host Adwaita. Seen on Windows and Linux; not checked elsewhere.
-
-**Cause** (measured 2026-12-07, Linux): Adwaita's own `zoom-in`, `zoom-original` and `zoom-out` `-symbolic` art (Adwaita 41 and 43 checked; older Adwaita drew magnifiers, Breeze draws line art) is a filled rounded rectangle with the glyph cut out. The names resolve and recolour correctly. Bundling art under the same names does nothing where Adwaita is installed, because the host theme wins (GTK4Rs/AP-102); a fix needs new art under app-owned names, or the stock `list-add`/`list-remove` glyphs for In and Out only.
 
 **Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
 

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+<!--
+  scribobulate-zoom-out-symbolic — View ▸ Zoom Out: a magnifier outline holding a
+  minus. Same lens and handle as scribobulate-zoom-in-symbolic.svg, whose comment
+  says why the name is app-owned and how the art is constrained.
+-->
+ <g fill="#2e3436">
+  <path fill-rule="evenodd" d="M6.5 0.5 A6 6 0 1 1 6.5 12.5 A6 6 0 1 1 6.5 0.5 Z M6.5 2 A4.5 4.5 0 1 0 6.5 11 A4.5 4.5 0 1 0 6.5 2 Z"/>
+  <path d="M10.6 9.2 L15.6 14.2 L14.2 15.6 L9.2 10.6 Z"/>
+  <path d="M4 6 H9 V7 H4 Z"/>
+ </g>
+</svg>

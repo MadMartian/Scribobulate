@@ -117,6 +117,40 @@ fn main() {
     }
     println!("\nall no-fallback icon names resolve.");
 
+    // An app-owned (`scribobulate-*`) name exists so OUR art draws: no host theme can
+    // shadow it (GTK4Rs/AP-102). `has_icon` above says only that it resolved somewhere;
+    // this checks it resolved to the app's own bundle.
+    use gtk::prelude::FileExt;
+    let foreign: Vec<String> = Icon::every()
+        .map(Icon::name)
+        .filter(|n| n.starts_with("scribobulate-"))
+        .filter_map(|name| {
+            let uri = theme
+                .lookup_icon(
+                    name,
+                    &[],
+                    16,
+                    1,
+                    gtk::TextDirection::Ltr,
+                    gtk::IconLookupFlags::empty(),
+                )
+                .file()
+                .map(|f| f.uri().to_string());
+            match uri {
+                Some(uri) if uri.contains(APP_RESOURCE_PREFIX) => None,
+                other => Some(format!("{name} <- {other:?}")),
+            }
+        })
+        .collect();
+    if !foreign.is_empty() {
+        println!("\nAPP-OWNED NAMES NOT DRAWN FROM THE APP'S BUNDLE:");
+        for n in &foreign {
+            println!("  {n}");
+        }
+        std::process::exit(1);
+    }
+    println!("every app-owned icon name resolves to the app's own bundle.");
+
     let mut args = std::env::args().skip(1);
     if let Some(dir) = args
         .find(|a| a == "--render")
@@ -176,4 +210,7 @@ fn render_all(theme: &gtk::IconTheme, dir: &str) {
             None => println!("  {name:38} <- {source}  (EMPTY RENDER — no pixels!)"),
         }
     }
+    // A CairoRenderer dropped while realized aborts in `gsk_renderer_dispose` on a GTK
+    // built with assertions (GTK4Rs/AP-272), which this host's 4.6.9 is.
+    renderer.unrealize();
 }
