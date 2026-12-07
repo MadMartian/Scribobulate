@@ -377,6 +377,10 @@ deliberately oversized report goes red.
 - run 47769468229 (`master`): pass
 - run 47773749821 (`fix/issue-batch-1`): pass
 - run 47774965459 (`bug/annotate-inside-construct`): pass
+- run 47779512630 (`master`): pass
+- run 47785617720 (`fix/issue-batch-1`): pass
+- run 47792118714 (`fix/issue-batch-1`): pass
+- run 47823000558 (`fix/issue-batch-2`): pass
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -504,6 +508,10 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 47769468229 (`master`): pass
 - run 47773749821 (`fix/issue-batch-1`): pass
 - run 47774965459 (`bug/annotate-inside-construct`): pass
+- run 47779512630 (`master`): pass
+- run 47785617720 (`fix/issue-batch-1`): pass
+- run 47792118714 (`fix/issue-batch-1`): pass
+- run 47823000558 (`fix/issue-batch-2`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -587,6 +595,9 @@ through a test-only seam, so no CI test waits on a Space; the real misreport is 
 - run 47769468229 (`master`): pass
 - run 47773749821 (`fix/issue-batch-1`): pass
 - run 47774965459 (`bug/annotate-inside-construct`): pass
+- run 47785617720 (`fix/issue-batch-1`): pass
+- run 47792118714 (`fix/issue-batch-1`): pass
+- run 47823000558 (`fix/issue-batch-2`): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -766,6 +777,10 @@ changed the screen's scans falsifies this entry too.
 - run 47769468229 (`master`): pass (the wall-clock sibling failed; see Also seen)
 - run 47773749821 (`fix/issue-batch-1`): pass
 - run 47774965459 (`bug/annotate-inside-construct`): pass
+- run 47779512630 (`master`): pass
+- run 47785617720 (`fix/issue-batch-1`): pass
+- run 47792118714 (`fix/issue-batch-1`): pass
+- run 47823000558 (`fix/issue-batch-2`): pass
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
