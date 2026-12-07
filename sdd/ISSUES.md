@@ -730,8 +730,12 @@ overran its wall-clock bound (`src/imagedecode/xinclude/tests.rs`), on a commit 
 the screen; it passed in the plain passes of the same run. Same class as the old guard: a
 timed verdict under coverage. The counting guard above passed in the same run. Seen again
 in run 47481903002 (`release/1.1.0`, coverage pass, 7 s bound), same pattern. And in run 47769468229
-(`master`, coverage pass, 20 s bound) on a commit green in its branch run; a counting
-conversion like the guard above is in progress.
+(`master`, coverage pass, 20 s bound) on a commit green in its branch run. Candidate fix:
+commit "Bound the many-commas XInclude test by the positions the screen examines, not by a
+clock" (2026-12-07): a counted verdict (32 positions per byte of text plus the inspection
+budget, with an asserted ≥10× gap to what building every reading before charging would
+examine), so neither guard can fail on timing. Its first failure on code that has not
+changed the screen's scans falsifies this entry too.
 
 **Tally**:
 - run 47258540657 (`fix/test-flakes`): pass
