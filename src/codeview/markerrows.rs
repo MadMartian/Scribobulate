@@ -124,18 +124,18 @@ pub(super) fn build_annotation_row(
 ///
 /// **Both pages — the read buttons and the edit entry+Save/Cancel — are real `GtkStack`
 /// pages, built up front and switched by NAME; never lazily constructed on click, never
-/// `set_visible`-toggled siblings (GTK4Rs/AP-86).** A shown `GtkPopover` sizes its
-/// surface ONCE, at `popup()`. The original code hid the read widgets and appended the
-/// taller edit entry AFTER `popup()`: the row's natural height momentarily collapsed and
-/// GTK auto-hid the popover on the focus move into that just-appended child — the whole
-/// popover vanished instead of showing the edit UI, even though Edit's own
-/// `connect_clicked` fired every time (log-confirmed on Win32 and macOS/Quartz; the X11
-/// autohide-off fix does not touch this, so it is a distinct, cross-platform bug).
-/// Building both pages BEFORE `popup()` with `hhomogeneous` + `vhomogeneous` makes the
-/// stack — and therefore the popover — request room for its LARGEST page from first show,
-/// so switching pages later never resizes the surface and never appends a child
-/// post-`popup`. Per-row (not whole-popover) so each annotation's edit state stays
-/// independent when a marker groups several onto one line.
+/// `set_visible`-toggled siblings (GTK4Rs/AP-86).** When the card was a `GtkPopover`,
+/// which sizes its surface once at `popup()`, appending the taller edit entry after
+/// `popup()` made GTK auto-hide the popover instead of showing the editor (Win32 and
+/// macOS/Quartz). Pages built up front keep the switch to swapping a named child.
+///
+/// **Only the width is homogeneous.** The card is a `FloatingCard` now, an overlay child
+/// re-measured on every `queue_resize`, so the stack can take the height of the page
+/// showing. A `vhomogeneous` stack sized the read page to the editor, which is taller
+/// than a short row, and left a blank band under Edit Note / Remove (TDD 17.60). The
+/// width stays the widest page's, so opening the editor does not reflow the card's text.
+/// Per-row (not whole-card) so each annotation's edit state stays independent when a
+/// marker groups several onto one line.
 fn append_edit_remove_controls(
     m: &MarkerData,
     row: &gtk::Box,
@@ -208,16 +208,14 @@ fn append_edit_remove_controls(
     let construct = m.source.construct.clone();
     let body_rel = construct.relative(m.source.src_comment_body.clone());
 
-    // `vhomogeneous` (below) sizes EVERY page to the tallest, so the read page keeps its
-    // comment and buttons together at the top rather than stretching them apart.
     let read_page = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    read_page.set_valign(gtk::Align::Start);
     read_page.append(comment);
     read_page.append(&btns);
 
+    // Each page at its own height, so a short row ends at its buttons (TDD 17.60).
     let stack = gtk::Stack::new();
     stack.set_hhomogeneous(true);
-    stack.set_vhomogeneous(true);
+    stack.set_vhomogeneous(false);
     stack.add_named(&read_page, Some(READ_PAGE));
 
     let note_field = add_edit_page(

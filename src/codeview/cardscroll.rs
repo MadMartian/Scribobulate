@@ -592,6 +592,95 @@ mod gtk_integration_tests {
         crate::testpump::destroy_after_tooltip_delay(&win, || card.dismiss());
     }
 
+    /// How far the card's rows run past the bottom of its Edit Note button, in px: the
+    /// band between the buttons and the card's own padding.
+    fn space_below_edit(card: &AnnotationCard) -> f32 {
+        let edit = find_button(card, crate::codeview::markerrows::EDIT_NOTE)
+            .expect("the card offers Edit Note");
+        crate::testpump::until(
+            crate::testpump::Clock::Frame,
+            "Edit Note to be allocated",
+            || edit.is_mapped() && edit.height() > 0,
+        );
+        let bottom = |w: &gtk::Widget| {
+            let b = w.compute_bounds(card).expect("inside the card's tree");
+            b.y() + b.height()
+        };
+        bottom(rows_scroller(card).upcast_ref()) - bottom(edit.upcast_ref())
+    }
+
+    /// **A short annotation's card ends at its buttons** (TDD 17.60).
+    ///
+    /// Each kind of annotation, with no note and with a one-word one: the card's rows must
+    /// end at the bottom of Edit Note, leaving only the card's own padding below. Every
+    /// row's read page was sized to its in-place editor, which is taller than a short
+    /// row, so a blank band sat under the buttons — measured 71 px with no note and 48 px
+    /// with a one-word note under the app's theme on Xvfb. Under the app's theme, since
+    /// padding is the theme's.
+    ///
+    /// Mutation check: `set_vhomogeneous(true)` on the row's stack in
+    /// `markerrows::append_edit_remove_controls` fails this test.
+    #[gtktest::test]
+    fn a_short_annotation_has_no_blank_band_below_its_buttons() {
+        let _sheet = crate::window::testkit::ThemeSheet::install(&crate::theme::active());
+        for (kind, md) in [
+            ("highlight", "Intro.\n\nThe {==cat==} sat.\n"),
+            ("noted highlight", "Intro.\n\nThe {==cat==}{>>pet<<} sat.\n"),
+            ("addition", "Intro.\n\nThe {++cat++} sat.\n"),
+            ("noted addition", "Intro.\n\nThe {++cat++}{>>pet<<} sat.\n"),
+            ("replacement", "Intro.\n\nThe {~~cat~>dog~~} sat.\n"),
+            (
+                "noted replacement",
+                "Intro.\n\nThe {~~cat~>dog~~}{>>pet<<} sat.\n",
+            ),
+        ] {
+            let (win, card) = open_card_on(md, 600);
+            let band = space_below_edit(&card);
+            crate::testpump::destroy_after_tooltip_delay(&win, || card.dismiss());
+            assert!(
+                band.abs() <= 0.5,
+                "{kind}: a {band} px blank band sits below Edit Note"
+            );
+        }
+    }
+
+    /// The other half of the card fitting its page (TDD 17.60): a note-less card grows
+    /// to its editor when Edit Note opens it, with Save / Cancel on the card and the rows
+    /// ending at them, and shrinks back when Cancel closes it.
+    #[gtktest::test]
+    fn a_short_card_grows_to_its_editor_and_back() {
+        let _sheet = crate::window::testkit::ThemeSheet::install(&crate::theme::active());
+        let (win, card) = open_card_on("Intro.\n\nThe {==cat==} sat.\n", 600);
+        let read_h = card.height();
+        let bottom_of = |w: &gtk::Widget| {
+            let b = w.compute_bounds(&card).expect("inside the card's tree");
+            b.y() + b.height()
+        };
+        find_button(&card, crate::codeview::markerrows::EDIT_NOTE)
+            .expect("the card offers Edit Note")
+            .emit_clicked();
+        let save = find_button(&card, "Save").expect("the editor offers Save");
+        crate::testpump::until(crate::testpump::Clock::Frame, "the editor to show", || {
+            save.is_mapped() && save.height() > 0 && card.height() > read_h
+        });
+        let rows_bottom = bottom_of(rows_scroller(&card).upcast_ref());
+        let save_bottom = bottom_of(save.upcast_ref());
+        assert!(
+            (rows_bottom - save_bottom).abs() <= 0.5 && save_bottom <= card.height() as f32,
+            "Save ends at {save_bottom}, the rows at {rows_bottom}, the card at {}",
+            card.height()
+        );
+        find_button(&card, "Cancel")
+            .expect("the editor offers Cancel")
+            .emit_clicked();
+        crate::testpump::until(
+            crate::testpump::Clock::Frame,
+            "the read page to return",
+            || card.height() == read_h,
+        );
+        crate::testpump::destroy_after_tooltip_delay(&win, || card.dismiss());
+    }
+
     /// The scroller [`fit_to_pane`] wraps the rows in: the one whose child is a viewport.
     fn rows_scroller(card: &AnnotationCard) -> gtk::ScrolledWindow {
         let mut stack = vec![card.clone().upcast::<gtk::Widget>()];

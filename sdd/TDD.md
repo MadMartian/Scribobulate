@@ -3291,7 +3291,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **When** its card opens
 - **Then** the whole card is inside its pane, and each annotation's Edit Note / Remove (or Save / Cancel while editing) sits directly under its own text, visible and clickable without scrolling past that text
 - **And** the long text scrolls inside the card rather than growing it; where several annotations share the card and still do not fit, their rows scroll together so every one stays reachable — the card never runs past the pane's edge and never closes itself because of its size
-- **And** a short annotation's card fits its content: no blank band sits between the text and its Edit Note / Remove, and an annotation with no note shows no empty note line
+- **And** a short annotation's card fits its content: no blank band sits between the text and its Edit Note / Remove or below them, and an annotation with no note shows no empty note line
 
 ### 17.61 CriticMarkup written as code shows as code
 - **Given** a document that writes CriticMarkup inside code — inline code such as `` `{>>…<<}` `` or "between the `` `{>>` `` and `` `<<}` `` markers", or a fenced or indented code block showing a sample annotation
