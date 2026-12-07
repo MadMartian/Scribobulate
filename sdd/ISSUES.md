@@ -379,6 +379,9 @@ deliberately oversized report goes red.
 - run 47835855334 (`fix/issue-batch-2`): pass
 - run 47847164842 (`fix/edit-note-gap`, attempt 2): pass
 - run 47866144055 (`fix/mac-issues`): pass
+- run 47879852532 (`docs/debrief-batch`): pass
+- run 47881850953 (`refactor/source-map`): pass
+- run 47908253789 (`docs/issue-ad`): pass (the run failed on the reference lint)
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -513,6 +516,9 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 47835855334 (`fix/issue-batch-2`): pass
 - run 47847164842 (`fix/edit-note-gap`, attempt 2): pass
 - run 47866144055 (`fix/mac-issues`): pass
+- run 47879852532 (`docs/debrief-batch`): pass (Windows only; macOS never acquired a runner)
+- run 47881850953 (`refactor/source-map`, macOS attempt 3): pass
+- run 47908253789 (`docs/issue-ad`): pass (the run failed on the reference lint)
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -604,6 +610,8 @@ through a test-only seam, so no CI test waits on a Space; the real misreport is 
 - run 47835855334 (`fix/issue-batch-2`): pass
 - run 47847164842 (`fix/edit-note-gap`, attempt 2): pass
 - run 47866144055 (`fix/mac-issues`): pass
+- run 47881850953 (`refactor/source-map`, attempt 3): pass
+- run 47908253789 (`docs/issue-ad`): pass (the run failed on the reference lint)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -690,6 +698,21 @@ unrelated `window::` test. The run uploaded no crash report, since the pipeline 
 macOS then. It does now: a failed macOS execute job uploads the crash reports written during
 the run as the `crash-reports-macos` artifact (kept 30 days), which is where the next
 sighting's culprit will be.
+
+**Fifth sighting** (2026-12-07, run 47915492375 attempt 1 on `docs/issue-ad-register`, a
+register-only change, macOS execute job, GTK 4.24.2):
+`gtk_suite::platform::mac::menubar::gtk_integration_tests::the_exported_documents_list_follows_the_active_window`
+logged the same critical, then `FAILED (killed by signal 11)`; 1001 others passed. The first
+sighting outside `window::`. The crash report (`crash-reports-macos` artifact of that attempt)
+names the faulting stack for the first time: `EXC_BAD_ACCESS` on the main thread in
+`real_choose_icon` ← `choose_icon` ← `gtk_icon_theme_lookup_icon` ← `ensure_paintable_for_gicon`
+← `gtk_icon_helper_ensure_paintable` ← `gtk_image_css_changed` ← `gtk_css_node_validate` ←
+`gtk_window_show`, under the test's `window::new_window_from_source` → `build_window` →
+`present`. So the dangling object is reached through the display's `GtkIconTheme` lookup while
+a fresh window's first CSS validation resolves a `GtkImage` icon — a stale entry the icon
+theme still holds from an earlier window, not a widget of the window being built. The app
+never mutates the icon theme beyond the one `add_resource_path` at startup
+(`app/setup.rs`), and no test sets a theme name or search path.
 
 **What is known**: the same tree passed macOS in push run 42966560560 minutes earlier and in
 42963000129 (the branch head it merged, identical tree) before that, so it is intermittent. A finalized-object
@@ -790,6 +813,9 @@ changed the screen's scans falsifies this entry too.
 - run 47835855334 (`fix/issue-batch-2`): pass
 - run 47847164842 (`fix/edit-note-gap`, attempt 2): pass
 - run 47866144055 (`fix/mac-issues`): pass
+- run 47879852532 (`docs/debrief-batch`): pass
+- run 47881850953 (`refactor/source-map`): pass
+- run 47908253789 (`docs/issue-ad`): pass (the run failed on the reference lint)
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
@@ -863,11 +889,10 @@ macOS and Windows have not been driven.
 undriven): `window::filter_escape_tests::escape_from_the_outline_filter_in_split_returns_to_the_editor`
 fails — focus stays on the filter's `GtkText` instead of returning to the document pane. 3/3 at
 "Rename the copy map to the source map" (2026-12-07) and 2/2 on the master before it, run alone.
-The editor-only and preview cases in the same file pass. CI's `execute (macos)` passed on the
-rename, though its log was not checked for this test by name.
+The editor-only and preview cases in the same file pass.
 
-**Not yet known**: whether CI runs the test at all on macOS, and when it began failing on the
-Mac seat (the test landed in "Fix what release testing found in formatting, annotations,
+CI's macOS job runs this test and passes it (run 47908253789, 2026-12-07), so the failure is
+local to the Mac seat. **Not yet known**: when it began failing there (the test landed in "Fix what release testing found in formatting, annotations,
 shortcuts and the sidebar filter", 2026-12-05, and was touched in "Open a new window 1435 px
 wide, so the default toolbar sits on one row whatever the fonts", 2026-12-05).
 
