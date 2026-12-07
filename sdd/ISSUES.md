@@ -943,6 +943,8 @@ The reading-theme drop-down ("System") shows a multicolour icon in light and dar
 
 **Observed**: Observed (2026-12-05, Linux). Seen on Linux; not checked elsewhere.
 
+**Cause** (measured 2026-12-07, Linux, Adwaita light and dark): not an icon. It is the System theme's picker `symbol` (🪟, a colour emoji, from `data/themes.toml`), which `theme_button_label` writes into the toolbar button's label through `Themes::chooser_label`. TDD 18.1 and SCHEMA § `symbol` specify that symbol, so a change is a rubric decision, not a lookup fix.
+
 **Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
 
 ## AA. Clicking highlighted text in the preview does not open its card
@@ -972,6 +974,8 @@ A new window opens 1435 pt wide. On a 1280- or 1440-pt-wide MacBook Air screen t
 Zoom In, Reset Zoom and Zoom Out draw as filled rounded squares, heavier than the thin line glyphs beside them; they still recolour under a dark desktop, so they are symbolic. The icons come from the host or bundled Adwaita theme.
 
 **Observed**: Observed (2026-12-05, TDD 9.31) on Windows and on Linux with the host Adwaita. Seen on Windows and Linux; not checked elsewhere.
+
+**Cause** (measured 2026-12-07, Linux): Adwaita's own `zoom-in`, `zoom-original` and `zoom-out` `-symbolic` art (Adwaita 41 and 43 checked; older Adwaita drew magnifiers, Breeze draws line art) is a filled rounded rectangle with the glyph cut out. The names resolve and recolour correctly. Bundling art under the same names does nothing where Adwaita is installed, because the host theme wins (GTK4Rs/AP-102); a fix needs new art under app-owned names, or the stock `list-add`/`list-remove` glyphs for In and Out only.
 
 **Filed** 2026-12-06 from v1.1.0 release testing; not scheduled.
 
