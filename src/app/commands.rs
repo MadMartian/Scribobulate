@@ -48,7 +48,33 @@ pub(crate) fn accel_hint(accel: &str) -> Option<String> {
     if accel.is_empty() {
         return None;
     }
-    gtk::accelerator_parse(accel).map(|(k, m)| gtk::accelerator_get_label(k, m).to_string())
+    let label = gtk::accelerator_parse(accel).map(|(k, m)| gtk::accelerator_get_label(k, m))?;
+    Some(
+        if crate::accel::Platform::host() == crate::accel::Platform::Mac {
+            mac_menu_order(&label)
+        } else {
+            label.to_string()
+        },
+    )
+}
+
+/// The modifier glyphs in the order the macOS menu bar (AppKit's `NSMenu`) prints
+/// them, ⌃⌥⇧⌘ — and so the order every other surface showing a shortcut uses there.
+pub(crate) const MAC_MODIFIER_GLYPHS: [&str; 4] = ["\u{2303}", "\u{2325}", "\u{21E7}", "\u{2318}"];
+
+/// GTK's macOS accelerator label with its leading modifier glyphs put in the menu
+/// bar's order: GTK writes ⇧ first (`⇧⌃⌥⌘A`), the menu bar writes `⌃⌥⇧⌘A`.
+fn mac_menu_order(label: &str) -> String {
+    let is_mod = |c: char| MAC_MODIFIER_GLYPHS.iter().any(|g| g.starts_with(c));
+    let split = label.find(|c: char| !is_mod(c)).unwrap_or(label.len());
+    let (mods, key) = label.split_at(split);
+    let mut out: String = MAC_MODIFIER_GLYPHS
+        .iter()
+        .filter(|g| mods.contains(**g))
+        .copied()
+        .collect();
+    out.push_str(key);
+    out
 }
 
 /// A toolbar/tooltip string joining a command label with its accelerator hint in
@@ -896,6 +922,21 @@ pub(crate) fn command_labels() -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    /// GTK's ⇧-first macOS label is put in the menu bar's ⌃⌥⇧⌘ order; the key is kept.
+    #[test]
+    fn mac_menu_order_puts_shift_after_option() {
+        assert_eq!(
+            mac_menu_order("\u{21E7}\u{2303}\u{2325}\u{2318}A"),
+            "\u{2303}\u{2325}\u{21E7}\u{2318}A"
+        );
+        assert_eq!(mac_menu_order("\u{21E7}\u{2318}Z"), "\u{21E7}\u{2318}Z");
+        assert_eq!(
+            mac_menu_order("\u{21E7}\u{2325}\u{2318}F"),
+            "\u{2325}\u{21E7}\u{2318}F"
+        );
+        assert_eq!(mac_menu_order("F2"), "F2");
+    }
+
     use super::*;
 
     // Pure table-lookup tests — no `gtk::init()` needed, so they run under plain
@@ -1053,6 +1094,20 @@ mod gtk_integration_tests {
     const PRIMARY_MOD_LABEL: &str = "\u{2318}"; // ⌘ COMMAND — never ⌃, never "Ctrl"
     #[cfg(not(target_os = "macos"))]
     const PRIMARY_MOD_LABEL: &str = "Ctrl";
+
+    /// On macOS a hint lists its modifiers as the menu bar does, ⌃⌥⇧⌘, not GTK's
+    /// ⇧-first order, so a tooltip and the menu bar agree (TDD 28.1).
+    #[gtktest::test]
+    fn mac_hint_modifiers_follow_the_menu_bar_order() {
+        if crate::accel::Platform::host() != crate::accel::Platform::Mac {
+            println!("SKIPPED [TDD 28.1]: the menu bar's modifier order is macOS's");
+            return;
+        }
+        assert_eq!(
+            accel_hint("<Control><Shift><Alt><Meta>a").as_deref(),
+            Some("\u{2303}\u{2325}\u{21E7}\u{2318}A")
+        );
+    }
 
     #[gtktest::test]
     fn accel_hint_none_for_empty_and_platform_labelled_otherwise() {

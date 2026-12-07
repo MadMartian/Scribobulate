@@ -310,9 +310,7 @@ fn interface_xml() -> String {
     )
 }
 
-/// The modifier glyphs in the order the macOS menu bar (AppKit's `NSMenu`) prints them,
-/// ⌃⌥⇧⌘. Not `accel_hint`'s order: GTK's own label puts ⇧ first.
-const MAC_MODIFIER_GLYPHS: [&str; 4] = ["\u{2303}", "\u{2325}", "\u{21E7}", "\u{2318}"];
+use crate::app::commands::MAC_MODIFIER_GLYPHS;
 
 /// One keystroke's modifier keycaps respelled as macOS menus spell them: each is the
 /// glyph for the modifier it names (by its index in `words`, which pairs with
