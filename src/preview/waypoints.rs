@@ -28,14 +28,14 @@ pub(super) fn waypoint_src_offset(ev: &Event, range: &Range<usize>) -> usize {
 /// Build the source→buffer inverse index from a `(buffer_char, source_byte)` map:
 /// swap the columns and sort by source byte, so a source offset can be
 /// binary-searched to its buffer offset (the split scroll-sync).
-pub(crate) fn invert_source_map(source_map: &[(i32, usize)]) -> Vec<(usize, i32)> {
-    let mut inv: Vec<(usize, i32)> = source_map.iter().map(|&(bc, sb)| (sb, bc)).collect();
+pub(crate) fn invert_waypoint_map(waypoint_map: &[(i32, usize)]) -> Vec<(usize, i32)> {
+    let mut inv: Vec<(usize, i32)> = waypoint_map.iter().map(|&(bc, sb)| (sb, bc)).collect();
     inv.sort_unstable_by_key(|&(sb, _)| sb);
     inv
 }
 
 /// Append the end sentinel and collapse to one waypoint per buffer offset.
-pub(super) fn finalize_source_map(
+pub(super) fn finalize_waypoint_map(
     mut map: Vec<(i32, usize)>,
     end_buf: i32,
     md_len: usize,
@@ -67,7 +67,7 @@ mod tests {
         // Forward map is sorted by buffer offset; the source column is only
         // near-monotonic, so the inverse must sort by source byte for binary search.
         let fwd = vec![(0, 10), (5, 2), (9, 20), (12, 2)];
-        let inv = invert_source_map(&fwd);
+        let inv = invert_waypoint_map(&fwd);
         assert_eq!(inv, vec![(2, 5), (2, 12), (10, 0), (20, 9)]);
         // Sorted ascending by the source-byte key.
         assert!(inv.windows(2).all(|w| w[0].0 <= w[1].0));
@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn invert_of_empty_is_empty() {
-        assert!(invert_source_map(&[]).is_empty());
+        assert!(invert_waypoint_map(&[]).is_empty());
     }
 
     #[test]
@@ -84,13 +84,13 @@ mod tests {
         // sentinel `(end_buf, md_len)` is appended.
         let map = vec![(0, 0), (0, 3), (4, 5)];
         assert_eq!(
-            finalize_source_map(map, 10, 42),
+            finalize_waypoint_map(map, 10, 42),
             vec![(0, 0), (4, 5), (10, 42)]
         );
     }
 
     #[test]
     fn finalize_on_empty_map_is_just_the_sentinel() {
-        assert_eq!(finalize_source_map(Vec::new(), 7, 99), vec![(7, 99)]);
+        assert_eq!(finalize_waypoint_map(Vec::new(), 7, 99), vec![(7, 99)]);
     }
 }

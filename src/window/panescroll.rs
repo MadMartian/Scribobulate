@@ -238,7 +238,12 @@ pub(crate) fn preview_reveal(st: &TabState, pos: DocPosition, before: Option<(i3
     };
     let buf_char = {
         let rd = rd.borrow();
-        readingpos::reading_to_preview_char(&rd.source_map_inv, &rd.shifts, &rd.original_owned, pos)
+        readingpos::reading_to_preview_char(
+            &rd.waypoint_map_inv,
+            &rd.shifts,
+            &rd.original_owned,
+            pos,
+        )
     };
     let line = view.buffer().iter_at_offset(buf_char).line();
     if !reveal_needed(before, line) {

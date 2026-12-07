@@ -26,7 +26,7 @@ mod bodytext;
 mod foldtests;
 /// The two fields' committed-entry histories. Pure, and persisted with the tab.
 mod history;
-/// Where the find cursor's preview hit sits, held against the render's source map so a
+/// Where the find cursor's preview hit sits, held against the render's waypoint map so a
 /// fold splice or a re-render cannot move it. Pure.
 mod hitanchor;
 /// The one matcher every preview text is searched with. GTK-free, and measured against
@@ -186,7 +186,7 @@ pub(crate) enum FindCursor {
     /// 1-based index into the editor `GtkSourceSearchContext`'s occurrence list.
     Editor(i32),
     /// A hit in the preview's unified body+cell list: its 1-based ordinal, **and the
-    /// position it landed on**, held against the render's source map ([`HitAnchor`]).
+    /// position it landed on**, held against the render's waypoint map ([`HitAnchor`]).
     ///
     /// Not a bare buffer offset: a fold splice rewrites the buffer above the hit and
     /// moves every offset below it while the source stands still, so an offset held
@@ -1396,7 +1396,7 @@ fn preview_hit_doc_position(
         }
     }
     Some(crate::readingpos::from_preview_char(
-        &rd.source_map,
+        &rd.waypoint_map,
         &rd.shifts,
         preview_hit_position(hit),
     ))
@@ -1437,11 +1437,11 @@ pub(crate) fn preview_to_match_cell(st: &TabState, at: crate::readingpos::DocPos
     true
 }
 
-/// Anchor the preview buffer offset `buf_char` against `view`'s current source map.
+/// Anchor the preview buffer offset `buf_char` against `view`'s current waypoint map.
 /// With no render data (nothing rendered yet) the anchor is the offset itself.
 fn hit_anchor(view: &CodePreviewView, buf_char: i32) -> HitAnchor {
     match crate::preview::scrib_render_data(view) {
-        Some(rd) => HitAnchor::at(&rd.borrow().source_map, buf_char),
+        Some(rd) => HitAnchor::at(&rd.borrow().waypoint_map, buf_char),
         None => HitAnchor::at(&[], buf_char),
     }
 }
@@ -1449,7 +1449,7 @@ fn hit_anchor(view: &CodePreviewView, buf_char: i32) -> HitAnchor {
 /// The preview buffer offset `at` names in `view`'s current render.
 pub(super) fn resolve_hit_anchor(view: &CodePreviewView, at: HitAnchor) -> i32 {
     match crate::preview::scrib_render_data(view) {
-        Some(rd) => at.resolve(&rd.borrow().source_map),
+        Some(rd) => at.resolve(&rd.borrow().waypoint_map),
         None => at.resolve(&[]),
     }
 }

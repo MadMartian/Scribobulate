@@ -265,7 +265,7 @@ fn to_preview(window: &ApplicationWindow) {
         crate::copymap::buffer_span(&rd.copymap, &rd.md_owned, cs, ce).unwrap_or_else(|| {
             // Markup alone (a `## `, a lone `**`): no text to select, so the caret goes
             // where that markup's block begins.
-            let at = crate::readingpos::src_byte_to_buf_char(&rd.source_map_inv, cs);
+            let at = crate::readingpos::src_byte_to_buf_char(&rd.waypoint_map_inv, cs);
             crate::copymap::BufSpan::new(at, at)
         })
     };

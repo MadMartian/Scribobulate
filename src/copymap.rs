@@ -25,7 +25,7 @@
 //! wholesale in the same pass that fills the preview buffer
 //! (`preview::build_render_products`). It is never incrementally mutated to track
 //! edits, so buffer and tree are always mutually consistent — the same contract
-//! the existing `source_map` honours (the copymap is purely additive to it).
+//! the existing `waypoint_map` honours (the copymap is purely additive to it).
 
 use crate::limits;
 use crate::renderer::{BlockScripts, Script, Seg};

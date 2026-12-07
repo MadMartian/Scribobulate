@@ -7,16 +7,16 @@
 //! Document-Reference CAM's class A′). A cursor held as a buffer offset then names a
 //! different place in the rebuilt list, and the readout falls back to a bare count.
 //!
-//! So the position is held against the render's source map instead: the cleaned source
+//! So the position is held against the render's waypoint map instead: the cleaned source
 //! byte of the waypoint at or before the hit, plus how many buffer characters the hit
-//! sits past that waypoint. The splice and a re-render both install a source map built
+//! sits past that waypoint. The splice and a re-render both install a waypoint map built
 //! from a full parse, so the same waypoint is found in the new map and the hit is put
 //! back the same distance past it. Text inside one waypoint's run is rendered by one
 //! event and does not change under a splice elsewhere.
 //!
 //! Pure over `(buffer_char, source_byte)` maps, so it is tested without a display.
 
-/// A preview position expressed against the render's source map. See the module doc.
+/// A preview position expressed against the render's waypoint map. See the module doc.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct HitAnchor {
     /// Cleaned source byte of the first waypoint of the run holding the hit, or `None`
@@ -27,7 +27,7 @@ pub(crate) struct HitAnchor {
 }
 
 impl HitAnchor {
-    /// Anchor `buf_char` in `map`, a render's source map sorted by buffer offset.
+    /// Anchor `buf_char` in `map`, a render's waypoint map sorted by buffer offset.
     ///
     /// The waypoint is the FIRST one in the run sharing the at-or-before waypoint's
     /// source byte, because [`resolve`](Self::resolve) finds a source byte by its first
@@ -54,7 +54,7 @@ impl HitAnchor {
         }
     }
 
-    /// The buffer offset this anchor names in `map`, a source map of the render now
+    /// The buffer offset this anchor names in `map`, a waypoint map of the render now
     /// installed.
     ///
     /// A waypoint the new render does not have (its block was just collapsed, say) has

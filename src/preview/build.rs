@@ -1,11 +1,11 @@
 //! The shared parse-and-render core: parse `md` and render it into a
-//! `GtkTextBuffer`, capturing the source map and the char-precise copymap, and
+//! `GtkTextBuffer`, capturing the waypoint map and the char-precise copymap, and
 //! return the renderer's typed outputs. Both `render` (a fresh view, hence a fresh
 //! buffer) and `re_render` (the existing view's own buffer, rebuilt in place) build
 //! this identically.
 
 use super::cells::attach_cell_copymaps;
-use super::sourcemap::{finalize_source_map, waypoint_src_offset};
+use super::waypoints::{finalize_waypoint_map, waypoint_src_offset};
 use crate::codeview::CodePreviewView;
 use crate::config::config;
 use crate::palette::Palette;
@@ -99,11 +99,11 @@ pub(super) struct InstallWidgets {
 /// `image_tints` and `table_anchors` are deliberately NOT here: they reference live
 /// anchor widgets, and each route answers for them differently — a full render
 /// replaces, the splice merges survivors, the annotation refresh leaves them entirely
-/// alone. `source_map_inv` is not here either, because it is DERIVED — see
+/// alone. `waypoint_map_inv` is not here either, because it is DERIVED — see
 /// [`crate::preview::qdata::RenderData::adopt_maps`], which is the only place it is
 /// built, so no route can forget it.
 pub(super) struct RenderMaps {
-    pub(super) source_map: Vec<(i32, usize)>,
+    pub(super) waypoint_map: Vec<(i32, usize)>,
     /// The character-precise copy-as-Markdown tree for this render.
     pub(super) copymap: crate::copymap::CopyTree,
     pub(super) md_owned: String,
@@ -132,7 +132,7 @@ pub(super) struct RenderMaps {
 }
 
 /// Everything a Markdown parse+render produces up to (but not including) widget
-/// wiring: the freshly-filled buffer, the source map, and the renderer's typed
+/// wiring: the freshly-filled buffer, the waypoint map, and the renderer's typed
 /// outputs. Both [`render`](super::render) (first render → fresh `CodePreviewView`)
 /// and [`re_render`](super::re_render) (the live view's own buffer, rebuilt in
 /// place) build this identically; extracting it removes the ~30-line verbatim duplication
@@ -348,7 +348,7 @@ impl<'a> Prepared<'a> {
 /// place the palette resolve, tag setup, the pulldown-cmark offset-iterator
 /// parse loop (which records the sparse `(buffer_char_offset,
 /// source_byte_offset)` waypoint map so Ctrl+C can translate a buffer selection
-/// back to raw Markdown), the source-map finalization, and the destructuring of
+/// back to raw Markdown), the waypoint-map finalization, and the destructuring of
 /// the renderer's outputs live.
 ///
 /// `render` (the first render of a pane) consumes this to build a fresh view.
@@ -552,7 +552,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
     // walks cannot see differently-prepared documents.
     let md = prepared.cleaned();
     let md_owned = md.to_string();
-    let mut source_map: Vec<(i32, usize)> = Vec::new();
+    let mut waypoint_map: Vec<(i32, usize)> = Vec::new();
     // Per-event records (cleaned src byte range + produced buffer char range) for
     // events that emit text, used after the loop to place the highlight tag over
     // each annotated claim's exact characters.
@@ -603,7 +603,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
         // changes during the very event that closes such a block.
         //
         // Everything below builds a map from the source onto the buffer — the copy
-        // map, the per-cell copy maps, the source map, the heading index — and a
+        // map, the per-cell copy maps, the waypoint map, the heading index — and a
         // collapsed body reaches the buffer as nothing at all. An entry recorded for
         // content that was never written does not merely go unused: it claims buffer
         // positions belonging to whatever came NEXT, shifting every later claim by
@@ -617,7 +617,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
         // closes the region.
         let alt_suppressed = r.alt_suppressed(&ev);
         if !collapsed {
-            source_map.push((before, waypoint_src_offset(&ev, &src_range)));
+            waypoint_map.push((before, waypoint_src_offset(&ev, &src_range)));
         }
         let copy_kind = crate::copymap::classify(&ev);
         r.event_src = src_range.clone();
@@ -799,7 +799,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
     // the one place the paragraph-level wrap mode is decided for a full render.
     r.mark_wide_runs(0, r.end_offset());
     let char_count = buf.char_count();
-    let source_map = finalize_source_map(source_map, char_count, md_owned.len());
+    let waypoint_map = finalize_waypoint_map(waypoint_map, char_count, md_owned.len());
     let mut copymap = crate::copymap::build(md, &raw_evs, char_count, &r.scripts);
     copymap.omit(prepared.copy_omits());
     attach_cell_copymaps(&r.anchored, &cell_maps);
@@ -846,7 +846,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
         maps: RenderMaps {
             collapsed_blocks: std::mem::take(&mut r.collapsed_blocks),
             disclosure_extents,
-            source_map,
+            waypoint_map,
             copymap,
             md_owned,
             links: r.links,

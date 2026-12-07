@@ -4,13 +4,13 @@
 //! heading hierarchy — level, plain display text, and source byte offset — for
 //! the outline sidebar (`window.rs`).  Kept free of any GTK type so it can be
 //! unit-tested under POLICY's no-live-display coverage gate, like `source_slice`
-//! / `finalize_source_map` in `preview.rs`.
+//! / `finalize_waypoint_map` in `preview.rs`.
 //!
 //! The source offset (rather than a preview-buffer position) is the anchor on
 //! purpose: the outline must appear in *all three* view modes, and pure-edit
 //! mode has no rendered preview to hang a `GtkTextMark` on.  A source offset maps
 //! trivially to the editor buffer, and the preview maps it through its existing
-//! `source_map` — so one extraction drives navigation in every mode.
+//! `waypoint_map` — so one extraction drives navigation in every mode.
 
 pub(crate) mod expansion;
 pub(crate) mod filter;

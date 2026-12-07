@@ -101,7 +101,7 @@ pub(crate) fn buf_char_to_src_byte(map: &[(i32, usize)], buf_char: i32) -> usize
 }
 
 /// Inverse map: cleaned source byte offset -> preview buffer char offset.
-/// Binary-searches the render's `source_map_inv` (sorted by source byte) for the
+/// Binary-searches the render's `waypoint_map_inv` (sorted by source byte) for the
 /// waypoint with the largest source byte offset <= `src_byte`.
 pub(crate) fn src_byte_to_buf_char(inv: &[(usize, i32)], src_byte: usize) -> i32 {
     let i = inv.partition_point(|&(sb, _)| sb <= src_byte);
@@ -130,11 +130,11 @@ pub(crate) fn to_editor_char(original: &str, pos: DocPosition) -> i32 {
 /// original. Both are the identity when the document carries no annotations, so an
 /// un-annotated document costs the same as a direct conversion.
 pub(crate) fn from_preview_char(
-    source_map: &[(i32, usize)],
+    waypoint_map: &[(i32, usize)],
     shifts: &[(usize, usize)],
     buf_char: i32,
 ) -> DocPosition {
-    let cleaned = buf_char_to_src_byte(source_map, buf_char);
+    let cleaned = buf_char_to_src_byte(waypoint_map, buf_char);
     let original = crate::annotate::cleaned_to_original(shifts, CleanedByteOffset::new(cleaned));
     DocPosition::new(original)
 }
@@ -142,12 +142,12 @@ pub(crate) fn from_preview_char(
 /// [`DocPosition`] -> preview buffer char offset. The inverse of
 /// [`from_preview_char`], through the same two hops in the other order.
 pub(crate) fn to_preview_char(
-    source_map_inv: &[(usize, i32)],
+    waypoint_map_inv: &[(usize, i32)],
     shifts: &[(usize, usize)],
     pos: DocPosition,
 ) -> i32 {
     let cleaned = crate::annotate::original_to_cleaned(shifts, pos.original()).raw();
-    src_byte_to_buf_char(source_map_inv, cleaned)
+    src_byte_to_buf_char(waypoint_map_inv, cleaned)
 }
 
 /// The start of an editor LINE -> preview buffer char, for the split pane's
@@ -176,12 +176,12 @@ pub(crate) fn to_preview_char(
 /// Cost: one scan from `line_start` to the next newline, plus a binary search — bounded
 /// by the line, not the document (Hot-path CAM row 1).
 pub(crate) fn line_to_preview_char(
-    source_map_inv: &[(usize, i32)],
+    waypoint_map_inv: &[(usize, i32)],
     shifts: &[(usize, usize)],
     original: &str,
     line_start: DocPosition,
 ) -> i32 {
-    let at_or_before = to_preview_char(source_map_inv, shifts, line_start);
+    let at_or_before = to_preview_char(waypoint_map_inv, shifts, line_start);
     let start = line_start.original().raw();
     let end = original
         .get(start..)
@@ -191,8 +191,8 @@ pub(crate) fn line_to_preview_char(
         crate::annotate::original_to_cleaned(shifts, OriginalByteOffset::new(byte)).raw()
     };
     let (clean_start, clean_end) = (clean(start), clean(end));
-    let i = source_map_inv.partition_point(|&(sb, _)| sb <= clean_start);
-    match source_map_inv.get(i) {
+    let i = waypoint_map_inv.partition_point(|&(sb, _)| sb <= clean_start);
+    match waypoint_map_inv.get(i) {
         Some(&(src_byte, buf_char)) if src_byte < clean_end => buf_char,
         _ => at_or_before,
     }
@@ -212,7 +212,7 @@ pub(crate) fn line_to_preview_char(
 /// gets the first waypoint further along the same source line, which lies on the same
 /// preview buffer line.
 pub(crate) fn reading_to_preview_char(
-    source_map_inv: &[(usize, i32)],
+    waypoint_map_inv: &[(usize, i32)],
     shifts: &[(usize, usize)],
     original: &str,
     pos: DocPosition,
@@ -220,9 +220,9 @@ pub(crate) fn reading_to_preview_char(
     let byte = pos.original().raw();
     let line_start = byte == 0 || original.as_bytes().get(byte - 1) == Some(&b'\n');
     if line_start && byte <= original.len() {
-        line_to_preview_char(source_map_inv, shifts, original, pos)
+        line_to_preview_char(waypoint_map_inv, shifts, original, pos)
     } else {
-        to_preview_char(source_map_inv, shifts, pos)
+        to_preview_char(waypoint_map_inv, shifts, pos)
     }
 }
 
@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(carry_span(o, n, 3..4), 2..2);
     }
 
-    /// Local mirror of the render's own inversion (`preview::sourcemap`), so these
+    /// Local mirror of the render's own inversion (`preview::waypoints`), so these
     /// tests exercise this module's arithmetic without reaching into a private
     /// module of another. Sorted by source byte, which is what
     /// [`src_byte_to_buf_char`] binary-searches.
@@ -400,18 +400,18 @@ mod tests {
     #[test]
     fn a_cross_pane_round_trip_settles_and_then_does_not_move() {
         // Waypoints: (preview buffer char, cleaned source byte).
-        let source_map: Vec<(i32, usize)> = vec![(0, 0), (10, 12), (25, 40), (60, 90)];
-        let source_map_inv = invert(&source_map);
+        let waypoint_map: Vec<(i32, usize)> = vec![(0, 0), (10, 12), (25, 40), (60, 90)];
+        let waypoint_map_inv = invert(&waypoint_map);
         let shifts: Vec<(usize, usize)> = vec![(0, 0)];
 
         for buf_char in [0, 3, 10, 17, 25, 44, 60, 120] {
-            let pos = from_preview_char(&source_map, &shifts, buf_char);
+            let pos = from_preview_char(&waypoint_map, &shifts, buf_char);
             // Settle once: a position between waypoints lands on the earlier one.
-            let settled = to_preview_char(&source_map_inv, &shifts, pos);
+            let settled = to_preview_char(&waypoint_map_inv, &shifts, pos);
             let mut here = settled;
             for trip in 0..16 {
-                let p = from_preview_char(&source_map, &shifts, here);
-                here = to_preview_char(&source_map_inv, &shifts, p);
+                let p = from_preview_char(&waypoint_map, &shifts, here);
+                here = to_preview_char(&waypoint_map_inv, &shifts, p);
                 assert_eq!(
                     here, settled,
                     "trip {trip} moved a settled position (from buf_char {buf_char})"
@@ -425,9 +425,9 @@ mod tests {
     /// conversion reduces to the map lookup alone.
     #[test]
     fn an_unannotated_document_maps_cleaned_and_original_alike() {
-        let source_map: Vec<(i32, usize)> = vec![(0, 0), (10, 10), (25, 25)];
+        let waypoint_map: Vec<(i32, usize)> = vec![(0, 0), (10, 10), (25, 25)];
         let shifts: Vec<(usize, usize)> = vec![(0, 0)];
-        let pos = from_preview_char(&source_map, &shifts, 12);
+        let pos = from_preview_char(&waypoint_map, &shifts, 12);
         assert_eq!(
             pos.original().raw(),
             10,
@@ -445,8 +445,8 @@ mod tests {
         let blank_line = original.find("\n\n").expect("fixture") + 1;
         let more = original.find("more").expect("fixture");
         // (preview buffer char, cleaned source byte)
-        let source_map: Vec<(i32, usize)> = vec![(0, 0), (4, 5), (10, content), (18, more)];
-        let inv = invert(&source_map);
+        let waypoint_map: Vec<(i32, usize)> = vec![(0, 0), (4, 5), (10, content), (18, more)];
+        let inv = invert(&waypoint_map);
         let shifts: Vec<(usize, usize)> = vec![(0, 0)];
         let at = |byte| DocPosition::new(OriginalByteOffset::new(byte));
 
@@ -493,8 +493,8 @@ mod tests {
         let content = original.find("Heading").expect("fixture");
         // (preview buffer char, cleaned source byte): the item, the end of its line
         // (keyed at the heading line's start), the heading text two separators on.
-        let source_map: Vec<(i32, usize)> = vec![(0, 2), (4, heading_line), (6, content)];
-        let inv = invert(&source_map);
+        let waypoint_map: Vec<(i32, usize)> = vec![(0, 2), (4, heading_line), (6, content)];
+        let inv = invert(&waypoint_map);
         let shifts: Vec<(usize, usize)> = vec![(0, 0)];
         let pos = DocPosition::new(OriginalByteOffset::new(heading_line));
         assert_eq!(
@@ -515,8 +515,8 @@ mod tests {
         let original = "{>>c<<}x\n\n## H\n";
         let heading_line = original.find("##").expect("fixture");
         let content_cleaned = original.find('H').expect("fixture") - 7;
-        let source_map: Vec<(i32, usize)> = vec![(0, 0), (3, content_cleaned)];
-        let inv = invert(&source_map);
+        let waypoint_map: Vec<(i32, usize)> = vec![(0, 0), (3, content_cleaned)];
+        let inv = invert(&waypoint_map);
         let shifts: Vec<(usize, usize)> = vec![(0, 0), (0, 7)];
         let pos = DocPosition::new(OriginalByteOffset::new(heading_line));
         assert_eq!(
@@ -532,8 +532,8 @@ mod tests {
     #[test]
     fn the_start_of_the_document_converts_to_the_start_of_each_pane() {
         let original = "# Heading\n\nprose\n";
-        let source_map: Vec<(i32, usize)> = vec![(0, 0), (10, 12)];
-        let inv = invert(&source_map);
+        let waypoint_map: Vec<(i32, usize)> = vec![(0, 0), (10, 12)];
+        let inv = invert(&waypoint_map);
         let shifts: Vec<(usize, usize)> = vec![(0, 0)];
         assert_eq!(to_editor_char(original, DocPosition::start()), 0);
         assert_eq!(to_preview_char(&inv, &shifts, DocPosition::start()), 0);
@@ -547,8 +547,8 @@ mod tests {
         let original = "- item\n\n### Heading\n";
         let heading_line = original.find("###").expect("fixture");
         let content = original.find("Heading").expect("fixture");
-        let source_map: Vec<(i32, usize)> = vec![(0, 2), (4, heading_line), (6, content)];
-        let inv = invert(&source_map);
+        let waypoint_map: Vec<(i32, usize)> = vec![(0, 2), (4, heading_line), (6, content)];
+        let inv = invert(&waypoint_map);
         let shifts: Vec<(usize, usize)> = vec![(0, 0)];
         let at = |b: usize| DocPosition::new(OriginalByteOffset::new(b));
         assert_eq!(
@@ -576,8 +576,8 @@ mod tests {
         let original = "alpha beta gamma\n";
         let beta = original.find("beta").expect("fixture");
         let gamma = original.find("gamma").expect("fixture");
-        let source_map: Vec<(i32, usize)> = vec![(0, 0), (10, beta), (20, gamma)];
-        let inv = invert(&source_map);
+        let waypoint_map: Vec<(i32, usize)> = vec![(0, 0), (10, beta), (20, gamma)];
+        let inv = invert(&waypoint_map);
         let shifts: Vec<(usize, usize)> = vec![(0, 0)];
         let inside_beta = DocPosition::new(OriginalByteOffset::new(beta + 1));
         assert_eq!(

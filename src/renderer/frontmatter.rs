@@ -32,7 +32,7 @@
 //! events of a `<details>` wrapping a fenced code block, each pointing at the real
 //! source bytes it stands for.
 //!
-//! **Synthetic events, not a rewritten document.** The preview's source map, the
+//! **Synthetic events, not a rewritten document.** The preview's waypoint map, the
 //! char-precise copymap and the fold keys are all built from event source ranges, so a
 //! rewrite that inserted `<details>` text would shift every offset below it and put the
 //! editor and the preview into different coordinate systems. The nine events below tile

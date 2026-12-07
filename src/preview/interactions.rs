@@ -694,7 +694,7 @@ pub(super) fn wire_copy_clipboard(
         // Branch 1: buffer (spanning) selection → Markdown source copy.
         // Character-precise, boundary-aware delimiter reconstruction
         // (TDD 2.8) — replaces the block-granular
-        // `source_slice` snap. `source_map` is retained for scroll-sync /
+        // `source_slice` snap. `waypoint_map` is retained for scroll-sync /
         // outline; only this copy branch consumes the copymap.
         if let Some((start_it, end_it)) = view.buffer().selection_bounds() {
             let md_slice = crate::copymap::resolve(

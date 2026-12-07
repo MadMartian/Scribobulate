@@ -235,7 +235,7 @@ impl Renderer {
             // paragraph (a SOFT break) renders as a space, so lines flow and wrap to
             // the pane; a HARD break (two trailing spaces, or a backslash) is a real
             // line break. Both stay ONE buffer char, which is what keeps the copymap,
-            // the source map and every other buffer-offset map aligned with the
+            // the waypoint map and every other buffer-offset map aligned with the
             // events they were built from.
             //
             // The space goes through `insert`, so it carries the run's inline tags

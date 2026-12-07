@@ -9,8 +9,8 @@
 //! (`preview::render`, `preview::re_render`, `preview::css`, the scroll helpers, …)
 //! is re-exported here so call sites are unchanged.
 //!
-//! * [`sourcemap`] — the pure, unit-tested selection→source waypoint helpers
-//!   (`waypoint_src_offset`, `invert_source_map`, `finalize_source_map`).
+//! * [`waypoints`] — the pure, unit-tested selection→source waypoint helpers
+//!   (`waypoint_src_offset`, `invert_waypoint_map`, `finalize_waypoint_map`).
 //! * [`qdata`] — the [`RenderData`] per-render state struct and the typed
 //!   `scrib_*` GLib-qdata accessors that store/read it on the view.
 //! * [`cells`] — table-cell label/copymap helpers (`collect_cell_labels`,
@@ -44,8 +44,8 @@ mod render;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod scripttests;
 mod scroll;
-pub(crate) mod sourcemap;
 pub(crate) mod splice;
+pub(crate) mod waypoints;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod wrapchar_tests;
 

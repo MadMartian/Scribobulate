@@ -175,7 +175,7 @@ fn preview_line_source(sw: &gtk::ScrolledWindow, line: i32) -> crate::readingpos
             }
             let buf_char = view.buffer().iter_at_line(line)?.offset();
             Some(crate::readingpos::from_preview_char(
-                &rd.source_map,
+                &rd.waypoint_map,
                 &rd.shifts,
                 buf_char,
             ))

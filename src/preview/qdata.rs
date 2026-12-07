@@ -22,13 +22,13 @@ use std::rc::Rc;
 /// `re_render` can update it in-place without rewiring any signal handlers.
 #[derive(Default)]
 pub(crate) struct RenderData {
-    pub source_map: Vec<(i32, usize)>,
-    /// The inverse of `source_map`: `(source_byte_offset, buffer_char_offset)` sorted
+    pub waypoint_map: Vec<(i32, usize)>,
+    /// The inverse of `waypoint_map`: `(source_byte_offset, buffer_char_offset)` sorted
     /// by source byte offset, so the split scroll-sync can binary-search
     /// source→buffer (the forward map is sorted by buffer offset, and the source
     /// column is only near-monotonic, so it needs its own sorted index). Built with
-    /// [`invert_source_map`](super::invert_source_map) whenever `source_map` is (re)built.
-    pub source_map_inv: Vec<(usize, i32)>,
+    /// [`invert_waypoint_map`](super::invert_waypoint_map) whenever `waypoint_map` is (re)built.
+    pub waypoint_map_inv: Vec<(usize, i32)>,
     /// Character-precise copy-as-Markdown tree (TDD 2.8),
     /// consumed by `connect_copy_clipboard`'s spanning-selection branch. A pure
     /// function of the rendered source, rebuilt wholesale by every `re_render`
@@ -119,8 +119,8 @@ impl RenderData {
     /// them, so a map added to [`RenderMaps`](crate::preview::build::RenderMaps)
     /// reaches every route or none.
     ///
-    /// `source_map_inv` is derived here, and only here: it is a pure function of
-    /// `source_map`, so no caller can install one without the other or leave the two
+    /// `waypoint_map_inv` is derived here, and only here: it is a pure function of
+    /// `waypoint_map`, so no caller can install one without the other or leave the two
     /// describing different renders.
     ///
     /// Deliberately does NOT touch `image_tints`, `table_anchors` or
@@ -130,7 +130,7 @@ impl RenderData {
     /// swapped).
     pub(super) fn adopt_maps(&mut self, maps: crate::preview::build::RenderMaps) {
         let crate::preview::build::RenderMaps {
-            source_map,
+            waypoint_map,
             copymap,
             md_owned,
             links,
@@ -141,8 +141,8 @@ impl RenderData {
             shifts,
             original_owned,
         } = maps;
-        self.source_map_inv = super::sourcemap::invert_source_map(&source_map);
-        self.source_map = source_map;
+        self.waypoint_map_inv = super::waypoints::invert_waypoint_map(&waypoint_map);
+        self.waypoint_map = waypoint_map;
         self.copymap = copymap;
         self.md_owned = md_owned;
         self.links = links;

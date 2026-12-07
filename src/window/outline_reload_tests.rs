@@ -474,7 +474,7 @@ fn settled_split_tops(window: &ApplicationWindow) -> (i32, i32) {
     )
 }
 
-/// What the block before [`TARGET`] is. The render's source map differs at the heading
+/// What the block before [`TARGET`] is. The render's waypoint map differs at the heading
 /// line's first byte between the two, so a lookup can be right for one and wrong for the
 /// other — MEASURED: a fix that held after a paragraph still put the end of a LIST above
 /// the heading on `sdd/TDD.md`.

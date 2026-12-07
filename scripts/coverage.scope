@@ -168,7 +168,7 @@ src/preview/interactions.rs
 src/preview/qdata.rs
 src/preview/render.rs
 src/preview/scroll.rs
-src/preview/sourcemap.rs
+src/preview/waypoints.rs
 src/preview/splice.rs
 src/preview/splice/install.rs
 src/preview/splice/regionwriter.rs

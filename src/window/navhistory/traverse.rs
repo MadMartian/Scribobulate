@@ -214,7 +214,7 @@ fn preview_line_for_position(tab: &TabState, pos: crate::readingpos::DocPosition
     let rd = crate::preview::scrib_render_data(&view)?;
     let rd = rd.borrow();
     let buf_char = crate::readingpos::reading_to_preview_char(
-        &rd.source_map_inv,
+        &rd.waypoint_map_inv,
         &rd.shifts,
         &rd.original_owned,
         pos,

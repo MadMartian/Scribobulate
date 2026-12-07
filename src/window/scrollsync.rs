@@ -128,7 +128,7 @@ fn follower_range_established(upper: f64, page_size: f64) -> bool {
 }
 
 /// Re-project the driver pane onto the follower, LINE-ACCURATELY via the render's
-/// `source_map` waypoints (Model A spike): map the driver pane's
+/// `waypoint_map` waypoints (Model A spike): map the driver pane's
 /// top-of-viewport document position to the follower's corresponding document
 /// position, then set the follower's adjustment to the value that puts that
 /// position's line at the top edge (non-animated). Replaces the old scale-invariant
@@ -180,15 +180,19 @@ fn project_scroll(window: &ApplicationWindow) {
             // (`line_to_preview_char`).
             ScrollDriver::Editor => {
                 let pos = readingpos::from_editor_char(original, view_top_offset(&st.editor));
-                let buf_char =
-                    readingpos::line_to_preview_char(&rd.source_map_inv, &rd.shifts, original, pos);
+                let buf_char = readingpos::line_to_preview_char(
+                    &rd.waypoint_map_inv,
+                    &rd.shifts,
+                    original,
+                    pos,
+                );
                 (preview_sw.clone(), preview_view.clone().upcast(), buf_char)
             }
             // Preview drives: preview top buffer char -> CLEANED byte (forward map)
             // -> ORIGINAL byte -> editor char (the editor buffer IS the original).
             ScrollDriver::Preview => {
                 let pos = readingpos::from_preview_char(
-                    &rd.source_map,
+                    &rd.waypoint_map,
                     &rd.shifts,
                     view_top_offset(&preview_view),
                 );
@@ -538,7 +542,7 @@ pub(crate) fn content_reading_position(window: &ApplicationWindow) -> DocPositio
         return DocPosition::start();
     };
     let rd = rd.borrow();
-    readingpos::from_preview_char(&rd.source_map, &rd.shifts, view_top_offset(&preview_view))
+    readingpos::from_preview_char(&rd.waypoint_map, &rd.shifts, view_top_offset(&preview_view))
 }
 
 /// What shape the preview is in when [`apply_content_reading_position`] runs.
@@ -599,7 +603,7 @@ pub(super) fn apply_content_reading_position(
                     // An editor-captured position is a line start; a heading's own
                     // waypoint is past its `#`s (`reading_to_preview_char`).
                     let buf_char = readingpos::reading_to_preview_char(
-                        &rd.source_map_inv,
+                        &rd.waypoint_map_inv,
                         &rd.shifts,
                         &rd.original_owned,
                         pos,

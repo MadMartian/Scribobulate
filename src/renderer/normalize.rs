@@ -178,7 +178,7 @@ impl<'a> NormalizedMd<'a> {
 /// paragraph, and smart-punctuation even turns each `---` into an em-dash. The
 /// substitution is **length- and position-preserving** (a tab and a space are both a
 /// single ASCII byte at the same offset), so every source byte offset the renderer /
-/// `copymap` / `source_map` capture emits still indexes the same logical position in
+/// `copymap` / `waypoint_map` capture emits still indexes the same logical position in
 /// the editor's text — no scroll-sync or copy-offset drift. See ScrAP-75.
 ///
 /// **Module-private.** [`NormalizedMd::new`] is the only caller, anywhere in the

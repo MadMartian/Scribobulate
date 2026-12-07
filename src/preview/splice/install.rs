@@ -1042,7 +1042,7 @@ mod gtk_integration_tests {
             crate::theme::active(),
             &after,
         );
-        let built_inv = crate::preview::sourcemap::invert_source_map(&built.maps.source_map);
+        let built_inv = crate::preview::waypoints::invert_waypoint_map(&built.maps.waypoint_map);
 
         let spliced = scrib_render_data(&view).expect("the spliced pane holds RenderData");
         let full =
@@ -1051,8 +1051,8 @@ mod gtk_integration_tests {
         let full = full.borrow();
 
         let crate::preview::qdata::RenderData {
-            source_map,
-            source_map_inv,
+            waypoint_map,
+            waypoint_map_inv,
             copymap,
             md_owned,
             links,
@@ -1067,8 +1067,8 @@ mod gtk_integration_tests {
             original_owned,
         } = &*spliced;
 
-        assert_eq!(source_map, &built.maps.source_map, "source_map");
-        assert_eq!(source_map_inv, &built_inv, "source_map_inv");
+        assert_eq!(waypoint_map, &built.maps.waypoint_map, "waypoint_map");
+        assert_eq!(waypoint_map_inv, &built_inv, "waypoint_map_inv");
         assert_eq!(copymap, &built.maps.copymap, "copymap");
         assert_eq!(md_owned, &built.maps.md_owned, "md_owned");
         assert_eq!(links, &built.maps.links, "links");
@@ -1089,8 +1089,8 @@ mod gtk_integration_tests {
         // two panes comparable at all — and catches a divergence that lives in
         // `re_render` rather than in the splice.
         assert_eq!(
-            full.source_map, built.maps.source_map,
-            "re_render source_map"
+            full.waypoint_map, built.maps.waypoint_map,
+            "re_render waypoint_map"
         );
         assert_eq!(
             full.disclosure_extents, built.maps.disclosure_extents,

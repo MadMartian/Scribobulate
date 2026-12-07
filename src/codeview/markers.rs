@@ -54,7 +54,7 @@ pub(crate) struct MarkerSource {
 /// That was tried and rejected: a claim boundary is almost always *mid* pulldown
 /// text-event, so the anchor char (`U+FFFC`) would land at a mid-event buffer
 /// position and **shift every buffer-offset-based feature after it** — copymap,
-/// sourcemap (scroll-sync), link ranges, heading offsets, outline scroll-spy,
+/// waypoint map (scroll-sync), link ranges, heading offsets, outline scroll-spy,
 /// find/replace, image-tint selection. The margin marker inserts no buffer char
 /// at all, so all those maps stay pristine. Accepted trade-off: a self-drawn
 /// glyph is not in the a11y tree, so `win.next-annotation`

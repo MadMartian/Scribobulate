@@ -46,7 +46,7 @@
 //!
 //! The narrow scope buys a property worth having: replacing a lone `\r` with `\n` is
 //! **byte-length- and position-preserving**, one ASCII byte for one ASCII byte, so
-//! every source offset the renderer, `copymap`, `source_map` and the scroll sync
+//! every source offset the renderer, `copymap`, `waypoint_map` and the scroll sync
 //! capture still indexes the same logical position. That is the same contract
 //! `renderer::NormalizedMd`'s pre-pass states, and for the same reason.
 //!
@@ -524,7 +524,7 @@ mod tests {
     fn substitution_is_length_and_position_preserving() {
         // The property every source-offset consumer depends on. Asserted directly
         // rather than left as a comment, because it is what makes this repair safe
-        // to perform underneath `copymap` / `source_map` without touching them.
+        // to perform underneath `copymap` / `waypoint_map` without touching them.
         for src in [
             "a\rb",
             "# h\r\rtext\r",
