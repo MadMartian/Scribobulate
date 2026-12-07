@@ -143,7 +143,7 @@ is the lesson: the first version of the probe used short filler lines, so
 `WrapMode::Word` was **inert** — nothing could re-wrap, and the run "passed"
 while testing nothing. The fixture now uses long lines and **asserts the
 precondition loudly** (wrapped line height 54 vs single-line 18, a 3× check that
-aborts the probe if wrapping is not actually happening). This is the ScrAP-183
+aborts the probe if wrapping is not actually happening). This is the GEP-11
 shape: a measurement that fails on an earlier precondition proves nothing about
 the thing under test.
 
@@ -588,7 +588,7 @@ toggle is an ordinary Edit action and satisfies every cell normally.
 
 A correction is a programmatic buffer edit, and this project has already been
 bitten here: `undo()`/`redo()` leave **no** undo barrier, so the next programmatic
-edit merges into the redone group (ScrAP-110). Without a barrier, undoing a
+edit merges into the redone group (GTK4Rs/AP-28). Without a barrier, undoing a
 correction can swallow an unrelated preceding edit.
 
 Flush an **empty `begin_user_action` / `end_user_action` pair** before applying the
@@ -617,7 +617,7 @@ specific hazards:
 - **Anchor by offsets captured at click time, but re-validate before applying** —
   the popover is non-modal and the debounced re-check can run while it is open.
   Applying stale offsets after a buffer mutation corrupts text.
-- **PRIMARY-selection hazards are live here** (the AP-120/ScrAP family this project
+- **PRIMARY-selection hazards are live here** (GTK4Rs/AP-120, a family this project
   has already hit): a selection change can be perturbed by unrelated machinery.
   Replacing a range while a selection exists elsewhere must not clobber it.
 
@@ -686,7 +686,7 @@ list is not flagged.
 The default instance's list is its own, separate from Global.
 
 - **Never `glib::user_config_dir()` or `glib::user_data_dir()`.** The first
-  returns the ScrAP-3 `XDG_CONFIG_HOME` redirect target; neither knows about
+  returns the GTK4Rs/AP-3 `XDG_CONFIG_HOME` redirect target; neither knows about
   `--instance`.
 
 **Writing.** Use `atomic_io::write_atomic` (write-temp-then-rename) like every
@@ -721,7 +721,7 @@ Worth settling now, because it changes how the code is factored:
   class, undo-step atomicity.
 - **`tests/MANUAL-TEST.md`**: everything with a pointer in it — the context menu's
   suggestion rows, the degenerate click positions, and the toggle's visible
-  refresh. Note that `PLAN.lib-bin-split.md` records why integration tests cannot
+  refresh. Integration tests under `tests/` link only the crate's public API and cannot
   reach crate internals; keep the pure layer reachable from in-crate unit tests
   rather than planning an integration test that cannot be written.
 
@@ -771,7 +771,7 @@ Worth settling now, because it changes how the code is factored:
 - [ ] Settings epoch: on-screen tabs refresh at once, others catch up when shown.
 - [ ] Zero work while off: no dictionary, job, tags, timers or own handlers.
 - [ ] Empty `begin/end_user_action` barrier before applying a correction
-      (ScrAP-110); the replacement is exactly one undo step.
+      (GTK4Rs/AP-28); the replacement is exactly one undo step.
 - [ ] Dictionary lifetime **bound to the toggle**: enable ⇒ load, disable ⇒ unload
       (and the container must actually permit the drop — not a `OnceCell`).
 - [ ] Ignore list persisted per instance in the state folder beside
