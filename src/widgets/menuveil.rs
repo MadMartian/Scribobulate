@@ -1,4 +1,6 @@
-//! Concealing every floating card of a window while one of that window's menus is open.
+//! Concealing every card drawn inside a window while one of that window's menus is open:
+//! every floating card, and the comment cards (whose owner conceals them itself when
+//! their text scrolls away, so [`set_shown`] combines the two).
 //!
 //! **Why.** A [`FloatingCard`] is drawn inside the window (see its module), while a menu
 //! — a right-click menu, a menu bar menu, a toolbar drop-down — is a `GtkPopover`, its
@@ -39,9 +41,19 @@ use gtk::glib::translate::IntoGlib;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 
+/// One surface drawn inside a window that a menu of that window conceals: a floating
+/// card, or a comment card.
+struct Surface {
+    widget: glib::WeakRef<gtk::Widget>,
+    /// Whether its owner shows it. Always `true` for a floating card, whose owner shows
+    /// and hides it through its visibility; a comment card's owner conceals it this way
+    /// when its text scrolls away ([`set_shown`]).
+    shown: bool,
+}
+
 thread_local! {
-    /// Every floating card ever built that is still alive. Pruned on each refresh.
-    static CARDS: RefCell<Vec<glib::WeakRef<FloatingCard>>> = const { RefCell::new(Vec::new()) };
+    /// Every registered surface still alive. Pruned on each refresh.
+    static SURFACES: RefCell<Vec<Surface>> = const { RefCell::new(Vec::new()) };
     /// Every popover seen opening that is still alive. Pruned on each refresh; whether
     /// one is still OPEN is read from its visibility, not from this list.
     static MENUS: RefCell<Vec<glib::WeakRef<gtk::Popover>>> = const { RefCell::new(Vec::new()) };
@@ -68,19 +80,52 @@ pub(crate) fn concealed_by(menus: impl IntoIterator<Item = MenuFact>) -> bool {
         .any(|m| m.open && m.same_window && !m.inside_card)
 }
 
+/// Whether a surface is drawn: its owner shows it and no menu conceals it. The one place
+/// the two meet, so neither can draw a surface the other conceals.
+pub(crate) fn drawn(shown: bool, veiled: bool) -> bool {
+    shown && !veiled
+}
+
 /// Register a newly built card, installing the hooks the first time. Called from the
 /// card's `constructed`, so no card can be built outside this.
 pub(super) fn register(card: &FloatingCard) {
+    register_surface(card.upcast_ref(), true);
+}
+
+/// Register `widget` as a surface menus conceal, shown by its owner or not.
+fn register_surface(widget: &gtk::Widget, shown: bool) {
     install();
-    CARDS.with(|c| c.borrow_mut().push(card.downgrade()));
+    SURFACES.with(|s| {
+        s.borrow_mut().push(Surface {
+            widget: widget.downgrade(),
+            shown,
+        })
+    });
+}
+
+/// Show or conceal `widget` for its OWNER's reasons (a comment card whose text scrolled
+/// away, TDD 17.25), without closing it. It is drawn only while shown and no menu of its
+/// window is open, so an open menu keeps it concealed and closing the menu cannot draw
+/// a card its owner concealed. Registers `widget` on first use.
+pub(crate) fn set_shown(widget: &gtk::Widget, on: bool) {
+    let known = SURFACES.with(|s| {
+        s.borrow_mut()
+            .iter_mut()
+            .find(|r| r.widget.upgrade().as_ref() == Some(widget))
+            .map(|r| r.shown = on)
+            .is_some()
+    });
+    if !known {
+        register_surface(widget, on);
+    }
+    apply(widget, on, &live_menus(), None);
 }
 
 /// Bring `card`'s concealment in line with the menus open now. Called when the card is
 /// shown, so a card raised while a menu is already open (or moved into a window that
 /// has one open) comes up concealed.
 pub(super) fn sync(card: &FloatingCard) {
-    let menus = live_menus();
-    apply(card, &menus, None);
+    apply(card.upcast_ref(), true, &live_menus(), None);
 }
 
 /// Install the `show` and `closed` emission hooks, once.
@@ -182,46 +227,54 @@ fn live_menus() -> Vec<gtk::Popover> {
     })
 }
 
-/// Re-decide every card's concealment. `opening` is a popover being shown right now,
-/// which counts as open although GTK has not set its visible flag yet.
+/// Re-decide every surface's concealment. `opening` is a popover being shown right
+/// now, which counts as open although GTK has not set its visible flag yet.
 fn refresh(opening: Option<&gtk::Popover>) {
     let menus = live_menus();
-    let cards: Vec<FloatingCard> = CARDS.with(|c| {
-        let mut c = c.borrow_mut();
-        c.retain(|w| w.upgrade().is_some());
-        c.iter().filter_map(glib::WeakRef::upgrade).collect()
+    // Collected first, applied after: drawing a surface must not run under the borrow.
+    let surfaces: Vec<(gtk::Widget, bool)> = SURFACES.with(|s| {
+        let mut s = s.borrow_mut();
+        s.retain(|r| r.widget.upgrade().is_some());
+        s.iter()
+            .filter_map(|r| r.widget.upgrade().map(|w| (w, r.shown)))
+            .collect()
     });
-    for card in &cards {
-        apply(card, &menus, opening);
+    for (widget, shown) in &surfaces {
+        apply(widget, *shown, &menus, opening);
     }
 }
 
-/// Conceal or reveal `card` against `menus` (plus `opening`).
-fn apply(card: &FloatingCard, menus: &[gtk::Popover], opening: Option<&gtk::Popover>) {
-    let root = card.root();
+/// Draw or conceal `widget`, shown by its owner or not, against `menus` (plus `opening`).
+fn apply(
+    widget: &gtk::Widget,
+    shown: bool,
+    menus: &[gtk::Popover],
+    opening: Option<&gtk::Popover>,
+) {
+    let root = widget.root();
     let facts = menus.iter().map(|menu| MenuFact {
         open: menu.is_visible() || Some(menu) == opening,
         same_window: root.is_some() && menu.root() == root,
-        inside_card: menu.is_ancestor(card),
+        inside_card: menu.is_ancestor(widget),
     });
-    conceal(card, concealed_by(facts));
+    draw(widget, drawn(shown, concealed_by(facts)));
 }
 
-/// Conceal (`true`) or reveal `card`. A no-op when it is already in that state, so a
-/// refresh queues no redraw for a card it does not change.
-fn conceal(card: &FloatingCard, on: bool) {
-    let opacity = if on { 0.0 } else { 1.0 };
-    if (card.opacity() - opacity).abs() > f64::EPSILON {
-        card.set_opacity(opacity);
+/// Draw (`true`) or conceal `widget`: its opacity and whether it takes clicks. A no-op
+/// when it is already in that state, so a refresh queues no redraw for one it leaves.
+fn draw(widget: &gtk::Widget, on: bool) {
+    let opacity = if on { 1.0 } else { 0.0 };
+    if (widget.opacity() - opacity).abs() > f64::EPSILON {
+        widget.set_opacity(opacity);
     }
-    if card.can_target() == on {
-        card.set_can_target(!on);
+    if widget.can_target() != on {
+        widget.set_can_target(on);
     }
 }
 
 /// Whether `card` is concealed now — for tests on both sides of this module.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
-pub(crate) fn is_concealed(card: &FloatingCard) -> bool {
+pub(crate) fn is_concealed(card: &impl IsA<gtk::Widget>) -> bool {
     card.opacity() == 0.0 && !card.can_target()
 }
 
@@ -235,6 +288,21 @@ mod tests {
             same_window,
             inside_card,
         }
+    }
+
+    /// A surface is drawn only when its owner shows it and no menu conceals it.
+    #[test]
+    fn a_surface_is_drawn_only_when_shown_and_not_veiled() {
+        assert!(super::drawn(true, false));
+        assert!(
+            !super::drawn(true, true),
+            "a menu conceals what its owner shows"
+        );
+        assert!(
+            !super::drawn(false, false),
+            "an owner conceals with no menu open"
+        );
+        assert!(!super::drawn(false, true), "neither undoes the other");
     }
 
     /// Only an open menu of the card's own window, not inside the card, conceals it.
@@ -453,5 +521,61 @@ mod gtk_integration_tests {
         host_menu.popdown();
 
         teardown(&[&win, &other], &[&own, &foreign, &host_menu], &card);
+    }
+
+    /// **A card its owner concealed and a menu both decide whether it is drawn, and
+    /// neither can draw it over the other (TDD 17.82, 17.25).** The comment card is
+    /// concealed by its owner when its text scrolls away and by the veil while a menu is
+    /// open, through the same two properties.
+    ///
+    /// Mutation: drawing on `!veiled` alone (ignoring `shown`) draws the scrolled-away
+    /// card when the menu closes; drawing on `shown` alone draws it under the menu.
+    #[gtktest::test]
+    fn an_owner_and_a_menu_each_keep_a_comment_card_concealed() {
+        let Rig {
+            win,
+            card,
+            host_button,
+            ..
+        } = rig();
+        // A comment card: an overlay child its owner shows through `set_shown`.
+        let comment = gtk::Button::with_label("comment card");
+        let host = card.parent().expect("the card's overlay");
+        host.downcast_ref::<gtk::Overlay>()
+            .expect("an overlay")
+            .add_overlay(&comment);
+        set_shown(comment.upcast_ref(), true);
+        until(Clock::Frame, "the comment card to map", || {
+            comment.is_mapped()
+        });
+        assert!(!is_concealed(&comment), "precondition: drawn");
+
+        let menu = menu_on(&host_button);
+        open(&menu);
+        assert!(
+            is_concealed(&comment),
+            "an open menu conceals a comment card"
+        );
+        set_shown(comment.upcast_ref(), true);
+        assert!(
+            is_concealed(&comment),
+            "its owner placing it again under an open menu must not draw it"
+        );
+        set_shown(comment.upcast_ref(), false);
+        menu.popdown();
+        assert!(
+            is_concealed(&comment),
+            "a card its owner concealed while the menu was open stays concealed after"
+        );
+        set_shown(comment.upcast_ref(), true);
+        assert!(!is_concealed(&comment), "its owner shows it again");
+
+        open(&menu);
+        menu.popdown();
+        assert!(
+            !is_concealed(&comment),
+            "a shown card is drawn again when the menu closes"
+        );
+        teardown(&[&win], &[&menu], &card);
     }
 }

@@ -290,9 +290,12 @@ fn place_entry_card(
 /// scrolled out of view is concealed rather than hidden: it stays open, keeps its
 /// draft and keeps keyboard focus, and only stops painting and taking clicks — so it
 /// never sits over text it does not belong to (TDD 17.25). Placing it again reveals it.
+///
+/// Through the menu veil, which also conceals the card while a menu of its window is
+/// open (TDD 17.82): the card is drawn only when both allow it, so neither can draw a
+/// card the other concealed.
 fn reveal_card(bar: &gtk::Widget, on: bool) {
-    bar.set_opacity(if on { 1.0 } else { 0.0 });
-    bar.set_can_target(on);
+    crate::widgets::menuveil::set_shown(bar, on);
 }
 
 /// Point `pop`'s arrow at the horizontal midpoint of the preview selection — the same

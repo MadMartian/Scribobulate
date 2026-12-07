@@ -211,11 +211,134 @@ fn the_editor_formatting_bar_is_not_drawn_under_a_menu() {
             || open_context_menu(editor.upcast_ref()),
             &bar,
             "formatting bar (right-click menu)",
-            // Not `kept`: under the test's emitted right-click the menu's close hands the
-            // focus to a toolbar button, not back to the editor, and the focus gate then
-            // closes the bar. A real right-click and Escape keeps it (driven, Linux).
-            false,
+            // Kept: the menu hands the focus back to the editor when it closes holding
+            // it. Without that, GTK's fallback put it on the toolbar's first button and the
+            // focus gate took the bar down (MEASURED, Linux 4.6.9; Windows 4.24.1).
+            true,
+        );
+        assert!(
+            editor.has_focus(),
+            "closing the menu returns the focus to the editor it was opened on"
         );
         assert!(buf.has_selection(), "the selection is untouched");
+    });
+}
+
+/// **A comment card being written is concealed under a right-click menu and comes back
+/// with its draft when the menu closes (TDD 17.82).** The comment card is not a floating
+/// card but an overlay child its owner conceals itself when its text scrolls away, so
+/// this checks the veil reaches it through that owner's own concealment.
+///
+/// Mutation: with `reveal_card` setting the opacity itself again (bypassing the veil),
+/// the "must not be drawn" assertion fails.
+#[gtktest::test]
+fn a_comment_card_being_written_is_not_drawn_under_a_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (win, view) = document_window("menuveilcomment");
+        view.grab_focus();
+        until(Clock::Frame, "the preview to take focus", || {
+            view.has_focus()
+        });
+        let buf = view.buffer();
+        let start = buf.start_iter().offset() + 10;
+        buf.select_range(&buf.iter_at_offset(start), &buf.iter_at_offset(start + 5));
+        crate::window::update_annotate_action_state(&win);
+        win.lookup_action("annotate")
+            .expect("win.annotate")
+            .activate(None);
+        until(Clock::Frame, "the comment card to take the focus", || {
+            GtkWindowExt::focus(&win).is_some_and(|f| {
+                f.has_css_class(crate::widgets::comment_entry::COMMENT_FIELD_CLASS)
+            })
+        });
+        let field = GtkWindowExt::focus(&win)
+            .and_downcast::<sourceview::View>()
+            .expect("the card's field holds the focus");
+        crate::widgets::comment_entry::set_comment_text(&field, "draft");
+        let mut card = field.clone().upcast::<gtk::Widget>();
+        while !card.has_css_class(crate::window::ANNOTATION_CARD_CLASS) {
+            card = card.parent().expect("the field sits in the comment card");
+        }
+        assert!(
+            card.is_mapped() && !is_concealed(&card),
+            "precondition: the comment card is up and drawn"
+        );
+
+        let menu = open_context_menu(view.upcast_ref());
+        assert!(
+            is_concealed(&card),
+            "the comment card must not be drawn while the menu is open"
+        );
+        menu.popdown();
+        drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+        assert!(
+            card.is_mapped() && !is_concealed(&card),
+            "the comment card is drawn again, still open, when the menu closes"
+        );
+        assert_eq!(
+            crate::widgets::comment_entry::comment_text(&field),
+            "draft",
+            "the draft survives"
+        );
+    });
+}
+
+/// **Escape that hands the focus to the menu bar still leaves the reader in the editor,
+/// with the formatting bar up (TDD 9.42).** On Linux/X11, Escape with the pointer outside
+/// the menu's rows makes GTK focus a menu-bar item as the menu hides, before `closed`
+/// (MEASURED, driven: the bar hears a pointer enter at the pointer's popover-relative
+/// position and its hover-switch grabs the focus). That focus move is planted here, as
+/// GTK's own `set_active_item` makes it: a grab on the bar's first item, the menu still
+/// open.
+///
+/// Mutation: dropping `on_an_idle_menubar` from the focus return leaves the focus on the
+/// menu bar and the formatting bar down.
+#[gtktest::test]
+fn a_menu_bar_item_taking_the_focus_as_the_menu_closes_gives_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (win, _view) = document_window("menuveilmenubar");
+        crate::window::change_action_state(&win, "view-mode", &"edit".to_variant());
+        let st = state(&win).expect("state");
+        let editor = st.editor.clone();
+        until(Clock::Frame, "the editor to lay out", || {
+            editor.height() > 0
+        });
+        editor.grab_focus();
+        until(Clock::Frame, "the editor to take focus", || {
+            editor.has_focus()
+        });
+        let buf = &st.editor_buf;
+        buf.select_range(&buf.iter_at_offset(12), &buf.iter_at_offset(18));
+        let bar = st.chrome().format_overlay.clone();
+        until(Clock::Frame, "the formatting bar to come up", || {
+            bar.is_mapped()
+        });
+        let menubar = st
+            .chrome()
+            .menubar
+            .clone()
+            .expect("an in-window menu bar off macOS");
+        let item = menubar.first_child().expect("the menu bar's first item");
+
+        let menu = open_context_menu(editor.upcast_ref());
+        // What GTK's hover-switch does on the enter it hears as the menu hides.
+        assert!(
+            item.grab_focus(),
+            "precondition: a menu-bar item takes the focus"
+        );
+        menu.popdown();
+        drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+        assert!(
+            editor.has_focus(),
+            "the focus must come back to the editor, not stay on the menu bar"
+        );
+        assert!(
+            bar.is_mapped() && !is_concealed(&bar),
+            "the formatting bar must still be up over the selection"
+        );
     });
 }

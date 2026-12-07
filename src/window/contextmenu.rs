@@ -289,6 +289,64 @@ fn release_after_close(popover: &gtk::Popover) {
     });
 }
 
+/// Hand the keyboard focus back to `pane`, what held it in the view the document menu
+/// was opened on (the view, or a table cell in it), when the menu closes still holding
+/// it (TDD 17.82).
+///
+/// Left alone, GTK moves the focus out of a hidden popover only after the next paint,
+/// to the first of the popover's ancestors that takes it, which for this menu ends in
+/// the window's first focusable widget, the toolbar's first button (GTK 4.6.9
+/// `gtkwindow.c` `_gtk_window_unset_focus_and_default` and `maybe_unset_focus_and_default`,
+/// unchanged at 4.24.1). Losing the pane's focus closes the editor's formatting
+/// pop-up through the focus gate and sends the next key to the toolbar. MEASURED on
+/// Linux 4.6.9 after Escape and after every row, and on Windows 4.24.1 after Escape.
+///
+/// Only while the focus is still in the menu: a row's command runs inside its click,
+/// before this (the row defers the pop-down to an idle), so a command that moved the
+/// focus on purpose has already moved it out and is left alone. A command that moves
+/// it on a later idle (Focus Here, Annotate's card) still runs after this and wins.
+/// Grabbing a visible widget here also cancels GTK's own pending move
+/// (`gtk_window_root_set_focus` clears `move_focus`).
+///
+/// Also when the focus is on the menu bar with none of its menus open, which no command
+/// of this menu does and GTK does on its own: on Linux/X11, Escape with the pointer
+/// outside the menu's rows (left where the right-click was) hides the popover and, in
+/// the same call, the menu bar hears a pointer ENTER at the pointer's position relative
+/// to the popover (MEASURED: pointer at 410,193 on screen, enter at 123,1 on the bar,
+/// before `closed`). GTK 4.6.9's menu bar focuses an item on any enter
+/// (`gtkpopovermenubar.c` `item_enter_cb` → `set_active_item` → `gtk_widget_grab_focus`),
+/// so "File" took the keyboard and the next arrow key walked the menu bar.
+fn return_focus_to_pane(menu: &gtk::Popover, pane: &gtk::Widget) {
+    let Some(focus) = pane.root().and_then(|r| r.focus()) else {
+        return;
+    };
+    if (focus.is_ancestor(menu) || on_an_idle_menubar(&focus)) && pane.is_mapped() {
+        pane.grab_focus();
+    }
+}
+
+/// Whether `focus` is in a menu bar none of whose menus is open: where GTK's hover-switch
+/// leaves it, never where a reader or a command puts it while a context menu closes.
+fn on_an_idle_menubar(focus: &gtk::Widget) -> bool {
+    let Some(bar) = focus.ancestor(gtk::PopoverMenuBar::static_type()) else {
+        return false;
+    };
+    let mut stack = vec![bar];
+    while let Some(w) = stack.pop() {
+        if w.downcast_ref::<gtk::Popover>()
+            .is_some_and(|p| p.is_mapped())
+        {
+            return false;
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            child = c.next_sibling();
+            stack.push(c);
+        }
+    }
+    true
+}
+
 /// Give `popover` its menu `body` inside a vertical scroller, so the menu's MINIMUM
 /// height no longer equals its full height.
 ///
@@ -351,6 +409,14 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
         if !focus_inside {
             view.grab_focus();
         }
+        // What the menu hands the focus back to when it closes still holding it: the pane,
+        // or the table cell inside it that kept the focus.
+        let focus_before = view
+            .root()
+            .and_then(|r| r.focus())
+            .filter(|f| f == view.upcast_ref::<gtk::Widget>() || f.is_ancestor(&view))
+            .unwrap_or_else(|| view.clone().upcast())
+            .downgrade();
 
         // Read table labels from qdata at click time so the list stays current
         // after re_render() swaps the buffer without recreating the view widget.
@@ -722,12 +788,15 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
         // lives in the window's widget tree — a strong capture would be the
         // uncollectable cycle GTK4Rs/AP-63 is about.
         let win_weak = win_ref.as_ref().map(|w| w.downgrade());
-        menu.open(&host, at, &stack, move |_| {
+        menu.open(&host, at, &stack, move |menu| {
             // Disarm the right-clicked link with the popover it belongs to, so the
             // pointer target cannot outlive the menu and leave the menu-bar and
             // toolbar surfaces enabled for a link nobody is pointing at.
             if let Some(w) = win_weak.as_ref().and_then(|w| w.upgrade()) {
                 set_context_link(&w, None);
+            }
+            if let Some(before) = focus_before.upgrade() {
+                return_focus_to_pane(menu, &before);
             }
         });
     });

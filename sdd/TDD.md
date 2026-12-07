@@ -10,7 +10,7 @@
 | 6 | Resource footprint (viability gate) | 6.1 – 6.10 |
 | 7 | Window & layout | 7.0b – 7.30 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.41 |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.42 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
 | 11 | Find & replace | 11.1 – 11.22 |
 | 12 | Document outline | 12.1 – 12.29 |
@@ -1818,6 +1818,12 @@
 - **And** in Preview mode Focus Here in Editor switches to Edit, and in Edit mode Focus Here in Preview switches to Preview
 - **And** a brief golden glow, about a second and a half, blooms and fades once around the selected text so the eye finds it; it does not play when the desktop asks for no animation, and the selection alone marks the place
 
+### 9.42 Closing the document's right-click menu leaves the reader where they were
+- **Given** the reader right-clicked the preview or the editor (a table cell included)
+- **When** the menu closes, by Escape, a click outside it, or a command that does not itself move the keyboard elsewhere
+- **Then** the keyboard is back in the pane, or the table cell, the menu was opened on, so the next key goes there and the editor's formatting pop-up stays up over a selection that is still there
+- **But** a command that takes the keyboard somewhere else (Focus Here, Annotate's card, the emoji chooser) keeps it there
+
 ## 10. Markdown formatting commands
 
 > The Format menu, its toolbar section, and the caret overlay all drive one
@@ -3416,11 +3422,11 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **Then** the Annotate pop-up does not open over the match, and one already open over an earlier selection closes
 - **And** a selection the reader then makes still raises the pop-up as in 17.79
 
-### 17.82 A selection's pop-up is not drawn under an open menu
-- **Given** a selection's pop-up up over the document — the Annotate pop-up over a preview selection (17.79), or the editor's formatting pop-up
+### 17.82 A pop-up over the document is not drawn under an open menu
+- **Given** a pop-up up over the document — the Annotate pop-up over a preview selection (17.79), the editor's formatting pop-up, or a comment card being written
 - **When** the reader opens a menu of the same window: the right-click menu, or a menu of the menu bar
 - **Then** the pop-up is not drawn while the menu is open, so no part of it shows behind or beside the menu
-- **And** when the menu closes, the pop-up is drawn again exactly as it was — its selection and its place unchanged — unless the menu's command itself closed it
+- **And** when the menu closes, the pop-up is drawn again exactly as it was — its selection, its typed text and its place unchanged — unless the menu's command itself closed it; a comment card whose text scrolled out of view meanwhile stays concealed (17.25)
 - **And** a menu opened from inside the pop-up (the formatting pop-up's heading menu) leaves it drawn
 
 ## 18. Preview reading themes
