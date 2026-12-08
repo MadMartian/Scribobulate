@@ -477,12 +477,85 @@ fn run_child(cases: &[&Case], names: &[&str], report: Option<&str>) -> ! {
         print!("test {} ... ", case.name);
         flush();
         let passed = run_case(case);
+        reset_icon_cache();
         println!("{}", if passed { "ok" } else { "FAILED" });
         flush();
         record(&mut report, if passed { "ok" } else { "FAILED" }, case.name);
         all_passed &= passed;
     }
     std::process::exit(if all_passed { 0 } else { CHILD_FAILED });
+}
+
+/// Empty the display's icon cache between cases, on the main thread.
+///
+/// GTK's icon cache is a weak hash whose entries leave it only when the paintable
+/// finalizes, and its 100-slot LRU drops the evicted icon's last reference on whichever
+/// thread pushed the newcomer — an icon-loader worker, for a `GtkImage`'s preload. A
+/// main-thread lookup of the same key in that window refs an object whose count is
+/// already 0 (`object_ref: '!object_already_finalized'`) and dereferences NULL in
+/// `real_choose_icon`: upstream GNOME/gtk#8286, unfixed through 4.24. A suite that
+/// destroys a window and rebuilds an identical one makes exactly those lookups.
+///
+/// Re-setting the resource path to its own value runs GTK's theme change, which clears
+/// the hash and releases every LRU slot here, so the next case starts with an empty LRU
+/// and no eviction happens on a worker until it has cached 100 icons. In-flight loads
+/// are let finish first so their own last references drop here too. Measured on
+/// GTK 4.6.9: worker-thread finalizes over 40 simulated cases fell from 40 to 1.
+fn reset_icon_cache() {
+    let Some(display) = gtk::gdk::Display::default() else {
+        return;
+    };
+    let context = glib::MainContext::default();
+    for _ in 0..10_000 {
+        if !context.iteration(false) {
+            break;
+        }
+    }
+    let theme = gtk::IconTheme::for_display(&display);
+    let path = theme.resource_path();
+    let path: Vec<&str> = path.iter().map(glib::GString::as_str).collect();
+    theme.set_resource_path(&path);
+}
+
+/// The between-case reset empties the icon cache and keeps the resource path.
+///
+/// A held paintable stays the cache's answer for its key until the reset; after it, the
+/// same key loads afresh. The resource path comes back unchanged, so the app's own
+/// icons still resolve in the next case.
+#[gtktest::test]
+fn the_between_case_reset_empties_the_icon_cache_and_keeps_the_resource_path() {
+    let display = gtk::gdk::Display::default().expect("the suite runs with a display");
+    let theme = gtk::IconTheme::for_display(&display);
+    const PROBE_PATH: &str = "/com/extollit/scribobulate/icon-cache-probe";
+    if !theme.resource_path().iter().any(|p| p == PROBE_PATH) {
+        theme.add_resource_path(PROBE_PATH);
+    }
+    let before = theme.resource_path();
+    let lookup = || {
+        theme.lookup_icon(
+            "image-missing",
+            &[],
+            16,
+            1,
+            gtk::TextDirection::None,
+            gtk::IconLookupFlags::empty(),
+        )
+    };
+    let held = lookup();
+    assert_eq!(
+        held,
+        lookup(),
+        "positive control: a second lookup is a cache hit"
+    );
+
+    reset_icon_cache();
+
+    assert_ne!(held, lookup(), "after the reset the key loads afresh");
+    assert_eq!(
+        theme.resource_path(),
+        before,
+        "the reset keeps the resource path"
+    );
 }
 
 /// Run one body, catching its panic, and return whether it passed.

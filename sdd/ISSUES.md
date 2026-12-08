@@ -67,7 +67,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which predates the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | High |
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
-| [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies with `GLib-GObject-CRITICAL object_ref: assertion '!object_already_finalized' failed` then SIGSEGV or SIGABRT — four sightings (three macOS, one Linux), in four unrelated `window::` tests; green on re-run each time; 0 of 43 locally on the same GTK 4.24.1 | Medium |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 | [AD](#ad-on-the-mac-seat-escape-from-the-outline-filter-in-split-leaves-focus-in-the-filter) | Mac | Test | On the Mac seat, Escape from the outline filter in Split leaves keyboard focus in the filter; one GTK test fails there but passes on GitHub's macOS runner | Low |
@@ -82,6 +81,7 @@ and record each qualifying observation in its tally.
 | [D](#d-a-raw-thread-stack-overflow-sometimes-leaves-no-crash-report-on-windows-ci) | Windows | Test | `forensics::exception::tests::a_stack_overflow_on_a_thread_rust_did_not_start_is_reported` intermittently fails on Windows CI: the armed child dies of the overflow (`0xc00000fd`) but writes no crash report; green on a re-run of the failed job | Medium |
 | [G](#g-split-mode-live-reload-tests-sometimes-find-the-editor-short-of-where-they-parked-it-on-windows-ci) | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
 | [J](#j-a-macos-lifecycle-tests-positive-control-sometimes-reads-the-zoomed-window-as-maximized) | Mac | Test | A macOS lifecycle test's positive control (`a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen`) intermittently finds GDK already reading the zoomed window as maximized — twice on CI on 2026-11-26, once locally on 2026-11-28, once on CI on 2026-11-30; green on re-run | Low |
+| [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286); the suite now clears the cache between cases | Medium |
 | [L](#l-the-xinclude-screens-linear-time-test-sometimes-fails-under-coverage) | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
 
 ## Closed issues
@@ -655,87 +655,45 @@ full-screen window, a visible cost for a log line; it has not been tried.
 
 ## K. The GTK suite on CI intermittently dies on a finalized-object ref
 
-**Severity**: Medium (test-only, but two of six macOS CI runs on near-identical trees; each
-costs a re-run of the gate, and a release gate that goes red one time in three is a
-gate nobody trusts).
+**Severity**: Medium (test-only in practice; each sighting costs a re-run of the gate).
 
-**Symptom**: on macOS CI, packaging dry run 42970152472 on the merge of
-`feature/release-procedure` (2026-11-11), in
-`gtk_suite::window::scrollsync::gtk_integration_tests::repeated_view_mode_round_trips_do_not_walk_the_reading_position`:
-`(process:42279): GLib-GObject-CRITICAL **: object_ref: assertion '!object_already_finalized' failed`
-then `FAILED (killed by signal 11)`. The test immediately before it in the same thread,
-`repeated_edit_round_trips_do_not_walk_the_reading_position_either`, logged
-`gdk_frame_timings_presented() called on skipped frame` and passed. 798 other tests passed.
+**Symptom**: five sightings, 2026-11-11 to 2026-12-07 (four macOS GTK 4.24.x, one Linux GTK
+4.6.9 coverage pass), each in an unrelated test: `GLib-GObject-CRITICAL object_ref: assertion
+'!object_already_finalized' failed`, then the child dies (signal 11, or 6 on Linux); green on
+re-run; never reproduced locally in about 2.5 hours of looping.
 
-**Second sighting** (2026-11-12, push run 43137305088 on the release branch after the
-notices fixes): `gtk_suite::window::livepreview::gtk_integration_tests::a_control_whose_identity_the_document_repeats_toggles_neither_block`,
-same critical, same signal, 798 others passed; green on re-run. Two unrelated tests, so
-the holder is not in either test — it is in what both exercise: a window built, driven
-and torn down inside one process that has already done the same for that module's earlier
-tests (`gtk_suite` runs each module in a child process of its own, so the history that
-matters is the module's, not the suite's). The runner's
-GTK is Homebrew 4.24.1, the same version the Mac seat's 0-of-43 was measured on.
+**Cause** (upstream GTK, GNOME/gtk#8286, open, code identical 4.6.9 through main): the icon
+theme's cache is a weak hash whose entries leave only when the paintable finalizes, and its
+100-slot LRU drops an evicted icon's last reference on whichever thread pushed the newcomer.
+A `GtkImage`'s preload pushes from an icon-loader worker, so an evicted icon can finalize
+there while the main thread looks up the same key, refs an object at count 0 and reads NULL
+in `real_choose_icon`. The fifth sighting's macOS crash report shows exactly this: main in
+`gtk_icon_theme_lookup_icon` ← `gtk_image_css_changed` ← `gtk_window_show`, a loader thread
+in `gtk_icon_paintable_finalize` ← `g_object_unref` ← `icon_ensure_paintable__locked`. The
+suite widens the window by destroying a window and building an identical one, whose
+lookups use the old window's keys. Reproduced on Linux GTK 4.6.9 with GTK's debug symbols:
+a loader thread held at `gtk_icon_paintable_finalize` (reached from
+`icon_cache_mark_used_if_cached`), then a main-thread lookup of that key gives the same
+critical and the same SIGSEGV in `icon_cache_lookup`.
 
-**Third sighting** (2026-11-26, push run 45876516033 on `release/1.0.1`, runner GTK 4.24.2):
-`gtk_suite::window::find::bartests::a_scoped_replace_all_is_one_undo_step`, same critical,
-then `FAILED (killed by signal 11)`; 891 others passed and the failed job passed on re-run.
-Its tree's two parents had each passed macOS on their own branches. A third unrelated
-`window::` test, so the holder is still in the shared window build-and-teardown.
+**Candidate fix** (test side, on `fix/icon-cache-race`, 2026-12-07): the suite's child
+re-sets the icon theme's resource path to its own value after every case, which clears the
+cache and releases the LRU on the main thread, after letting in-flight loads finish. Probe on
+GTK 4.6.9, 40 simulated cases of 60 icon keys: worker-thread finalizes fell from 40 to 1.
+The remaining one is a load task dropping the last reference, a narrower path. The app
+itself keeps the race: a long session that caches more than 100 icons and rebuilds a window
+can hit it; only the upstream fix closes that.
 
-**First sighting on Linux** (2026-11-26, run 45876597815 attempt 1, the merge of two v1.0.1
-fixes onto master, in the coverage pass of the GTK suite, GTK 4.6.9):
-`gtk_suite::window::editbar::focusgate::gtk_integration_tests::switching_back_to_a_tab_whose_editor_had_focus_keeps_format_enabled`
-logged the same `object_ref: assertion '!object_already_finalized' failed` and was
-`killed by signal 6`; 887 others passed, and the failed job passed on re-run. The same test
-passed in the plain (non-coverage) pass of that very run. So this is **not macOS-specific**:
-two platforms, two GTK lines (4.6.9 and 4.24.x), four unrelated `window::` tests.
+**Trigger**: any pipeline run on CI completes.
 
-**Fourth sighting** (2026-12-01, push run 46554135343 on `feat/find-seed-selection`, a
-change touching only the find bar, macOS execute job):
-`gtk_suite::window::lifecycle::tests::a_window_maximized_then_unmaximized_is_saved_plain_beside_a_full_screen_sibling`
-logged the same critical, then `FAILED (killed by signal 11)`; 929 others passed. A fifth
-unrelated `window::` test. The run uploaded no crash report, since the pipeline collected none on
-macOS then. It does now: a failed macOS execute job uploads the crash reports written during
-the run as the `crash-reports-macos` artifact (kept 30 days), which is where the next
-sighting's culprit will be.
+**Counts**: runs whose GTK suite ran to completion on macOS or Linux.
 
-**Fifth sighting** (2026-12-07, run 47915492375 attempt 1 on `docs/issue-ad-register`, a
-register-only change, macOS execute job, GTK 4.24.2):
-`gtk_suite::platform::mac::menubar::gtk_integration_tests::the_exported_documents_list_follows_the_active_window`
-logged the same critical, then `FAILED (killed by signal 11)`; 1001 others passed. The first
-sighting outside `window::`. The crash report (`crash-reports-macos` artifact of that attempt)
-names the faulting stack for the first time: `EXC_BAD_ACCESS` on the main thread in
-`real_choose_icon` ← `choose_icon` ← `gtk_icon_theme_lookup_icon` ← `ensure_paintable_for_gicon`
-← `gtk_icon_helper_ensure_paintable` ← `gtk_image_css_changed` ← `gtk_css_node_validate` ←
-`gtk_window_show`, under the test's `window::new_window_from_source` → `build_window` →
-`present`. So the dangling object is reached through the display's `GtkIconTheme` lookup while
-a fresh window's first CSS validation resolves a `GtkImage` icon — a stale entry the icon
-theme still holds from an earlier window, not a widget of the window being built. The app
-never mutates the icon theme beyond the one `add_resource_path` at startup
-(`app/setup.rs`), and no test sets a theme name or search path.
+**Fixed when**: 120 consecutive qualifying passes. **Review by**: 2026-12-28.
 
-**What is known**: the same tree passed macOS in push run 42966560560 minutes earlier and in
-42963000129 (the branch head it merged, identical tree) before that, so it is intermittent. A finalized-object
-`ref` followed by a segfault is a dangling GObject pointer, not a timing miss: something in the
-window-mode round trip (`round_trip(&window, "split")` — the split pane mounted and unmounted
-four times) still holds a widget the previous trip finalised. Not reproduced anywhere else; no
-report from Linux or Windows CI.
+**Falsified when**: the critical recurs in a run that includes the candidate fix; keep its
+`crash-reports-macos` artifact and compare the loader thread's stack with the one above.
 
-**Tried** (before 2026-12-04): the Mac seat looped the `scrollsync` module ×40 and the
-`window::` group ×3 under load with `G_DEBUG=fatal-criticals` and `MallocScribble=1`, then
-the whole `gtk_suite` in CI's order three times (about 2.5 hours): 0 criticals, 0 crashes.
-Not reproducible locally.
-
-**Detection in place** (2026-12-04; no fix yet, so not Monitored): every `window::` test
-now ends with the teardown barrier (`src/window/testkit.rs`), which fails a test that leaves
-a window, tab, view or idle alive and names it; and a weekly memory-checker run of the GTK
-suite on Linux CI (`.github/workflows/memcheck.yml`) reports any read of freed memory with
-its stack.
-
-**Next step**: when it fires next (CI, the barrier, or the memory checker), keep the run's
-log and the child's crash report, which name the holder. If it points at a closure or idle
-captured across a window teardown, that is an application defect (CAM § handlers on
-continuously firing signals) and this entry becomes Production scope.
+**Tally**:
 
 ## L. The XInclude screen's linear-time test sometimes fails under coverage
 
