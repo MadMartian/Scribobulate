@@ -28,14 +28,15 @@ fn focus_is_in(window: &ApplicationWindow, pane: &impl IsA<gtk::Widget>) -> bool
     GtkWindowExt::focus(window).is_some_and(|f| &f == pane.as_ref() || f.is_ancestor(pane))
 }
 
-fn focus_name(window: &ApplicationWindow) -> String {
-    GtkWindowExt::focus(window)
-        .map(|w| w.type_().name().to_string())
-        .unwrap_or_else(|| "nothing".into())
-}
-
 /// Shift+F9 from `pane`, then Escape on the still-empty box: the focus must be back in
 /// `pane`. Before the fix it went to the outline list.
+///
+/// The wait for the hand-back is bounded only by the pump's default watchdog, a failure
+/// bound and not part of the contract: TDD 20.25 says where the focus lands, not how
+/// fast. A tighter bound (600 ms, once) failed on a developer Mac. There a test window that
+/// is not key belongs to a background process, App Nap applies, and GDK's event poll
+/// stalls about 0.9 s in a synchronous RunningBoard call (`rbs_acquire_appnap_assertion`)
+/// before the idle-priority hand-back can run.
 fn escape_returns_to(window: &ApplicationWindow, pane: &gtk::Widget) {
     pane.grab_focus();
     until(
@@ -58,15 +59,13 @@ fn escape_returns_to(window: &ApplicationWindow, pane: &gtk::Widget) {
         !ch.outline_filter.bar.is_search_mode(),
         "Escape on an empty box closes the filter"
     );
-    let landed =
-        crate::testpump::until_or_for(Clock::Frame, std::time::Duration::from_millis(600), || {
-            focus_is_in(window, pane)
-        });
-    assert!(
-        landed,
-        "Escape must hand the keyboard back to the document pane the filter was opened \
-         from; it is on {}",
-        focus_name(window)
+    until(
+        Clock::Idle,
+        &format!(
+            "Escape to hand the keyboard back to the {} the filter was opened from",
+            pane.type_().name()
+        ),
+        || focus_is_in(window, pane),
     );
 }
 
