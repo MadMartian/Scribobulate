@@ -69,7 +69,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
-| [AD](#ad-on-the-mac-seat-escape-from-the-outline-filter-in-split-leaves-focus-in-the-filter) | Mac | Test | On the Mac seat, Escape from the outline filter in Split leaves keyboard focus in the filter; one GTK test fails there but passes on GitHub's macOS runner | Low |
 
 ## Monitored issues
 
@@ -838,23 +837,6 @@ reading line it is read from, appears stale after a scrollbar drag once history 
 macOS and Windows have not been driven.
 
 **Decision** (operator, 2026-12-05): deferred past v1.1.0.
-
-## AD. On the Mac seat, Escape from the outline filter in Split leaves focus in the filter
-
-**Severity**: Low (one GTK test fails on one development Mac; GitHub's macOS runner passes).
-
-**Observed** (2026-12-07, macOS, the Mac seat, `packaging/macos/pipeline.sh`, unlocked screen,
-undriven): `window::filter_escape_tests::escape_from_the_outline_filter_in_split_returns_to_the_editor`
-fails — focus stays on the filter's `GtkText` instead of returning to the document pane. 3/3 at
-"Rename the copy map to the source map" (2026-12-07) and 2/2 on the master before it, run alone.
-The editor-only and preview cases in the same file pass.
-
-CI's macOS job runs this test and passes it (run 47908253789, 2026-12-07), so the failure is
-local to the Mac seat. **Not yet known**: when it began failing there (the test landed in "Fix what release testing found in formatting, annotations,
-shortcuts and the sidebar filter", 2026-12-05, and was touched in "Open a new window 1435 px
-wide, so the default toolbar sits on one row whatever the fonts", 2026-12-05).
-
-**Decision** (operator, 2026-12-07): not investigated for now.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
