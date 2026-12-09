@@ -5,6 +5,43 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
+## v1.1.1 — 2026-12-09
+
+A patch release: fixes from v1.1.0's release testing, around menus, pop-ups,
+annotations and the toolbar. Shortcuts are given in their Linux and Windows form; on
+macOS, Ctrl becomes Cmd.
+
+### Fixed
+
+- **Menus leave you where you were.** Closing the document's right-click menu returns
+  the keyboard to the pane or table cell it was opened on, and keeps a partial
+  selection — a table cell's included — as it was.
+- **Pop-ups stay out from under menus.** The Annotate pop-up, the editor's formatting
+  pop-up and a comment card being written are no longer drawn beneath an open
+  right-click or menu-bar menu, and come back unchanged when it closes.
+- **Annotations inside formatting.** A comment or suggested edit on text lying wholly
+  inside bold, italic or link text stays inside it; only a construct the selection runs
+  out of is taken whole. An addition no longer lands after the closing marks, and a
+  replacement or deletion no longer takes text you did not select.
+- **Tidier annotation cards.** A short annotation's card ends at its buttons with no
+  blank band or empty note line; a suggestion's card fits its text; Replace opens with
+  the text selected, so typing replaces it; a refused save's message wraps within the
+  card.
+- **Clicking a highlighted claim** in the preview no longer opens its card; the margin
+  marker does, so the text stays ordinary text to click and select.
+- **Double-click in a table cell** selects the one word, not the word and its neighbour.
+- **Theme button** shows the active theme's name alone; the menus keep each theme's
+  symbol.
+- **Zoom buttons** draw as line-art magnifiers that no desktop icon theme can replace
+  with filled squares.
+- **Keymap notices** appear in the window in front, and the log writes keys and commands
+  the way your keymap file and menus do.
+
+### macOS
+
+- The Keyboard Shortcuts window, tooltips and right-click menu hints write modifiers as
+  the menu bar does, ⌃ ⌥ ⇧ ⌘ in that order.
+
 ## v1.1.0 — 2026-12-04
 
 A feature release: suggested edits and follow-ups join comments, shortcuts move into
