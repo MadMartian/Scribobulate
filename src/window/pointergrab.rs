@@ -50,7 +50,7 @@
 //! that appears under a pointer standing still is not what a click there reaches:
 //! the click goes to whatever was picked before it appeared, and only the click after
 //! that works. [`repick_pointer_within`] is this module's toggle used for that, so the
-//! focus and selections it touches are put back the same way.
+//! focus and selections it touches are put back the same way (GTK4Rs/AP-419).
 
 use gtk::glib;
 use gtk::prelude::*;

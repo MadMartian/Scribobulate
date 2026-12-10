@@ -254,7 +254,7 @@ impl CodePreviewView {
     /// motion: a click with no motion in between goes to the view instead of the button the
     /// reader sees under the pointer, and only the click after it works. Measured on
     /// GDK-Win32 (GTK 4.24.1): a capture controller on the card never saw that press, while
-    /// the view's did.
+    /// the view's did. The mechanism and the timing of the toggle: GTK4Rs/AP-419.
     ///
     /// **How.** `window::pointergrab::repick_pointer_within`, on THIS view, the stale
     /// target, in the paint after the card's: toggling the card instead, or before the
