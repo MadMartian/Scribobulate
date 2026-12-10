@@ -381,6 +381,12 @@ deliberately oversized report goes red.
 - run 47879852532 (`docs/debrief-batch`): pass
 - run 47881850953 (`refactor/source-map`): pass
 - run 47908253789 (`docs/issue-ad`): pass (the run failed on the reference lint)
+- run 47922758028 (`docs/issue-ad-register`): pass
+- run 47930592259 (`master`): pass
+- run 47991511725 (`fix/icon-cache-race`): pass
+- run 47996893262 (`master`): pass
+- run 48408404993 (`release/1.1.1`): pass
+- run 48416095273 (`release/1.1.1, packaging`): pass
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -518,6 +524,12 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 47879852532 (`docs/debrief-batch`): pass (Windows only; macOS never acquired a runner)
 - run 47881850953 (`refactor/source-map`, macOS attempt 3): pass
 - run 47908253789 (`docs/issue-ad`): pass (the run failed on the reference lint)
+- run 47922758028 (`docs/issue-ad-register`): pass
+- run 47930592259 (`master`): pass
+- run 47991511725 (`fix/icon-cache-race`): pass
+- run 47996893262 (`master`): pass
+- run 48408404993 (`release/1.1.1`): pass
+- run 48416095273 (`release/1.1.1, packaging`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -611,6 +623,12 @@ through a test-only seam, so no CI test waits on a Space; the real misreport is 
 - run 47866144055 (`fix/mac-issues`): pass
 - run 47881850953 (`refactor/source-map`, attempt 3): pass
 - run 47908253789 (`docs/issue-ad`): pass (the run failed on the reference lint)
+- run 47922758028 (`docs/issue-ad-register`): pass
+- run 47930592259 (`master`): pass
+- run 47991511725 (`fix/icon-cache-race`): pass
+- run 47996893262 (`master`): pass
+- run 48408404993 (`release/1.1.1`): pass
+- run 48416095273 (`release/1.1.1, packaging`): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -694,6 +712,11 @@ can hit it; only the upstream fix closes that.
 
 **Tally**:
 
+- run 47991511725 (`fix/icon-cache-race`): pass
+- run 47996893262 (`master`): pass
+- run 48408404993 (`release/1.1.1`): pass
+- run 48416095273 (`release/1.1.1, packaging`): pass
+
 ## L. The XInclude screen's linear-time test sometimes fails under coverage
 
 **Severity**: Low (test-only; passed on re-run and in the plain test pass).
@@ -773,6 +796,12 @@ changed the screen's scans falsifies this entry too.
 - run 47879852532 (`docs/debrief-batch`): pass
 - run 47881850953 (`refactor/source-map`): pass
 - run 47908253789 (`docs/issue-ad`): pass (the run failed on the reference lint)
+- run 47922758028 (`docs/issue-ad-register`): pass
+- run 47930592259 (`master`): pass
+- run 47991511725 (`fix/icon-cache-race`): pass
+- run 47996893262 (`master`): pass
+- run 48408404993 (`release/1.1.1`): pass
+- run 48416095273 (`release/1.1.1, packaging`): pass
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
