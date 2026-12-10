@@ -163,7 +163,7 @@ mod lifecycle;
 mod linknav;
 mod livepreview;
 mod navhistory;
-mod pointergrab;
+pub(crate) mod pointergrab;
 mod restore;
 mod rewatch;
 mod sidebar;
