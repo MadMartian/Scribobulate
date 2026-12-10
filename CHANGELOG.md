@@ -27,6 +27,9 @@ macOS, Ctrl becomes Cmd.
   blank band or empty note line; a suggestion's card fits its text; Replace opens with
   the text selected, so typing replaces it; a refused save's message wraps within the
   card.
+- **One click after saving a card.** After you save an edit in an annotation card, the
+  first click on the card's buttons works even when the mouse has not moved; it used to
+  reach the document behind the card, most often on Windows.
 - **Clicking a highlighted claim** in the preview no longer opens its card; the margin
   marker does, so the text stays ordinary text to click and select.
 - **Double-click in a table cell** selects the one word, not the word and its neighbour.
