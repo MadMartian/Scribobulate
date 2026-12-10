@@ -219,6 +219,7 @@ impl CodePreviewView {
         let open = move |view: &Self| {
             if let Some(index) = view.marker_index_for_src(start) {
                 view.open_marker_popover_at(index, CardFocus::Take);
+                view.repick_pointer_after_next_paint();
             }
         };
         let Some(clock) = self.frame_clock() else {
@@ -237,6 +238,45 @@ impl CodePreviewView {
                 if let Some(view) = weak.upgrade() {
                     open(&view);
                 }
+            }
+        });
+        handler.set(Some(id));
+        self.queue_draw();
+    }
+
+    /// Make GTK re-pick the widget under a pointer that has not moved, once the card just
+    /// reopened has been laid out, so the reader's next click lands on the card.
+    ///
+    /// **Why.** Saving an edit closes the card and reopens a rebuilt one in the same place.
+    /// GTK answers the old card going away by re-picking what is under the pointer, but it
+    /// does so before the new card has its first allocation, so the pick falls through to
+    /// this view and the view stays the pointer's target. GTK picks again only on pointer
+    /// motion: a click with no motion in between goes to the view instead of the button the
+    /// reader sees under the pointer, and only the click after it works. Measured on
+    /// GDK-Win32 (GTK 4.24.1): a capture controller on the card never saw that press, while
+    /// the view's did.
+    ///
+    /// **How.** `window::pointergrab::repick_pointer_within`, on THIS view, the stale
+    /// target, in the paint after the card's: toggling the card instead, or before the
+    /// card is allocated, measured no change. That module owns the toggle and puts the
+    /// focus and selections it touches back.
+    pub(crate) fn repick_pointer_after_next_paint(&self) {
+        let Some(clock) = self.frame_clock() else {
+            return;
+        };
+        let handler = std::rc::Rc::new(std::cell::Cell::new(None::<glib::SignalHandlerId>));
+        // Weak, so a view closed before the paint is not kept alive by it (GTK4Rs/AP-63).
+        let weak = self.downgrade();
+        let id = clock.connect_after_paint({
+            let handler = handler.clone();
+            move |clock| {
+                if let Some(id) = handler.take() {
+                    clock.disconnect(id);
+                }
+                let Some(view) = weak.upgrade() else {
+                    return;
+                };
+                crate::window::pointergrab::repick_pointer_within(view.upcast_ref());
             }
         });
         handler.set(Some(id));

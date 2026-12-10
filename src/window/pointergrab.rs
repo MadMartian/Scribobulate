@@ -41,6 +41,16 @@
 //! which makes a selectable `GtkLabel` select all its text and a `GtkText` do the same
 //! (GTK4Rs/AP-107, GTK4Rs/AP-124), so both settings are off for the duration and
 //! returned to the platform afterwards.
+//!
+//! ## The same lever, for a stale pointer target
+//!
+//! The toggle also makes GTK pick again what is under the pointer, when the widget it
+//! last picked is the one toggled or inside it (`gtk_window_update_pointer_focus_on_state_change`
+//! re-picks the target). Without motion GTK does not pick again on its own, so a widget
+//! that appears under a pointer standing still is not what a click there reaches:
+//! the click goes to whatever was picked before it appeared, and only the click after
+//! that works. [`repick_pointer_within`] is this module's toggle used for that, so the
+//! focus and selections it touches are put back the same way.
 
 use gtk::glib;
 use gtk::prelude::*;
@@ -123,6 +133,17 @@ pub(super) fn release_grab_within(content: &gtk::Widget) {
     for selection in kept {
         selection.restore();
     }
+}
+
+/// Make GTK pick again what is under a pointer that has not moved, when the widget it
+/// last picked is `content` or inside it. Focus and selections come back as they were,
+/// exactly as for [`release_grab_within`], which is the same toggle.
+///
+/// For a widget that appeared under the pointer after GTK last picked: the marker card
+/// a saved edit reopens in place (`codeview::markernav`). Call it once that widget has
+/// been laid out, or the new pick falls through it as the old one did.
+pub(crate) fn repick_pointer_within(content: &gtk::Widget) {
+    release_grab_within(content);
 }
 
 /// A selection the sensitivity toggle clears, as it was before.
@@ -310,6 +331,38 @@ mod gtk_integration_tests {
         let insert = buffer.iter_at_mark(&buffer.get_insert()).offset();
         let bound = buffer.iter_at_mark(&buffer.selection_bound()).offset();
         assert_eq!((insert, bound), (2, 8), "the selection is untouched");
+    }
+
+    /// The re-pick after a marker card reopens toggles the preview itself, whose
+    /// selection would otherwise be cleared (a reader who selected text, opened a
+    /// marker and saved an edit). The selection and the focus come back.
+    ///
+    /// Mutation-checked: with `repick_pointer_within` reduced to a bare
+    /// `set_sensitive(false)`/`set_sensitive(true)` toggle, the selection is gone.
+    #[gtktest::test]
+    fn the_previews_selection_survives_a_repick() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let view = crate::codeview::CodePreviewView::new();
+        let buffer = view.buffer();
+        buffer.set_text("alpha beta gamma");
+        let window = present(&view);
+        view.grab_focus();
+        buffer.select_range(&buffer.iter_at_offset(11), &buffer.iter_at_offset(6));
+        until(Clock::Idle, "the preview to take the focus", || {
+            view.has_focus()
+        });
+
+        repick_pointer_within(view.upcast_ref());
+
+        assert!(view.is_sensitive(), "the preview is sensitive again");
+        assert!(
+            gtk::prelude::RootExt::focus(&window)
+                .is_some_and(|f| f == *view.upcast_ref::<gtk::Widget>()),
+            "the preview has the focus back"
+        );
+        let insert = buffer.iter_at_mark(&buffer.get_insert()).offset();
+        let bound = buffer.iter_at_mark(&buffer.selection_bound()).offset();
+        assert_eq!((insert, bound), (11, 6), "the selection is untouched");
     }
 
     /// The same for a text entry, whose own select-on-focus setting is a different one.
