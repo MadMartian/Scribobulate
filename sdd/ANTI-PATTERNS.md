@@ -9,7 +9,7 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 2. General engineering discipline that survives deleting every Scribobulate noun? → route it to `general-engineering-principles` and cite `GEP-N` at the site. **Nothing here** either — the `**Routed**` tombstones were retired 2026-09-24 the same way as the gtk4-rs stubs.
 3. Neither — Scribobulate internals, or a non-gtk4-rs dependency (Pango, GtkSourceView, pulldown-cmark, librsvg, syntect, serde/toml, the toolchain)? → it stays here, **in ≤ 6 lines**: Symptom · Root cause · Resolution · Lesson · Scribobulate · See. Extend an existing entry rather than minting a sibling for the same root cause. Route a Pango lesson on whose API *contract* it is about, and raise it before routing.
 
-**Numbers are frozen** (check 9): never renumbered, never reused; a retired entry keeps its `## N.` heading as a landing spot. Reserved gaps — do not fill: **176–179** (Windows port; holder gone, held pending operator resolution), **186** (`feat/spelling`, inbound), **276–289** (unmerged branches). **Next free number: 384**+ (358 is in use on an unmerged branch on the `improving` remote) — check this table and announce the range you claim; never derive it from the highest heading below. (It read 354 while 354 and 355 both had bodies, so a writer who obeyed it minted a duplicate — and the same sentence forbids the one check a reader would otherwise make. Check 9 can only see a duplicate after it exists. **Check 21 now asserts the one relation the header must satisfy whatever the reserved gaps are — strictly above the highest heading present** — so this line is no longer guarded by prose alone; move it in the same change that mints.)
+**Numbers are frozen** (check 9): never renumbered, never reused; a retired entry keeps its `## N.` heading as a landing spot. Reserved gaps — do not fill: **176–179** (Windows port; holder gone, held pending operator resolution), **186** (`feat/spelling`, inbound), **276–289** (unmerged branches). **Next free number: 386**+ (358 is in use on an unmerged branch on the `improving` remote) — check this table and announce the range you claim; never derive it from the highest heading below. (It read 354 while 354 and 355 both had bodies, so a writer who obeyed it minted a duplicate — and the same sentence forbids the one check a reader would otherwise make. Check 9 can only see a duplicate after it exists. **Check 21 now asserts the one relation the header must satisfy whatever the reserved gaps are — strictly above the highest heading present** — so this line is no longer guarded by prose alone; move it in the same change that mints.)
 
 **Growth** is gated in bytes (check 11). The ratchet only tightens; consolidate in the change that trips it.
 
@@ -111,6 +111,8 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 | [381](#381-testing-padding-dependent-geometry-in-a-window-without-the-apps-theme--the-test-measures-a-layout-no-reader-sees) | Testing padding-dependent geometry in a window without the app's theme — the test measures a layout no reader sees | C |
 | [382](#382-one-focus-gate-deciding-two-actions-whose-rules-differ) | One focus gate deciding two actions whose rules differ | C |
 | [383](#383-naming-a-place-inside-a-table-by-its-preview-buffer-position--every-cell-shares-the-tables-one-anchor) | Naming a place inside a table by its preview buffer position — every cell shares the table's one anchor | C |
+| [384](#384-installing-a-quarantined-macos-app-by-copying-it-from-a-script--the-copy-runs-app-translocated) | Installing a quarantined macOS app by copying it from a script — the copy runs App-Translocated | C |
+| [385](#385-proving-the-macos-md-association-with-a-finder-open-scripted-from-the-agents-shell--it-fails-on-permission-not-on-the-association) | Proving the macOS `.md` association with a Finder open scripted from the agent's shell — it fails on permission, not on the association | C |
 
 ---
 
@@ -706,3 +708,17 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 **Resolution**: name a place in a table by the source position of its cell, mapped through the cell's source map (as Focus Here does); for a reading position, the first cell with text on the top row.
 **Lesson**: any identity or position taken from the preview buffer is per table, not per cell; map into the cell before comparing.
 **Scribobulate**: `src/winstate/navhistory/`, `CodePreviewView::cells_on_top_row`; tests `two_matches_in_one_table_are_two_history_entries`, `back_returns_to_the_row_of_a_table_the_reader_was_reading`.
+
+## 384. Installing a quarantined macOS app by copying it from a script — the copy runs App-Translocated
+**Symptom**: at gate 9 on macOS (v1.1.1, 2026-12-09), an app copied out of the downloaded dmg into `/Applications` with `ditto` launched from a randomised read-only App Translocation path, not from `/Applications`, even after the operator's Open Anyway.
+**Root cause**: Gatekeeper translocates a quarantined app unless a user moved it with Finder; a scripted copy keeps the quarantine attribute without the user-move that lifts translocation, and Open Anyway does not change that.
+**Resolution**: have the operator drag the app from the dmg to `/Applications` in Finder, then confirm the running path is `/Applications/Scribobulate.app` before any check.
+**Lesson**: an install check on macOS that does not verify the running path may be testing a translocated copy, not the installed app; the user's Finder drag is part of the install, not a detail a script can stand in for.
+**Scribobulate**: unsigned macOS bundle (POLICY § Artefact signing); RELEASE.md gate 9 on macOS. See also 370.
+
+## 385. Proving the macOS `.md` association with a Finder open scripted from the agent's shell — it fails on permission, not on the association
+**Symptom**: at gate 9 on macOS (v1.1.1, 2026-12-09), asking Finder by script from the agent's shell to open a `.md` file failed with "The application '(null)' does not have permission to open X.md", while plain `open X.md` and the operator's double-click in Finder both opened it in Scribobulate.
+**Root cause**: the agent's harness process has no permission to drive Finder; the refusal is about the caller, so it says nothing about the file's default handler.
+**Resolution**: check the association with plain `open` and the LaunchServices default handler, and have the operator double-click once for the Finder route.
+**Lesson**: a scripted Finder failure on macOS is a verdict on the script's permissions, not on the app; read the error's subject before filing it as an association defect.
+**Scribobulate**: TDD §8 file association; RELEASE.md gate 9 on macOS.
