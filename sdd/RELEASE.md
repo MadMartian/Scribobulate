@@ -173,8 +173,10 @@ Its shape:
   agent then resolves the annotation into a plain quotation on the item with the
   date, so the record reads clean once the file is handed on. The
   👨‍✈️ items are gate 2's waivers, the findings gate 3 reserves for the operator,
-  gate 6's licence election, gate 8's 👍, gate 11's review of the release body (which
-  is where the operator sees every deferral) and gate 12's publish.
+  gate 6's licence election, gate 8's 👍 and gate 11's review of the release body
+  (which is where the operator sees every deferral). Gate 12's publish is not one: the
+  operator has already ruled on everything it releases, so the holder publishes once
+  every earlier item is ticked against the current target. (Decided 2026-12-09.)
 - A target that moves (every commit on the release branch moves it) is recorded as
   an event — old hash, new hash, why — and every item from gate 4 on is unticked.
 
