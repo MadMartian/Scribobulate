@@ -1,5 +1,10 @@
 //! What the **editor** puts on a clipboard: plain text, never a `GtkTextBuffer`.
 //!
+//! A copy of Markdown also offers the same content as HTML ([`set_markdown`]), and a paste
+//! into the document reads the HTML another application offers ([`paste`]). Neither
+//! changes the text flavour or how it is pasted, which is the rest of this module. What
+//! the HTML says is `crate::htmlclip`'s.
+//!
 //! Scoped to the editor view deliberately (M46): the preview pane is a plain, un-taken-over
 //! `GtkTextView`-family widget for PRIMARY, and stays that way — see "The two clipboards are
 //! not the same problem" below for why, and [`wire_middle_click_paste`]'s doc for why that gap
@@ -78,6 +83,8 @@
 use gtk::glib;
 use gtk::prelude::*;
 
+mod paste;
+
 /// Put `text` on `clipboard`. **The one sanctioned writer of clipboard text in this
 /// application** — `clippy.toml` bans `gdk::Clipboard::set_text` everywhere else.
 ///
@@ -101,7 +108,34 @@ pub(crate) fn set_text(clipboard: &gtk::gdk::Clipboard, text: &str) {
     #[expect(clippy::disallowed_methods)] // the sanctioned writer; see clippy.toml
     clipboard.set_text(text);
     #[cfg(target_os = "macos")]
-    crate::platform::mac::pasteboard::write_text(text);
+    crate::platform::mac::pasteboard::write(text, None);
+}
+
+/// Put `markdown` on `clipboard`, as text exactly as [`set_text`] would and as HTML beside
+/// it, so that an application that reads HTML is given the structure.
+///
+/// Only for text that *is* Markdown: code, a path or an address would be changed by being
+/// read as it. Both flavours come from one provider, so a receiver cannot be handed two
+/// copies' halves.
+pub(crate) fn set_markdown(clipboard: &gtk::gdk::Clipboard, markdown: &str) {
+    let Some(html) = crate::htmlclip::copied(markdown) else {
+        set_text(clipboard, markdown);
+        return;
+    };
+    let flavour = gtk::gdk::ContentProvider::for_bytes(
+        crate::platform::HTML_CLIPBOARD_MIME,
+        &glib::Bytes::from_owned(crate::platform::html_for_clipboard(&html).into_bytes()),
+    );
+    let text = gtk::gdk::ContentProvider::for_value(&markdown.to_value());
+    let both = gtk::gdk::ContentProvider::new_union(&[text, flavour]);
+    if let Err(e) = clipboard.set_content(Some(&both)) {
+        log::warn!("clipboard: the HTML flavour was refused, offering text alone: {e}");
+        set_text(clipboard, markdown);
+    } else {
+        // As in `set_text`, and for its reason; one write, because each clears the last.
+        #[cfg(target_os = "macos")]
+        crate::platform::mac::pasteboard::write(markdown, Some(&html));
+    }
 }
 
 /// Make a text field's **built-in** Copy and Cut put their text on the macOS pasteboard
@@ -153,7 +187,7 @@ fn republish_eagerly(widget: &impl IsA<gtk::Widget>) {
         .and_then(|provider| provider.value(glib::Type::STRING).ok())
         .and_then(|value| value.get::<String>().ok());
     if let Some(text) = text {
-        crate::platform::mac::pasteboard::write_text(&text);
+        crate::platform::mac::pasteboard::write(&text, None);
     }
 }
 
@@ -186,27 +220,30 @@ fn republish_eagerly(widget: &impl IsA<gtk::Widget>) {
 /// reaches this handler — and unlike PRIMARY, CLIPBOARD carries no ownership obligation
 /// to release, because it is only ever written by an explicit copy or cut. The
 /// `selection_bounds()` test below is what makes that true rather than assumed.
-fn wire_plaintext_clipboard(view: &sourceview::View) {
+fn wire_plaintext_clipboard(view: &sourceview::View, holds: Holds) {
     /// Put the view's current selection on CLIPBOARD as plain text, and report whether
     /// there was one. Copy and cut differ only in what they do AFTER this; spelling it
     /// twice is how the two drift, and the pair is the whole subject of this module.
-    fn publish_selection(v: &sourceview::View) -> Option<gtk::TextBuffer> {
+    fn publish_selection(v: &sourceview::View, holds: Holds) -> Option<gtk::TextBuffer> {
         let buf = v.buffer();
         let (start, end) = buf.selection_bounds()?;
-        set_text(
-            &v.clipboard(),
-            crate::saferizer::BufferText::of_range(&buf, &start, &end).as_str(),
-        );
+        let selected = crate::saferizer::BufferText::of_range(&buf, &start, &end);
+        // Lines of a code block are not Markdown: a shell comment is not a heading.
+        if holds == Holds::Document && !paste::is_in_fenced_code(&buf, &start) {
+            set_markdown(&v.clipboard(), selected.as_str());
+        } else {
+            set_text(&v.clipboard(), selected.as_str());
+        }
         Some(buf)
     }
 
-    view.connect_copy_clipboard(|v| {
-        publish_selection(v);
+    view.connect_copy_clipboard(move |v| {
+        publish_selection(v, holds);
         v.stop_signal_emission_by_name("copy-clipboard");
     });
 
-    view.connect_cut_clipboard(|v| {
-        if let Some(buf) = publish_selection(v) {
+    view.connect_cut_clipboard(move |v| {
+        if let Some(buf) = publish_selection(v, holds) {
             // `UndoGroup`, not a raw begin/end pair: it also flushes the redo-merge
             // barrier first, which a hand-rolled pair here would silently omit.
             let _grp = crate::window::undo::UndoGroup::new(&buf);
@@ -216,7 +253,17 @@ fn wire_plaintext_clipboard(view: &sourceview::View) {
     });
 }
 
-/// Give an editor view this application's clipboard behaviour: both halves, together.
+/// What the text in a view is, which decides whether it has an HTML form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Holds {
+    /// The document: Markdown, offered as HTML too and pasted from it.
+    Document,
+    /// A field's plain words, such as a comment's, which are one line of the document and
+    /// can hold no table or list.
+    Words,
+}
+
+/// Give an editor view this application's clipboard behaviour: every half, together.
 ///
 /// **This is the module's only entry point, and the two halves are deliberately not
 /// callable separately.** They are not independent features that happen to be wired
@@ -227,9 +274,12 @@ fn wire_plaintext_clipboard(view: &sourceview::View) {
 /// (`lineendings::new_editor_buffer` / `wire_paste_normalization`), and POLICY
 /// § Typed GTK seams' "seal the exit API" rung is the general form: an opt-in pair is a
 /// pair someone eventually half-opts into.
-pub(crate) fn wire_editor_clipboards(view: &sourceview::View) {
-    wire_plaintext_clipboard(view);
+pub(crate) fn wire_editor_clipboards(view: &sourceview::View, holds: Holds) {
+    wire_plaintext_clipboard(view, holds);
     wire_middle_click_paste(view);
+    if holds == Holds::Document {
+        paste::wire_html_paste(view);
+    }
 }
 
 /// Replace GTK's middle-click PRIMARY paste with a plain-text one, **on this view only**.
@@ -355,7 +405,7 @@ mod gtk_integration_tests {
         buf.set_text(md);
         let view = sourceview::View::with_buffer(&buf);
         view.set_editable(true);
-        wire_plaintext_clipboard(&view);
+        wire_plaintext_clipboard(&view, Holds::Document);
         wire_middle_click_paste(&view);
         (buf, view)
     }

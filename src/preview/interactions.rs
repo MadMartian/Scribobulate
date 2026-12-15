@@ -677,6 +677,23 @@ pub(super) fn wire_copy_button_gesture(view: &CodePreviewView) {
     view.add_controller(gesture);
 }
 
+/// Whether everything between `start` and `end` is code from one block.
+fn is_within_one_code_block(start: &gtk::TextIter, end: &gtk::TextIter) -> bool {
+    let is_code = |tag: &gtk::TextTag| {
+        tag.name()
+            .is_some_and(|name| crate::tags::TagName::is_code_block(&name))
+    };
+    start
+        .tags()
+        .iter()
+        .find(|tag| is_code(tag))
+        .is_some_and(|tag| {
+            let mut until = *start;
+            // With no toggle left the tag runs to the end of the buffer.
+            !until.forward_to_tag_toggle(Some(tag)) || until >= *end
+        })
+}
+
 /// copy-clipboard (Ctrl+C and the scrib.copy/scrib.cut actions). Priority:
 /// (1) spanning buffer selection → Markdown source via the sourcemap;
 /// (2) within-cell GtkLabel selection → the cell's own Markdown; (3) nothing
@@ -703,7 +720,12 @@ pub(super) fn wire_copy_clipboard(
                 start_it.offset(),
                 end_it.offset(),
             );
-            crate::clipboard::set_text(&view.clipboard(), &md_slice);
+            // Lines of a code block are not Markdown: a shell comment is not a heading.
+            if is_within_one_code_block(&start_it, &end_it) {
+                crate::clipboard::set_text(&view.clipboard(), &md_slice);
+            } else {
+                crate::clipboard::set_markdown(&view.clipboard(), &md_slice);
+            }
             view.stop_signal_emission_by_name("copy-clipboard");
             return;
         }
@@ -718,18 +740,19 @@ pub(super) fn wire_copy_clipboard(
             if start >= end {
                 continue;
             }
-            let out = if let Some(cmap) = cell_sourcemap(label) {
-                crate::sourcemap::resolve_cell(&cmap, &rd.md_owned, start, end)
+            if let Some(cmap) = cell_sourcemap(label) {
+                let md = crate::sourcemap::resolve_cell(&cmap, &rd.md_owned, start, end);
+                crate::clipboard::set_markdown(&view.clipboard(), &md);
             } else {
-                label
+                let shown: String = label
                     .layout()
                     .text()
                     .chars()
                     .skip(start as usize)
                     .take((end - start) as usize)
-                    .collect()
-            };
-            crate::clipboard::set_text(&view.clipboard(), &out);
+                    .collect();
+                crate::clipboard::set_text(&view.clipboard(), &shown);
+            }
             view.stop_signal_emission_by_name("copy-clipboard");
             return;
         }

@@ -30,6 +30,7 @@
 | 26 | Self-contained macOS bundle | 26.1 – 26.11 |
 | 27 | Animated images | 27.1 – 27.9 |
 | 28 | Keymaps | 28.1 – 28.6 |
+| 29 | Formatted content on the clipboard | 29.1 – 29.12 |
 
 ---
 
@@ -135,7 +136,7 @@
 ### 1.11 What a copy puts on the clipboard
 - **Given** a selection in the editor, in a document with syntax highlighting active
 - **When** the reader copies or cuts it, by any route — the keybinding, the Edit menu, the context menu or the selection bubble
-- **Then** what lands on the clipboard is **plain text**, not a rich buffer: pasting it into another application yields the Markdown source, and pasting it back into this one inserts it as a single edit
+- **Then** what lands on the clipboard as text is **plain text**, not a rich buffer: pasting it into an application that takes text yields the Markdown source, and pasting it back into this one inserts it as a single edit (what is offered beside the text is 29.9)
 - **And** a cut removes the selection and is a **single** undo step — one Ctrl+Z restores the document exactly as it was, never half of it
 - **And** the same holds for the PRIMARY selection on the platforms that have one: selecting text publishes it, and clearing the selection **releases** PRIMARY rather than claiming it for an empty string, so other applications' middle-click paste is unaffected
 - **And** none of this depends on rich formatting surviving an in-application paste — a Markdown document cannot represent a syntax-highlight tag, so carrying one was never meaningful
@@ -1791,7 +1792,7 @@
 - **Then** each offers **Paste** beside Cut and Copy, and the three always agree on whether it is enabled
 - **And** Paste is disabled in preview-only mode, which has no editor to paste into, and enabled whenever the editor is visible (edit or split), whatever the clipboard holds
 - **When** the user invokes Paste from any of those surfaces
-- **Then** the clipboard's text is inserted at the editor caret, replacing any editor selection — the same result as Ctrl+V
+- **Then** the clipboard's content is inserted at the editor caret, replacing any editor selection — the same result as Ctrl+V, formatted content included (29.1)
 
 ### 9.39 A right-click menu opens wherever the reader right-clicks
 - **Given** the preview, the editor or a tab
@@ -4963,3 +4964,69 @@ up doing.
 - **Given** the Keyboard Shortcuts window is open
 - **When** the reader looks for how to change a shortcut
 - **Then** the window names the keymap file's location on this computer
+
+---
+
+## 29. Formatted content on the clipboard
+
+### 29.1 Pasting structured content converts it to Markdown
+- **Given** the clipboard declares HTML with structure Markdown can express (headings, emphasis, links, lists, tables, quotes, code)
+- **When** the reader pastes into the editor outside a fenced code block
+- **Then** the Markdown equivalent is inserted at the caret as one undo step, separated from surrounding text so it parses as intended
+
+### 29.2 Pasting a spreadsheet table of any shape
+- **Given** the clipboard holds a table range copied from a spreadsheet, of any number of rows and columns, including a single column
+- **When** the reader pastes
+- **Then** a Markdown table appears with the spreadsheet's first row as its header and every cell's text in its own column
+
+### 29.3 A cell's contents never break the table
+- **Given** a pasted table whose cells contain pipes, line breaks, empty values or merged ranges
+- **When** the paste is converted
+- **Then** every row has the same number of columns and each cell's text stays in the column it came from
+
+### 29.4 Converted web text never becomes Markdown or review markup by accident
+- **Given** pasted HTML whose text contains Markdown or annotation syntax characters
+- **When** it is converted and inserted
+- **Then** the document renders that text literally, and no annotation is created
+
+### 29.5 Plain-text paste is untouched
+- **Given** a clipboard that declares only plain text, whatever the text looks like (including tab-separated columns or Markdown syntax), or the caret is inside a fenced code block
+- **When** the reader pastes
+- **Then** the text is inserted exactly as it is today, including between Scribobulate's own buffers
+
+### 29.6 Content copied from this application pastes back unchanged
+- **Given** text copied from this application
+- **When** it is pasted into this application
+- **Then** exactly the copied Markdown source is inserted
+
+### 29.7 Unsafe or oversized clipboard content
+- **Given** clipboard HTML that is oversized, deeply nested, malformed, or carries scripts or unsafe link and image destinations
+- **When** the reader pastes
+- **Then** the application stays responsive, runs and fetches nothing, no unsafe destination reaches the document, and an oversized payload falls back to plain text with a status notice
+
+### 29.8 Relative links and images survive a paste
+- **Given** pasted HTML whose links and images use relative destinations
+- **When** it is converted
+- **Then** the destinations are kept as written
+
+### 29.9 Copying to other applications carries structure
+- **Given** a selection in the editor or the preview, including a whole table
+- **When** the reader copies it and pastes into an application that reads HTML (a chat client, a spreadsheet, a mail client)
+- **Then** headings, emphasis, links, lists, quotes, code and tables arrive as formatted content, each table cell in its own spreadsheet cell
+- **And** pasting the same copy into a plain-text application yields the Markdown source, as today
+
+### 29.10 A table copies over one spreadsheet column, row for row
+- **Given** a table of any shape, including a single column of about a hundred rows, copied from the document
+- **When** it is pasted into a spreadsheet at a chosen cell
+- **Then** it fills only its own columns from that cell down, one spreadsheet row per table row in order (the header row first, an empty cell overwriting with empty), leaving neighbouring columns as they were
+- **And** a cell containing a line break stays within its one row
+
+### 29.11 Copied HTML carries what the reader sees
+- **Given** a selection containing annotations, task items or images
+- **When** it is copied as HTML
+- **Then** annotations contribute their claimed text only, task items show their checked state, images keep their destination as written
+
+### 29.12 A table survives a round trip
+- **Given** a table copied from the document and pasted into a spreadsheet
+- **When** it is copied back from the spreadsheet and pasted into the editor
+- **Then** the resulting table has the same cells as the original

@@ -12,7 +12,7 @@
 //! TDD 25.2 (a never-rendered tab exports identically) be a unit test rather than a
 //! human opening a file.
 
-use super::walk::Builder;
+use super::walk::{Builder, Destinations};
 use super::{Block, ExportAnnotation, ExportDoc, Inline, RenderOptions};
 use crate::renderer::frontmatter;
 
@@ -22,6 +22,35 @@ use crate::renderer::frontmatter;
 /// of what the reader is looking at, including unsaved edits and an untitled buffer
 /// that has never been written (TDD 25.5).
 pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
+    // Unlimited, so there is always a document.
+    build_with(source, opts, Destinations::Resolved, usize::MAX).unwrap_or_default()
+}
+
+/// Build the model of a copied selection, whose links and images keep the destination
+/// the document wrote.
+///
+/// Nothing is looked up, so no image is read from disk: what is copied may be pasted
+/// beside the file an image names, and the receiving application does its own finding.
+///
+/// `None` for a document nested deeper than [`crate::limits::MAX_NEST_DEPTH`]. The model is
+/// written and dropped by recursion, and a copy happens on a keystroke.
+pub(crate) fn build_for_clipboard(source: &str) -> Option<ExportDoc> {
+    build_with(
+        source,
+        &RenderOptions::default(),
+        Destinations::AsWritten,
+        crate::limits::MAX_NEST_DEPTH,
+    )
+}
+
+/// `None` when the document nests deeper than `depth`, found as it is built so that a
+/// disclosure, which the parser reports as a tag and not as a container, counts too.
+fn build_with(
+    source: &str,
+    opts: &RenderOptions,
+    destinations: Destinations,
+    depth: usize,
+) -> Option<ExportDoc> {
     // Normalise inline hard tabs exactly as the preview does, so a tab-separated
     // table row parses as a GFM table here too (ScrAP-75). Length- and
     // position-preserving, so every offset below indexes both texts identically.
@@ -39,6 +68,7 @@ pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
     let scripts = crate::renderer::BlockScripts::scan(cleaned);
     let mut builder = Builder::new(
         opts,
+        destinations,
         scripts.clone(),
         crate::renderer::disclosure::scan_document(cleaned, frontmatter::Show::Omitted),
     );
@@ -46,6 +76,9 @@ pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
     // exported page or PDF carries content (TDD 2.27).
     for (ev, src) in frontmatter::events(cleaned, frontmatter::Show::Omitted) {
         builder.event(ev, src);
+        if builder.depth() > depth {
+            return None;
+        }
     }
     let mut doc = builder.finish();
     // Taken once: the records exist to place claims and are of no interest to a sink.
@@ -108,7 +141,7 @@ pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
             },
         });
     }
-    doc
+    Some(doc)
 }
 
 /// Put an empty, tail [`Inline::Claim`] carrying annotation `idx` at the rendered

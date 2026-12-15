@@ -14,6 +14,7 @@ use std::collections::HashSet;
 
 pub(super) struct Builder<'a> {
     opts: &'a RenderOptions,
+    destinations: Destinations,
     /// Completed blocks at each nesting depth, innermost last. Never empty.
     block_stack: Vec<Vec<Block>>,
     /// Open inline containers, innermost last.
@@ -117,6 +118,16 @@ fn unclosed_label(
     )
 }
 
+/// What a link's or image's destination becomes in the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Destinations {
+    /// What an exported artefact can use: images looked up and read, and only links that
+    /// still lead somewhere from wherever the artefact ends up.
+    Resolved,
+    /// As the document wrote them, nothing looked up. For the clipboard.
+    AsWritten,
+}
+
 /// A construct whose end event closes a frame.
 enum Open {
     Heading(u8),
@@ -166,11 +177,13 @@ struct TableBuild {
 impl<'a> Builder<'a> {
     pub(super) fn new(
         opts: &'a RenderOptions,
+        destinations: Destinations,
         scripts: BlockScripts,
         disclosures: Vec<crate::renderer::disclosure::DisclosureSpan>,
     ) -> Self {
         Self {
             opts,
+            destinations,
             scripts,
             block_stack: vec![Vec::new()],
             inline_stack: Vec::new(),
@@ -576,7 +589,11 @@ impl<'a> Builder<'a> {
                 // A link the application would refuse to open is emitted as its text
                 // alone, so the artefact shows what the preview shows and carries no
                 // destination this project would not follow itself.
-                if links::is_exportable_href(&href) {
+                let admitted = match self.destinations {
+                    Destinations::Resolved => links::is_exportable_href(&href).then_some(href),
+                    Destinations::AsWritten => links::clipboard_destination(&href),
+                };
+                if let Some(href) = admitted {
                     self.push_inline(Inline::Link { href, title, inner });
                 } else {
                     for i in inner {
@@ -809,7 +826,24 @@ impl<'a> Builder<'a> {
 
     /// Resolve an image `src` through the SAME gate the preview resolves it through,
     /// and read its bytes only where that gate admitted them.
+    /// How many constructs are open.
+    pub(super) fn depth(&self) -> usize {
+        self.open.len()
+    }
+
     fn resolve(&mut self, src: &str, alt: String, title: Option<String>) -> ImageRef {
+        if self.destinations == Destinations::AsWritten {
+            let source = match links::clipboard_destination(src) {
+                Some(destination) => ImageSource::Remote(destination),
+                None => ImageSource::Missing(String::new()),
+            };
+            return ImageRef {
+                alt,
+                title,
+                source,
+                declared: None,
+            };
+        }
         let resolution = links::resolve_image(
             src,
             self.opts.doc_dir.as_deref(),

@@ -104,6 +104,21 @@ struct Cut {
 /// delimiter character.
 const OPAQUE_FILLER: char = '\u{FFFC}';
 
+/// Stands in for a delimiter character the document escaped (`\~`). One byte, as every
+/// delimiter is, so offsets into the stitch are unmoved; not whitespace, so it does not
+/// break a tight construct around it.
+const ESCAPED_FILLER: char = '\\';
+
+/// Whether the `Text` event `t`, beginning at `src_start` in `md`, begins with a
+/// tight-construct delimiter the document escaped with a backslash.
+///
+/// pulldown-cmark drops the backslash and starts a new event at the character after it,
+/// so the run alone cannot tell `\~x\~` from `~x~`. A backslash that is itself escaped
+/// starts an event of its own one byte earlier, so the byte before is the whole test.
+fn starts_escaped(md: &str, src_start: usize, t: &str) -> bool {
+    t.starts_with(['^', '~', '=']) && md[..src_start].ends_with('\\')
+}
+
 /// Whether `tag` is an *inline* construct — one that may sit inside a tight
 /// fence rather than bounding it.
 ///
@@ -193,7 +208,7 @@ impl BlockScripts {
                     if image_depth > 0 {
                         // Alt text: rendered by nothing, scanned by nothing.
                     } else {
-                        block.push_text(src.start, t);
+                        block.push_text(src.start, t, starts_escaped(md, src.start, t));
                     }
                 }
                 // Rendered width with unscannable contents. `DisplayMath` belongs here
@@ -307,13 +322,20 @@ struct BlockAcc {
 }
 
 impl BlockAcc {
-    fn push_text(&mut self, src_start: usize, t: &str) {
+    /// `escaped` says the document put a backslash before this run's first character,
+    /// which makes that character text: it is scanned as a stand-in of the same width.
+    fn push_text(&mut self, src_start: usize, t: &str, escaped: bool) {
         self.chunks.push(Chunk {
             stitch: self.stitched.len(),
             len: t.len(),
             src_start,
         });
-        self.stitched.push_str(t);
+        if escaped {
+            self.stitched.push(ESCAPED_FILLER);
+            self.stitched.push_str(&t[ESCAPED_FILLER.len_utf8()..]);
+        } else {
+            self.stitched.push_str(t);
+        }
     }
 
     fn push_filler(&mut self) {

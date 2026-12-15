@@ -71,7 +71,7 @@ pub(crate) struct CodeFenceClose {
 /// may carry an info string; a closing fence must be the same character, at least
 /// as long, and bare (only whitespace after the run). Used to tell an **opening**
 /// lone fence (auto-close it) from a **closing** one (don't) — [`code_fence_close`].
-fn inside_fenced_block(text: &str) -> bool {
+pub(crate) fn inside_fenced_block(text: &str) -> bool {
     let mut open: Option<(char, usize)> = None;
     for line in text.split('\n') {
         let after_indent = line.trim_start_matches([' ', '\t']);

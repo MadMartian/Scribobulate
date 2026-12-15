@@ -1,0 +1,300 @@
+//! The contract is the round trip: what is written is read back, by the parser the
+//! preview and the export use, as the model it was written from.
+
+use super::*;
+use crate::export::{doc, html};
+
+/// `blocks` and what their Markdown is read back as, both as plain HTML — the form that
+/// says what a reader would see and nothing about offsets.
+fn round_trip(blocks: &[Block]) -> (String, String, String) {
+    let source = write(blocks);
+    let read = doc::build_for_clipboard(&source).expect("shallow");
+    assert!(
+        read.annotations.is_empty(),
+        "an annotation was made of: {source}"
+    );
+    let shown = |blocks: &[Block]| {
+        html::fragment(&crate::export::ExportDoc {
+            blocks: blocks.to_vec(),
+            ..crate::export::ExportDoc::default()
+        })
+    };
+    (source, shown(blocks), shown(&read.blocks))
+}
+
+#[track_caller]
+fn survives(blocks: &[Block]) -> String {
+    let (source, before, after) = round_trip(blocks);
+    assert_eq!(after, before, "written as:\n{source}");
+    source
+}
+
+fn text(t: &str) -> Inline {
+    Inline::Text {
+        text: t.to_owned(),
+        span: (0, 0),
+    }
+}
+
+fn paragraph(t: &str) -> Block {
+    Block::Paragraph(vec![text(t)])
+}
+
+#[test]
+fn text_that_looks_like_markup_is_read_as_text() {
+    for t in [
+        "*a* **b** _c_ __d__ `e` ~f~ ~~g h~~ ==i j== ^k^ \\*",
+        "[a](b) ![c](d) [e]: f [^1] <b>g</b> <https://h.example>",
+        "{++a++} {--b--} {~~c~>d~~} {==e==}{>>f<<} {>>g<<}",
+        "# a",
+        "###### b",
+        "#",
+        "> a",
+        "- a",
+        "-",
+        "+ a",
+        "1. a",
+        "23) a",
+        "1986. A great year",
+        "---",
+        "- - -",
+        "***",
+        "___",
+        "===",
+        "```",
+        "~~~ x",
+        "+++",
+        "| a | b |",
+        "&amp; &#35; &eacute; R&D AT&T;",
+        "--flag a -- b --- c",
+        "snake_case _x y_ a_b_ {#id}",
+        "a\\",
+        "$x$ and $$y$$",
+        "[ ] a",
+        "[!NOTE]",
+        ":--",
+    ] {
+        survives(&[paragraph(t)]);
+        survives(&[Block::Heading {
+            level: 2,
+            id: String::new(),
+            alias: None,
+            inlines: vec![text(t)],
+        }]);
+        survives(&[Block::List {
+            start: None,
+            items: vec![ListItem {
+                task: None,
+                blocks: vec![paragraph(t)],
+            }],
+        }]);
+        survives(&[table_of(vec![text(t)])]);
+        // The same at the start of a line that continues a paragraph, where an underline
+        // or a table's rule would reach back to the line above.
+        survives(&[Block::Paragraph(vec![
+            text("x | y"),
+            Inline::Break,
+            text(t),
+        ])]);
+    }
+}
+
+fn table_of(cell: Vec<Inline>) -> Block {
+    Block::Table {
+        aligns: vec![Align::None, Align::Right],
+        head: vec![vec![text("h")], vec![text("i")]],
+        rows: vec![vec![cell.clone(), vec![text("z")]], vec![vec![], cell]],
+    }
+}
+
+#[test]
+fn ordinary_prose_is_not_littered_with_backslashes() {
+    let prose = "A well-known fact (see snake_case, 3.5 + 2 = 5, 50% #tag): it's \"so\"! a | b";
+    assert_eq!(write(&[paragraph(prose)]), prose);
+}
+
+#[test]
+fn a_heading_may_end_as_its_closing_marks_do() {
+    for t in ["C #", "C ##", "a {#b}", "{.c}"] {
+        survives(&[Block::Heading {
+            level: 1,
+            id: String::new(),
+            alias: None,
+            inlines: vec![text(t)],
+        }]);
+    }
+}
+
+#[test]
+fn code_survives_backticks_spaces_and_pipes() {
+    for t in [
+        "a`b", "``", "`", " a ", " ", "a|b", "{==a==}", "a*b*", "<b>",
+    ] {
+        let code = Inline::Code {
+            text: t.to_owned(),
+            span: (0, 0),
+        };
+        survives(&[Block::Paragraph(vec![text("x "), code.clone(), text(" y")])]);
+        survives(&[table_of(vec![code])]);
+    }
+    for (lang, t) in [
+        (Some("rust"), "a\n\n  b\n"),
+        (None, "```\nnested\n```\n"),
+        (None, "~~~\n# not a heading\n"),
+    ] {
+        survives(&[Block::CodeBlock {
+            lang: lang.map(str::to_owned),
+            text: t.to_owned(),
+        }]);
+    }
+}
+
+#[test]
+fn neighbouring_lists_stay_apart_and_nested_blocks_stay_inside() {
+    let item = |blocks: Vec<Block>| ListItem { task: None, blocks };
+    let bullets = |t: &str| Block::List {
+        start: None,
+        items: vec![item(vec![paragraph(t)]), item(vec![paragraph("z")])],
+    };
+    survives(&[bullets("a"), bullets("b"), bullets("c")]);
+    let numbered = |start| Block::List {
+        start: Some(start),
+        items: vec![
+            item(vec![paragraph("a"), bullets("b")]),
+            item(vec![paragraph("c")]),
+        ],
+    };
+    survives(&[numbered(9), numbered(1)]);
+    survives(&[Block::BlockQuote(vec![
+        numbered(1),
+        Block::BlockQuote(vec![paragraph("> a")]),
+        Block::CodeBlock {
+            lang: None,
+            text: "x\n\ny\n".to_owned(),
+        },
+        table_of(vec![text("b")]),
+    ])]);
+}
+
+#[test]
+fn emphasis_that_could_not_be_read_is_left_out_and_its_words_kept() {
+    let strong = |t: &str| Inline::Strong(vec![text(t)]);
+    assert_eq!(
+        write(&[Block::Paragraph(vec![text("a"), strong("(b)"), text("c")])]),
+        "a(b)c"
+    );
+    assert_eq!(
+        write(&[Block::Paragraph(vec![text("a"), strong(" b "), text("c")])]),
+        "a **b** c"
+    );
+    assert_eq!(
+        write(&[Block::Paragraph(vec![Inline::Superscript(vec![text(
+            "a b"
+        )])])]),
+        "a b"
+    );
+}
+
+#[test]
+fn destinations_and_titles_survive() {
+    for href in [
+        "https://en.wikipedia.org/wiki/A_(b)",
+        "https://x.example/a)b(",
+        "https://x.example/?a=1&copy;=2&b=*c*",
+        "../a%20b.md#c",
+        "https://x.example/~me/{++a++}",
+    ] {
+        let link = Inline::Link {
+            href: href.to_owned(),
+            title: Some("say \"hi\" \\ {==x==} &amp;".to_owned()),
+            inner: vec![text("a"), Inline::Strong(vec![text("b")])],
+        };
+        let source = write(&[Block::Paragraph(vec![text("see!"), link])]);
+        let read = doc::build_for_clipboard(&source).expect("shallow");
+        let Block::Paragraph(inlines) = &read.blocks[0] else {
+            panic!("{source}");
+        };
+        let found = inlines.iter().find_map(|i| match i {
+            Inline::Link { href, title, .. } => Some((href.as_str(), title.as_deref())),
+            _ => None,
+        });
+        let expected = href.replace('{', "%7B");
+        assert_eq!(
+            found,
+            Some((expected.as_str(), Some("say \"hi\" \\ {==x==} &amp;"))),
+            "{source}"
+        );
+    }
+}
+
+/// A small deterministic generator, so a failure is the same failure next time.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        // xorshift64
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % sides as u64) as usize
+    }
+}
+
+/// Words and punctuation in every arrangement, under every combination of formats: no
+/// formatted content is lost, and no character is added to or taken from the text.
+#[test]
+fn no_arrangement_of_formats_changes_the_words() {
+    const WORDS: [&str; 22] = [
+        "a", "bc", " ", " d ", "*", "**", "_", "~", "~~", "==", "^", "`", "[", "](", "!", "|",
+        "{==", "(e)", "\\", "&lt;", "--", "é",
+    ];
+    fn words(inlines: &[Inline]) -> String {
+        inline::Line::plain(inlines)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    fn inlines(dice: &mut Dice, depth: usize) -> Vec<Inline> {
+        (0..=dice.roll(3))
+            .map(|_| {
+                let kind = if depth == 0 { 0 } else { dice.roll(9) };
+                let mut inner = || inlines(dice, depth - 1);
+                match kind {
+                    1 => Inline::Strong(inner()),
+                    2 => Inline::Emphasis(inner()),
+                    3 => Inline::Strikethrough(inner()),
+                    4 => Inline::Highlight(inner()),
+                    5 => Inline::Superscript(inner()),
+                    6 => Inline::Subscript(inner()),
+                    _ => {
+                        let t: String = (0..=dice.roll(3))
+                            .map(|_| WORDS[dice.roll(WORDS.len())])
+                            .collect();
+                        text(&t)
+                    }
+                }
+            })
+            .collect()
+    }
+    let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
+    for _ in 0..20_000 {
+        let before = inlines(&mut dice, 3);
+        let expected = words(&before);
+        if expected.is_empty() {
+            continue;
+        }
+        let source = write(&[Block::Paragraph(before.clone())]);
+        let read = doc::build_for_clipboard(&source).expect("shallow");
+        assert!(read.annotations.is_empty(), "{source}");
+        let [Block::Paragraph(after)] = read.blocks.as_slice() else {
+            panic!("not one paragraph: {source:?} from {before:?}");
+        };
+        // The preview's parser sets a pair of hyphens as a dash, so one that came back as
+        // a dash was not escaped.
+        assert_eq!(
+            words(after),
+            expected,
+            "written as {source:?} from {before:?}"
+        );
+    }
+}

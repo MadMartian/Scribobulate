@@ -79,6 +79,8 @@ src/docio/rename.rs
 src/docref.rs
 src/export/doc.rs
 src/export/html.rs
+src/export/html/structure.rs
+src/export/html/themed.rs
 src/export/markup.rs
 src/export/mod.rs
 src/export/paginate.rs
@@ -114,6 +116,15 @@ src/format/list.rs
 src/format/mod.rs
 src/format/quote.rs
 src/format/text.rs
+src/htmlclip.rs
+src/htmlclip/cfhtml.rs
+src/htmlread/convert.rs
+src/htmlread/entities.rs
+src/htmlread/mod.rs
+src/htmlread/runs.rs
+src/htmlread/style.rs
+src/htmlread/table.rs
+src/htmlread/tree.rs
 src/icons.rs
 src/imagecache/keys.rs
 src/imagecache/mod.rs
@@ -143,6 +154,9 @@ src/logrepeat.rs
 src/macwordnav.rs
 src/mdlanguage.rs
 src/mdtable.rs
+src/mdwrite/escape.rs
+src/mdwrite/inline.rs
+src/mdwrite/mod.rs
 src/memgate/footprint.rs
 src/memgate/growth.rs
 src/notices.rs

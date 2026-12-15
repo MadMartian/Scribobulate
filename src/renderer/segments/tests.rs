@@ -310,3 +310,32 @@ fn the_inline_predicate_agrees_with_itself_across_open_and_close() {
     // agrees with itself perfectly — cannot satisfy this.
     assert!(inline >= 7 && block >= 7, "{inline} inline, {block} block");
 }
+
+// ── escaped delimiters ────────────────────────────────────────────────────────
+
+/// A backslash before a delimiter makes it text, as it does for every delimiter
+/// CommonMark owns. Mutation: make `starts_escaped` answer `false` and each case below
+/// becomes a construct.
+#[test]
+fn an_escaped_delimiter_opens_and_closes_nothing() {
+    for md in [
+        "\\~a\\~",
+        "\\^a\\^",
+        "\\~\\~a b\\~\\~",
+        "\\=\\=a b\\=\\=",
+        "=\\=a b=\\=",
+        "~a\\~",
+    ] {
+        assert_eq!(outer_sources(md), Vec::<String>::new(), "{md}");
+        let shown: String = rendered_runs(md).into_iter().map(|(t, _)| t).collect();
+        assert_eq!(shown, md.replace('\\', ""), "{md}");
+    }
+}
+
+/// An escaped delimiter inside a construct is part of its content, and an escaped
+/// backslash does not escape the delimiter after it.
+#[test]
+fn an_escape_reaches_exactly_one_character() {
+    assert_eq!(outer_sources("~~a\\~b~~"), vec!["~~a\\~b~~"]);
+    assert_eq!(outer_sources("\\\\ ~a~"), vec!["~a~"]);
+}

@@ -463,7 +463,7 @@ pub(super) fn register_editor_actions(window: &ApplicationWindow, heading_btn: &
         window,
         move |_, _| {
             let Some(st) = state(&window) else { return };
-            crate::clipboard::set_text(&window.clipboard(), &st.editor_text());
+            crate::clipboard::set_markdown(&window.clipboard(), &st.editor_text());
             // A copy changes nothing on screen, so it is acknowledged (TDD 16.15).
             st.chrome().push_timed_notice(
                 crate::winstate::statusbar::DOCUMENT_COPIED,
@@ -1189,6 +1189,9 @@ mod gtk_integration_tests {
         );
 
         let st = state(&window).expect("state registered after new_window");
+        // The editor's own handler runs first and would take over the paste of any HTML the
+        // host's clipboard happens to hold; it leaves a view that cannot be edited alone.
+        st.editor.set_editable(false);
         let pastes = std::rc::Rc::new(std::cell::Cell::new(0u32));
         let handler = st.editor.connect_paste_clipboard(glib::clone!(
             #[strong]

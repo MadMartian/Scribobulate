@@ -1,0 +1,501 @@
+//! The element table, and the walk that applies it.
+
+use super::runs::{Format, LinkTo, Runs};
+use super::style::{self, Style};
+use super::tree::{Element, Node, NodeId, Tree, ROOT};
+use super::{Dropped, Options, Page, Stopped};
+use crate::export::{Block, ImageRef, ImageSource, Inline, ListItem};
+use std::rc::Rc;
+
+/// The most an ordered list may start at: CommonMark reads nine digits.
+const MAX_LIST_START: u64 = 999_999_999;
+
+/// What an element becomes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Construct {
+    /// Its content, on lines of its own.
+    Group,
+    /// Its content, where it stands.
+    Transparent,
+    /// Its content, with one more property.
+    Inline(Property),
+    Heading(u8),
+    Link,
+    Image,
+    LineBreak,
+    Checkbox,
+    Preformatted,
+    Quote,
+    List,
+    Table,
+    Disclosure,
+    Rule,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Property {
+    Bold,
+    Italic,
+    Struck,
+    Marked,
+    Raised,
+    Lowered,
+    Code,
+}
+
+/// The table. `None` is an element with no Markdown equivalent: its text is kept.
+fn construct(name: &str) -> Option<Construct> {
+    use Construct as C;
+    Some(match name {
+        "p" | "div" | "section" | "article" | "header" | "footer" | "main" | "nav" | "aside"
+        | "address" | "figure" | "figcaption" | "center" | "form" | "fieldset" | "dl" | "dt"
+        | "dd" | "li" | "caption" | "tr" | "td" | "th" | "summary" => C::Group,
+        "" | "html" | "body" | "span" | "font" | "u" | "ins" | "small" | "big" | "abbr"
+        | "label" | "time" | "picture" | "tbody" | "thead" | "tfoot" | "colgroup" | "col"
+        | "wbr" | "meta" | "link" | "source" => C::Transparent,
+        "b" | "strong" => C::Inline(Property::Bold),
+        "i" | "em" => C::Inline(Property::Italic),
+        "s" | "del" | "strike" => C::Inline(Property::Struck),
+        "mark" => C::Inline(Property::Marked),
+        "sup" => C::Inline(Property::Raised),
+        "sub" => C::Inline(Property::Lowered),
+        "code" | "tt" | "kbd" | "samp" => C::Inline(Property::Code),
+        "h1" => C::Heading(1),
+        "h2" => C::Heading(2),
+        "h3" => C::Heading(3),
+        "h4" => C::Heading(4),
+        "h5" => C::Heading(5),
+        "h6" => C::Heading(6),
+        "a" => C::Link,
+        "img" => C::Image,
+        "br" => C::LineBreak,
+        "input" => C::Checkbox,
+        "pre" => C::Preformatted,
+        "blockquote" => C::Quote,
+        "ul" | "ol" => C::List,
+        "table" => C::Table,
+        "details" => C::Disclosure,
+        "hr" => C::Rule,
+        _ => return None,
+    })
+}
+
+/// Whether opening element `name` ends a paragraph left open before it.
+pub(super) fn ends_a_paragraph(name: &str) -> bool {
+    matches!(
+        construct(name),
+        Some(
+            Construct::Group
+                | Construct::Heading(_)
+                | Construct::Preformatted
+                | Construct::Quote
+                | Construct::List
+                | Construct::Table
+                | Construct::Disclosure
+                | Construct::Rule
+        )
+    )
+}
+
+pub(super) fn page(tree: &Tree, options: &Options) -> Result<Page, Stopped> {
+    let mut reader = Reader {
+        tree,
+        options,
+        dropped: Dropped {
+            opaque: tree.opaque,
+            ..Dropped::default()
+        },
+        generator: None,
+        cells: 0,
+    };
+    let mut sink = Sink::blocks();
+    reader.flow(tree.children(ROOT), &Format::default(), &mut sink)?;
+    Ok(Page {
+        blocks: sink.finish(),
+        title: tree.title.clone(),
+        generator: reader.generator,
+        dropped: reader.dropped,
+    })
+}
+
+/// Where converted content goes: a run of blocks, or one line.
+pub(super) struct Sink {
+    runs: Runs,
+    blocks: Vec<Block>,
+    /// Everything is kept as runs, a break standing where a block would have ended: a
+    /// table cell, a heading and a summary are one line in Markdown.
+    one_line: bool,
+    /// For a list item, the state of the checkbox it began with.
+    task: Option<bool>,
+}
+
+impl Sink {
+    fn blocks() -> Self {
+        Self {
+            runs: Runs::new(),
+            blocks: Vec::new(),
+            one_line: false,
+            task: None,
+        }
+    }
+
+    fn one_line() -> Self {
+        Self {
+            one_line: true,
+            ..Self::blocks()
+        }
+    }
+
+    /// End the paragraph in progress.
+    fn flush(&mut self) {
+        if self.one_line {
+            self.runs.boundary();
+            return;
+        }
+        let paragraphs = self.runs.take_paragraphs();
+        self.blocks
+            .extend(paragraphs.into_iter().map(Block::Paragraph));
+    }
+
+    fn block(&mut self, block: Block) {
+        self.flush();
+        self.blocks.push(block);
+    }
+
+    fn finish(mut self) -> Vec<Block> {
+        self.flush();
+        self.blocks
+    }
+}
+
+pub(super) struct Reader<'a> {
+    pub(super) tree: &'a Tree,
+    pub(super) options: &'a Options,
+    dropped: Dropped,
+    generator: Option<String>,
+    /// Table cells made so far, spans expanded.
+    pub(super) cells: usize,
+}
+
+impl Reader<'_> {
+    fn flow(&mut self, ids: &[NodeId], format: &Format, sink: &mut Sink) -> Result<(), Stopped> {
+        let tree = self.tree;
+        for &id in ids {
+            match tree.node(id) {
+                Node::Text(text) => sink.runs.text(format, text),
+                Node::Element(element) if Tree::is_skipped(element) => {
+                    self.note_generator(element);
+                }
+                Node::Element(element) => self.element(element, format, sink)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Convert `ids` as one line.
+    pub(super) fn line(&mut self, ids: &[NodeId], format: &Format) -> Result<Vec<Inline>, Stopped> {
+        let mut sink = Sink::one_line();
+        self.flow(ids, format, &mut sink)?;
+        Ok(sink.runs.take())
+    }
+
+    /// Convert `ids` as blocks of their own.
+    fn nested(&mut self, ids: &[NodeId], format: &Format) -> Result<Vec<Block>, Stopped> {
+        let mut sink = Sink::blocks();
+        self.flow(ids, format, &mut sink)?;
+        Ok(sink.finish())
+    }
+
+    fn element(
+        &mut self,
+        element: &Element,
+        outer: &Format,
+        sink: &mut Sink,
+    ) -> Result<(), Stopped> {
+        let kind = construct(&element.name).unwrap_or_else(|| {
+            self.dropped.unsupported += 1;
+            Construct::Transparent
+        });
+        let style = style::parse(element.attr("style").unwrap_or_default());
+        // A heading is its own emphasis, whatever its style says on top.
+        if let Construct::Heading(level) = kind {
+            if !sink.one_line {
+                return self.heading(element, level, outer, sink);
+            }
+        }
+        let format = formatted(outer, kind, &style);
+        let children = element.children.as_slice();
+        if self.options.keep_ids {
+            if let Some(id) = element.attr("id").filter(|id| !id.is_empty()) {
+                sink.runs.anchor(id.to_owned());
+            }
+        }
+        match kind {
+            Construct::Image => self.image(element, &format, sink),
+            Construct::LineBreak => sink.runs.line_break(&format),
+            Construct::Checkbox => checkbox(element, sink),
+            Construct::Link => return self.link(element, &format, sink),
+            Construct::Transparent | Construct::Inline(_) => {
+                self.note_generator(element);
+                return self.flow(children, &format, sink);
+            }
+            // Markdown has no block inside a line, so there each is its content alone.
+            _ if sink.one_line => return self.group(children, &format, sink),
+            Construct::Group if style.preformatted => self.code(element, sink),
+            Construct::Group | Construct::Heading(_) => {
+                return self.group(children, &format, sink);
+            }
+            Construct::Preformatted => self.code(element, sink),
+            Construct::Rule => sink.block(Block::Rule),
+            Construct::Quote => {
+                let inner = self.nested(children, &format)?;
+                if !inner.is_empty() {
+                    sink.block(Block::BlockQuote(inner));
+                }
+            }
+            Construct::List => self.list(element, &format, sink)?,
+            Construct::Table => {
+                for block in self.table(element, &format)? {
+                    sink.block(block);
+                }
+            }
+            Construct::Disclosure => self.disclosure(element, &format, sink)?,
+        }
+        Ok(())
+    }
+
+    fn group(&mut self, ids: &[NodeId], format: &Format, sink: &mut Sink) -> Result<(), Stopped> {
+        sink.flush();
+        self.flow(ids, format, sink)?;
+        sink.flush();
+        Ok(())
+    }
+
+    fn heading(
+        &mut self,
+        element: &Element,
+        level: u8,
+        outer: &Format,
+        sink: &mut Sink,
+    ) -> Result<(), Stopped> {
+        let format = Format {
+            bold: false,
+            ..outer.clone()
+        };
+        let inlines = self.line(&element.children, &format)?;
+        if !inlines.is_empty() {
+            let id = element.attr("id").filter(|_| self.options.keep_ids);
+            sink.block(Block::Heading {
+                level,
+                id: id.unwrap_or_default().to_owned(),
+                alias: None,
+                inlines,
+            });
+        }
+        Ok(())
+    }
+
+    fn link(&mut self, element: &Element, outer: &Format, sink: &mut Sink) -> Result<(), Stopped> {
+        let mut format = outer.clone();
+        if let Some(href) = element.attr("href") {
+            match crate::links::clipboard_destination(href) {
+                Some(href) => {
+                    let title = element.attr("title").filter(|t| !t.is_empty());
+                    format.link = Some(Rc::new(LinkTo {
+                        href,
+                        title: title.map(str::to_owned),
+                    }));
+                }
+                None => self.dropped.destinations += 1,
+            }
+        }
+        self.flow(&element.children, &format, sink)
+    }
+
+    fn image(&mut self, element: &Element, format: &Format, sink: &mut Sink) {
+        let alt = element.attr("alt").unwrap_or_default();
+        let source = element
+            .attr("src")
+            .and_then(crate::links::clipboard_destination);
+        let Some(source) = source else {
+            self.dropped.destinations += 1;
+            sink.runs.text(format, alt);
+            return;
+        };
+        let title = element.attr("title").filter(|t| !t.is_empty());
+        let image = ImageRef {
+            alt: alt.to_owned(),
+            title: title.map(str::to_owned),
+            source: ImageSource::Remote(source),
+            declared: None,
+        };
+        sink.runs.image(format, image);
+    }
+
+    fn note_generator(&mut self, element: &Element) {
+        let is_generator = |e: &Element| {
+            e.name == "meta"
+                && e.attr("name")
+                    .is_some_and(|n| n.eq_ignore_ascii_case("generator"))
+        };
+        let tree = self.tree;
+        // A `<head>` is skipped for its content, so its own `<meta>`s are looked at here.
+        let within = element.children.iter().filter_map(|&c| match tree.node(c) {
+            Node::Element(e) => Some(e),
+            Node::Text(_) => None,
+        });
+        if let Some(meta) = std::iter::once(element)
+            .chain(within)
+            .find(|e| is_generator(e))
+        {
+            self.generator = meta.attr("content").map(str::to_owned);
+        }
+    }
+
+    fn list(&mut self, element: &Element, format: &Format, sink: &mut Sink) -> Result<(), Stopped> {
+        let tree = self.tree;
+        let mut items: Vec<ListItem> = Vec::new();
+        for &id in &element.children {
+            let is_item = matches!(tree.node(id), Node::Element(e) if e.name == "li");
+            if is_item {
+                let mut item = Sink::blocks();
+                self.flow(tree.children(id), format, &mut item)?;
+                let task = item.task;
+                items.push(ListItem {
+                    task,
+                    blocks: item.finish(),
+                });
+                continue;
+            }
+            // Word processors put a nested list beside the item it belongs to, not in it.
+            let stray = self.nested(&[id], format)?;
+            match items.last_mut() {
+                _ if stray.is_empty() => {}
+                Some(last) => last.blocks.extend(stray),
+                None => items.push(ListItem {
+                    task: None,
+                    blocks: stray,
+                }),
+            }
+        }
+        if items.is_empty() {
+            return Ok(());
+        }
+        let start = (element.name == "ol").then(|| {
+            let start = element.attr("start").and_then(|s| s.trim().parse().ok());
+            start.unwrap_or(1).min(MAX_LIST_START)
+        });
+        sink.block(Block::List { start, items });
+        Ok(())
+    }
+
+    fn disclosure(
+        &mut self,
+        element: &Element,
+        format: &Format,
+        sink: &mut Sink,
+    ) -> Result<(), Stopped> {
+        let tree = self.tree;
+        let is_summary =
+            |id: &NodeId| matches!(tree.node(*id), Node::Element(e) if e.name == "summary");
+        let (summaries, body): (Vec<NodeId>, Vec<NodeId>) =
+            element.children.iter().partition(|id| is_summary(id));
+        let block = Block::Disclosure {
+            summary: self.line(&summaries, format)?,
+            open: element.attr("open").is_some(),
+            body: self.nested(&body, format)?,
+        };
+        sink.block(block);
+        Ok(())
+    }
+
+    fn code(&mut self, element: &Element, sink: &mut Sink) {
+        let mut text = String::new();
+        preformatted(self.tree, &element.children, &mut text);
+        // A browser ignores a line break straight after the tag.
+        let text = text.strip_prefix('\n').unwrap_or(&text);
+        if text.trim().is_empty() {
+            return;
+        }
+        let within = element
+            .children
+            .iter()
+            .filter_map(|&c| match self.tree.node(c) {
+                Node::Element(e) if e.name == "code" => Some(e),
+                _ => None,
+            });
+        let lang = std::iter::once(element).chain(within).find_map(language);
+        sink.block(Block::CodeBlock {
+            lang,
+            text: format!("{}\n", text.trim_end_matches('\n')),
+        });
+    }
+}
+
+/// The language a code element names, in the one spelling this application writes.
+fn language(element: &Element) -> Option<String> {
+    element
+        .attr("class")?
+        .split_ascii_whitespace()
+        .find_map(|class| class.strip_prefix("language-"))
+        .filter(|lang| !lang.is_empty())
+        .map(str::to_owned)
+}
+
+/// Text exactly as written, each block in it on a line of its own: editors copy code as
+/// one `<div>` per line.
+fn preformatted(tree: &Tree, ids: &[NodeId], out: &mut String) {
+    for &id in ids {
+        match tree.node(id) {
+            Node::Text(text) => out.extend(
+                text.replace("\r\n", "\n")
+                    .chars()
+                    .map(|c| if c == '\u{a0}' { ' ' } else { c })
+                    .filter(|c| matches!(c, '\n' | '\t') || !c.is_control()),
+            ),
+            Node::Element(e) if e.name == "br" => out.push('\n'),
+            Node::Element(e) => {
+                let own_line = construct(&e.name) == Some(Construct::Group);
+                if own_line && !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                let before = out.len();
+                preformatted(tree, &e.children, out);
+                if own_line && out.len() > before && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+        }
+    }
+}
+
+/// A checkbox that begins a list item makes it a task; anywhere else it says nothing.
+fn checkbox(element: &Element, sink: &mut Sink) {
+    let is_checkbox = element
+        .attr("type")
+        .is_some_and(|t| t.eq_ignore_ascii_case("checkbox"));
+    if is_checkbox && sink.task.is_none() && sink.blocks.is_empty() && sink.runs.is_blank() {
+        sink.task = Some(element.attr("checked").is_some());
+    }
+}
+
+/// `outer` with what this element's kind and style add or take away. A style is read after
+/// the tag, because it may contradict it.
+fn formatted(outer: &Format, kind: Construct, style: &Style) -> Format {
+    let mut format = outer.clone();
+    if let Construct::Inline(property) = kind {
+        match property {
+            Property::Bold => format.bold = true,
+            Property::Italic => format.italic = true,
+            Property::Struck => format.struck = true,
+            Property::Marked => format.marked = true,
+            Property::Raised => format.raised = true,
+            Property::Lowered => format.lowered = true,
+            Property::Code => format.code = true,
+        }
+    }
+    format.bold = style.bold.unwrap_or(format.bold);
+    format.italic = style.italic.unwrap_or(format.italic);
+    format.struck |= style.struck;
+    format
+}

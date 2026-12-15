@@ -133,7 +133,7 @@ pub(crate) fn named_text_area(accessible_name: &str, initial: &str) -> sourcevie
     view.set_top_margin(4);
     view.set_bottom_margin(4);
     crate::a11y::name_field(&view, accessible_name);
-    crate::clipboard::wire_editor_clipboards(&view);
+    crate::clipboard::wire_editor_clipboards(&view, crate::clipboard::Holds::Words);
     #[cfg(target_os = "macos")]
     crate::macwordnav::wire_word_navigation(&view);
     view

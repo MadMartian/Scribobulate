@@ -27,8 +27,8 @@
 mod lex;
 mod tags;
 
-pub(crate) use lex::{RawHtml, RawItem, TagKind};
-pub(crate) use tags::{attr, element_name, has_attr};
+pub(crate) use lex::{is_raw_text_name, RawHtml, RawItem, TagKind};
+pub(crate) use tags::{attr, attributes, element_name, has_attr, tag_name};
 
 /// One raw-HTML element this application renders rather than drops.
 ///

@@ -72,6 +72,8 @@ pub(crate) mod format;
 /// exist only under that feature.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) mod gtk_log_harness;
+pub(crate) mod htmlclip;
+pub(crate) mod htmlread;
 pub(crate) mod icons;
 pub(crate) mod imagecache;
 /// The application's one decode choke point: sniffs
@@ -115,6 +117,7 @@ pub(crate) mod sourcemap;
 pub(crate) mod macwordnav;
 pub(crate) mod mdlanguage;
 pub(crate) mod mdtable;
+pub(crate) mod mdwrite;
 /// Test-only. Renders `THIRD-PARTY-LICENSES.md` from `notices/*.md` plus `two-face`'s
 /// acknowledgement listing, and gates the committed copy against it. Generator and gate
 /// are one code path so they cannot drift; `UPDATE_NOTICES=1 cargo test` rewrites the

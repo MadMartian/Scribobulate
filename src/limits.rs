@@ -126,6 +126,39 @@ pub(crate) const MAX_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 /// is not addressed here (`GdkTexture` owns the decode either way).
 pub(crate) const MAX_REMOTE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 
+/// The most HTML a paste will convert, in bytes. Past it the text flavour is pasted.
+///
+/// **The hazard** is time: the conversion runs on the GTK main thread, and any
+/// application can put any amount of HTML on a clipboard.
+///
+/// **Measured** (Linux x86-64, optimised build): a spreadsheet's table of 8 047 215 bytes
+/// and 168 000 cells converts in 485 ms, about 60 ms per MiB. 4 MiB is therefore a pause
+/// of a quarter of a second, for some 80 000 styled cells.
+pub(crate) const MAX_CLIPBOARD_HTML_BYTES: usize = 4 * 1024 * 1024;
+
+/// The most elements, text runs and table cells a pasted page may hold.
+///
+/// Bounds what bytes do not: one `colspan` makes a thousand cells, and unstyled markup
+/// holds more elements per byte. **Measured** as above: 168 000 bare cells, 336 000 nodes
+/// in 2 MB, convert in 230 ms, so this allows no more time than the byte limit does.
+pub(crate) const MAX_CLIPBOARD_HTML_NODES: usize = 300_000;
+
+/// The deepest a pasted page's elements may nest.
+///
+/// The reader and the writer each recurse once per level, so this bounds stack. It is held
+/// against a 1 MiB stack, the smallest main thread of the three platforms, in an
+/// unoptimised build (`htmlclip`'s tests). Twice [`MAX_NEST_DEPTH`] because most of a web
+/// page's nesting is `<div>`s that leave nothing in the document.
+pub(crate) const MAX_CLIPBOARD_HTML_DEPTH: usize = 128;
+
+/// The most copied Markdown that is also offered as HTML, in bytes. Past it the copy
+/// offers its Markdown alone.
+///
+/// A copy is made on every Ctrl+C, whether or not anything will read its HTML, so it must
+/// not be felt. **Measured** as above: 1 MiB of this project's own documentation takes
+/// 44 ms.
+pub(crate) const MAX_COPIED_MARKDOWN_BYTES: usize = 1024 * 1024;
+
 /// Maximum size of a LOCAL image file [`crate::imagedecode`] will read, in bytes.
 ///
 /// A SIBLING of [`MAX_REMOTE_IMAGE_BYTES`], never an alias: a local file is admitted
