@@ -434,6 +434,13 @@ and costs a user nothing visible: GTK would move the focus anyway, later.
 the filter behind; a window opened in the background and switched to edit mode without ever
 gaining focus is the one route not tried.
 
+**Known trigger the app does not use**: making an editor that a tab has built read-only, then
+tearing its window down, brings the critical back despite the workaround. MEASURED on the
+`windows` seat, GTK 4.24.1: a test that did so crashed the next case in 20 of 20 runs, and in
+none of 20 without that call. Why the filter survives was not established. The app makes views
+read-only only as it builds them; code that would do so to a live editor must first show that
+it stays clear of this.
+
 **To close for good**: a GTK release carrying MR !10411, delivered through the gvsbuild pin. The
 GTK suite on Windows must then stay free of the critical without the hook; delete
 `src/focusrelease.rs` and mark this entry Closed.

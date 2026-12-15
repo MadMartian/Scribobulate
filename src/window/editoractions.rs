@@ -1162,9 +1162,6 @@ mod gtk_integration_tests {
     /// Asserted on the SIGNAL, with the emission stopped before GTK reads the clipboard,
     /// because the emission is the whole of what this action owns: what a paste then inserts
     /// is GTK's behaviour, covered by `clipboard`'s own paste tests and the running-app check.
-    /// Stopping it also keeps this test from writing the host's system clipboard, which on
-    /// macOS and Windows is the developer's own live desktop; `clipboard`'s own tests still
-    /// write it, since the clipboard is what they test.
     #[gtktest::test]
     fn paste_follows_the_view_mode_and_hands_the_paste_to_the_editor() {
         let _teardown = crate::window::testkit::Teardown::new();
@@ -1190,8 +1187,9 @@ mod gtk_integration_tests {
 
         let st = state(&window).expect("state registered after new_window");
         // The editor's own handler runs first and would take over the paste of any HTML the
-        // host's clipboard happens to hold; it leaves a view that cannot be edited alone.
-        st.editor.set_editable(false);
+        // host's clipboard happens to hold, so hold text of our own. Not by making the
+        // editor read-only: on Windows that crashed the next case (ScrSEC-3).
+        crate::clipboard::set_text(&window.clipboard(), "text");
         let pastes = std::rc::Rc::new(std::cell::Cell::new(0u32));
         let handler = st.editor.connect_paste_clipboard(glib::clone!(
             #[strong]
