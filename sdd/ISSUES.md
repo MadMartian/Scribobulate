@@ -68,6 +68,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
+| [N](#n-on-windows-the-input-methods-freed-context-critical-can-still-appear-despite-the-focus-workaround) | Windows | Project | On Windows, GTK's input method can still call into a freed context despite the workaround that releases focus first (ScrSEC-3): seen once, as a crashed GTK test | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 
 ## Monitored issues
@@ -847,6 +848,30 @@ outside presses ourselves (more code, loses the popover's grab).
 **Not yet checked**: Linux and Windows.
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
+
+## N. On Windows the input method's freed-context critical can still appear despite the focus workaround
+
+**Severity**: Medium (memory safety, but seen once and only in the test suite)
+
+**Observed** (Windows seat, GTK 4.24.1, 2026-12-15, version 1.2.0 before release): one full
+GTK-suite run, 998 of 999 cases passing, lost
+`window::editoractions::gtk_integration_tests::select_all_stands_down_for_every_text_entry_and_recovers_for_the_editor`
+to `0xC0000409` on `Gtk-CRITICAL gtk_im_context_ime_message_filter: assertion
+GTK_IS_IM_CONTEXT_IME` under fatal criticals. The case passed 4 of 4 when run alone.
+
+**Why it matters**: that critical is ScrSEC-3's symptom, a GTK use-after-free that
+`src/focusrelease.rs` is there to prevent. So either some teardown still destroys a focused
+text widget's surface before its focus is released, or the filter is left behind by another
+route. In the app the same route could corrupt memory instead of logging.
+
+**Not established**: which widget left the filter, and whether a reader can reach it. The
+case moves focus through the find and replace entries and the annotation card, and the
+process had run other cases before it, any of which could have left the filter.
+
+**Mitigation options**: log, in a test build, each text widget unrealized while its input
+method still holds focus, and run the suite on Windows until one appears; then extend the
+workaround and record the leak in ScrSEC-3. A GTK release carrying MR !10411 ends it
+everywhere.
 
 ## O. Back from a search returns to a table's top after a scrollbar drag, with history already recorded
 
