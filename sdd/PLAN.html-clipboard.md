@@ -288,17 +288,19 @@ Ratified when the plan is completed; they move into [TDD](TDD.md) as the behavio
 
 ## Follow-up validation (after implementation)
 
-Run once the plan is built, on real hardware, with the operator or a browser-capable seat (this seat has no tool that drives a browser or Excel). Each item either passes or becomes a recorded finding.
+Done (2026-12-15): both platform seams measured on macOS and Windows; Excel desktop on macOS in
+both directions, including a hundred-row column over one column of a filled sheet and the round
+trip; Word, TextEdit, Safari and Edge; the export byte-identical. What remains needs the operator:
 
-1. **D7 revisited.** Paste from an IDE, a terminal and a code-hosting page. If any declared-HTML source is mangled badly enough to be a recurring annoyance, decide on the Paste as Plain Text bypass then, with the examples in hand.
-2. **Spreadsheet matrix**, both directions: Excel desktop (macOS and Windows) and Excel for the web, with a one-column table into one column of a wide sheet, a multi-column table, a single column of about a hundred rows pasted over one column of an existing Excel table (D9: row N lands in row N, a cell with a line break stays in one row, empty cells overwrite), a lone copied cell, merged cells, a header-only table and a very wide table.
-3. **Slack**: a whole table from the preview into a DM, then a list, a code block and a link.
-4. **Round trip** through each of the above, compared cell for cell.
-5. **Synergy** (or another clipboard-sharing tool): a copy on one machine pasted on another, both directions. The criterion is correctness only (no corruption, no hang), not exactness.
-6. **DRY audit.** List every place the clipboard output differs from the file export. Expected: only what the presentation stage owns. Any other difference is either removed or recorded here as an allowed Excel landing exception with the evidence; none is accepted on convenience.
-7. **Platform seams, measured.** The items [Platform findings](#platform-findings) marks as source-read only: that Excel and Slack ask for `public.html` and paste it unaltered; the Win32 CF_HTML round trip against Excel; that our own eager write makes `is_local` go false at the next foreground change, and that the D10 marker prevents the lossy paste; and that clipboard-history tools reading within a second leave the process healthy.
-8. **Footprint** ([POLICY](POLICY.md) § Footprint verification): VRAM and memory on a release build, including a paste at the byte cap.
-9. **Export regression**: HTML and PDF export of the existing fixture documents are byte-identical to before the refactor.
+1. **D7 revisited.** Paste from an IDE, a terminal and a code-hosting page. If any is mangled
+   badly enough to be a recurring annoyance, decide on the Paste as Plain Text bypass then.
+2. **Spreadsheets not yet tried**: Excel on Windows, Excel for the web, Numbers, LibreOffice; and
+   everywhere, a lone copied cell (it becomes a header-only table) and a cell with a line break
+   pasted into a sheet.
+3. **Slack**: a whole table from the preview into a message, then a list, a code block and a link.
+4. **Synergy** (or another clipboard-sharing tool), both directions: no corruption, no hang.
+5. **Footprint** ([POLICY](POLICY.md) § Footprint verification) on a release build, including a
+   paste at the byte cap.
 
 ## Platform findings
 
