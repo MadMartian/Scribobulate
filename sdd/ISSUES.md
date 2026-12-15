@@ -82,6 +82,7 @@ and record each qualifying observation in its tally.
 | [J](#j-a-macos-lifecycle-tests-positive-control-sometimes-reads-the-zoomed-window-as-maximized) | Mac | Test | A macOS lifecycle test's positive control (`a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen`) intermittently finds GDK already reading the zoomed window as maximized — twice on CI on 2026-11-26, once locally on 2026-11-28, once on CI on 2026-11-30; green on re-run | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286); the suite now clears the cache between cases | Medium |
 | [L](#l-the-xinclude-screens-linear-time-test-sometimes-fails-under-coverage) | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
+| [N](#n-a-menu-that-goes-away-can-leave-every-window-deaf-to-clicks-on-linux) | Linux | Upstream | A menu that closes while it is still opening, or whose window is closed under it, leaves every window of the process ignoring clicks while hover effects still work. GTK before 4.10.3 (GNOME/gtk#5730, closed); worked around. What closed the menu in the reported freeze is unknown | High |
 
 ## Closed issues
 
@@ -802,6 +803,57 @@ changed the screen's scans falsifies this entry too.
 - run 47996893262 (`master`): pass
 - run 48408404993 (`release/1.1.1`): pass
 - run 48416095273 (`release/1.1.1, packaging`): pass
+
+## N. A menu that goes away can leave every window deaf to clicks on Linux
+
+**Severity**: High (the whole process stops taking clicks and keys until it is killed;
+unsaved edits are then at the mercy of the crash-recovery snapshot).
+
+**Symptom**: reported 2026-12-14 on the delivered 1.1.1. After the reader went from the Edit
+menu to the File menu, possibly by way of a submenu, every window of that process ignored
+every click. Hover effects kept working and the process was idle, not hung.
+
+**Cause**: GTK's input grab, left with a menu that is no longer on screen. MEASURED in the
+frozen process with a debugger: one grab, held by the File menu, which was neither visible
+nor mapped. GTK before 4.10.3 takes the grab as the last step of showing a popover and gives
+it up when the popover is hidden, so two routes strand it:
+
+1. **The menu is closed while it is still opening.** This matches the frozen process.
+   Reproduced outside this application in a plain GTK 4.6.9 program, and in this one, by
+   forcing the close at that moment.
+2. **The window is closed with its menu open.** Reproduced in this application on GTK 4.6.9
+   with no forcing: the remaining window stops answering.
+
+**Upstream**: [GNOME/gtk#5730](https://gitlab.gnome.org/GNOME/gtk/-/issues/5730), "Force-closing
+a modal window with a popover open makes the main window unresponsive", closed 2023-04-07
+(state checked 2026-12-14). It reports route 2. Its fix, "gtkpopover: Move GTK grabs to
+map/unmap", first appears in the 4.10.3 and 4.11.2 sources and also removes the step route 1
+depends on. Linux only because the Windows and macOS builds carry a later GTK; that is read
+from the sources, not tried on those machines.
+
+**Unknown**: what closed the File menu while it was opening. 142 Edit → submenu → File
+switches in this application and 144 in a plain GTK program, at varied speeds, never did it.
+
+**Candidate fix**: `src/grabrelease.rs` (2026-12-14) releases the grab on both routes, and for
+route 1 logs `popover closed while it was opening`, naming the menu and what held the
+keyboard focus.
+
+**Trigger**: the start of a session on a machine where a build carrying the fix is in daily
+use on GTK before 4.10.3. Search that machine's `scribobulate.log` for the message above, and
+ask the operator whether any window stopped taking clicks.
+
+**Counts**: one line per calendar week of daily use. Each logged occurrence also gets a line
+with its full text and what the reader was doing: it is the only evidence of the real trigger.
+
+**Fixed when**: eight consecutive weeks of use without a freeze, **or** three logged
+occurrences after each of which the windows went on taking clicks.
+**Review by**: 2027-02-28. A freeze has been seen once, so there is no rate to size this from.
+
+**Falsified when**: a window on a build carrying the fix stops taking clicks while hover
+effects still work. Read the grab holder with a debugger before killing the process.
+
+**Tally**:
+- none yet; the fix is not in a build the operator runs
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 

@@ -106,6 +106,7 @@ mod sourcemap;
 // always built `--cfg test` under that same feature, so it needs no gate here —
 // but it does need the declaration, or `install_once` below drops out with
 // nothing failing (`cargo xtask lint-references` check 4).
+mod grabrelease;
 mod gtk_log_harness;
 mod icons;
 mod imagecache;
@@ -470,6 +471,7 @@ fn run_child(cases: &[&Case], names: &[&str], report: Option<&str>) -> ! {
     gtk_log_harness::install_once();
     // What the app installs at startup, so a case tears its windows down as the app does.
     focusrelease::install();
+    grabrelease::install();
 
     let mut all_passed = true;
     for case in resolved {
