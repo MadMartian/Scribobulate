@@ -231,6 +231,7 @@ mod gtk_integration_tests {
         crate::saferizer::BufferText::of(buffer).into_string()
     }
 
+    #[cfg(target_os = "linux")]
     fn provider(text: &str, html: &str) -> gtk::gdk::ContentProvider {
         gtk::gdk::ContentProvider::new_union(&[
             gtk::gdk::ContentProvider::for_value(&text.to_value()),

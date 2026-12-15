@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::codeview::CodePreviewView;
+#[cfg(target_os = "linux")]
 use crate::testpump::{until, Clock};
 
 const DOCUMENT: &str = "A **bold** word\n\n```\n# not a heading\n```\n";
