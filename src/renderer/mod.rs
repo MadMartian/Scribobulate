@@ -60,7 +60,7 @@ pub(crate) mod start;
 mod wrapchar;
 
 pub(crate) use image::image_placeholder_tooltip;
-pub(crate) use normalize::{md_options, NormalizedMd};
+pub(crate) use normalize::{md_options, read_break_tags, NormalizedMd};
 pub(crate) use picture::{scan_image_tags, DeclaredSize, ImgTag};
 pub(crate) use scan::Script;
 #[cfg(test)]

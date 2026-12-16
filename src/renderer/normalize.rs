@@ -154,7 +154,7 @@ impl<'a> NormalizedMd<'a> {
     pub(crate) fn parse_with_ranges(
         &self,
     ) -> impl Iterator<Item = (pulldown_cmark::Event<'_>, std::ops::Range<usize>)> {
-        self.parse().into_offset_iter()
+        read_break_tags(self.parse().into_offset_iter())
     }
 
     /// As [`parse`](Self::parse), configured with [`as_written_options`]: the file as
@@ -162,6 +162,67 @@ impl<'a> NormalizedMd<'a> {
     pub(crate) fn parse_as_written(&self) -> Parser<'_> {
         Parser::new_ext(&self.0, as_written_options())
     }
+}
+
+/// `events` with every inline `<br>` read as the line break it states.
+///
+/// Every walk of a document's inline content reads its events through here, so the page,
+/// the source map, the outline, find and each export cannot disagree about it: to all of
+/// them a `<br>` is an ordinary [`Event::HardBreak`] whose source is the tag. It is the
+/// only break a table cell can state, a row being one line.
+///
+/// - The newline after a tag is whitespace, as in HTML, and joins it: `a<br>⏎b` is one
+///   break, not a break and a space.
+/// - A tag that ends its block breaks nothing, as in a browser, and stays raw HTML.
+/// - **In a heading it is a space**, and a no-break one. A heading is one line here, and
+///   GitHub names `# A<br>B` `#ab`: `anchors::slugify` makes a hyphen of an ordinary space
+///   and drops this one, so a link to the heading keeps working.
+pub(crate) fn read_break_tags<'a>(
+    events: impl Iterator<Item = (Event<'a>, std::ops::Range<usize>)>,
+) -> impl Iterator<Item = (Event<'a>, std::ops::Range<usize>)> {
+    let mut events = events.peekable();
+    let mut in_heading = false;
+    std::iter::from_fn(move || {
+        let (event, mut src) = events.next()?;
+        match &event {
+            Event::Start(Tag::Heading { .. }) => in_heading = true,
+            Event::End(TagEnd::Heading(_)) => in_heading = false,
+            Event::InlineHtml(tag) if is_break_tag(tag) => {
+                match events.peek() {
+                    Some((Event::SoftBreak, newline)) => {
+                        src.end = newline.end;
+                        events.next();
+                    }
+                    Some((Event::End(end), _)) if !super::is_inline_tag_end(end) => {
+                        return Some((event, src));
+                    }
+                    // In a tight list item or a disclosure's raw HTML the next block can
+                    // follow with no `End` between.
+                    Some((Event::Start(tag), _)) if !super::is_inline_tag_end(&tag.to_end()) => {
+                        return Some((event, src));
+                    }
+                    Some((Event::Rule, _)) => return Some((event, src)),
+                    // dispatch-selector: only what directly follows the tag can join it
+                    // or make it the block's last; anything else leaves it a break.
+                    _ => {}
+                }
+                let read = if in_heading {
+                    Event::Text("\u{a0}".into())
+                } else {
+                    Event::HardBreak
+                };
+                return Some((read, src));
+            }
+            // dispatch-selector: every event that is not a break tag passes unchanged.
+            _ => {}
+        }
+        Some((event, src))
+    })
+}
+
+/// Whether one raw inline tag is a `<br>`, in any spelling HTML allows.
+fn is_break_tag(tag: &str) -> bool {
+    super::rawhtml::tag_name(&tag.to_ascii_lowercase()) == (false, "br")
 }
 
 /// Replace each hard tab (`\t`) with a single space, EXCEPT where a tab is
@@ -312,6 +373,25 @@ impl LeadingWhitespace {
 }
 
 #[cfg(test)]
+mod break_tag_tests {
+    use super::*;
+
+    #[test]
+    fn a_break_tag_that_ends_its_text_breaks_nothing() {
+        let kept = |md: &str| {
+            let events = Parser::new_ext(md, md_options()).into_offset_iter();
+            read_break_tags(events).any(|(event, _)| matches!(event, Event::InlineHtml(_)))
+        };
+        for next in ["- b", "> b", "***", "# b", "```\n  b\n  ```"] {
+            assert!(kept(&format!("- a<br>\n  {next}")), "{next:?}");
+        }
+        assert!(kept("a<br>\n\nb"));
+        assert!(!kept("- a<br>\n  b"));
+        assert!(!kept("a<br>**b**"));
+    }
+}
+
+#[cfg(test)]
 mod normalize_inline_tabs_tests {
     /// The parse-site set is CLOSED — a fifth production site cannot appear unnoticed.
     ///
@@ -335,7 +415,6 @@ mod normalize_inline_tabs_tests {
             "renderer/frontmatter.rs", // the front-matter walk seam every site reads through
             "preview/build.rs",
             "docio/mod.rs",
-            "renderer/disclosure.rs",
         ];
 
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

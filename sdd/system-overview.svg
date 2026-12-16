@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1190" width="1000" height="1190" role="img" aria-label="Scribobulate system overview: one single-threaded process; document windows of tabs over a split source/preview view; Markdown flowing through CriticMarkup extraction, pulldown-cmark and the renderer into the preview; document I/O through docio on GLib's thread pool; and a second, display-free consumer of the same event stream that exports the document to HTML and PDF.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1254" width="1000" height="1254" role="img" aria-label="Scribobulate system overview: one single-threaded process; document windows of tabs over a split source/preview view; Markdown flowing through CriticMarkup extraction, pulldown-cmark and the renderer into the preview; document I/O through docio on GLib's thread pool; and a second, display-free consumer of the same event stream that exports the document to HTML and PDF and puts copies on the clipboard as HTML.">
   <title>Scribobulate system overview</title>
   <style>
     /* Light defaults. Every box is filled, so text always sits on a surface we
@@ -249,4 +249,10 @@
   <text class="lbl" x="36" y="1145" font-size="9.5">Re-enters at <tspan font-family="monospace">annotate::extract</tspan> and walks the same pulldown events, so a tab that was never rendered, an edit-only window and an unsaved buffer all export identically —</text>
   <text class="lbl" x="36" y="1157" font-size="9.5">and the whole pipeline is display-free, so it sits inside the coverage gate. <tspan font-weight="bold">One ExportDoc, two sinks</tspan>: html.rs serialises it; paginate.rs + pdf.rs measure with Pango and</text>
   <text class="lbl" x="36" y="1169" font-size="9.5">draw through GtkPrintOperation to a staged temp, promoted only on success — GTK truncates a destination it is given before the first page is drawn.</text>
+
+  <!-- ── formatted clipboard ────────────────────────────────────────────── -->
+  <rect class="group" x="26" y="1188" width="948" height="54" rx="5" stroke-width="1.5"/>
+  <text class="t grp-t" x="36" y="1205" font-size="11">Formatted clipboard — the same ExportDoc, out and back in (htmlclip.rs decides, clipboard.rs reads and writes)</text>
+  <text class="lbl" x="36" y="1219" font-size="9.5"><tspan font-weight="bold">Copy</tspan> offers the Markdown and, beside it, html.rs's unthemed fragment. <tspan font-weight="bold">Paste</tspan> of another application's HTML: htmlread/ → ExportDoc → mdwrite/ → Markdown at the caret,</text>
+  <text class="lbl" x="36" y="1231" font-size="9.5">one undo step. Nothing is fetched or run, sizes are capped, and text alone is pasted as text. Both directions are display-free up to the clipboard itself.</text>
 </svg>

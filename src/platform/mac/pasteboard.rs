@@ -1,4 +1,5 @@
-//! Put text on the macOS general pasteboard **now**, as data, rather than as a promise.
+//! Put text, and the HTML beside it, on the macOS general pasteboard **now**, as data,
+//! rather than as a promise.
 //!
 //! # Why GDK's own write is not used here
 //!
@@ -20,9 +21,9 @@
 //!
 //! # What this covers: text copies, the application's own and GTK's built-in ones
 //!
-//! This covers the writes the application makes itself, all of which are plain text and
-//! go through `crate::clipboard::set_text`, which calls GDK's `set_text` FIRST — so GDK
-//! holds the new text as its local content and in-application pastes read it — and
+//! This covers the writes the application makes itself, all of which go through
+//! `crate::clipboard`'s `set_text` and `set_markdown`, which write through GDK FIRST — so
+//! GDK holds the new content locally and in-application pastes read it — and
 //! this straight after, in the same main-thread block, so the promise GDK registered is
 //! replaced before any run-loop turn could deliver a request for it. GTK's own built-in
 //! Copy on a text field or selectable label is covered by `crate::clipboard`'s
@@ -50,6 +51,8 @@ unsafe extern "C" {
 unsafe extern "C" {
     /// `NSPasteboardTypeString` (`public.utf8-plain-text`), an `NSString*` constant.
     static NSPasteboardTypeString: Id;
+    /// `NSPasteboardTypeHTML` (`public.html`), an `NSString*` constant.
+    static NSPasteboardTypeHTML: Id;
 }
 
 /// `NSUTF8StringEncoding`, `Foundation/NSString.h`.
@@ -69,16 +72,19 @@ fn selector(name: &str) -> Option<Sel> {
     (!sel.is_null()).then_some(sel)
 }
 
-/// Replace the general pasteboard's contents with `text`, eagerly. Called by
-/// `crate::clipboard::set_text` straight after GDK's own `set_text`, to replace the
-/// promise GDK just registered. Returns `false` if any step failed.
+/// Replace the general pasteboard's contents with `text`, and with `html` where there is
+/// any, eagerly. Called by `crate::clipboard` straight after GDK's own write, to replace
+/// the promise GDK just registered. Returns `false` if any step failed.
+///
+/// **One call for both flavours**, because every write begins by clearing the pasteboard:
+/// a second call would throw the first one's flavour away.
 ///
 /// **Which failure matters.** One before `clearContents` (a class or selector the
 /// runtime does not have, a string that cannot be built) leaves GDK's promise in place:
-/// the unpatched behaviour, not a lost copy. The final `setString:forType:` runs AFTER
-/// the clear, so its failure leaves other applications an empty pasteboard, while a
+/// the unpatched behaviour, not a lost copy. A `setString:forType:` runs AFTER
+/// the clear, so its failure leaves other applications without that flavour, while a
 /// paste inside this application still reads GDK's local content. That case is logged.
-pub(crate) fn write_text(text: &str) -> bool {
+pub(crate) fn write(text: &str, html: Option<&str>) -> bool {
     let (
         Some(pasteboard_class),
         Some(string_class),
@@ -107,9 +113,10 @@ pub(crate) fn write_text(text: &str) -> bool {
     // `+[NSString alloc]` (→ id), `-[NSPasteboard clearContents]` (→ NSInteger),
     // `-[NSString initWithBytes:length:encoding:]` (const void*, NSUInteger, NSUInteger
     // → id), `-[NSPasteboard setString:forType:]` (id, id → BOOL) and `-[NSObject
-    // release]` (→ void). The string is +1 from alloc/init and released exactly once
-    // here; the pasteboard copies what it keeps. `text`'s bytes are only read for the
-    // duration of the init call. The pool is pushed and popped around the whole
+    // release]` (→ void). Each string is +1 from alloc/init and released exactly once
+    // here; the pasteboard copies what it keeps. The flavours' bytes are only read for the
+    // duration of the init calls. The type constants are initialised by AppKit before any
+    // of this application's code runs. The pool is pushed and popped around the whole
     // exchange so anything AppKit autoreleases is freed here, not deferred into GDK's
     // pool — whose drain is where the defect this module avoids begins.
     unsafe {
@@ -122,31 +129,44 @@ pub(crate) fn write_text(text: &str) -> bool {
             std::mem::transmute(objc_msgSend as *const ());
         let msg_void: extern "C" fn(Id, Sel) = std::mem::transmute(objc_msgSend as *const ());
 
+        let string = |of: &str| -> Option<Id> {
+            let string = msg_init(
+                msg_id(string_class, alloc),
+                init_bytes,
+                of.as_ptr().cast(),
+                of.len(),
+                NS_UTF8_STRING_ENCODING,
+            );
+            (!string.is_null()).then_some(string)
+        };
+
         let pool = objc_autoreleasePoolPush();
         let written = 'write: {
             let pasteboard = msg_id(pasteboard_class, general);
             if pasteboard.is_null() {
                 break 'write false;
             }
-            let string = msg_init(
-                msg_id(string_class, alloc),
-                init_bytes,
-                text.as_ptr().cast(),
-                text.len(),
-                NS_UTF8_STRING_ENCODING,
-            );
-            if string.is_null() {
+            let Some(text_string) = string(text) else {
                 break 'write false;
-            }
+            };
+            // HTML that cannot be built is left out; the text is the copy.
+            let html_string = html.and_then(string);
             msg_isize(pasteboard, clear);
-            let ok = msg_set(pasteboard, set_string, string, NSPasteboardTypeString);
-            msg_void(string, release);
-            if !ok {
-                log::warn!(
-                    "clipboard: the pasteboard refused {} bytes of text after it was \
-                     cleared; other applications see it empty until the next copy",
-                    text.len()
-                );
+            let mut ok = true;
+            for (value, flavour, len) in [
+                (Some(text_string), NSPasteboardTypeString, text.len()),
+                (html_string, NSPasteboardTypeHTML, html.map_or(0, str::len)),
+            ] {
+                let Some(value) = value else { continue };
+                let is_set = msg_set(pasteboard, set_string, value, flavour);
+                msg_void(value, release);
+                if !is_set {
+                    log::warn!(
+                        "clipboard: the pasteboard refused a flavour of {len} bytes after it \
+                         was cleared; other applications do not see it until the next copy"
+                    );
+                }
+                ok &= is_set;
             }
             ok
         };

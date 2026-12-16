@@ -11,6 +11,16 @@
 //! send. Emitting from [`ExportDoc`] instead means every such decision was already
 //! made once, upstream, for the preview and the export alike.
 //!
+//! # Three stages
+//!
+//! * [`structure`] walks the model and writes the elements. It is the only walk and the
+//!   only HTML vocabulary in this application.
+//! * A [`structure::Presentation`] is called by that walk at fixed points and adds what a
+//!   *look* needs. [`themed::Themed`] is the export file's; [`structure::Plain`] adds
+//!   nothing and is the clipboard's.
+//! * [`render`] wraps the result in the document shell and its stylesheet. A clipboard
+//!   [`fragment`] has neither.
+//!
 //! # Styling
 //!
 //! Every value comes from the resolved [`Palette`] and [`Theme`] — POLICY's "no
@@ -19,10 +29,15 @@
 //! only literals here are structural CSS: layout, box model, and the relationships
 //! between elements, none of which a theme states.
 
-use super::{Align, Block, ExportDoc, ImageRef, ImageSource, Inline, ListItem};
+use super::ExportDoc;
 use crate::palette::{to_hex_rgba, Palette};
 use crate::theme::{MarkerKind, Theme};
 use std::fmt::Write as _;
+
+mod structure;
+mod themed;
+
+pub(crate) use structure::escape;
 
 /// Base body size in points at zoom 1.0. Structural, not themed: a theme owns the
 /// heading *scale* and never the base size, exactly as it does on screen — the theme
@@ -44,14 +59,12 @@ pub(crate) fn render(doc: &ExportDoc, palette: &Palette, theme: &Theme) -> Strin
         stylesheet(palette, theme, &uris)
     );
     out.push_str("</head>\n<body>\n<main>\n");
-    let page = Page {
+    let look = themed::Themed {
         doc,
         theme,
         uris: &uris,
     };
-    for block in &doc.blocks {
-        block_html(block, &page, &mut out);
-    }
+    structure::blocks(&doc.blocks, &look, &mut out);
     out.push_str("</main>\n");
     if doc.has_unembedded_remote_images {
         // Stated rather than left to be discovered (TDD 25.12): these images are a
@@ -91,366 +104,12 @@ pub(crate) fn render(doc: &ExportDoc, palette: &Palette, theme: &Theme) -> Strin
     out
 }
 
-/// What the emission pass needs about the document **and** the theme, together.
-///
-/// The theme is here because a construct's HTML can depend on a theme key — a task
-/// item's marker is a `<input type=checkbox>` unless the theme states a glyph or a
-/// sprite for it, in which case the artefact must show what the preview shows (TDD
-/// 25.3). Bundling it with the document keeps every level of the walk at the same
-/// arity it already had, rather than threading a second parameter through five
-/// signatures and twenty call sites.
-struct Page<'a> {
-    doc: &'a ExportDoc,
-    theme: &'a Theme,
-    /// Shared with `stylesheet`, so a sprite named by both the sheet and the body is
-    /// decoded and encoded once for the whole artefact.
-    uris: &'a SpriteUris,
-}
-
-fn block_html(block: &Block, page: &Page<'_>, out: &mut String) {
-    match block {
-        Block::Heading {
-            level,
-            id,
-            alias,
-            inlines,
-        } => {
-            let _ = write!(out, "<h{level} id=\"{}\">", escape_attr(id));
-            // The emoji-free alias (`anchors`) as an empty anchor of its own, so
-            // `#escalations` reaches `## 🚨 Escalations` in the artefact as it does on
-            // screen. Empty and inline, it changes nothing a reader sees.
-            if let Some(alias) = alias {
-                let _ = write!(out, "<span id=\"{}\"></span>", escape_attr(alias));
-            }
-            inlines_html(inlines, page, out);
-            // The level's marker, INSIDE the heading element and after its text — the
-            // artefact's half of `renderer::emit::insert_heading_marker`. Inline rather
-            // than a `::after` pseudo-element so it inherits the heading's own line box
-            // and lands on the last line of a wrapped heading, which is where the
-            // preview puts it.
-            //
-            // `height` from the theme with `width: auto`, mirroring the preview's
-            // "height from `heading_marker_size`, width from the sprite's aspect" — a
-            // square box here would stretch the non-square markers the preview does not.
-            // `vertical-align: baseline` is what the preview gets for free from Pango
-            // placing the shape on the baseline.
-            let slot = crate::theme::heading_slot(*level);
-            if let Some((uri, _, _)) = page.theme.sprites.heading_marker[slot]
-                .as_ref()
-                .and_then(|r| page.uris.get(r))
-            {
-                let h = page.theme.metrics.heading_marker_size[slot];
-                let _ = write!(
-                    out,
-                    " <img src=\"{uri}\" alt=\"\" style=\"height: {h}px; width: auto; \
-                     vertical-align: baseline;\">"
-                );
-            }
-            let _ = writeln!(out, "</h{level}>");
-        }
-        // Nothing but named positions: the artefact gets the targets without an empty
-        // paragraph's margin above the heading they name.
-        Block::Paragraph(inlines)
-            if !inlines.is_empty() && inlines.iter().all(|i| matches!(i, Inline::Anchor(_))) =>
-        {
-            inlines_html(inlines, page, out);
-            out.push('\n');
-        }
-        Block::Paragraph(inlines) => {
-            out.push_str("<p>");
-            inlines_html(inlines, page, out);
-            out.push_str("</p>\n");
-        }
-        Block::CodeBlock { lang, text } => {
-            match lang {
-                Some(l) => {
-                    let _ = write!(out, "<pre><code class=\"language-{}\">", escape_attr(l));
-                }
-                None => out.push_str("<pre><code>"),
-            }
-            out.push_str(&escape(text));
-            out.push_str("</code></pre>\n");
-        }
-        Block::BlockQuote(inner) => {
-            out.push_str("<blockquote>\n");
-            for b in inner {
-                block_html(b, page, out);
-            }
-            out.push_str("</blockquote>\n");
-        }
-        Block::List { start, items } => list_html(*start, items, page, out),
-        Block::Table { aligns, head, rows } => table_html(aligns, head, rows, page, out),
-        // A real `<details>`, so the artefact carries the construct the document
-        // wrote rather than a flattened impression of it — and the reader of the
-        // export gets the same affordance the reader of the app has. The `open`
-        // attribute follows the SOURCE, not the preview's fold state: an export is
-        // the document, not the viewport (TDD 2.26g), so whether the reader had this
-        // block open when they exported changes nothing about the file.
-        Block::Disclosure {
-            summary,
-            open,
-            body,
-        } => {
-            out.push_str(if *open {
-                "<details open>\n"
-            } else {
-                "<details>\n"
-            });
-            out.push_str("<summary>");
-            inlines_html(summary, page, out);
-            out.push_str("</summary>\n");
-            for b in body {
-                block_html(b, page, out);
-            }
-            out.push_str("</details>\n");
-        }
-        Block::Rule => out.push_str("<hr>\n"),
-    }
-}
-
-fn list_html(start: Option<u64>, items: &[ListItem], page: &Page<'_>, out: &mut String) {
-    // The list is CLASSED per list, but the marker is SUPPRESSED per item — the two are
-    // not the same question, and answering the second with the first is what made a
-    // mixed list lose its plain items' bullets. `any()` is correct here: this class is
-    // the semantic "this list contains tasks" (GitHub's markup shape), carrying no
-    // marker rule of its own. The suppression belongs to `li.task-list-item`, because
-    // only an item that draws its own checkbox has anything to stand in for it — which
-    // is exactly the preview's model, where markers are drawn per item in the gutter.
-    let is_task = items.iter().any(|i| i.task.is_some());
-    let class = if is_task { " class=\"task-list\"" } else { "" };
-    match start {
-        Some(n) if n != 1 => {
-            let _ = writeln!(out, "<ol start=\"{n}\"{class}>");
-        }
-        Some(_) => {
-            let _ = writeln!(out, "<ol{class}>");
-        }
-        None => {
-            let _ = writeln!(out, "<ul{class}>");
-        }
-    }
-    for item in items {
-        // Only a checkbox-bearing item is classed, so a plain item sitting beside one
-        // keeps its bullet in the artefact exactly as the preview draws it.
-        out.push_str(if item.task.is_some() {
-            "<li class=\"task-list-item\">"
-        } else {
-            "<li>"
-        });
-        if let Some(checked) = item.task {
-            // The theme may stand a glyph or a sprite in for the drawn checkbox (TDD
-            // 18.24). Where it does, the artefact shows what the PREVIEW shows (25.3)
-            // rather than a control the preview is not drawing; where it does not, the
-            // `<input>` below is exactly what this sink always emitted.
-            match task_marker_html(page.theme, checked, page.uris) {
-                Some(marker) => {
-                    out.push_str(&marker);
-                    out.push(' ');
-                }
-                // Disabled: the artefact is a record, and a checkbox a reader could
-                // toggle would imply an edit that goes nowhere.
-                None => out.push_str(if checked {
-                    "<input type=\"checkbox\" checked disabled> "
-                } else {
-                    "<input type=\"checkbox\" disabled> "
-                }),
-            }
-        }
-        // A single-paragraph item is emitted tight, as a Markdown "tight list" is
-        // shown on screen — a `<p>` per item would space every list out.
-        match item.blocks.as_slice() {
-            [Block::Paragraph(inlines)] => inlines_html(inlines, page, out),
-            blocks => {
-                out.push('\n');
-                for b in blocks {
-                    block_html(b, page, out);
-                }
-            }
-        }
-        out.push_str("</li>\n");
-    }
-    out.push_str(if start.is_some() {
-        "</ol>\n"
-    } else {
-        "</ul>\n"
-    });
-}
-
-fn table_html(
-    aligns: &[Align],
-    head: &[Vec<Inline>],
-    rows: &[Vec<Vec<Inline>>],
-    page: &Page<'_>,
-    out: &mut String,
-) {
-    out.push_str("<table>\n");
-    if !head.is_empty() {
-        out.push_str("<thead>\n<tr>");
-        for (i, cell) in head.iter().enumerate() {
-            let _ = write!(out, "<th{}>", align_attr(aligns.get(i)));
-            inlines_html(cell, page, out);
-            out.push_str("</th>");
-        }
-        out.push_str("</tr>\n</thead>\n");
-    }
-    if !rows.is_empty() {
-        out.push_str("<tbody>\n");
-        for row in rows {
-            out.push_str("<tr>");
-            for (i, cell) in row.iter().enumerate() {
-                let _ = write!(out, "<td{}>", align_attr(aligns.get(i)));
-                inlines_html(cell, page, out);
-                out.push_str("</td>");
-            }
-            out.push_str("</tr>\n");
-        }
-        out.push_str("</tbody>\n");
-    }
-    out.push_str("</table>\n");
-}
-
-fn align_attr(a: Option<&Align>) -> &'static str {
-    match a {
-        // An unaligned column is flush left (TDD 2.2d) and must SAY so: a browser's
-        // default sheet centres `<th>`, so no class means a centred header.
-        Some(Align::Left) | Some(Align::None) | None => " class=\"a-l\"",
-        Some(Align::Center) => " class=\"a-c\"",
-        Some(Align::Right) => " class=\"a-r\"",
-    }
-}
-
-fn inlines_html(inlines: &[Inline], page: &Page<'_>, out: &mut String) {
-    for inline in inlines {
-        match inline {
-            Inline::Text { text, .. } => out.push_str(&escape(text)),
-            Inline::Code { text: c, .. } => {
-                let _ = write!(out, "<code>{}</code>", escape(c));
-            }
-            Inline::Emphasis(v) => wrap(out, "em", "", v, page),
-            Inline::Strong(v) => wrap(out, "strong", "", v, page),
-            Inline::Strikethrough(v) => wrap(out, "del", "", v, page),
-            Inline::Superscript(v) => wrap(out, "sup", "", v, page),
-            Inline::Subscript(v) => wrap(out, "sub", "", v, page),
-            Inline::Highlight(v) => wrap(out, "mark", "", v, page),
-            Inline::Break => out.push_str("<br>\n"),
-            Inline::Anchor(name) => {
-                let _ = write!(out, "<span id=\"{}\"></span>", escape_attr(name));
-            }
-            Inline::Link { href, title, inner } => {
-                let t = title
-                    .as_deref()
-                    .map(|t| format!(" title=\"{}\"", escape_attr(t)))
-                    .unwrap_or_default();
-                let _ = write!(out, "<a href=\"{}\"{t}>", escape_attr(href));
-                inlines_html(inner, page, out);
-                out.push_str("</a>");
-            }
-            Inline::Image(img) => image_html(img, out),
-            Inline::Claim {
-                idx,
-                style,
-                tail,
-                inner: v,
-            } => {
-                let class = claim_class(*style);
-                // The claim highlight, plus its comment as an aside beside it — the
-                // in-file review loop is the product thesis, so an export that drops
-                // the review is the wrong document (TDD 25.13).
-                //
-                // **The `id` and the aside ride the TAIL fragment only.** A claim
-                // spanning inline markup is several fragments, and emitting both per
-                // fragment wrote the comment N times and N duplicate `id="claim-N"`
-                // — invalid HTML, and it makes the aside's own back-link ambiguous
-                // (F-AP-B-204). The other fragments carry `class="claim"` alone, which
-                // is what the highlight styling reads.
-                if *tail {
-                    let _ = write!(out, "<span class=\"{class}\" id=\"claim-{}\">", idx + 1);
-                } else {
-                    let _ = write!(out, "<span class=\"{class}\">");
-                }
-                inlines_html(v, page, out);
-                out.push_str("</span>");
-                if !*tail {
-                    continue;
-                }
-                // A bare highlight has no comment, so no aside (TDD 17.67).
-                if let Some(ann) = page
-                    .doc
-                    .annotations
-                    .get(*idx)
-                    .filter(|ann| !ann.comment.is_empty())
-                {
-                    let _ = write!(
-                        out,
-                        "<aside class=\"comment\"><a href=\"#claim-{}\">{}</a> {}</aside>",
-                        idx + 1,
-                        idx + 1,
-                        escape(&ann.comment)
-                    );
-                }
-            }
-        }
-    }
-}
-
-fn wrap(out: &mut String, tag: &str, attrs: &str, v: &[Inline], page: &Page<'_>) {
-    let _ = write!(out, "<{tag}{attrs}>");
-    inlines_html(v, page, out);
-    let _ = write!(out, "</{tag}>");
-}
-
-/// The inline `style` an `<img>`'s declared size becomes (TDD 2.21b), empty when it
-/// declared none. Inline so it outranks the sheet's `height: auto`; the sheet's
-/// `max-width: 100%` still clamps it, and `height: auto` / `aspect-ratio` keep the aspect
-/// through that clamp.
-fn declared_style(img: &ImageRef) -> String {
-    match img.declared.map(|d| (d.width, d.height)) {
-        Some((Some(w), Some(h))) => {
-            format!(" style=\"width:{w}px;height:auto;aspect-ratio:{w}/{h}\"")
-        }
-        Some((Some(w), None)) => format!(" style=\"width:{w}px;height:auto\""),
-        Some((None, Some(h))) => format!(" style=\"height:{h}px;width:auto\""),
-        _ => String::new(),
-    }
-}
-
-fn image_html(img: &ImageRef, out: &mut String) {
-    let style = declared_style(img);
-    let alt = escape_attr(&img.alt);
-    let title = img
-        .title
-        .as_deref()
-        .map(|t| format!(" title=\"{}\"", escape_attr(t)))
-        .unwrap_or_default();
-    match &img.source {
-        ImageSource::Embedded { bytes, mime } => {
-            // A data URI, so the artefact still renders after being moved, renamed or
-            // sent on — a relative path breaks the moment the file is moved, which is
-            // the only reason anyone exported it (TDD 25.12).
-            let _ = write!(
-                out,
-                "<img alt=\"{alt}\"{title}{style} src=\"data:{mime};base64,{}\">",
-                base64(bytes)
-            );
-        }
-        ImageSource::Remote(url) => {
-            let _ = write!(
-                out,
-                "<img alt=\"{alt}\"{title}{style} src=\"{}\">",
-                escape_attr(url)
-            );
-        }
-        ImageSource::Missing(reason) => {
-            // A visible placeholder with the reason, never a silent gap — the same
-            // choice the preview makes, so a reader can tell an image was expected.
-            let _ = write!(
-                out,
-                "<span class=\"missing-image\" title=\"{}\">{}</span>",
-                escape_attr(reason),
-                escape(reason)
-            );
-        }
-    }
+/// Serialise `doc` as a bare fragment: the structure alone, with no shell, stylesheet,
+/// class or id. What another application is handed on the clipboard.
+pub(crate) fn fragment(doc: &ExportDoc) -> String {
+    let mut out = String::new();
+    structure::blocks(&doc.blocks, &structure::Plain, &mut out);
+    out
 }
 
 /// Standard base64, no line breaks — about twenty lines rather than a new crate.
@@ -481,33 +140,6 @@ fn base64(bytes: &[u8]) -> String {
         });
     }
     out
-}
-
-/// Escape text for an HTML **text node**.
-///
-/// This is the containment boundary for document content, so it is applied to every
-/// string that reaches the output from the document — nothing is written raw. `<`, `&`
-/// and `>` cover a text node; the two quotes are escaped as well so one function is
-/// safe in both positions and there is no second, weaker one to reach for by mistake.
-pub(crate) fn escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-/// Escape for an attribute value. Identical rules — kept as its own name so a call
-/// site reads as the position it is escaping for.
-fn escape_attr(s: &str) -> String {
-    escape(s)
 }
 
 /// The generated stylesheet: every colour, typeface and metric resolved through the

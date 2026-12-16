@@ -403,6 +403,12 @@ pub(super) fn heading_level(level: HeadingLevel) -> u8 {
     }
 }
 
+/// The character for a finished task, where a checkbox cannot be drawn.
+pub(crate) const TASK_DONE: char = '\u{2611}';
+
+/// The character for an unfinished task.
+pub(crate) const TASK_OPEN: char = '\u{2610}';
+
 /// The plain text of an inline run — for a heading's anchor slug, an image's alt, and
 /// an annotation's claim summary.
 pub(crate) fn plain_text(inlines: &[Inline]) -> String {

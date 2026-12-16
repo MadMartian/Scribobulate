@@ -222,6 +222,114 @@ fn is_blank(line: &str) -> bool {
         .is_empty()
 }
 
+/// A code block of a document.
+pub(crate) struct CodeBlock {
+    /// Between fences, and not only indented.
+    pub(crate) is_fenced: bool,
+    /// From its opening fence, or the first of its code, to its end.
+    pub(crate) range: Range<usize>,
+    /// Where its code ends, or `None` if it holds none.
+    pub(crate) code_end: Option<usize>,
+}
+
+/// What a piece of text stands in, as the page shows it. The innermost, of those that
+/// decide how something put there has to be written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    Paragraph,
+    Heading,
+    TableRow,
+    /// Inline code, or a code block.
+    Code,
+}
+
+/// What the character of `source` at byte `at` stands in.
+pub(crate) fn standing_at(source: &str, at: usize) -> Standing {
+    let mut standing = Standing::Paragraph;
+    for (ev, r) in events_as_shown(source) {
+        if !r.contains(&at) {
+            continue;
+        }
+        standing = match ev {
+            ShownAs::Code => return Standing::Code,
+            ShownAs::Row => Standing::TableRow,
+            ShownAs::Heading => Standing::Heading,
+        };
+    }
+    standing
+}
+
+/// What the code spans that begin within `range` of `source` hold, one after another.
+pub(crate) fn code_within(source: &str, range: &Range<usize>) -> String {
+    let written = super::written::as_written(source);
+    let from = written.body_from;
+    let body = crate::renderer::NormalizedMd::new(&written.text[from..]);
+    let mut out = String::new();
+    for (ev, r) in body.parse_with_ranges() {
+        if let Event::Code(text) = ev {
+            if range.contains(&(r.start + from)) {
+                out.push_str(&text);
+            }
+        }
+    }
+    out
+}
+
+enum ShownAs {
+    Code,
+    Row,
+    Heading,
+}
+
+/// Where `source` holds what [`Standing`] tells apart, outermost first.
+fn events_as_shown(source: &str) -> Vec<(ShownAs, Range<usize>)> {
+    let written = super::written::as_written(source);
+    let from = written.body_from;
+    let body = crate::renderer::NormalizedMd::new(&written.text[from..]);
+    let shown = body.parse_with_ranges().filter_map(|(ev, r)| {
+        let kind = match ev {
+            Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => ShownAs::Code,
+            Event::Start(Tag::TableHead | Tag::TableRow) => ShownAs::Row,
+            Event::Start(Tag::Heading { .. }) => ShownAs::Heading,
+            // dispatch-selector: nothing else decides how text is written.
+            _ => return None,
+        };
+        Some((kind, r.start + from..r.end + from))
+    });
+    shown.collect()
+}
+
+/// The code blocks of `source`, as the page shows it: front matter holds none, and
+/// neither does a comment, whatever was pasted into it.
+pub(crate) fn code_blocks(source: &str) -> Vec<CodeBlock> {
+    let written = super::written::as_written(source);
+    let from = written.body_from;
+    let body = crate::renderer::NormalizedMd::new(&written.text[from..]);
+    let mut blocks: Vec<CodeBlock> = Vec::new();
+    let mut is_open = false;
+    for (ev, r) in body.parse_as_written().into_offset_iter() {
+        match ev {
+            Event::Start(Tag::CodeBlock(kind)) => {
+                is_open = true;
+                blocks.push(CodeBlock {
+                    is_fenced: kind.is_fenced(),
+                    range: r.start + from..r.end + from,
+                    code_end: None,
+                });
+            }
+            Event::End(pulldown_cmark::TagEnd::CodeBlock) => is_open = false,
+            Event::Text(_) if is_open => {
+                if let Some(block) = blocks.last_mut() {
+                    block.code_end = Some(r.end + from);
+                }
+            }
+            // dispatch-selector: only code is looked for, and only text is in it.
+            _ => {}
+        }
+    }
+    blocks
+}
+
 fn scan(source: &str) -> Verbatim {
     let mut blocks = Vec::new();
     let mut whole = Vec::new();

@@ -116,3 +116,24 @@ fn a_soft_break_keeps_the_claim_mapper_counting_one_rendered_char() {
         assert_eq!(spans, vec![(0, 2), (2, 3), (3, 5)], "{md:?}");
     }
 }
+
+/// A `<br>` is the same one break (TDD 2.20), a cell's included, whatever follows the tag.
+#[test]
+fn a_break_tag_exports_as_a_line_break() {
+    for fixture in [
+        "a<br>b\n",
+        "a<BR />b\n",
+        "a<br>\nb\n",
+        "- a<br>b\n",
+        "> a<br>b\n",
+        "| h |\n| - |\n| a<br>b |\n",
+    ] {
+        for md in both_endings(fixture) {
+            assert_eq!(break_count(&md), 1, "{md:?}");
+            assert!(plain(&md).ends_with("a b"), "{md:?}: {:?}", plain(&md));
+        }
+    }
+    assert_eq!(break_count("a<br><br>b"), 2);
+    assert_eq!(break_count("a<br>\n\nb"), 0, "one that ends its block");
+    assert_eq!(break_count("`a<br>b` \\<br> <brx>"), 0);
+}

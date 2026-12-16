@@ -205,7 +205,7 @@ pub(crate) fn build_tab_editor(md: &str) -> (sourceview::Buffer, sourceview::Vie
     // application's idiom and would follow the pointer across the document.
     crate::a11y::name_field(&sv_view, "Document editor");
 
-    crate::clipboard::wire_editor_clipboards(&sv_view);
+    crate::clipboard::wire_editor_clipboards(&sv_view, crate::clipboard::Holds::Document);
 
     // Ctrl+Home / Ctrl+End aim past the part of the document GTK has laid out, so
     // they need re-issuing once it has (GTK4Rs/AP-260). Wired here because this is the

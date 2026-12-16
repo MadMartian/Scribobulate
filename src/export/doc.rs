@@ -12,7 +12,7 @@
 //! TDD 25.2 (a never-rendered tab exports identically) be a unit test rather than a
 //! human opening a file.
 
-use super::walk::Builder;
+use super::walk::{Builder, Destinations};
 use super::{Block, ExportAnnotation, ExportDoc, Inline, RenderOptions};
 use crate::renderer::frontmatter;
 
@@ -22,6 +22,37 @@ use crate::renderer::frontmatter;
 /// of what the reader is looking at, including unsaved edits and an untitled buffer
 /// that has never been written (TDD 25.5).
 pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
+    // Unlimited, so there is always a document.
+    build_with(source, opts, Destinations::Resolved, usize::MAX).unwrap_or_default()
+}
+
+/// Build the model of a copied selection, whose links and images keep the destination
+/// the document wrote.
+///
+/// Nothing is looked up, so no image is read from disk: what is copied may be pasted
+/// beside the file an image names, and the receiving application does its own finding.
+///
+/// `None` for a document nested deeper than [`crate::limits::MAX_NEST_DEPTH`], because the
+/// model is written and dropped by recursion, or one whose suggested deletions cost
+/// more than [`crate::limits::MAX_COPIED_DELETION_READS`]: a copy happens on a keystroke.
+pub(crate) fn build_for_clipboard(source: &str) -> Option<ExportDoc> {
+    build_with(
+        source,
+        &RenderOptions::default(),
+        Destinations::AsWritten,
+        crate::limits::MAX_NEST_DEPTH,
+    )
+}
+
+/// `None` when [`mark_deletions`] refuses, or when the document nests deeper than `depth`,
+/// found as it is built so that a
+/// disclosure, which the parser reports as a tag and not as a container, counts too.
+fn build_with(
+    source: &str,
+    opts: &RenderOptions,
+    destinations: Destinations,
+    depth: usize,
+) -> Option<ExportDoc> {
     // Normalise inline hard tabs exactly as the preview does, so a tab-separated
     // table row parses as a GFM table here too (ScrAP-75). Length- and
     // position-preserving, so every offset below indexes both texts identically.
@@ -39,6 +70,7 @@ pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
     let scripts = crate::renderer::BlockScripts::scan(cleaned);
     let mut builder = Builder::new(
         opts,
+        destinations,
         scripts.clone(),
         crate::renderer::disclosure::scan_document(cleaned, frontmatter::Show::Omitted),
     );
@@ -46,6 +78,9 @@ pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
     // exported page or PDF carries content (TDD 2.27).
     for (ev, src) in frontmatter::events(cleaned, frontmatter::Show::Omitted) {
         builder.event(ev, src);
+        if builder.depth() > depth {
+            return None;
+        }
     }
     let mut doc = builder.finish();
     // Taken once: the records exist to place claims and are of no interest to a sink.
@@ -59,6 +94,10 @@ pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
         .iter()
         .filter(|a| a.is_listed())
         .collect();
+    if destinations == Destinations::AsWritten {
+        mark_deletions(&mut doc.blocks, &listed, cleaned, &content_evs, &scripts)?;
+        return Some(doc);
+    }
     for (idx, ann) in listed.iter().enumerate() {
         let (hs, he) = (
             ann.cleaned_content.start.raw(),
@@ -108,7 +147,42 @@ pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
             },
         });
     }
-    doc
+    Some(doc)
+}
+
+/// Mark the text that suggested edits would delete: the one thing about a review that a
+/// copied selection shows. `None` where they cost too much to mark on a keystroke.
+fn mark_deletions(
+    blocks: &mut [Block],
+    listed: &[&crate::annotate::Annotation],
+    cleaned: &str,
+    content_evs: &[(usize, usize, i32, i32)],
+    scripts: &crate::renderer::BlockScripts,
+) -> Option<()> {
+    let style = crate::annotate::ClaimStyle::Deletion;
+    let deletions: Vec<_> = listed
+        .iter()
+        .enumerate()
+        .flat_map(|(idx, ann)| ann.styled_runs().into_iter().map(move |run| (idx, run)))
+        .filter(|(_, (_, of))| *of == style)
+        .collect();
+    // Everything here is in document order, so each deletion looks only at its own events
+    // and all of them are marked in one walk.
+    let mut marks = Vec::with_capacity(deletions.len());
+    let mut unread = crate::limits::MAX_COPIED_DELETION_READS;
+    for (idx, (run, _)) in deletions {
+        let from = content_evs.partition_point(|&(_, end, _, _)| end <= run.start);
+        let to = content_evs.partition_point(|&(start, _, _, _)| start < run.end);
+        let events = content_evs.get(from..to).unwrap_or_default();
+        let reads = events.iter().map(|&(start, end, _, _)| end - start).sum();
+        unread = unread.checked_sub(reads)?;
+        let placed = crate::annotate::map_cleaned_highlight_to_local(
+            cleaned, run.start, run.end, events, scripts,
+        );
+        marks.extend(placed.into_iter().map(|range| Mark { idx, range, style }));
+    }
+    for_each_line(blocks, &mut |line| mark_inlines(line, &marks));
+    Some(())
 }
 
 /// Put an empty, tail [`Inline::Claim`] carrying annotation `idx` at the rendered
@@ -251,35 +325,34 @@ fn claim_text(cleaned: &str, hs: usize, he: usize) -> String {
 /// [`Inline::Claim`]. Recursive, because a claim can land inside emphasis, a link, a
 /// list item or a table cell — every context Document Rendering CAM row 2 names.
 fn mark_claim(
-    blocks: &mut Vec<Block>,
+    blocks: &mut [Block],
     idx: usize,
     range: (i32, i32),
     style: crate::annotate::ClaimStyle,
 ) {
+    for_each_line(blocks, &mut |line| {
+        mark_inlines(line, &[Mark { idx, range, style }])
+    });
+}
+
+/// Visit every run of inline content an annotation can land in, in document order.
+fn for_each_line(blocks: &mut [Block], f: &mut impl FnMut(&mut Vec<Inline>)) {
     for block in blocks {
         match block {
-            Block::Heading { inlines, .. } | Block::Paragraph(inlines) => {
-                mark_inlines(inlines, idx, range, style)
-            }
-            Block::BlockQuote(inner) => mark_claim(inner, idx, range, style),
+            Block::Heading { inlines, .. } | Block::Paragraph(inlines) => f(inlines),
+            Block::BlockQuote(inner) => for_each_line(inner, f),
             // The BODY takes claims like any other content — it is ordinary document
             // text that the preview happened not to draw. The summary does not: it
             // lives inside raw HTML, which carries no annotations.
-            Block::Disclosure { body, .. } => mark_claim(body, idx, range, style),
+            Block::Disclosure { body, .. } => for_each_line(body, f),
             Block::List { items, .. } => {
                 for item in items {
-                    mark_claim(&mut item.blocks, idx, range, style);
+                    for_each_line(&mut item.blocks, f);
                 }
             }
             Block::Table { head, rows, .. } => {
-                for cell in head {
-                    mark_inlines(cell, idx, range, style);
-                }
-                for row in rows {
-                    for cell in row {
-                        mark_inlines(cell, idx, range, style);
-                    }
-                }
+                head.iter_mut().for_each(&mut *f);
+                rows.iter_mut().flatten().for_each(&mut *f);
             }
             Block::CodeBlock { .. } | Block::Rule => {}
         }
@@ -418,97 +491,29 @@ fn for_each_claim_mut(blocks: &mut [Block], idx: usize, f: &mut impl FnMut(&mut 
     }
 }
 
-fn mark_inlines(
-    inlines: &mut Vec<Inline>,
+/// A rendered range to mark for annotation `idx`.
+struct Mark {
     idx: usize,
     range: (i32, i32),
     style: crate::annotate::ClaimStyle,
-) {
-    let (rs, re) = range;
+}
+
+/// Mark each of `marks`, which are in document order, where it covers `inlines`.
+fn mark_inlines(inlines: &mut Vec<Inline>, marks: &[Mark]) {
     let mut out: Vec<Inline> = Vec::with_capacity(inlines.len());
     for inline in std::mem::take(inlines) {
         match inline {
             Inline::Text { text, span } => {
-                let (ts, te) = span;
-                let (os, oe) = (rs.max(ts), re.min(te));
-                if os >= oe {
-                    out.push(Inline::Text { text, span });
-                    continue;
-                }
-                // Split on CHAR boundaries: `span` counts rendered chars, which is
-                // what the mapper answers in, so a byte index would tear multi-byte
-                // text apart at the first accented character.
-                let chars: Vec<char> = text.chars().collect();
-                let cut = |a: i32, b: i32| -> String {
-                    chars[(a - ts).max(0) as usize..(b - ts).max(0) as usize]
-                        .iter()
-                        .collect()
-                };
-                let before = cut(ts, os);
-                let mid = cut(os, oe);
-                let after = cut(oe, te);
-                if !before.is_empty() {
-                    out.push(Inline::Text {
-                        text: before,
-                        span: (ts, os),
-                    });
-                }
-                out.push(Inline::Claim {
-                    idx,
-                    style,
-                    // Set by `mark_tail` once the whole tree is marked — only then is
-                    // it known which fragment is last.
-                    tail: false,
-                    inner: vec![Inline::Text {
-                        text: mid,
-                        span: (os, oe),
-                    }],
-                });
-                if !after.is_empty() {
-                    out.push(Inline::Text {
-                        text: after,
-                        span: (oe, te),
-                    });
-                }
+                let leaf = |text, span| Inline::Text { text, span };
+                mark_leaf(text, span, leaf, marks, &mut out);
             }
             // A code span is a leaf with a rendered extent, like a text run, and the
             // claim covers it the same way: it was left out of this pass, so
             // `{==see `code` here==}` highlighted `see` and `here` and not `code`, and the
             // tail fragment (which carries the comment) fell before it.
             Inline::Code { text, span } => {
-                let (ts, te) = span;
-                let (os, oe) = (rs.max(ts), re.min(te));
-                if os >= oe {
-                    out.push(Inline::Code { text, span });
-                    continue;
-                }
-                let chars: Vec<char> = text.chars().collect();
-                let cut = |a: i32, b: i32| -> String {
-                    chars[(a - ts).max(0) as usize..(b - ts).max(0) as usize]
-                        .iter()
-                        .collect()
-                };
-                if os > ts {
-                    out.push(Inline::Code {
-                        text: cut(ts, os),
-                        span: (ts, os),
-                    });
-                }
-                out.push(Inline::Claim {
-                    idx,
-                    style,
-                    tail: false,
-                    inner: vec![Inline::Code {
-                        text: cut(os, oe),
-                        span: (os, oe),
-                    }],
-                });
-                if oe < te {
-                    out.push(Inline::Code {
-                        text: cut(oe, te),
-                        span: (oe, te),
-                    });
-                }
+                let leaf = |text, span| Inline::Code { text, span };
+                mark_leaf(text, span, leaf, marks, &mut out);
             }
             // Every nesting variant, from the one place that knows which they are.
             // This arm used to be six hand-written cases followed by a catch-all, so a
@@ -516,13 +521,62 @@ fn mark_inlines(
             // never marked — losing the claim highlight inside it, silently.
             mut other => {
                 if let Some(nested) = other.nested_mut() {
-                    mark_inlines(nested, idx, range, style);
+                    mark_inlines(nested, marks);
                 }
                 out.push(other);
             }
         }
     }
     *inlines = out;
+}
+
+/// Add the leaf `text`, rendered at `span`, to `out`, cut where `marks` begin and end and
+/// each marked piece wrapped in its claim.
+fn mark_leaf(
+    text: String,
+    span: (i32, i32),
+    leaf: impl Fn(String, (i32, i32)) -> Inline,
+    marks: &[Mark],
+    out: &mut Vec<Inline>,
+) {
+    let (start, end) = span;
+    let from = marks.partition_point(|mark| mark.range.1 <= start);
+    let mut covering = marks[from..]
+        .iter()
+        .take_while(|mark| mark.range.0 < end)
+        .peekable();
+    if covering.peek().is_none() {
+        out.push(leaf(text, span));
+        return;
+    }
+    // Split on CHAR boundaries: `span` counts rendered chars, which is what the mapper
+    // answers in, so a byte index would tear multi-byte text apart at the first accented
+    // character.
+    let mut chars = text.chars();
+    let mut at = start;
+    let mut cut = |to: i32| -> Option<Inline> {
+        let from = std::mem::replace(&mut at, to);
+        let piece: String = chars.by_ref().take((to - from).max(0) as usize).collect();
+        (!piece.is_empty()).then(|| leaf(piece, (from, to)))
+    };
+    let mut done = start;
+    for mark in covering {
+        let (from, to) = (mark.range.0.max(done), mark.range.1.min(end));
+        if from >= to {
+            continue;
+        }
+        out.extend(cut(from));
+        out.extend(cut(to).map(|piece| Inline::Claim {
+            idx: mark.idx,
+            style: mark.style,
+            // Set by `mark_tail` once the whole tree is marked — only then is it known
+            // which fragment is last.
+            tail: false,
+            inner: vec![piece],
+        }));
+        done = to;
+    }
+    out.extend(cut(end));
 }
 
 /// Read an image the containment gate already admitted, and infer its type from its

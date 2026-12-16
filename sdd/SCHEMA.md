@@ -179,6 +179,25 @@ they are not mistaken for body text, but carrying no editorial behaviour:
 | Deletion | `{--deleted--}` |
 | Substitution | `{~~old~>new~~}` |
 
+## HTML clipboard flavour
+
+What a copy offers beside its Markdown text, and what a paste reads where another
+application offers it. The module is `src/htmlclip.rs`.
+
+| Platform | Clipboard type | Encoding |
+|----------|----------------|----------|
+| Linux, macOS | `text/html` (`public.html`) | UTF-8 |
+| Windows | `HTML Format` | UTF-8 behind the CF_HTML offset header |
+
+A paste also reads UTF-16 where a byte-order mark says so.
+
+| In the copied HTML | Meaning |
+|--------------------|---------|
+| `<meta http-equiv="content-type" content="text/html; charset=utf-8">` | Always first. Without it some readers assume a legacy encoding. |
+| `<meta name="generator" content="Scribobulate">` | Always second, written exactly so. A paste that finds it inserts the text flavour instead, so a copy from here comes back as its own source. |
+| `☐ ` or `☑ ` | The start of a task item. A control would be dropped by most readers. |
+| `<br style="mso-data-placement:same-cell">` | A line break within a table cell. Without the style a spreadsheet starts a new row there. |
+
 ## Crash-recovery swap file (`*.swap`)
 
 A **swap file** is a periodic full-content snapshot of a dirty buffer, written to

@@ -68,7 +68,9 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
+| [N](#n-the-html-reader-and-markdown-writer-cannot-be-built-or-tested-apart-from-the-application) | Any | Project | The HTML reader and Markdown writer stand alone but live inside the application crate, so they cannot be built, tested or fuzzed without GTK, and nothing but convention keeps them from coming to depend on it | Low |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
+| [Q](#q-the-preview-takes-minutes-to-draw-a-paragraph-of-many-thousands-of-lines) | Any | Production | Rendering one paragraph takes time that grows with the square of its length: 10 000 source lines take 19 s, the same text as separate paragraphs 0.4 s | Medium |
 
 ## Monitored issues
 
@@ -77,11 +79,8 @@ and record each qualifying observation in its tally.
 
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
-| [D](#d-a-raw-thread-stack-overflow-sometimes-leaves-no-crash-report-on-windows-ci) | Windows | Test | `forensics::exception::tests::a_stack_overflow_on_a_thread_rust_did_not_start_is_reported` intermittently fails on Windows CI: the armed child dies of the overflow (`0xc00000fd`) but writes no crash report; green on a re-run of the failed job | Medium |
 | [G](#g-split-mode-live-reload-tests-sometimes-find-the-editor-short-of-where-they-parked-it-on-windows-ci) | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
-| [J](#j-a-macos-lifecycle-tests-positive-control-sometimes-reads-the-zoomed-window-as-maximized) | Mac | Test | A macOS lifecycle test's positive control (`a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen`) intermittently finds GDK already reading the zoomed window as maximized — twice on CI on 2026-11-26, once locally on 2026-11-28, once on CI on 2026-11-30; green on re-run | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286); the suite now clears the cache between cases | Medium |
-| [L](#l-the-xinclude-screens-linear-time-test-sometimes-fails-under-coverage) | Linux | Test | The XInclude screen's linear-time test intermittently fails under coverage instrumentation, on CI and locally: 10× the time for 4× the input, read as "grows faster than linear" | Low |
 
 ## Closed issues
 
@@ -316,78 +315,6 @@ Windows have not been driven.
 the bubble by clicking elsewhere first. Not taken: placing the bubble clear of text (in the
 margin or below the selection), which changes a placement other features and tests rely on.
 
-## D. A raw-thread stack overflow sometimes leaves no crash report on Windows CI
-
-**Severity**: Medium (the old test guarded the crash reporter on a thread Rust did not start).
-
-The end-to-end test `a_stack_overflow_on_a_thread_rust_did_not_start_is_reported` failed twice
-on Windows CI (runs 45792812827 and 45876597815, 2026-11-26), about 2 in 113 runs: the child
-died before the filter ran, never reproduced in 1,100 local runs. Windows' own exception
-dispatch re-faulting on the exhausted stack is the likeliest cause, which no test can make
-deterministic.
-
-**Candidate fix**: commit "Measure the crash filter's stack on a raw thread instead of overflowing one" (on
-`fix/test-flakes`, 2026-12-04). The end-to-end test is gone; in its place
-`the_report_fits_the_stack_a_raw_thread_has_left_when_it_overflows` measures the report's
-real stack use on a raw thread (5,000 bytes against the 8 KiB the reporter claims), and a
-deliberately oversized report goes red.
-
-**Trigger**: any pipeline run on CI completes.
-
-**Counts**: runs whose Windows `execute` job ran the forensics tests to completion.
-
-**Fixed when**: 170 consecutive qualifying passes. **Review by**: 2026-12-20.
-
-**Falsified when**: the new test fails, or its measured stack use exceeds 8 KiB.
-
-**Tally**:
-- run 47266381854 (`fix/test-flakes`): pass
-- run 47287860410 (`fix/test-flakes`): pass
-- run 47436042942 (`fix/test-flakes`): pass
-- run 47445351108 (`master`): pass
-- run 47445581645 (`fix/tab-close-leak`): pass
-- run 47450702674 (`fix/toolbar-menu-dismiss`): pass
-- run 47456078989 (`master`): pass
-- run 47469420307 (`docs/release-1.1.0-notes`): pass
-- run 47472537821 (`release/1.1.0`, packaging): pass
-- run 47477264628 (`release/1.1.0`, attempt 1): pass
-- run 47481903002 (`release/1.1.0`): pass
-- run 47487064116 (`fix/memcheck-tuning`): pass
-- run 47502046533 (`release/1.1.0`): pass
-- run 47507167812 (`release/1.1.0`): pass
-- run 47511289239 (`release/1.1.0`): pass
-- run 47529582884 (`release/1.1.0`): pass
-- run 47537963954 (`release/1.1.0`): pass
-- run 47576500862 (`release/1.1.0, attempt 2`): pass
-- run 47594412441 (`release/1.1.0`): pass
-- run 47597318715 (`v1.1.0`): pass
-- run 47600490841 (`merge/1.1.0`): pass
-- run 47603439128 (`master`): pass
-- run 47682960214 (`docs/release-1.1.0-followups`): pass
-- run 47686343856 (`master`): pass
-- run 47758269405 (`splash-rekey`): pass
-- run 47765096504 (`docs/spell-check-plan-lint`): pass
-- run 47768445286 (`fix/issue-batch-1`): pass
-- run 47769468229 (`master`): pass
-- run 47773749821 (`fix/issue-batch-1`): pass
-- run 47774965459 (`bug/annotate-inside-construct`): pass
-- run 47779512630 (`master`): pass
-- run 47785617720 (`fix/issue-batch-1`): pass
-- run 47792118714 (`fix/issue-batch-1`): pass
-- run 47823000558 (`fix/issue-batch-2`): pass
-- run 47835855334 (`fix/issue-batch-2`): pass
-- run 47847164842 (`fix/edit-note-gap`, attempt 2): pass
-- run 47866144055 (`fix/mac-issues`): pass
-- run 47879852532 (`docs/debrief-batch`): pass
-- run 47881850953 (`refactor/source-map`): pass
-- run 47908253789 (`docs/issue-ad`): pass (the run failed on the reference lint)
-- run 47922758028 (`docs/issue-ad-register`): pass
-- run 47930592259 (`master`): pass
-- run 47991511725 (`fix/icon-cache-race`): pass
-- run 47996893262 (`master`): pass
-- run 48408404993 (`release/1.1.1`): pass
-- run 48416095273 (`release/1.1.1, packaging`): pass
-
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
 **Severity**: Low (the slider alone, occasionally, and the next scroll brings it back).
@@ -479,7 +406,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 
 **Counts**: runs whose Windows and macOS `execute` jobs both ran the GTK suite to completion.
 
-**Fixed when**: 170 consecutive qualifying passes. **Review by**: 2026-12-20.
+**Fixed when**: 170 consecutive qualifying passes. **Review by**: 2027-01-31.
 
 **Falsified when**: any `outline_reload_tests` failure, in particular a watchdog waiting on
 `restore_generation` (that one also confirms the suspect above).
@@ -530,6 +457,8 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 47996893262 (`master`): pass
 - run 48408404993 (`release/1.1.1`): pass
 - run 48416095273 (`release/1.1.1, packaging`): pass
+- run 49629636900 (`feature/html-clipboard`): pass
+- run 49865859045 (`feature/html-clipboard`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -562,73 +491,6 @@ the reader's and is stored.
 - Accept: the case needs a restart at a squeezed size and a wait before growing.
 
 **Related sighting** (2026-12-05, macOS, during TDD 15.10f, which uses maximized and full-screen windows): after a cancelled File ▸ Open the panel lingered, the first ⌘Q did nothing, and a second ⌘Q quit with a GDK frame-clock assertion. Not reproduced (2026-12-07, `mac` seat, GTK 4.24.1: 5 tries with a plain window, 3 in full screen; the panel left and the first ⌘Q quit every time). Read as this entry's assertion until it recurs.
-
-## J. A macOS lifecycle test's positive control sometimes reads the zoomed window as maximized
-
-**Severity**: Low (test-only; passed on a re-run of the failed job).
-
-`a_maximized_window_is_saved_maximized_while_a_sibling_is_full_screen` failed its positive
-control five times (three on macOS CI, about 3 in 113 runs, and two local): it raced AppKit's
-Space transition.
-
-**Candidate fix**: commit "Prove the macOS zoom correction by driving the misread, not by racing AppKit for it" (on `fix/test-flakes`, 2026-12-04). The decision is
-`winplace::geom::zoomed_at_capture`, unit-tested on every platform; the GTK test
-`a_maximized_window_is_saved_maximized_when_the_platform_misreports_it` fakes the misreport
-through a test-only seam, so no CI test waits on a Space; the real misreport is MANUAL-TEST
-15.10m.
-
-**Trigger**: any pipeline run on CI completes.
-
-**Counts**: runs whose macOS `execute` job ran the GTK suite to completion.
-
-**Fixed when**: 115 consecutive qualifying passes. **Review by**: 2026-12-20.
-
-**Falsified when**: either lifecycle test about a zoomed or full-screen window fails.
-
-**Tally**:
-- run 47266381854 (`fix/test-flakes`): pass
-- run 47287860410 (`fix/test-flakes`): pass
-- run 47436042942 (`fix/test-flakes`): pass
-- run 47445351108 (`master`): pass
-- run 47445581645 (`fix/tab-close-leak`): pass
-- run 47450702674 (`fix/toolbar-menu-dismiss`): pass
-- run 47456078989 (`master`): pass
-- run 47469420307 (`docs/release-1.1.0-notes`): pass
-- run 47472537821 (`release/1.1.0`, packaging): pass
-- run 47477264628 (`release/1.1.0`, attempt 1): pass
-- run 47481903002 (`release/1.1.0`): pass
-- run 47487064116 (`fix/memcheck-tuning`): pass
-- run 47502046533 (`release/1.1.0`): pass
-- run 47507167812 (`release/1.1.0`): pass
-- run 47511289239 (`release/1.1.0`): pass
-- run 47529582884 (`release/1.1.0`): pass
-- run 47576500862 (`release/1.1.0, attempt 2`): pass
-- run 47594412441 (`release/1.1.0`): pass
-- run 47597318715 (`v1.1.0`): pass
-- run 47600490841 (`merge/1.1.0`): pass
-- run 47603439128 (`master`): pass
-- run 47682960214 (`docs/release-1.1.0-followups`): pass
-- run 47686343856 (`master`): pass
-- run 47758269405 (`splash-rekey`): pass
-- run 47765096504 (`docs/spell-check-plan-lint`): pass
-- run 47768445286 (`fix/issue-batch-1`): pass
-- run 47769468229 (`master`): pass
-- run 47773749821 (`fix/issue-batch-1`): pass
-- run 47774965459 (`bug/annotate-inside-construct`): pass
-- run 47785617720 (`fix/issue-batch-1`): pass
-- run 47792118714 (`fix/issue-batch-1`): pass
-- run 47823000558 (`fix/issue-batch-2`): pass
-- run 47835855334 (`fix/issue-batch-2`): pass
-- run 47847164842 (`fix/edit-note-gap`, attempt 2): pass
-- run 47866144055 (`fix/mac-issues`): pass
-- run 47881850953 (`refactor/source-map`, attempt 3): pass
-- run 47908253789 (`docs/issue-ad`): pass (the run failed on the reference lint)
-- run 47922758028 (`docs/issue-ad-register`): pass
-- run 47930592259 (`master`): pass
-- run 47991511725 (`fix/icon-cache-race`): pass
-- run 47996893262 (`master`): pass
-- run 48408404993 (`release/1.1.1`): pass
-- run 48416095273 (`release/1.1.1, packaging`): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -705,7 +567,7 @@ can hit it; only the upstream fix closes that.
 
 **Counts**: runs whose GTK suite ran to completion on macOS or Linux.
 
-**Fixed when**: 120 consecutive qualifying passes. **Review by**: 2026-12-28.
+**Fixed when**: 120 consecutive qualifying passes. **Review by**: 2027-01-31.
 
 **Falsified when**: the critical recurs in a run that includes the candidate fix; keep its
 `crash-reports-macos` artifact and compare the loader thread's stack with the one above.
@@ -716,92 +578,10 @@ can hit it; only the upstream fix closes that.
 - run 47996893262 (`master`): pass
 - run 48408404993 (`release/1.1.1`): pass
 - run 48416095273 (`release/1.1.1, packaging`): pass
-
-## L. The XInclude screen's linear-time test sometimes fails under coverage
-
-**Severity**: Low (test-only; passed on re-run and in the plain test pass).
-
-The old guard timed the screen at a quarter of the cap and at the cap and compared the two.
-Under coverage instrumentation it failed three times (two CI runs of 113 completed between
-2026-11-26 and 2026-12-04, plus one local pipeline run), reading about 11× where it allows
-9×. A real quadratic would have failed the plain pass as well, and never did.
-
-**Candidate fix**: commit "Prove the XInclude screen linear by counting the positions it
-examines, not by timing it" (2026-12-04). The guard is now
-`imagedecode::xinclude::tests::cap_sized_runs_of_declarations_are_screened_in_linear_work`,
-which counts examined byte positions instead of timing, so its verdict cannot depend on load.
-
-**Trigger**: any pipeline run on CI completes, on any branch.
-
-**Counts**: only runs whose Linux `execute` job ran the coverage step to completion; cancelled
-runs and runs that stopped before coverage do not count.
-
-**Fixed when**: 170 consecutive qualifying passes (three times the 1-in-57 baseline).
-**Review by**: 2026-12-20 (about 14 runs a day).
-
-**Falsified when**: the new test fails on code that has not changed the screen's scans.
-
-**Also seen** (run 47477264628 attempt 1, 2026-12-04, Linux coverage pass): the sibling
-wall-clock guard `imagedecode::xinclude::tests::many_commas_leading_a_signature_are_bounded_by_the_budget`
-overran its wall-clock bound (`src/imagedecode/xinclude/tests.rs`), on a commit that did not touch
-the screen; it passed in the plain passes of the same run. Same class as the old guard: a
-timed verdict under coverage. The counting guard above passed in the same run. Seen again
-in run 47481903002 (`release/1.1.0`, coverage pass, 7 s bound), same pattern. And in run 47769468229
-(`master`, coverage pass, 20 s bound) on a commit green in its branch run. Candidate fix:
-commit "Bound the many-commas XInclude test by the positions the screen examines, not by a
-clock" (2026-12-07): a counted verdict (32 positions per byte of text plus the inspection
-budget, with an asserted ≥10× gap to what building every reading before charging would
-examine), so neither guard can fail on timing. Its first failure on code that has not
-changed the screen's scans falsifies this entry too.
-
-**Tally**:
-- run 47258540657 (`fix/test-flakes`): pass
-- run 47266381854 (`fix/test-flakes`): pass
-- run 47287860410 (`fix/test-flakes`): pass
-- run 47436042942 (`fix/test-flakes`): pass
-- run 47445351108 (`master`): pass
-- run 47445581645 (`fix/tab-close-leak`): pass
-- run 47450702674 (`fix/toolbar-menu-dismiss`): pass
-- run 47456078989 (`master`): pass
-- run 47469420307 (`docs/release-1.1.0-notes`): pass
-- run 47472537821 (`release/1.1.0`, packaging): pass
-- run 47477264628 (`release/1.1.0`, attempt 1): pass
-- run 47481903002 (`release/1.1.0`): pass (the wall-clock sibling failed; see Also seen)
-- run 47487064116 (`fix/memcheck-tuning`): pass
-- run 47502046533 (`release/1.1.0`): pass
-- run 47507167812 (`release/1.1.0`): pass
-- run 47511289239 (`release/1.1.0`): pass
-- run 47529582884 (`release/1.1.0`): pass
-- run 47537963954 (`release/1.1.0`): pass
-- run 47576500862 (`release/1.1.0, attempt 2`): pass
-- run 47594412441 (`release/1.1.0`): pass
-- run 47597318715 (`v1.1.0`): pass
-- run 47600490841 (`merge/1.1.0`): pass
-- run 47603439128 (`master`): pass
-- run 47682960214 (`docs/release-1.1.0-followups`): pass
-- run 47686343856 (`master`): pass
-- run 47758269405 (`splash-rekey`): pass
-- run 47765096504 (`docs/spell-check-plan-lint`): pass
-- run 47768445286 (`fix/issue-batch-1`): pass
-- run 47769468229 (`master`): pass (the wall-clock sibling failed; see Also seen)
-- run 47773749821 (`fix/issue-batch-1`): pass
-- run 47774965459 (`bug/annotate-inside-construct`): pass
-- run 47779512630 (`master`): pass
-- run 47785617720 (`fix/issue-batch-1`): pass
-- run 47792118714 (`fix/issue-batch-1`): pass
-- run 47823000558 (`fix/issue-batch-2`): pass
-- run 47835855334 (`fix/issue-batch-2`): pass
-- run 47847164842 (`fix/edit-note-gap`, attempt 2): pass
-- run 47866144055 (`fix/mac-issues`): pass
-- run 47879852532 (`docs/debrief-batch`): pass
-- run 47881850953 (`refactor/source-map`): pass
-- run 47908253789 (`docs/issue-ad`): pass (the run failed on the reference lint)
-- run 47922758028 (`docs/issue-ad-register`): pass
-- run 47930592259 (`master`): pass
-- run 47991511725 (`fix/icon-cache-race`): pass
-- run 47996893262 (`master`): pass
-- run 48408404993 (`release/1.1.1`): pass
-- run 48416095273 (`release/1.1.1, packaging`): pass
+- run 49629636900 (`feature/html-clipboard`): pass
+- run 49840895864 (`feature/html-clipboard`): pass
+- run 49858059563 (`feature/html-clipboard`): pass
+- run 49865859045 (`feature/html-clipboard`): pass
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
@@ -848,6 +628,35 @@ outside presses ourselves (more code, loses the popover's grab).
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
 
+## N. The HTML reader and Markdown writer cannot be built or tested apart from the application
+
+**Severity**: Low (nothing a reader sees; costs build and test time, and invites tangling)
+
+**Platform**: Any.
+
+Turning HTML into Markdown needs no window, yet its code is part of the application crate:
+every test of it links GTK, a fuzzer must build the whole application, and only convention
+stops the two from growing together. It reads whatever another application puts on the
+clipboard, which is reason enough to be able to test it hard on its own.
+
+**What can move**, about 3 000 lines without tests, most of it unchanged:
+- `htmlread/` (HTML to the document model) and `mdwrite/` (the model to Markdown);
+- `renderer/rawhtml/`, the tokeniser, which the preview also uses;
+- the document model of `export/mod.rs` (`Block`, `Inline` and what they hold);
+- the few helpers they call: `links::clipboard_destination`, `format::parens_balanced` and
+  `mdtable::column_align`.
+
+**What stays**: the model to HTML (`export/html/`), which draws on themes and annotations, and
+the clipboard itself (`htmlclip`, `clipboard/`). Reading Markdown into the model stays with
+them, so the tests that write Markdown and read it back stay in the application too, or
+the new crate reads it back with plain `pulldown-cmark` and a smaller check.
+
+**Mitigation options**:
+- A workspace crate beside `richimg` and `winplace`, with the model in it and re-exported by
+  `export`. Recommended, as a change of its own: it moves code and alters no behaviour.
+- Leave it in place, and have the reference lint refuse a GTK import in those modules. That
+  keeps the boundary but not the faster build.
+
 ## O. Back from a search returns to a table's top after a scrollbar drag, with history already recorded
 
 **Severity**: Low (the reader lands somewhere other than where they left off; nothing is lost).
@@ -866,6 +675,36 @@ reading line it is read from, appears stale after a scrollbar drag once history 
 macOS and Windows have not been driven.
 
 **Decision** (operator, 2026-12-05): deferred past v1.1.0.
+
+## Q. The preview takes minutes to draw a paragraph of many thousands of lines
+
+**Severity**: Medium (looks like a hang, but completes and loses nothing)
+
+**Platform**: Any. Measured on Linux (GTK 4.6.9) and on macOS (GTK 4.24.1).
+
+The time to render one paragraph grows with the square of its length. On Linux, lines of 82
+characters, rendered as one paragraph and as separate paragraphs:
+
+| Lines | As one paragraph | As separate paragraphs |
+|---|---|---|
+| 5 000 | 5 s | 0.2 s |
+| 10 000 | 19 s | 0.4 s |
+| 20 000 | 78 s | 0.5 s |
+| 40 000 | 309 s | 1.5 s |
+
+The window is unresponsive meanwhile, on opening such a file in the preview, and in split view
+after each edit. On macOS, pasting 30 000 lines, 2.5 MB, in split view freezes the window for
+about 80 s: the paste itself is one insertion and takes 0.13 s, and in the editor alone the
+window settles in 4.5 s.
+
+**Cause**: a paragraph is one line of the preview's buffer, and the renderer inserts it piece by
+piece: each source line, and the space that stands for each line break between two
+(`Event::SoftBreak` in `renderer/events.rs`). GTK walks the line from its start to place each
+insertion (`_gtk_text_line_byte_to_char_offsets`, in the macOS sample).
+
+**Fix idea**: gather neighbouring pieces that carry the same tags and insert them once. The maps
+keyed on buffer offsets are built as the pieces arrive, so they must keep the offsets they would
+have had. A paragraph of many differently formatted pieces would stay slow.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 

@@ -3133,3 +3133,17 @@ on either platform; do not infer one from these cells.
 - [ ] **28.5a** **The notice is in the window in front** (TDD 28.5; SCHEMA § Keymap file, "Limits and refusals"). Quit with three or more windows open, give the reader's keymap one line that moves a shortcut (28.2a), and start the app → the notice appears in the window in front once the session is restored, and in no window behind it. Capture each window separately (platform procedure: §A): a single screenshot of the front window cannot show that the others carry none.
 - [ ] **28.6** **Where the keymap lives** (TDD 28.6). Open Help ▸ Keyboard Shortcuts → a "Your Keymap" group names the file's full path on this machine and says a change needs every window closed and the app started again. The path is `~/.config/scribobulate/keymap.toml` on Linux and macOS and `%APPDATA%\scribobulate\keymap.toml` on Windows (or under `XDG_CONFIG_HOME` if set).
 
+### §29 Formatted content on the clipboard
+
+> Pasting between Scribobulate and itself proves nothing here: that route takes the text
+> flavour by design. Each check needs a second application. The conversions themselves are
+> unit-tested; what only a person can see is what the other application offers and makes of
+> ours. Run on each platform, since the flavour travels differently on each.
+
+- [ ] **29.1** **Paste from a web page** (TDD 29.1, 29.4, 29.8). In a browser, select a stretch with a heading, a link, bold text and a list, copy, and paste at the end of a line of prose in the editor → it arrives as Markdown, blank lines setting it apart, and one Undo removes all of it.
+- [ ] **29.2** **Paste from a spreadsheet** (TDD 29.2, 29.3). Copy a range that has an empty cell, a merged cell, a cell with a line break and a cell holding a pipe → a Markdown table whose header is the range's first row and whose every row has the same number of columns. Repeat with a single column.
+- [ ] **29.5** **Text stays text** (TDD 29.5). Copy from a plain-text editor, with tabs between columns → inserted unchanged. Then paste the web page's selection with the caret inside a fenced code block → its plain text, no Markdown added.
+- [ ] **29.6** **Our own copy** (TDD 29.6). Copy a table and an annotated sentence from the editor and paste them into another document → byte for byte. On macOS, switch to another application and back between the copy and the paste. With a clipboard-sharing tool, paste on the other machine's Scribobulate → the same.
+- [ ] **29.7** **Too much** (TDD 29.7). Paste a spreadsheet selection of several hundred thousand cells → the window answers within a second or so of the data arriving, the plain text is inserted, and the status bar says why for a few seconds.
+- [ ] **29.9** **Copy to other applications** (TDD 29.9, 29.11). From the preview, and again from the editor, copy a heading, a nested list, a task list, a table with an aligned column, a code block and an annotated sentence; paste into a word processor or mail → formatted, in that application's own font with none of the reading theme's colours, the annotation's claim present and its comment absent. Paste the same copy into a plain-text editor → the Markdown.
+- [ ] **29.10** **A table into a spreadsheet** (TDD 29.10, 29.12). Copy a one-column table of about a hundred rows and paste it over one column of a filled sheet → row N lands in row N, the neighbouring columns are untouched, and a cell with a line break takes one row. Copy the range back and paste it into the editor → the same cells.

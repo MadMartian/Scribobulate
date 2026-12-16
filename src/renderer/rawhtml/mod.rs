@@ -15,6 +15,10 @@
 //! disclosure work made it span two features; before that it had one consumer and
 //! living beside it was correct.
 //!
+//! `<br>` is not a variant: it is punctuation, not an element to build, and
+//! `normalize::read_break_tags` has made an ordinary line break of it before any scanner
+//! runs.
+//!
 //! **Adding a variant widens what is RENDERED. It must never widen what is
 //! TRUSTED.** Only the attributes a scanner explicitly reads have any effect — no
 //! other attribute does anything (an `onerror=` is inert; there is no HTML/JS
@@ -27,8 +31,8 @@
 mod lex;
 mod tags;
 
-pub(crate) use lex::{RawHtml, RawItem, TagKind};
-pub(crate) use tags::{attr, element_name, has_attr};
+pub(crate) use lex::{is_raw_text_name, RawHtml, RawItem, TagKind};
+pub(crate) use tags::{attr, attributes, element_name, has_attr, tag_name};
 
 /// One raw-HTML element this application renders rather than drops.
 ///

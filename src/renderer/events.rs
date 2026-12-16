@@ -249,6 +249,20 @@ impl Renderer {
                 }
                 self.insert(" ");
             }
+            Event::HardBreak if self.in_table_cell() => {
+                if let Some(ts) = &mut self.table {
+                    let before = ts.cell_off;
+                    ts.cell_markup.push('\n');
+                    ts.cell_plain.push('\n');
+                    ts.cell_off += 1;
+                    ts.cell_content_evs.push((
+                        self.event_src.start,
+                        self.event_src.end,
+                        before,
+                        ts.cell_off,
+                    ));
+                }
+            }
             Event::HardBreak => {
                 if self.heading.is_some() {
                     self.heading_text.push(' ');

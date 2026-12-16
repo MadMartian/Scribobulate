@@ -1,0 +1,6 @@
+
+Plant	Bed	Notes
+Tomato	A|1	needs *sun*
+line one
+line two
+spans two columns	3.5 kg

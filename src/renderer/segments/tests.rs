@@ -4,7 +4,7 @@
 //! [`super::super::scan`]; these are about what the BLOCK adds — a fence that
 //! spans nested markup, and the four things that must not let one form.
 
-use super::{segments_of, BlockScripts, Seg};
+use super::{segments_of, BlockScripts, Nesting, Seg};
 use crate::renderer::scan::Script;
 
 /// Every rendered (non-delimiter) run of `md`, in document order, as the
@@ -309,4 +309,83 @@ fn the_inline_predicate_agrees_with_itself_across_open_and_close() {
     // Both sides non-empty, so a predicate answering one value for everything — which
     // agrees with itself perfectly — cannot satisfy this.
     assert!(inline >= 7 && block >= 7, "{inline} inline, {block} block");
+}
+
+// ── escaped delimiters ────────────────────────────────────────────────────────
+
+/// A backslash before a delimiter makes it text, as it does for every delimiter
+/// CommonMark owns. Mutation: make `starts_escaped` answer `false` and each case below
+/// becomes a construct.
+#[test]
+fn an_escaped_delimiter_opens_and_closes_nothing() {
+    for md in [
+        "\\~a\\~",
+        "\\^a\\^",
+        "\\~\\~a b\\~\\~",
+        "\\=\\=a b\\=\\=",
+        "=\\=a b=\\=",
+        "~a\\~",
+    ] {
+        assert_eq!(outer_sources(md), Vec::<String>::new(), "{md}");
+        let shown: String = rendered_runs(md).into_iter().map(|(t, _)| t).collect();
+        assert_eq!(shown, md.replace('\\', ""), "{md}");
+    }
+}
+
+/// An escaped delimiter inside a construct is part of its content, and an escaped
+/// backslash does not escape the delimiter after it.
+#[test]
+fn an_escape_reaches_exactly_one_character() {
+    assert_eq!(outer_sources("~~a\\~b~~"), vec!["~~a\\~b~~"]);
+    assert_eq!(outer_sources("\\\\ ~a~"), vec!["~a~"]);
+}
+
+/// The ordered lookup gives the answer that asking every construct gives.
+#[test]
+fn nesting_is_judged_as_if_every_construct_were_asked() {
+    let mut seed = 7_usize;
+    let mut roll = |sides: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7FFF_FFFF;
+        (seed >> 8) % sides
+    };
+    let (mut clean, mut crossed) = (0, 0);
+    for _ in 0..5_000 {
+        let mut range = || {
+            let start = roll(12);
+            start..start + roll(6)
+        };
+        let inline: Vec<_> = (0..4).map(|_| range()).collect();
+        let span = range();
+        if span.is_empty() {
+            continue;
+        }
+        let expected = inline.iter().all(|r| {
+            let disjoint = r.end <= span.start || span.end <= r.start;
+            let inside = span.start >= r.start && span.end <= r.end;
+            let outside = r.start >= span.start && r.end <= span.end;
+            disjoint || inside || outside
+        });
+        assert_eq!(
+            Nesting::of(&inline).is_clean(&span),
+            expected,
+            "{span:?} in {inline:?}"
+        );
+        *if expected { &mut clean } else { &mut crossed } += 1;
+    }
+    assert!(
+        clean > 500 && crossed > 500,
+        "{clean} clean, {crossed} crossed"
+    );
+}
+
+/// The size is one that took a minute when every span looked at every construct.
+#[test]
+fn one_paragraph_of_many_constructs_is_scanned_at_once() {
+    let start = std::time::Instant::now();
+    for unit in ["^a^ *b* ", "~~a~~ [^1] ", "==a== `b` "] {
+        let md = unit.repeat(60_000);
+        let _ = BlockScripts::scan(&md);
+    }
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
 }

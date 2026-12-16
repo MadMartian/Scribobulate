@@ -123,8 +123,8 @@ pub(crate) fn list_marker_markup(
     let glyph = match themed {
         Some(g) => g.escaped_for_pango_markup(),
         None => match kind {
-            crate::theme::MarkerKind::TaskChecked => "\u{2611}".to_string(),
-            crate::theme::MarkerKind::Task => "\u{2610}".to_string(),
+            crate::theme::MarkerKind::TaskChecked => crate::export::TASK_DONE.to_string(),
+            crate::theme::MarkerKind::Task => crate::export::TASK_OPEN.to_string(),
             // `saturating_add`, never `+`: `start` is a `u64` straight out of the
             // parser and `n` is the item's index, so `u64::MAX` plus a second item
             // overflows — a debug-build panic inside an export walk.

@@ -42,6 +42,8 @@ mod find;
 mod foldreveal;
 mod foldsplice;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
+mod htmlclip_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 mod menuveil_tests;
 mod outline_nav;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -178,7 +180,7 @@ mod splitview;
 mod swap;
 mod swaprecovery;
 mod tabs;
-mod toast;
+pub(crate) mod toast;
 mod toolbar;
 pub(crate) mod toolbarchrome;
 mod toolbarmenu;

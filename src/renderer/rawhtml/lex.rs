@@ -27,6 +27,7 @@
 
 use super::tags::{self, tag_end};
 use super::{recognise_html_element, RawHtmlElement};
+use std::collections::HashMap;
 
 /// What a lexed tag does to the walks that read it.
 ///
@@ -102,6 +103,8 @@ pub(crate) struct RawHtml<'a> {
     /// offsets indexes both.
     lower: String,
     items: Vec<Item>,
+    /// The fragment ended inside a tag.
+    cut_short: bool,
 }
 
 /// The stored form of one item: offsets only, so the vector borrows nothing.
@@ -158,6 +161,9 @@ impl<'a> RawHtml<'a> {
         // dropped while this is non-empty; an allowlisted element never enters it, so
         // `<summary>`'s own text is reached at depth 0 exactly as the top level is.
         let mut suppressors: Vec<String> = Vec::new();
+        // How many of each name are open, so a close tag that matches nothing is
+        // answered without searching the stack — a search per stray tag is quadratic.
+        let mut open_names: HashMap<String, usize> = HashMap::new();
         // `<summary>`'s text is NOT a literal-text run: the disclosure scanner already
         // extracts it and the renderer draws it as the block's label. Emitting it here
         // too would print the label twice — once as the summary line, once as body
@@ -168,6 +174,7 @@ impl<'a> RawHtml<'a> {
         // tag or a raw-text element's content — never text — and treating it as text
         // would print a half-typed tag at every keystroke of a live-preview session.
         let mut halted = false;
+        let mut cut_short = false;
 
         while let Some(rel) = lower[cursor..].find('<') {
             let lt = cursor + rel;
@@ -194,6 +201,7 @@ impl<'a> RawHtml<'a> {
 
             let Some(gt) = tag_end(src, lt) else {
                 halted = true;
+                cut_short = true;
                 break;
             };
             let end = gt + 1;
@@ -213,8 +221,16 @@ impl<'a> RawHtml<'a> {
                     let (close, name) = tags::tag_name(tag_lower);
                     if close {
                         // A close tag that matches nothing on the stack closes nothing.
-                        if let Some(at) = suppressors.iter().rposition(|n| n == name) {
-                            suppressors.truncate(at);
+                        if open_names.get(name).is_some_and(|open| *open > 0) {
+                            while let Some(closed) = suppressors.pop() {
+                                let matched = closed == name;
+                                if let Some(open) = open_names.get_mut(&closed) {
+                                    *open -= 1;
+                                }
+                                if matched {
+                                    break;
+                                }
+                            }
                         }
                         TagKind::Closes
                     } else if is_raw_text_name(name) {
@@ -235,6 +251,7 @@ impl<'a> RawHtml<'a> {
                         TagKind::Empty
                     } else {
                         suppressors.push(name.to_owned());
+                        *open_names.entry(name.to_owned()).or_default() += 1;
                         TagKind::Opens
                     }
                 }
@@ -253,7 +270,12 @@ impl<'a> RawHtml<'a> {
             });
         }
 
-        Self { src, lower, items }
+        Self {
+            src,
+            lower,
+            items,
+            cut_short,
+        }
     }
 
     /// The fragment this stream was lexed from — for a consumer that needs the bytes
@@ -267,14 +289,39 @@ impl<'a> RawHtml<'a> {
     pub(crate) fn items(&self) -> impl Iterator<Item = RawItem<'_>> + '_ {
         self.items.iter().filter_map(move |item| match *item {
             Item::Text { .. } => self.shown_run(item).map(RawItem::Text),
-            Item::Tag { at, end, kind } => Some(RawItem::Tag(RawTag {
-                at,
-                end,
-                text: &self.src[at..end],
-                lower: &self.lower[at..end],
-                kind,
-            })),
+            Item::Tag { at, end, kind } => Some(RawItem::Tag(self.tag(at, end, kind))),
         })
+    }
+
+    /// Every tag and **every** text run, shown or not, in document order — for a reader
+    /// that maps HTML to something else and so has its own answer to which elements may
+    /// contribute text. What the lexer treats as opaque is still not in the stream.
+    ///
+    /// Nothing that decides what a *document's* raw HTML displays may use this:
+    /// [`Self::items`] is that stream.
+    pub(crate) fn every_item(&self) -> impl Iterator<Item = RawItem<'_>> + '_ {
+        self.items.iter().map(move |item| match *item {
+            Item::Text { at, end, .. } => RawItem::Text(LiteralRun {
+                at,
+                text: &self.src[at..end],
+            }),
+            Item::Tag { at, end, kind } => RawItem::Tag(self.tag(at, end, kind)),
+        })
+    }
+
+    /// Whether the fragment ended inside a tag, so that what followed was not read.
+    pub(crate) fn ends_inside_a_tag(&self) -> bool {
+        self.cut_short
+    }
+
+    fn tag(&self, at: usize, end: usize, kind: TagKind) -> RawTag<'_> {
+        RawTag {
+            at,
+            end,
+            text: &self.src[at..end],
+            lower: &self.lower[at..end],
+            kind,
+        }
     }
 
     /// Whether one stored item is a run the page shows, and the run if so.
@@ -309,15 +356,11 @@ fn comment_family_end(lower: &str, lt: usize) -> Option<usize> {
         // `--!>` is HTML's "incorrectly closed comment", which still ends it. The
         // EARLIER of the two wins; searching for one and falling back to the other
         // would end the comment at the wrong place whenever both appear.
-        let end = ["-->", "--!>"]
-            .into_iter()
-            .filter_map(|close| {
-                lower[body..]
-                    .find(close)
-                    .map(|rel| body + rel + close.len())
-            })
-            .min();
-        return Some(end.unwrap_or(lower.len()));
+        // The rarer form is looked for only up to the common one: searched to the end of
+        // the input for every comment, it made a run of comments quadratic.
+        let close_at = |hay: &str, close: &str| hay.find(close).map(|rel| body + rel + close.len());
+        let common = close_at(&lower[body..], "-->").unwrap_or(lower.len());
+        return Some(close_at(&lower[body..common], "--!>").unwrap_or(common));
     }
     if rest.starts_with("<!") || rest.starts_with("<?") {
         // HTML's bogus-comment state ends at the first `>`, quotes and all.
@@ -361,7 +404,7 @@ fn skip_raw_text(lower: &str, from: usize, name: &str) -> Option<usize> {
 /// truncates the stack and releases every suppressor above it, the raw-text one
 /// included. `<div><iframe></div>LEAK</iframe>` printed `LEAK` for exactly that reason
 /// — in a browser the `</div>` is iframe *content* and nothing is shown.
-fn is_raw_text_name(name: &str) -> bool {
+pub(crate) fn is_raw_text_name(name: &str) -> bool {
     matches!(
         name,
         "script"
@@ -519,6 +562,9 @@ mod literal_text_tests {
             !runs.contains('b'),
             "the `<div>` still suppresses: {runs:?}"
         );
+        // The name was open once, and is no longer.
+        let runs = joined("<details>a<div>b</div><span>c</div>LEAK</span>d</details>");
+        assert!(!runs.contains("LEAK") && runs.contains('d'), "{runs:?}");
     }
 
     #[test]

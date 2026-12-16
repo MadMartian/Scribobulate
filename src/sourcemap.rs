@@ -1365,7 +1365,7 @@ impl<'a> Kept<'a> {
 /// The number of rendered (plain-text) characters a classified cell event
 /// contributes to its table-cell label — the offset basis a per-cell source map is
 /// built on (the label's plain text, which `label.selection_bounds()` indexes).
-/// Only `Text`/`Code` add glyphs; construct wrappers add none.
+/// `Text`, `Code` and a line break add characters; construct wrappers add none.
 pub(crate) fn cell_width(scripts: &BlockScripts, src_start: usize, kind: &RawKind) -> i32 {
     match kind {
         // Segmented, not counted raw: a tight construct's delimiters are stripped
@@ -1378,6 +1378,7 @@ pub(crate) fn cell_width(scripts: &BlockScripts, src_start: usize, kind: &RawKin
             .map(|seg| seg.text(t).chars().count() as i32)
             .sum(),
         RawKind::Code(t) => t.chars().count() as i32,
+        RawKind::Break => 1,
         _ => 0,
     }
 }

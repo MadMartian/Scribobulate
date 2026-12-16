@@ -197,6 +197,37 @@ pub(crate) fn is_exportable_href(href: &str) -> bool {
     is_allowed_url(href) || (is_relative_reference(href) && doc_link_fragment(href).is_some())
 }
 
+/// `href` as it may cross the **clipboard**, in or out, as a link or image destination —
+/// or `None` when it may not.
+///
+/// Wider than [`is_exportable_href`] by one thing: a relative reference needs no
+/// fragment. An exported file is moved and sent on, where `sibling.md` names nothing;
+/// clipboard content may be pasted into a file that sits beside the one it names, so the
+/// destination is kept as written. What makes a reference *relative* is the same positive
+/// allowlist, never "no scheme was recognised".
+///
+/// That allowlist admits only the percent-encoded spelling of a space or an accented
+/// letter, and file names are full of both, so one written raw comes back encoded — the
+/// same destination. Encoding first admits nothing new: a colon or a control character is
+/// left as it is, and still refuses the whole.
+pub(crate) fn clipboard_destination(href: &str) -> Option<String> {
+    let href = href.trim_matches(|c: char| c.is_ascii_whitespace());
+    if is_allowed_url(href) {
+        return Some(href.to_owned());
+    }
+    let mut encoded = String::with_capacity(href.len());
+    for c in href.chars() {
+        if c == ' ' || !c.is_ascii() {
+            for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+                encoded.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            encoded.push(c);
+        }
+    }
+    is_relative_reference(&encoded).then_some(encoded)
+}
+
 /// Does `href` POSITIVELY look like a relative reference an artefact can resolve?
 ///
 /// # This is an allowlist, and the previous version's failure is why
@@ -1938,6 +1969,35 @@ mod tests {
         // been emitted with a destination.
         assert!(!is_exportable_href("TECH.md"));
         assert!(!is_exportable_href("TECH.md#"));
+    }
+
+    #[test]
+    fn a_clipboard_destination_is_a_web_address_or_a_relative_reference() {
+        for kept in [
+            "https://example.com/a?b=c",
+            "mailto:a@example.com",
+            "sibling.md",
+            "../img/a%20b.png",
+            "#section",
+        ] {
+            assert_eq!(super::clipboard_destination(kept).as_deref(), Some(kept));
+        }
+        assert_eq!(
+            super::clipboard_destination(" my café.png\n").as_deref(),
+            Some("my%20caf%C3%A9.png")
+        );
+        for dropped in [
+            "javascript:alert(1)",
+            "\tjavascript:alert(1)",
+            "java\nscript:alert(1)",
+            "data:image/png;base64,AAAA",
+            "file:///etc/passwd",
+            "//host/share",
+            "C:\\x.png",
+            "",
+        ] {
+            assert_eq!(super::clipboard_destination(dropped), None, "{dropped:?}");
+        }
     }
 
     #[test]

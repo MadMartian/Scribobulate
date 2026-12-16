@@ -64,6 +64,76 @@ fn a_hard_break_and_a_blank_line_still_break() {
     }
 }
 
+#[gtktest::test]
+fn a_break_tag_breaks_and_copies_as_written() {
+    for md in [
+        "one<br>two",
+        "- one<br/>two",
+        "> **one<br>two**",
+        "one<br>\ntwo",
+    ] {
+        let products = render(md);
+        assert!(slice(&products).contains("one\ntwo"), "{md:?}");
+        let n = products.buf.char_count();
+        assert_eq!(
+            crate::sourcemap::resolve(&products.maps.sourcemap, md, 0, n),
+            md
+        );
+    }
+}
+
+#[gtktest::test]
+fn part_of_a_line_copies_across_a_break_tag_as_written() {
+    for (md, expected) in [("one<br>two", "e<br>t"), ("one<br>\ntwo", "e<br>\nt")] {
+        let products = render(md);
+        let text = slice(&products);
+        let a = text.find("e\nt").expect("rendered") as i32;
+        let copied = crate::sourcemap::resolve(&products.maps.sourcemap, md, a, a + 3);
+        assert_eq!(copied, expected);
+    }
+}
+
+/// In a tight list nothing ends the item's text before the block under it begins.
+#[gtktest::test]
+fn a_break_tag_before_a_nested_list_breaks_nothing() {
+    let nested = slice(&render("- one<br>\n  - two"));
+    assert!(!nested.contains("one\n\n"), "{nested:?}");
+}
+
+/// A row is one source line, so the tag is the only break a cell can hold. It belongs to
+/// the cell's label: none of it may land in the buffer the table is anchored in.
+#[gtktest::test]
+fn a_break_tag_in_a_table_cell_breaks_the_cell() {
+    let md = "| h |\n| - |\n| one <br>**two** |\n\nafter";
+    let pane = super::render(
+        None,
+        md,
+        None,
+        1.0,
+        false,
+        &crate::fold::FoldState::default(),
+    );
+    let view = super::view_of(&pane).expect("the preview tree");
+    let cells: Vec<String> = super::cell_search_targets(&view)
+        .iter()
+        .map(|(_, label)| label.text().to_string())
+        .collect();
+    assert_eq!(cells, ["h", "one \ntwo"]);
+    let plain = render("| h |\n| - |\n| one two |\n\nafter");
+    assert_eq!(slice(&render(md)), slice(&plain));
+}
+
+/// A heading is one line, and the name GitHub gives it has nothing where the tag was.
+#[gtktest::test]
+fn a_break_tag_in_a_heading_keeps_its_words_apart_and_its_anchor() {
+    let md = "# Foo<br>Bar\n\nbody";
+    let products = render(md);
+    assert!(slice(&products).starts_with("Foo\u{a0}Bar"));
+    assert!(products.maps.heading_map.resolve("foobar").is_some());
+    let headings = crate::outline::extract_headings(md);
+    assert_eq!(headings[0].text, "Foo\u{a0}Bar");
+}
+
 /// The space is the break's own rendered char, so every map keyed on buffer offsets
 /// stays aligned and copy still yields the Markdown source, newline included (TDD 2.8).
 #[gtktest::test]

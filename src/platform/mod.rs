@@ -875,3 +875,29 @@ mod mounts_on_lookup_tests {
         }
     }
 }
+
+/// The clipboard flavour HTML travels under, as GDK names it.
+///
+/// GDK carries `text/html` unconverted everywhere. On Windows nothing else reads a format
+/// of that name: HTML there is the registered format `HTML Format`, which GDK passes
+/// through in both directions under this prefix without reading it.
+pub(crate) const HTML_CLIPBOARD_MIME: &str = if cfg!(windows) {
+    "application/x.windows.HTML Format"
+} else {
+    "text/html"
+};
+
+/// `html` as [`HTML_CLIPBOARD_MIME`] carries it.
+pub(crate) fn html_for_clipboard(html: &str) -> String {
+    #[cfg(windows)]
+    let html = crate::htmlclip::cfhtml::encode(html);
+    html.to_string()
+}
+
+/// The HTML within what [`HTML_CLIPBOARD_MIME`] carried, or `None` when it is malformed.
+pub(crate) fn html_from_clipboard(bytes: &[u8]) -> Option<&[u8]> {
+    #[cfg(windows)]
+    return crate::htmlclip::cfhtml::decode(bytes);
+    #[cfg(not(windows))]
+    Some(bytes)
+}
