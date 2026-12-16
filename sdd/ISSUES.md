@@ -392,6 +392,7 @@ deliberately oversized report goes red.
 - run 49629636900 (`feature/html-clipboard`): pass
 - run 49840895864 (`feature/html-clipboard`): pass
 - run 49858059563 (`feature/html-clipboard`): pass
+- run 49865859045 (`feature/html-clipboard`): pass
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -536,6 +537,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 48408404993 (`release/1.1.1`): pass
 - run 48416095273 (`release/1.1.1, packaging`): pass
 - run 49629636900 (`feature/html-clipboard`): pass
+- run 49865859045 (`feature/html-clipboard`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -636,6 +638,7 @@ through a test-only seam, so no CI test waits on a Space; the real misreport is 
 - run 48408404993 (`release/1.1.1`): pass
 - run 48416095273 (`release/1.1.1, packaging`): pass
 - run 49629636900 (`feature/html-clipboard`): pass
+- run 49865859045 (`feature/html-clipboard`): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -726,6 +729,7 @@ can hit it; only the upstream fix closes that.
 - run 49629636900 (`feature/html-clipboard`): pass
 - run 49840895864 (`feature/html-clipboard`): pass
 - run 49858059563 (`feature/html-clipboard`): pass
+- run 49865859045 (`feature/html-clipboard`): pass
 
 ## L. The XInclude screen's linear-time test sometimes fails under coverage
 
@@ -815,6 +819,7 @@ changed the screen's scans falsifies this entry too.
 - run 49629636900 (`feature/html-clipboard`): pass
 - run 49840895864 (`feature/html-clipboard`): pass
 - run 49858059563 (`feature/html-clipboard`): pass
+- run 49865859045 (`feature/html-clipboard`): pass
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
