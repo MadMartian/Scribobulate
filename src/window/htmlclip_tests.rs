@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::codeview::CodePreviewView;
-#[cfg(target_os = "linux")]
 use crate::testpump::{until, Clock};
 
 const DOCUMENT: &str = "A **bold** word\n\n```\n# not a heading\n```\n";
@@ -42,6 +41,32 @@ fn a_preview_copy_offers_html_unless_it_is_code() {
         select(&view, text);
         view.emit_copy_clipboard();
         assert_eq!(offers_html(&view), expected, "{text}");
+    }
+}
+
+/// What is selected in a cell is part of a line, whatever it would be on a line of its own.
+#[gtktest::test]
+fn a_copy_from_a_cell_offers_a_phrase_and_no_heading() {
+    let _teardown = testkit::Teardown::new();
+    let app = testkit::test_app_suffixed("htmlcell");
+    let md = "| \\# 5 | **a** |\n| - | - |\n| # 5 | b |\n";
+    let window = new_window(&app, "IT", md, None);
+    change_action_state(&window, "view-mode", &"preview".to_variant());
+    window.present();
+    let view = zoom::get_preview_view(&window).expect("a preview");
+    let cell = |text: &str| {
+        crate::preview::scrib_labels(&view)
+            .and_then(|cells| cells.borrow().iter().rfind(|c| c.text() == text).cloned())
+    };
+    until(Clock::Frame, "the cells to lay out", || {
+        cell("b").is_some_and(|c| c.width() > 0)
+    });
+    for (text, expected) in [("# 5", false), ("a", true)] {
+        let cell = cell(text).expect("the cell is shown");
+        cell.select_region(0, -1);
+        view.emit_copy_clipboard();
+        assert_eq!(offers_html(&view), expected, "{text}");
+        cell.select_region(0, 0);
     }
 }
 

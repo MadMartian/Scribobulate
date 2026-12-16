@@ -373,6 +373,25 @@ impl LeadingWhitespace {
 }
 
 #[cfg(test)]
+mod break_tag_tests {
+    use super::*;
+
+    #[test]
+    fn a_break_tag_that_ends_its_text_breaks_nothing() {
+        let kept = |md: &str| {
+            let events = Parser::new_ext(md, md_options()).into_offset_iter();
+            read_break_tags(events).any(|(event, _)| matches!(event, Event::InlineHtml(_)))
+        };
+        for next in ["- b", "> b", "***", "# b", "```\n  b\n  ```"] {
+            assert!(kept(&format!("- a<br>\n  {next}")), "{next:?}");
+        }
+        assert!(kept("a<br>\n\nb"));
+        assert!(!kept("- a<br>\n  b"));
+        assert!(!kept("a<br>**b**"));
+    }
+}
+
+#[cfg(test)]
 mod normalize_inline_tabs_tests {
     /// The parse-site set is CLOSED — a fifth production site cannot appear unnoticed.
     ///

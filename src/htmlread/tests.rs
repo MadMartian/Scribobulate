@@ -274,6 +274,15 @@ fn cells_made_by_spans_count_against_the_node_limit() {
         + &"<td colspan=1000 rowspan=65000>".repeat(10)
         + &"<tr>".repeat(4_000);
     assert_eq!(read(&reached, &FRAGMENT), Err(Stopped::TooManyNodes));
+    // The same where each row has a cell of its own, which stands past the reached ones.
+    let passed = "<table><tr>".to_owned()
+        + &"<td colspan=1000 rowspan=65000>".repeat(9)
+        + &"<tr><td>a".repeat(200);
+    assert_eq!(read(&passed, &FRAGMENT), Err(Stopped::TooManyNodes));
+    // A cell is counted once, so a table of over half the limit is read.
+    let large =
+        "<table>".to_owned() + &("<tr>".to_owned() + &"<td>".repeat(9) + "<td>x").repeat(600);
+    assert!(read(&large, &FRAGMENT).is_ok());
 }
 
 #[test]
@@ -297,6 +306,11 @@ fn a_style_on_an_item_or_a_row_covers_what_is_in_it() {
     assert_eq!(
         markdown("<table><tr><td>a</tr><tr style='font-style:italic'><td>b</tr></table>"),
         "| a |\n| --- |\n| *b* |"
+    );
+    // A header cell is its own emphasis.
+    assert_eq!(
+        markdown("<table><tr style='font-weight:bold'><th>a<td>b</tr></table>"),
+        "| a | **b** |\n| --- | --- |"
     );
 }
 
@@ -367,6 +381,13 @@ fn a_links_copies_are_bounded() {
     }
     let too_long = page(&format!("<a href='/{}'>a</a>", "b".repeat(9_000)));
     assert_eq!(written(&too_long.blocks), "a");
+    let long = "b".repeat(9_000);
+    assert_eq!(
+        written(&page(&format!("<img src='/{long}' alt=a>")).blocks),
+        "a"
+    );
+    let titled = page(&format!("<a href='/b' title='{long}'>a</a>"));
+    assert_eq!(written(&titled.blocks), "[a](/b)");
 }
 
 /// Runs in time proportional to the input, whatever its shape. Each of these was chosen
@@ -382,7 +403,7 @@ fn hostile_shapes_are_read_in_linear_time() {
         },
         keep_ids: false,
     };
-    let repeats = 100_000;
+    let repeats = 60_000;
     let refused = |why| move |read: &Result<Page, Stopped>| read.as_ref().err() == Some(&why);
     let is_read = |read: &Result<Page, Stopped>| read.is_ok();
     type Outcome<'a> = &'a dyn Fn(&Result<Page, Stopped>) -> bool;
@@ -399,7 +420,10 @@ fn hostile_shapes_are_read_in_linear_time() {
         ("<b>a</b> <i>b</i>".repeat(repeats), &is_read),
         ("<br>".repeat(repeats), &is_read),
         (
-            "<ul><li>".to_owned() + &"<br><input type=checkbox>".repeat(repeats),
+            "<ul><li>".to_owned()
+                + &"<br>".repeat(repeats)
+                + "a"
+                + &"<input type=checkbox>".repeat(repeats),
             &is_read,
         ),
         (

@@ -202,6 +202,19 @@ impl Drop for Target {
     }
 }
 
+fn say_pasted_as_text(view: &sourceview::View) {
+    let chrome = view
+        .root()
+        .and_downcast::<gtk::ApplicationWindow>()
+        .and_then(|window| crate::winstate::chrome(&window));
+    if let Some(chrome) = chrome {
+        chrome.push_timed_notice(
+            crate::winstate::statusbar::PASTED_AS_TEXT,
+            crate::window::toast::INFO_STATUS_TIME,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,19 +237,6 @@ mod tests {
         let (outcome, consumed) = read(READ_CHUNK * 9, READ_CHUNK);
         assert!(matches!(outcome, Read::PastLimit(_)));
         assert!(consumed <= READ_CHUNK * 2, "read {consumed}");
-    }
-}
-
-fn say_pasted_as_text(view: &sourceview::View) {
-    let chrome = view
-        .root()
-        .and_downcast::<gtk::ApplicationWindow>()
-        .and_then(|window| crate::winstate::chrome(&window));
-    if let Some(chrome) = chrome {
-        chrome.push_timed_notice(
-            crate::winstate::statusbar::PASTED_AS_TEXT,
-            crate::window::toast::INFO_STATUS_TIME,
-        );
     }
 }
 

@@ -347,6 +347,39 @@ mod tests {
         }
     }
 
+    /// Text that is to go must not be copied as text that stays.
+    #[test]
+    fn every_part_of_a_deletion_is_struck_and_nothing_else() {
+        for (md, expected) in [
+            (
+                "{--a **b** c--} d",
+                "<p><del>a </del><strong><del>b</del></strong><del> c</del> d</p>\n",
+            ),
+            (
+                "{--a ^b^ c--} d",
+                "<p><del>a </del><sup><del>b</del></sup><del> c</del> d</p>\n",
+            ),
+            ("{--z--}{--w--}", "<p><del>z</del><del>w</del></p>\n"),
+            ("{~~old~>new~~} t", "<p><del>old</del>new t</p>\n"),
+            (
+                "**a {--b--} c**",
+                "<p><strong>a <del>b</del> c</strong></p>\n",
+            ),
+            (
+                "[l {--k--}](u) `m`",
+                "<p><a href=\"u\">l <del>k</del></a> <code>m</code></p>\n",
+            ),
+            (
+                "| {--h--} | i |\n| - | - |\n| j | é{--k--} |",
+                "<table>\n<thead>\n<tr><th><del>h</del></th><th>i</th></tr>\n</thead>\n\
+                 <tbody>\n<tr><td>j</td><td>é<del>k</del></td></tr>\n</tbody>\n</table>\n",
+            ),
+        ] {
+            let html = copied(md).expect("has HTML");
+            assert_eq!(html.strip_prefix(&preamble()), Some(expected), "{md}");
+        }
+    }
+
     /// Each deletion reads its run of text again, on a keystroke.
     #[test]
     fn a_copy_of_too_many_deletions_offers_text_alone() {
