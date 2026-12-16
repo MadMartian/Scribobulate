@@ -42,6 +42,7 @@ pub(super) fn line_between(
         emphasis: Vec::new(),
         run: None,
         code: None,
+        closed: None,
     };
     line.inlines(inlines, after);
     match place {
@@ -84,6 +85,8 @@ struct Line {
     /// before the first.
     run: Option<(usize, Option<char>)>,
     code: Option<LastCode>,
+    /// Emphasis last closed, outside any other: where it ended, and its marks.
+    closed: Option<(usize, String)>,
 }
 
 /// The last code span written.
@@ -327,7 +330,7 @@ impl Line {
         fits: impl Fn(Option<char>, &str, Option<char>) -> bool,
     ) {
         let joins = self.joins_closed_marks(mark);
-        let (run, code) = (self.run, self.code.clone());
+        let (run, code, closed) = (self.run, self.code.clone(), self.closed.take());
         let start = self.out.len();
         let before = self.before_marks();
         // Written after its mark, so that each part of it sees what will stand before it.
@@ -340,7 +343,7 @@ impl Line {
         let written = self.out.split_off(inner_start);
         self.out.truncate(start);
         // Known by their positions alone, which something else may reach now.
-        (self.run, self.code) = (run, code);
+        (self.run, self.code, self.closed) = (run, code, closed);
 
         let content = written.trim_matches(' ');
         if content.is_empty() {
@@ -352,12 +355,33 @@ impl Line {
         let before = if lead.is_empty() { before } else { Some(' ') };
         let after = if trail.is_empty() { next } else { Some(' ') };
         // Marks that would be read as more of those before them need a space between.
-        if (!joins || !lead.is_empty()) && fits(before, content, after) {
-            let marked = format!("{lead}{mark}{content}{mark}{trail}");
+        let is_apart = !joins || !lead.is_empty() || self.follows_closed(mark, content);
+        if is_apart && fits(before, content, after) {
+            let marked = format!("{lead}{mark}{content}{mark}");
             self.out.push_str(&marked);
+            if mark.starts_with('*') && self.emphasis.len() == 1 && !content.ends_with('*') {
+                self.closed = Some((self.out.len(), mark.to_owned()));
+            }
+            self.out.push_str(trail);
         } else {
             self.inlines(inner, next);
         }
+    }
+
+    /// Whether `mark` before `content` can stand against marks just closed, because the two
+    /// are of different lengths and letters stand either side: of the three stars in
+    /// `**a***b*`, a parser closes with the first two and opens with the last.
+    fn follows_closed(&self, mark: &str, content: &str) -> bool {
+        let Some((end, closed)) = &self.closed else {
+            return false;
+        };
+        let last = self.out.trim_end_matches('*').chars().next_back();
+        *end == self.out.len()
+            && closed != mark
+            && self.emphasis.len() == 1
+            && last.is_some_and(char::is_alphanumeric)
+            && content.starts_with(char::is_alphanumeric)
+            && content.ends_with(char::is_alphanumeric)
     }
 
     /// The character a parser sees before marks written here.
