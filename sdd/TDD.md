@@ -177,6 +177,8 @@
 - **When** it is rendered
 - **Then** the lines flow as **one** line of text, each single newline (a CommonMark *soft break*) rendered as a space, and the text wraps to the width of the pane
 - **And** a *hard break* — two or more trailing spaces, or a backslash, before the newline — still renders as a line break
+- **And** an inline `<br>`, in any spelling HTML allows, is a hard break too, on the page, in an export and in a copy's HTML, and in a table cell as in a paragraph; the newline after the tag adds no space, a tag that ends its block adds nothing, and a copy across one yields the tag as written
+- **And** in a heading a `<br>` shows as a space, and the heading's `#anchor` is the one GitHub gives it (`# Foo<br>Bar` is `#foobar`)
 - **And** a blank line (two newlines) still starts a new, separated paragraph
 - **And** the same holds in every inline context: inside a list item (tight or loose, at the item's content margin — see 2.4a), a blockquote, emphasis or a link, and beside inline code; a setext heading written across two lines renders on one line, and its outline label and `#anchor` read the break as a space (`#foo-bar`), as an export does
 - **And** the export (HTML and PDF) and find over a collapsed disclosure body read a soft break as the same space, so a phrase across one is found and exported as the page shows it
@@ -353,7 +355,7 @@
 - **And** the fallback grouping is established **only** by an enclosing `<picture>`: a `<source>` and an `<img>` (or several `<img>`s) that are **not** wrapped in a `<picture>` render as **independent** images — an ungrouped `<source>` never suppresses a sibling `<img>`
 - **And** each candidate `src` is subject to the **same** "Show Unsafe Images" / document-containment gate as a Markdown image (2.5, 2.7, §14): a remote, escaping, or other-scheme `src` is blocked, and an `onerror`/script attribute is never executed
 - **And** a candidate whose image format the system has no decoder for (e.g. AVIF with no AVIF loader installed) is skipped in favour of the next candidate in its `<picture>`; when a format's decoder **is** installed, that candidate renders; if nothing in the group can be decoded, the broken-image placeholder is shown (with the `<img>` fallback's `src` in its tooltip). WebP, GIF and PNG always decode (2.23a)
-- **And** raw HTML outside the rendered allowlist — `<picture>`/`<source>`/`<img>` plus `<details>`/`<summary>` (2.26) — (e.g. `<script>`, `<iframe>`, `<div>`) continues to be dropped entirely — neither rendered nor shown as literal text (sanitize-by-omission is unchanged)
+- **And** raw HTML outside the rendered allowlist — `<picture>`/`<source>`/`<img>` plus `<details>`/`<summary>` (2.26) and an inline `<br>` (2.20) — (e.g. `<script>`, `<iframe>`, `<div>`) continues to be dropped entirely — neither rendered nor shown as literal text (sanitize-by-omission is unchanged)
 - **And** an animated WebP, GIF or APNG plays, per §27
 
 ### 2.23a A WebP, GIF or PNG shows on every platform
@@ -5024,7 +5026,7 @@ up doing.
 ### 29.11 Copied HTML carries what the reader sees
 - **Given** a selection containing annotations, task items or images
 - **When** it is copied as HTML
-- **Then** annotations contribute their claimed text only, task items show their checked state, images keep their destination as written
+- **Then** annotations contribute their claimed text only, task items begin with ☐ or ☑ so that every application shows their state, images keep their destination as written
 
 ### 29.12 A table survives a round trip
 - **Given** a table copied from the document and pasted into a spreadsheet

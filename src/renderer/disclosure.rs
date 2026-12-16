@@ -495,9 +495,7 @@ pub(crate) fn body_plain_text(body_src: &str) -> String {
     // this copy having omitted it is exactly why it is now one function.
     let scripts = super::BlockScripts::scan(normalized.as_str());
     let mut plain = String::new();
-    for (ev, src) in
-        pulldown_cmark::Parser::new_ext(normalized.as_str(), super::md_options()).into_offset_iter()
-    {
+    for (ev, src) in normalized.parse_with_ranges() {
         match ev {
             Event::Text(t) => scripts.push_rendered_text(src.start, &t, &mut plain),
             // Inline code is literal by definition — a `^` inside a code span IS shown,

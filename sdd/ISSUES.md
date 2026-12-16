@@ -68,9 +68,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [N](#n-a-line-break-written-as-br-is-dropped-joining-the-words-either-side-of-it) | Any | Production | A `<br>` in a document is left out of the preview, exports and copied HTML, so `line<br>break` reads "linebreak"; it is the only way to break a line inside a table cell | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
-| [P](#p-copied-task-lists-lose-their-checkboxes-in-some-applications) | Any | Production | A task list copied into Word or TextEdit arrives as a plain list: both ignore the HTML checkbox, so done and not done look the same | Low |
 | [Q](#q-on-macos-a-paste-of-a-few-megabytes-of-plain-text-freezes-the-window-for-over-a-minute) | Mac | Production | On macOS, pasting 2.5 MB of plain text (30 000 lines) holds the main thread for about 80 s; the same size takes 0.12 s on Linux | Medium |
 
 ## Monitored issues
@@ -390,6 +388,7 @@ deliberately oversized report goes red.
 - run 47996893262 (`master`): pass
 - run 48408404993 (`release/1.1.1`): pass
 - run 48416095273 (`release/1.1.1, packaging`): pass
+- run 49629636900 (`feature/html-clipboard`): pass
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -533,6 +532,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 47996893262 (`master`): pass
 - run 48408404993 (`release/1.1.1`): pass
 - run 48416095273 (`release/1.1.1, packaging`): pass
+- run 49629636900 (`feature/html-clipboard`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -632,6 +632,7 @@ through a test-only seam, so no CI test waits on a Space; the real misreport is 
 - run 47996893262 (`master`): pass
 - run 48408404993 (`release/1.1.1`): pass
 - run 48416095273 (`release/1.1.1, packaging`): pass
+- run 49629636900 (`feature/html-clipboard`): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -719,6 +720,7 @@ can hit it; only the upstream fix closes that.
 - run 47996893262 (`master`): pass
 - run 48408404993 (`release/1.1.1`): pass
 - run 48416095273 (`release/1.1.1, packaging`): pass
+- run 49629636900 (`feature/html-clipboard`): pass
 
 ## L. The XInclude screen's linear-time test sometimes fails under coverage
 
@@ -805,6 +807,7 @@ changed the screen's scans falsifies this entry too.
 - run 47996893262 (`master`): pass
 - run 48408404993 (`release/1.1.1`): pass
 - run 48416095273 (`release/1.1.1, packaging`): pass
+- run 49629636900 (`feature/html-clipboard`): pass
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
@@ -851,20 +854,6 @@ outside presses ourselves (more code, loses the popover's grab).
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
 
-## N. A line break written as `<br>` is dropped, joining the words either side of it
-
-**Severity**: Medium (words are misread, with nothing to show for it)
-
-`line<br>break` shows as "linebreak" in the preview, in an export and in copied HTML, in a
-paragraph and in a table cell alike. Seen in the preview on macOS and in the exporter's output
-on Linux; the raw-HTML code that skips the tag is the same on every platform and older than
-the formatted clipboard. A pasted table writes a cell's line breaks as ` <br>`, with the space
-so that its words stay apart, but the break itself is not shown.
-
-**Mitigation options**: make `<br>` a line break in the raw-HTML allowlist, which the preview,
-the export and the clipboard all read. In a table cell the preview's label must take a second
-line and the PDF's row must grow for it. Covered by the Document Rendering matrix in CAM.md.
-
 ## O. Back from a search returns to a table's top after a scrollbar drag, with history already recorded
 
 **Severity**: Low (the reader lands somewhere other than where they left off; nothing is lost).
@@ -883,18 +872,6 @@ reading line it is read from, appears stale after a scrollbar drag once history 
 macOS and Windows have not been driven.
 
 **Decision** (operator, 2026-12-05): deferred past v1.1.0.
-
-## P. Copied task lists lose their checkboxes in some applications
-
-**Severity**: Low (the Markdown flavour still carries the state)
-
-Task items are copied as `<input type="checkbox">`, which a browser shows. Word and TextEdit on
-macOS ignore the element (macOS seat, 2026-12-15), so the rubric that task items show their
-checked state (TDD 29.11) does not hold there.
-
-**Mitigation options**: write ☐ / ☑ instead of the element in the clipboard's HTML. Every
-application shows a character, but one that understands checkboxes then receives none, and
-`htmlread` would have to read the characters back. Writing both shows two marks in a browser.
 
 ## Q. On macOS a paste of a few megabytes of plain text freezes the window for over a minute
 

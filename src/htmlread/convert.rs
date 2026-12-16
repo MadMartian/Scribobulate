@@ -4,7 +4,7 @@ use super::runs::{Format, LinkTo, Runs};
 use super::style::{self, Style};
 use super::tree::{Element, Node, NodeId, Tree, ROOT};
 use super::{Dropped, Options, Page, Stopped};
-use crate::export::{Block, ImageRef, ImageSource, Inline, ListItem};
+use crate::export::{Block, ImageRef, ImageSource, Inline, ListItem, TASK_DONE, TASK_OPEN};
 use std::rc::Rc;
 
 /// The most an ordered list may start at: CommonMark reads nine digits.
@@ -360,11 +360,10 @@ impl Reader<'_> {
             if is_item {
                 let mut item = Sink::blocks();
                 self.flow(tree.children(id), format, &mut item)?;
-                let task = item.task;
-                items.push(ListItem {
-                    task,
-                    blocks: item.finish(),
-                });
+                let control = item.task;
+                let mut blocks = item.finish();
+                let task = control.or_else(|| take_drawn_checkbox(&mut blocks));
+                items.push(ListItem { task, blocks });
                 continue;
             }
             // Word processors put a nested list beside the item it belongs to, not in it.
@@ -477,6 +476,27 @@ fn checkbox(element: &Element, sink: &mut Sink) {
     if is_checkbox && sink.task.is_none() && sink.blocks.is_empty() && sink.runs.is_blank() {
         sink.task = Some(element.attr("checked").is_some());
     }
+}
+
+/// The state of a checkbox written as a character at the start of an item, which is taken
+/// off the item's text. This application copies a task that way, and so do word processors,
+/// whose own sign for a ticked box is the crossed one.
+fn take_drawn_checkbox(blocks: &mut [Block]) -> Option<bool> {
+    let Some(Block::Paragraph(inlines)) = blocks.first_mut() else {
+        return None;
+    };
+    let Some(Inline::Text { text, .. }) = inlines.first_mut() else {
+        return None;
+    };
+    let mut rest = text.chars();
+    let done = match rest.next()? {
+        TASK_OPEN => false,
+        TASK_DONE | '\u{2612}' => true,
+        _ => return None,
+    };
+    let rest = rest.as_str().strip_prefix(' ')?.to_owned();
+    *text = rest;
+    Some(done)
 }
 
 /// `outer` with what this element's kind and style add or take away. A style is read after

@@ -202,9 +202,19 @@ mod tests {
             Some(
                 "<h1>A</h1>\n<table>\n<thead>\n<tr><th align=\"right\">b</th></tr>\n</thead>\n\
                  <tbody>\n<tr><td align=\"right\"><em>c</em></td></tr>\n</tbody>\n</table>\n\
-                 <ul>\n<li><input type=\"checkbox\" checked disabled> d</li>\n</ul>\n"
+                 <ul>\n<li>\u{2611} d</li>\n</ul>\n"
             )
         );
+    }
+
+    #[test]
+    fn a_line_break_in_a_cell_stays_in_the_cell() {
+        let html = copied("| a |\n| - |\n| b<br>c |\n\nd<br>e").expect("has HTML");
+        assert!(
+            html.contains("<td>b<br style=\"mso-data-placement:same-cell\">c</td>"),
+            "{html}"
+        );
+        assert!(html.contains("<p>d<br>\ne</p>"), "{html}");
     }
 
     #[test]

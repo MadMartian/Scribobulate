@@ -120,7 +120,7 @@ What the presentation stage owns today (read from `html.rs`), and so what the fr
 | Heading `id`, alias anchor `<span>`, decorative band `<img>` | yes | none |
 | Standalone anchor `<span id>` | yes | none |
 | Code block `language-x` class | kept | kept (structural; Slack and others read it) |
-| Task list: `task-list` and `task-list-item` classes, sprite or box marker | yes | native `<input type="checkbox" disabled>` only |
+| Task list: `task-list` and `task-list-item` classes, sprite or box marker | yes | ☐ or ☑ as a character: Word and TextEdit ignore the native control |
 | Table cell alignment classes (`a-l`, `a-c`, `a-r`) | yes, in addition to `align` | `align` attribute only |
 | Annotation claim chip `<span>` with class and id, and the annotation apparatus | yes | the claimed text only |
 | Missing-image `<span>` | yes | the plain `<img>` as written |

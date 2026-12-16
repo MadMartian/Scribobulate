@@ -39,8 +39,7 @@ pub(super) fn line(inlines: &[Inline], place: Place) -> String {
 const HARD_BREAK: &str = "\\\n";
 
 /// A cell's line break. A table row is one line, so this is the only spelling there is;
-/// the space keeps the words apart where the tag is not read, as in this application's
-/// own preview.
+/// the space keeps the words apart in a tool that does not read the tag.
 const CELL_BREAK: &str = " <br>";
 
 pub(super) struct Line {

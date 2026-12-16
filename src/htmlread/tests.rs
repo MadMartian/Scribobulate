@@ -139,6 +139,18 @@ fn a_checkbox_makes_a_task_only_at_the_start_of_an_item() {
 }
 
 #[test]
+fn a_checkbox_drawn_as_a_character_makes_a_task_only_at_the_start_of_an_item() {
+    assert_eq!(
+        markdown(
+            "<ul><li>\u{2611} a</li><li><p><span>\u{2610}</span>&nbsp;<b>b</b></p></li>\
+             <li>\u{2612} c</li><li>d \u{2611} e</li><li>\u{2611}f</li></ul>\
+             <p>\u{2611} g</p>"
+        ),
+        "- [x] a\n- [ ] **b**\n- [x] c\n- d \u{2611} e\n- \u{2611}f\n\n\u{2611} g"
+    );
+}
+
+#[test]
 fn code_keeps_its_lines_and_its_language() {
     assert_eq!(
         markdown("<pre><code class='hl language-rust'>\nif a &lt; b {\n  c\n}\n</code></pre>"),

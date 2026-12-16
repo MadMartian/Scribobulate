@@ -94,6 +94,10 @@ impl Presentation for Themed<'_> {
         task_marker_html(self.theme, checked, self.uris)
     }
 
+    fn cell_break(&self) -> &'static str {
+        super::structure::BREAK
+    }
+
     fn cell_attrs(&self, align: Option<&Align>) -> &'static str {
         match align {
             // An unaligned column is flush left (TDD 2.2d) and must SAY so: a browser's

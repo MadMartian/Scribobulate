@@ -6,11 +6,15 @@
 //! can differ only in what those points answer.
 
 use crate::annotate::ClaimStyle;
-use crate::export::{Align, Block, ImageRef, ImageSource, Inline, ListItem};
+use crate::export::{Align, Block, ImageRef, ImageSource, Inline, ListItem, TASK_DONE, TASK_OPEN};
 use std::fmt::Write as _;
 
-/// What a look adds to the structure. **Every default adds nothing**, so a fixed point
-/// added later leaves the clipboard fragment as it was until somebody decides otherwise.
+/// A line break in running text.
+pub(super) const BREAK: &str = "<br>\n";
+
+/// What a look adds to the structure. **The defaults are the clipboard's plain form**, which
+/// adds nothing but what a receiving application needs to show what the reader saw; the
+/// exported file states its own answers in `themed`.
 pub(super) trait Presentation {
     /// Attributes for a heading's opening tag, with their leading space.
     fn heading_attrs(&self, _id: &str, _out: &mut String) {}
@@ -34,9 +38,18 @@ pub(super) trait Presentation {
         ""
     }
 
-    /// What stands in for a task item's checkbox; `None` for the native control.
-    fn task_marker(&self, _checked: bool) -> Option<String> {
-        None
+    /// What stands in for a task item's checkbox; `None` for the native control. Plain
+    /// output states a character: Word and TextEdit ignore the control, which leaves done
+    /// and not done looking the same, and every application shows a character.
+    fn task_marker(&self, checked: bool) -> Option<String> {
+        Some(if checked { TASK_DONE } else { TASK_OPEN }.to_string())
+    }
+
+    /// A line break inside a table cell. Excel takes a bare `<br>` there as the start of
+    /// another row, which would put every later row one out; this property is its own way
+    /// of saying the text stays in the cell, and everything else ignores it.
+    fn cell_break(&self) -> &'static str {
+        "<br style=\"mso-data-placement:same-cell\">"
     }
 
     /// Attributes for a table cell. An unaligned column says nothing here: a receiving
@@ -223,7 +236,7 @@ fn table_html(
         out.push_str("<thead>\n<tr>");
         for (i, cell) in head.iter().enumerate() {
             let _ = write!(out, "<th{}>", look.cell_attrs(aligns.get(i)));
-            inlines_html(cell, look, out);
+            cell_html(cell, look, out);
             out.push_str("</th>");
         }
         out.push_str("</tr>\n</thead>\n");
@@ -234,7 +247,7 @@ fn table_html(
             out.push_str("<tr>");
             for (i, cell) in row.iter().enumerate() {
                 let _ = write!(out, "<td{}>", look.cell_attrs(aligns.get(i)));
-                inlines_html(cell, look, out);
+                cell_html(cell, look, out);
                 out.push_str("</td>");
             }
             out.push_str("</tr>\n");
@@ -242,6 +255,14 @@ fn table_html(
         out.push_str("</tbody>\n");
     }
     out.push_str("</table>\n");
+}
+
+/// A cell's content. Every text in it is escaped, so [`BREAK`] there is only ever one this
+/// module wrote.
+fn cell_html(cell: &[Inline], look: &dyn Presentation, out: &mut String) {
+    let mut html = String::new();
+    inlines_html(cell, look, &mut html);
+    out.push_str(&html.replace(BREAK, look.cell_break()));
 }
 
 fn inlines_html(inlines: &[Inline], look: &dyn Presentation, out: &mut String) {
@@ -257,7 +278,7 @@ fn inlines_html(inlines: &[Inline], look: &dyn Presentation, out: &mut String) {
             Inline::Superscript(v) => wrap(out, "sup", v, look),
             Inline::Subscript(v) => wrap(out, "sub", v, look),
             Inline::Highlight(v) => wrap(out, "mark", v, look),
-            Inline::Break => out.push_str("<br>\n"),
+            Inline::Break => out.push_str(BREAK),
             Inline::Anchor(name) => look.anchor(name, out),
             Inline::Link { href, title, inner } => {
                 let t = title

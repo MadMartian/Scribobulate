@@ -408,7 +408,8 @@ fn cell_trees(md: &str) -> Vec<SourceMap> {
     let mut evs: Vec<RawEv> = Vec::new();
     let mut off = 0i32;
     let scripts = std::rc::Rc::new(crate::renderer::BlockScripts::scan(md));
-    for (ev, src) in Parser::new_ext(md, crate::renderer::md_options()).into_offset_iter() {
+    let events = Parser::new_ext(md, crate::renderer::md_options()).into_offset_iter();
+    for (ev, src) in crate::renderer::read_break_tags(events) {
         let kind = classify(&ev);
         match &ev {
             Event::Start(Tag::TableCell) => {
@@ -442,6 +443,16 @@ fn cell_trees(md: &str) -> Vec<SourceMap> {
         }
     }
     maps
+}
+
+/// A break is one character of the cell's label, so what follows it maps as it did.
+#[test]
+fn a_cell_copies_across_a_break_tag_as_written() {
+    let md = "| h |\n|---|\n| one<br>**two** |";
+    let cells = cell_trees(md);
+    assert_eq!(resolve_cell(&cells[1], md, 0, 7), "one<br>**two**");
+    assert_eq!(resolve_cell(&cells[1], md, 4, 7), "two");
+    assert_eq!(resolve_cell(&cells[1], md, 1, 5), "ne<br>**t**");
 }
 
 #[test]
