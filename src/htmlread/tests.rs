@@ -453,12 +453,18 @@ fn hostile_shapes_are_read_in_linear_time() {
     let is_read = |read: &Result<Page, Stopped>| read.is_ok();
     type Outcome<'a> = &'a dyn Fn(&Result<Page, Stopped>) -> bool;
     let too_deep = refused(Stopped::TooDeep);
-    let shapes: [(String, Outcome); 12] = [
+    let shapes: [(String, Outcome); 13] = [
         ("<!-- a -->".repeat(repeats), &is_read),
         ("</x>".repeat(repeats), &is_read),
         // Many stray close tags, with as many elements open to look through.
         ("<i>".repeat(repeats) + &"</x>".repeat(repeats), &too_deep),
         ("<p>a".repeat(repeats), &is_read),
+        // Drawn items within one another, each with all the rest to look through.
+        (
+            "<div style='mso-list:l0 level1'>".repeat(60)
+                + &format!("<i style='{}'>a</i>", "a:b;".repeat(repeats * 10)),
+            &is_read,
+        ),
         ("&amp".repeat(repeats), &is_read),
         ("&a;&eacute;".repeat(repeats * 12), &is_read),
         ("a & b < c > d ".repeat(repeats), &is_read),

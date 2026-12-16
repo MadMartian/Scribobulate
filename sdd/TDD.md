@@ -4973,7 +4973,7 @@ up doing.
 
 ### 29.1 Pasting structured content converts it to Markdown
 - **Given** the clipboard declares HTML with structure Markdown can express (headings, emphasis, links, lists, tables, quotes, code)
-- **When** the reader pastes into the editor outside a code block
+- **When** the reader pastes into the editor outside code
 - **Then** the Markdown equivalent is inserted at the caret as one undo step, separated from surrounding text so it parses as intended
 
 ### 29.2 Pasting a spreadsheet table of any shape
@@ -4992,7 +4992,7 @@ up doing.
 - **Then** the document renders that text literally, and no annotation is created
 
 ### 29.5 Plain-text paste is untouched
-- **Given** a clipboard that declares only plain text, whatever the text looks like (including tab-separated columns or Markdown syntax), or the caret is inside a code block, fenced or indented
+- **Given** a clipboard that declares only plain text, whatever the text looks like (including tab-separated columns or Markdown syntax), or the caret is inside code: a block, fenced or indented, or inline
 - **When** the reader pastes
 - **Then** the text is inserted exactly as it is today, including between Scribobulate's own buffers
 

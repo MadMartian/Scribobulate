@@ -8,13 +8,14 @@
 
 pub(crate) mod cfhtml;
 
+use crate::annotate::{self, Standing};
 use crate::export::{Block, Inline};
 use crate::htmlread::{self, Limits, Options, Stopped};
 use crate::limits::{
     MAX_CLIPBOARD_HTML_BYTES, MAX_CLIPBOARD_HTML_DEPTH, MAX_CLIPBOARD_HTML_NODES,
     MAX_CLIPBOARD_LINK_BYTES, MAX_CLIPBOARD_MARKDOWN_BYTES, MAX_COPIED_MARKDOWN_BYTES,
 };
-use crate::mdwrite::Place;
+use crate::mdwrite::{Code, Place};
 use crate::winstate::statusbar::LineEndings;
 
 /// Who wrote the HTML, as it declares it.
@@ -184,20 +185,12 @@ impl Markdown {
     pub(crate) fn placed(&self, before: &str, after: &str, endings: LineEndings) -> String {
         let mut out = String::new();
         if let Some(phrase) = &self.phrase {
-            let beside = |c: Option<char>| c.filter(|c| !c.is_whitespace());
-            let text = crate::mdwrite::phrase(
-                beside(before.chars().next_back()),
-                phrase,
-                beside(after.chars().next()),
-                place_between(before, after),
-            );
-            if joins(before, &text) {
-                out.push(' ');
+            let mut written = phrase_between(before, phrase, after, Code::AsCode);
+            // Outside code there is nothing for what stands around it to undo.
+            if self.text.contains(['`', '$']) && !holds(before, &written, after, phrase) {
+                written = phrase_between(before, phrase, after, Code::AsText);
             }
-            out.push_str(&text);
-            if joins(&text, after) {
-                out.push(' ');
-            }
+            out = written;
         } else {
             out.push_str(&"\n".repeat(blank_line_before(before)));
             out.push_str(&self.text);
@@ -210,35 +203,67 @@ impl Markdown {
     }
 }
 
-/// What the line between `before` and `after` is, which decides how a phrase is written
-/// there: a pipe would end a cell, and a line break a heading or a row.
-fn place_between(before: &str, after: &str) -> Place {
-    let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
-    let line = &before[line_start..];
-    let text = line.trim_start_matches(' ');
-    let marks = text.bytes().take_while(|b| *b == b'#').count();
-    if line.len() - text.len() < 4
-        && (1..=6).contains(&marks)
-        && text[marks..].starts_with([' ', '\t'])
-    {
-        return Place::Heading;
-    }
-    let rest = after.split('\n').next().unwrap_or_default();
-    // Only a row needs the parser, which alone knows whether a line of pipes is one.
-    let is_row = (line.contains('|') || rest.contains('|'))
-        && crate::annotate::is_table_row(&format!("{before}{after}"), line_start);
-    if is_row {
-        Place::Cell
-    } else {
-        Place::Paragraph
-    }
+/// `phrase` written to stand between `before` and `after`: a pipe would end a cell, and a
+/// line break a heading or a row.
+fn phrase_between(before: &str, phrase: &[Inline], after: &str, code: Code) -> String {
+    // Asked of a character there: a caret at the end of a line is past everything on it.
+    let standing = annotate::standing_at(&format!("{before}x{after}"), before.len());
+    let place = match standing {
+        Standing::TableRow => Place::Cell,
+        Standing::Heading => Place::Heading,
+        Standing::Paragraph | Standing::Code => Place::Paragraph,
+    };
+    let beside = |c: Option<char>| c.filter(|c| !c.is_whitespace());
+    let text = crate::mdwrite::phrase(
+        beside(before.chars().next_back()),
+        phrase,
+        beside(after.chars().next()),
+        place,
+        code,
+    );
+    let space = |joins| if joins { " " } else { "" };
+    let (lead, tail) = (space(joins(before, &text)), space(joins(&text, after)));
+    format!("{lead}{text}{tail}")
+}
+
+/// Whether `written`, put between `before` and `after`, is read as `phrase` and changes
+/// nothing around it. A backtick or a `$` that already stands there may pair with one of
+/// its own, and leave what either holds as live text.
+fn holds(before: &str, written: &str, after: &str, phrase: &[Inline]) -> bool {
+    let whole = format!("{before}{written}{after}");
+    let range = before.len()..before.len() + written.len();
+    let count = |source: &str| annotate::extract(source).annotations.len();
+    let same = |a: &str, b: &str| a.split_whitespace().eq(b.split_whitespace());
+    same(&annotate::code_within(&whole, &range), &code_of(phrase))
+        && same(
+            &annotate::code_within(&whole, &(range.end..whole.len())),
+            &annotate::code_within(
+                &format!("{before}{after}"),
+                &(before.len()..before.len() + after.len()),
+            ),
+        )
+        && count(&whole) == count(&format!("{before}{after}"))
+}
+
+/// What the inline code of `inlines` holds, one piece after another.
+fn code_of(inlines: &[Inline]) -> String {
+    let code = inlines.iter().map(|inline| match inline {
+        Inline::Code { text, .. } => text.clone(),
+        other => other
+            .nested()
+            .map(|inner| code_of(inner))
+            .unwrap_or_default(),
+    });
+    code.collect()
 }
 
 /// Whether `text` straight after `before` would be read as something neither is: a link
-/// after `!` is an image, some marks after a brace are a review annotation, and two code
-/// spans are one.
+/// after `!` is an image, some marks after a brace are a review annotation, two code spans
+/// are one, and a backslash takes the meaning of the mark after it.
 fn joins(before: &str, text: &str) -> bool {
-    before.ends_with('!') && text.starts_with('[')
+    let backslashes = before.len() - before.trim_end_matches('\\').len();
+    !backslashes.is_multiple_of(2) && text.starts_with(|c: char| c.is_ascii_punctuation())
+        || before.ends_with('!') && text.starts_with('[')
         || before.ends_with('`') && text.starts_with('`')
         || before.ends_with('{') && text.starts_with(['=', '~', '+', '-', '>'])
 }
@@ -526,6 +551,48 @@ mod tests {
             let placed = inserted(html).placed(before, after, LineEndings::Lf);
             assert_eq!(placed, expected, "{before:?} | {after:?}");
         }
+    }
+
+    /// What already stands around the caret can pair with a mark of pasted code, and what
+    /// the page showed as code would then be live.
+    #[test]
+    fn pasted_code_stays_inert_whatever_stands_around_it() {
+        let table = "| h |\n| - |\n";
+        let quoted = "> | h |\n> | - |\n> | ";
+        let hostile = "<code>a$ | {&gt;&gt;c&lt;&lt;} {--d--} [e](https://x.example)</code>";
+        let under = format!("{table}| ");
+        for (before, after) in [
+            ("costs $5 and ", ""),
+            ("costs $", " more $"),
+            (under.as_str(), ""),
+            (table, ""),
+            (quoted, " |"),
+            ("C:\\", ""),
+            ("it`s ", ""),
+            ("a ", " it`s"),
+            ("`a`", "`b`"),
+            ("> # ", ""),
+        ] {
+            let written = inserted(hostile).placed(before, after, LineEndings::Lf);
+            let whole = format!("{before}{written}{after}");
+            assert!(annotate::extract(&whole).annotations.is_empty(), "{whole}");
+            let read = crate::export::doc::build_for_clipboard(&whole).expect("shallow");
+            assert!(!format!("{:?}", read.blocks).contains("href"), "{whole}");
+        }
+        // A `$` that arrives does it to code that is there.
+        let written = inserted("US$").placed("", "`a$ {>>b<<}`", LineEndings::Lf);
+        assert_eq!(written, "US\\$");
+        // Where nothing threatens it, it is code.
+        let code = inserted("<code>cat x | wc</code>");
+        assert_eq!(code.placed("run ", " now", LineEndings::Lf), "`cat x | wc`");
+        assert_eq!(code.placed(&under, "", LineEndings::Lf), "`cat x \\| wc`");
+        assert_eq!(
+            code.placed("costs $5: ", "", LineEndings::Lf),
+            "`cat x | wc`"
+        );
+        // Nor does a line break leave a quoted heading.
+        let broken = inserted("a<br>b").placed("> # ", "", LineEndings::Lf);
+        assert_eq!(broken, "a b");
     }
 
     /// What other applications put on a clipboard, and pages written to be awkward. Each is

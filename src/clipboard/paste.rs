@@ -82,7 +82,7 @@ fn finish(view: &sourceview::View, target: &Target, as_text: &Cell<bool>, outcom
 }
 
 /// Whether this paste is one to convert, from what can be known without reading it: the
-/// view takes text, the caret is not in a code block, and HTML is offered by someone else.
+/// view takes text, the caret is not in code, and HTML is offered by someone else.
 ///
 /// `is_local` is only the cheap first answer to "someone else". It goes false for this
 /// application's own copy on macOS, so the copy also says whose it is
@@ -102,7 +102,20 @@ fn offers_foreign_html(view: &sourceview::View) -> bool {
         Some((start, _)) => start,
         None => buffer.iter_at_mark(&buffer.get_insert()),
     };
-    !is_in_code(&buffer, &caret)
+    !is_in_code(&buffer, &caret) && !is_in_inline_code(&buffer, &caret)
+}
+
+/// Whether text put at `at` would be inside inline code.
+fn is_in_inline_code(buffer: &gtk::TextBuffer, at: &gtk::TextIter) -> bool {
+    let (first, last) = buffer.bounds();
+    let before = crate::saferizer::BufferText::of_range(buffer, &first, at);
+    let paragraph = before.as_str().rsplit("\n\n").next().unwrap_or_default();
+    if !paragraph.contains('`') {
+        return false;
+    }
+    let after = crate::saferizer::BufferText::of_range(buffer, at, &last);
+    let probe = format!("{}x{}", before.as_str(), after.as_str());
+    crate::annotate::standing_at(&probe, before.as_str().len()) == crate::annotate::Standing::Code
 }
 
 /// Whether `at` is inside a code block, whose text is nobody's markup.
@@ -408,6 +421,20 @@ mod gtk_integration_tests {
         view.set_buffer(Some(&buffer));
         finish(&view, &target, &as_text, &outcome);
         assert_eq!(text_of(&buffer), "one **a**");
+        window.destroy();
+    }
+
+    /// Between two backticks the reader is writing code, and what arrives is its text.
+    #[cfg(target_os = "linux")]
+    #[gtktest::test]
+    fn a_paste_into_inline_code_is_text() {
+        let (buffer, view, window) = editor("a `` b", Holds::Document);
+        let _other = offered_by_another(&view, &provider("c {--d--}", "<b>c {--d--}</b>"));
+        buffer.place_cursor(&buffer.iter_at_offset(3));
+        view.emit_paste_clipboard();
+        until(Clock::Idle, "the text to land", || {
+            text_of(&buffer) == "a `c {--d--}` b"
+        });
         window.destroy();
     }
 

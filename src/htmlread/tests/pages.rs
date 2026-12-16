@@ -177,3 +177,60 @@ fn a_random_page_keeps_its_words_and_gains_nothing() {
         assert!(pages > PAGES / 50, "only {pages} pages hold {what}");
     }
 }
+
+/// A phrase pasted where something already stands, some of which could pair with a mark of
+/// its own. The document has no more annotations, links or code than it had.
+#[test]
+fn a_random_phrase_disturbs_nothing_it_is_pasted_beside() {
+    use crate::htmlclip::{pasted, Pasted};
+    use crate::winstate::statusbar::LineEndings;
+    const AROUND: [(&str, &str); 16] = [
+        ("", ""),
+        ("a ", " b"),
+        ("a", "b"),
+        ("costs $5 and ", " or $6"),
+        ("costs $", ""),
+        ("it`s ", ""),
+        ("", " it`s"),
+        ("`a`", "`b`"),
+        ("", "`a$ {>>b<<}`"),
+        ("C:\\", ""),
+        ("## ", "\nb"),
+        ("> # ", ""),
+        ("| h |\n| - |\n| ", " |\n| b |"),
+        ("| h |\n| - |\n", "\n"),
+        ("> | h |\n> | - |\n> | ", " |"),
+        ("- a\n- ", "\n- b"),
+    ];
+    const WRAPS: [(&str, &str); 6] = [
+        ("", ""),
+        ("<code>", "</code>"),
+        ("<code><b>", "</b></code>"),
+        ("<mark>", "</mark>"),
+        ("<b>", "</b>"),
+        ("<s><code>", "</code></s>"),
+    ];
+    let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
+    let mut placed = 0;
+    for _ in 0..3_000 {
+        let mut html = String::new();
+        for _ in 0..1 + dice.roll(4) {
+            let (open, close) = WRAPS[dice.roll(WRAPS.len())];
+            let text = HOSTILE[dice.roll(HOSTILE.len())];
+            let _ = write!(html, "{open}{text}{}{close}", ["", "c", " "][dice.roll(3)]);
+        }
+        let Pasted::Insert(markdown) = pasted(html.as_bytes()) else {
+            continue;
+        };
+        let (before, after) = AROUND[dice.roll(AROUND.len())];
+        let written = markdown.placed(before, after, LineEndings::Lf);
+        let whole = format!("{before}{written}{after}");
+        let case = || format!("{html} in {before:?}, {after:?}\n--- became ---\n{whole}");
+        let annotations = &crate::annotate::extract(&whole).annotations;
+        assert!(annotations.is_empty(), "an annotation, {}", case());
+        let model = format!("{:?}", build_for_clipboard(&whole).expect("shallow").blocks);
+        assert!(!model.contains("href: "), "a link, {}", case());
+        placed += 1;
+    }
+    assert!(placed > 2_000, "only {placed} were pasted");
+}

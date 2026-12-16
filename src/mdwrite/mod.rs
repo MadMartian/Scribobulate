@@ -23,7 +23,7 @@ mod inline;
 mod tests;
 
 use crate::export::{Align, Block, Inline, ListItem};
-pub(crate) use inline::Place;
+pub(crate) use inline::{Code, Place};
 
 /// The Markdown would be longer than the caller allows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,8 +60,9 @@ pub(crate) fn phrase(
     inlines: &[Inline],
     after: Option<char>,
     place: Place,
+    code: Code,
 ) -> String {
-    inline::line_between(before, inlines, after, place)
+    inline::line_between(before, inlines, after, place, code)
 }
 
 fn within(limit: usize, written: &str) -> Result<(), TooLong> {

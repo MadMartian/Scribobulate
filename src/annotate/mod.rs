@@ -30,7 +30,7 @@ mod written;
 
 #[cfg(test)]
 pub(crate) use landing::Slot;
-pub(crate) use landing::{code_blocks, is_table_row, CodeBlock, Landing};
+pub(crate) use landing::{code_blocks, code_within, standing_at, CodeBlock, Landing, Standing};
 pub(crate) use mutate::{
     edit_comment, insert_follow_up, insert_landed_point, insert_or_extend_highlight,
     merged_comment_for, remove_annotation,

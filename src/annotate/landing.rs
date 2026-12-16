@@ -232,18 +232,71 @@ pub(crate) struct CodeBlock {
     pub(crate) code_end: Option<usize>,
 }
 
-/// Whether the line of `source` that starts at byte `line_start` is a row of a table.
-pub(crate) fn is_table_row(source: &str, line_start: usize) -> bool {
-    let line = source.get(line_start..).unwrap_or_default();
-    let at = line_start + (line.len() - line.trim_start().len());
+/// What a piece of text stands in, as the page shows it. The innermost, of those that
+/// decide how something put there has to be written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    Paragraph,
+    Heading,
+    TableRow,
+    /// Inline code, or a code block.
+    Code,
+}
+
+/// What the character of `source` at byte `at` stands in.
+pub(crate) fn standing_at(source: &str, at: usize) -> Standing {
+    let mut standing = Standing::Paragraph;
+    for (ev, r) in events_as_shown(source) {
+        if !r.contains(&at) {
+            continue;
+        }
+        standing = match ev {
+            ShownAs::Code => return Standing::Code,
+            ShownAs::Row => Standing::TableRow,
+            ShownAs::Heading => Standing::Heading,
+        };
+    }
+    standing
+}
+
+/// What the code spans that begin within `range` of `source` hold, one after another.
+pub(crate) fn code_within(source: &str, range: &Range<usize>) -> String {
     let written = super::written::as_written(source);
     let from = written.body_from;
     let body = crate::renderer::NormalizedMd::new(&written.text[from..]);
-    let mut events = body.parse_as_written().into_offset_iter();
-    events.any(|(ev, r)| {
-        matches!(ev, Event::Start(Tag::TableHead | Tag::TableRow))
-            && (r.start + from..r.end + from).contains(&at)
-    })
+    let mut out = String::new();
+    for (ev, r) in body.parse_with_ranges() {
+        if let Event::Code(text) = ev {
+            if range.contains(&(r.start + from)) {
+                out.push_str(&text);
+            }
+        }
+    }
+    out
+}
+
+enum ShownAs {
+    Code,
+    Row,
+    Heading,
+}
+
+/// Where `source` holds what [`Standing`] tells apart, outermost first.
+fn events_as_shown(source: &str) -> Vec<(ShownAs, Range<usize>)> {
+    let written = super::written::as_written(source);
+    let from = written.body_from;
+    let body = crate::renderer::NormalizedMd::new(&written.text[from..]);
+    let shown = body.parse_with_ranges().filter_map(|(ev, r)| {
+        let kind = match ev {
+            Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => ShownAs::Code,
+            Event::Start(Tag::TableHead | Tag::TableRow) => ShownAs::Row,
+            Event::Start(Tag::Heading { .. }) => ShownAs::Heading,
+            // dispatch-selector: nothing else decides how text is written.
+            _ => return None,
+        };
+        Some((kind, r.start + from..r.end + from))
+    });
+    shown.collect()
 }
 
 /// The code blocks of `source`, as the page shows it: front matter holds none, and

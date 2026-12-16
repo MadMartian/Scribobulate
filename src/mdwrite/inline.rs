@@ -11,9 +11,17 @@ pub(crate) enum Place {
     Cell,
 }
 
+/// How inline code is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Code {
+    AsCode,
+    /// As escaped text, `$` as well, so that nothing in it depends on being read as code.
+    AsText,
+}
+
 /// Write `inlines` as they read in `place`, on lines of their own.
 pub(super) fn line(inlines: &[Inline], place: Place) -> String {
-    line_between(None, inlines, None, place)
+    line_between(None, inlines, None, place, Code::AsCode)
 }
 
 /// The same, where `before` and `after` already stand on the line either side of them.
@@ -22,10 +30,12 @@ pub(super) fn line_between(
     inlines: &[Inline],
     after: Option<char>,
     place: Place,
+    code: Code,
 ) -> String {
     let mut line = Line {
         before,
-        escapes_dollars: may_lose_code(inlines),
+        writes_code: code == Code::AsCode,
+        escapes_dollars: code == Code::AsText || may_lose_code(inlines),
         out: String::new(),
         place,
         tight: false,
@@ -58,6 +68,7 @@ const CELL_BREAK: &str = " <br>";
 struct Line {
     /// What stands on the line already.
     before: Option<char>,
+    writes_code: bool,
     /// The annotation scan reads mathematics, so a `$` in text would pair with another past
     /// the start of some code, and what that code holds would be live text.
     escapes_dollars: bool,
@@ -100,6 +111,7 @@ impl Line {
     fn inline(&mut self, inline: &Inline, next: Option<char>) {
         match inline {
             Inline::Text { text, .. } => self.text(text),
+            Inline::Code { text, .. } if !self.writes_code => self.text(text),
             Inline::Code { text, .. } => self.code(text),
             Inline::Emphasis(inner) => self.emphasised("*", inner, next),
             Inline::Strong(inner) => self.emphasised("**", inner, next),

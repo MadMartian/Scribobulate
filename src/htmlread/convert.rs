@@ -464,9 +464,16 @@ impl Reader<'_> {
             Some(marker) => preformatted(tree, &marker.children, &mut text),
             // It may stand inside the item's own formatting.
             None => {
+                // An item within has a marker of its own, and is asked for it in its turn:
+                // without that, each level would search all the levels below it.
+                let is_item = |id| {
+                    matches!(tree.node(id), Node::Element(e)
+                    if matches!(e.style().drawn_list, Some(DrawnList::Item(_))))
+                };
                 return ids
                     .iter()
-                    .find_map(|&id| self.drawn_start(tree.children(id)))
+                    .filter(|&&id| !is_item(id))
+                    .find_map(|&id| self.drawn_start(tree.children(id)));
             }
         }
         let mark = text

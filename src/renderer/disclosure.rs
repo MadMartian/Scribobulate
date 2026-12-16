@@ -98,6 +98,14 @@ pub(crate) enum DetailsTag {
     Text { at: usize, text: String },
 }
 
+/// Widen `range` to hold `run` as well.
+fn extend(range: &mut Option<std::ops::Range<usize>>, run: &std::ops::Range<usize>) {
+    *range = Some(match range.take() {
+        Some(held) => held.start.min(run.start)..held.end.max(run.end),
+        None => run.clone(),
+    });
+}
+
 /// Scan a raw-HTML fragment for the ordered disclosure tag stream.
 ///
 /// Every consumer of raw HTML calls **this**, never its own tag walk — the preview
@@ -378,17 +386,15 @@ pub(crate) fn scan_document(md: &str, show: Show) -> Vec<DisclosureSpan> {
                     match tag {
                         DetailsTag::Text { at, ref text } => {
                             let run = range.start + at..range.start + at + text.len();
-                            for &i in &open_stack {
-                                // A frame opened in an EARLIER block takes the
-                                // block-to-block range instead, so this text is not
-                                // its body.
-                                if spans[i].start != range.start {
-                                    continue;
+                            // Only the innermost: what it holds is handed to the frame
+                            // around it when it closes, so that text in many open
+                            // frames is not written to each. A frame opened in an
+                            // EARLIER block takes the block-to-block range instead, so
+                            // this text is not its body.
+                            if let Some(&i) = open_stack.last() {
+                                if spans[i].start == range.start {
+                                    extend(&mut literal[i], &run);
                                 }
-                                literal[i] = Some(match literal[i].clone() {
-                                    Some(prev) => prev.start.min(run.start)..prev.end.max(run.end),
-                                    None => run.clone(),
-                                });
                             }
                         }
                         DetailsTag::DetailsOpen { open, at } => {
@@ -409,6 +415,12 @@ pub(crate) fn scan_document(md: &str, show: Show) -> Vec<DisclosureSpan> {
                             // underflowing — malformed input is reported, not
                             // judged (rubric 2.26d).
                             if let Some(i) = open_stack.pop() {
+                                let around = open_stack.last().copied();
+                                if let (Some(outer), Some(run)) = (around, literal[i].clone()) {
+                                    if spans[outer].start == range.start {
+                                        extend(&mut literal[outer], &run);
+                                    }
+                                }
                                 // Opened in THIS block: unspaced, so the body is the
                                 // literal text the block itself carries.
                                 spans[i].body = Some(if spans[i].start == range.start {
@@ -837,6 +849,33 @@ mod tests {
             scan_disclosure_tags("<details><summary>Q&amp;A &lt; 4</summary></details>")
                 .contains(&DetailsTag::SummaryText("Q&A < 4".into()))
         );
+    }
+
+    /// Text is given to the innermost open disclosure alone, and reaches those around it as
+    /// each closes.
+    #[test]
+    fn text_in_many_disclosures_is_scanned_at_once_and_still_belongs_to_each() {
+        let md = "<details>a<details>b</details>c<details>d</details></details>";
+        let bodies: Vec<_> = super::scan_document(md, super::Show::AsDisclosure)
+            .into_iter()
+            .map(|span| span.body.map(|body| &md[body]))
+            .collect();
+        assert_eq!(
+            bodies,
+            [
+                Some("a<details>b</details>c<details>d"),
+                Some("b"),
+                Some("d")
+            ]
+        );
+        let start = std::time::Instant::now();
+        let many = "<details>x".repeat(60_000);
+        assert_eq!(
+            super::scan_document(&many, super::Show::AsDisclosure).len(),
+            60_000
+        );
+        let took = start.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
     }
 
     #[test]
