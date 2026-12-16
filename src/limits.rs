@@ -173,12 +173,14 @@ pub(crate) const MAX_CLIPBOARD_HTML_DEPTH: usize = 128;
 /// 44 ms.
 pub(crate) const MAX_COPIED_MARKDOWN_BYTES: usize = 1024 * 1024;
 
-/// The most deletions a copied selection may suggest and still be offered as HTML. Past it
-/// the copy offers its Markdown alone.
+/// How much text placing a copied selection's suggested deletions may read, in bytes. Past
+/// it the copy offers its Markdown alone.
 ///
-/// Each is placed by reading the run of text it is in, so many in one long run cost their
-/// square.
-pub(crate) const MAX_COPIED_DELETIONS: usize = 500;
+/// Placing one reads the whole run of text it is in, so a document of ordinary paragraphs
+/// stays far below this whatever it suggests, and many deletions in one long run would
+/// otherwise cost their square. **Measured** (Linux x86-64, optimised build) at up to
+/// 12 ns per byte, where the run is all superscripts.
+pub(crate) const MAX_COPIED_DELETION_READS: usize = 32 * 1024 * 1024;
 
 /// Maximum size of a LOCAL image file [`crate::imagedecode`] will read, in bytes.
 ///

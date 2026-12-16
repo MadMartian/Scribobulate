@@ -178,7 +178,7 @@ pub(super) struct Reader<'a> {
     pub(super) options: &'a Options,
     dropped: Dropped,
     generator: Option<String>,
-    /// Table cells made so far, spans expanded.
+    /// Table cells made so far, spans expanded, and lines of code in them.
     pub(super) cells: usize,
     links: Rc<LinkBudget>,
 }
@@ -242,13 +242,22 @@ impl Reader<'_> {
             Construct::Image => self.image(element, &format, sink),
             Construct::LineBreak => sink.runs.line_break(&format),
             Construct::Checkbox => checkbox(element, sink),
-            Construct::Link => return self.link(element, &format, sink),
+            Construct::Link => {
+                let format = self.linked(element, &format);
+                return self.flow(children, &format, sink);
+            }
             Construct::Transparent | Construct::Inline(_) => {
                 self.note_generator(element);
                 return self.flow(children, &format, sink);
             }
-            _ if is_code && sink.one_line && !self.holds_destination(children) => {
-                self.code_in_line(element, &format, sink);
+            _ if is_code && sink.one_line => {
+                let format = Format {
+                    code: true,
+                    ..format
+                };
+                sink.runs.boundary();
+                self.code_in_line(children, &format, sink)?;
+                sink.runs.boundary();
             }
             // Markdown has no block inside a line, so there each is its content alone.
             _ if sink.one_line => return self.group(children, &format, sink),
@@ -305,7 +314,8 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn link(&mut self, element: &Element, outer: &Format, sink: &mut Sink) -> Result<(), Stopped> {
+    /// `outer` with the link that `element` makes, if its destination is one to keep.
+    fn linked(&mut self, element: &Element, outer: &Format) -> Format {
         let mut format = outer.clone();
         if let Some(href) = element.attr("href") {
             match crate::links::clipboard_destination(href) {
@@ -316,7 +326,7 @@ impl Reader<'_> {
                 _ => self.dropped.destinations += 1,
             }
         }
-        self.flow(&element.children, &format, sink)
+        format
     }
 
     fn image(&mut self, element: &Element, format: &Format, sink: &mut Sink) {
@@ -419,31 +429,48 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// Whether a link or an image is among `ids` or inside them. Code holds neither.
-    fn holds_destination(&self, ids: &[NodeId]) -> bool {
-        ids.iter().any(|&id| match self.tree.node(id) {
-            Node::Element(e) => {
-                matches!(construct(&e.name), Some(Construct::Link | Construct::Image))
-                    || self.holds_destination(&e.children)
-            }
-            Node::Text(_) => false,
-        })
-    }
-
     /// Preformatted text where only one line will do, such as a table cell: code, with its
-    /// own line breaks.
-    fn code_in_line(&mut self, element: &Element, format: &Format, sink: &mut Sink) {
-        let format = Format {
-            code: true,
-            ..format.clone()
-        };
-        let mut text = String::new();
-        preformatted(self.tree, &element.children, &mut text);
-        for line in text.lines() {
-            sink.runs.boundary();
-            sink.runs.text(&format, line);
+    /// own line breaks and its links.
+    ///
+    /// Each line is counted, because each is a piece of its own that no element made.
+    fn code_in_line(
+        &mut self,
+        ids: &[NodeId],
+        format: &Format,
+        sink: &mut Sink,
+    ) -> Result<(), Stopped> {
+        let tree = self.tree;
+        for &id in ids {
+            let element = match tree.node(id) {
+                Node::Text(text) => {
+                    for (index, line) in text.split('\n').enumerate() {
+                        if index > 0 {
+                            self.spend(1)?;
+                            sink.runs.boundary();
+                        }
+                        sink.runs.text(format, line);
+                    }
+                    continue;
+                }
+                Node::Element(element) if Tree::is_skipped(element) => continue,
+                Node::Element(element) => element,
+            };
+            match construct(&element.name) {
+                Some(Construct::LineBreak) => sink.runs.boundary(),
+                Some(Construct::Image) => self.image(element, format, sink),
+                Some(Construct::Link) => {
+                    let format = self.linked(element, format);
+                    self.code_in_line(&element.children, &format, sink)?;
+                }
+                _ if ends_a_paragraph(&element.name) => {
+                    sink.runs.boundary();
+                    self.code_in_line(&element.children, format, sink)?;
+                    sink.runs.boundary();
+                }
+                _ => self.code_in_line(&element.children, format, sink)?,
+            }
         }
-        sink.runs.boundary();
+        Ok(())
     }
 
     fn code(&mut self, element: &Element, sink: &mut Sink) {

@@ -43,12 +43,14 @@ impl References {
     fn reference(&mut self, at: &str, out: &mut String) -> Option<usize> {
         let semicolon = at.bytes().take(MAX_REFERENCE_LEN).position(|b| b == b';')?;
         let body = &at[1..semicolon];
-        if let Some(digits) = body.strip_prefix('#') {
+        let digits = body.strip_prefix('#');
+        let name = digits.unwrap_or(body);
+        if !name.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        if let Some(digits) = digits {
             out.push(numeric(digits)?);
             return Some(semicolon + 1);
-        }
-        if !body.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return None;
         }
         if !self.named.contains_key(body) {
             let found = looked_up(&at[..=semicolon]);
@@ -125,6 +127,6 @@ mod tests {
     fn numeric_references_are_read_in_both_bases() {
         assert_eq!(decode("&#65;&#x42;&#X43;&#8212;"), "ABC\u{2014}");
         assert_eq!(decode("&#0;&#xD800;"), "\u{fffd}\u{fffd}");
-        assert_eq!(decode("&#;&#x;&#6a;"), "&#;&#x;&#6a;");
+        assert_eq!(decode("&#;&#x;&#6a;&#+65;"), "&#;&#x;&#6a;&#+65;");
     }
 }

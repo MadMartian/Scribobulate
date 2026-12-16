@@ -79,9 +79,9 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
-    /// Count `cells` against the caller's node limit: a span makes cells the HTML never
-    /// spelled out.
-    fn spend(&mut self, cells: usize) -> Result<(), Stopped> {
+    /// Count `cells`, or lines of code in them, against the caller's node limit: neither is
+    /// an element the HTML spelled out.
+    pub(super) fn spend(&mut self, cells: usize) -> Result<(), Stopped> {
         self.cells = self.cells.saturating_add(cells);
         if self.cells > self.options.limits.nodes {
             return Err(Stopped::TooManyNodes);

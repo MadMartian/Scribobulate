@@ -279,6 +279,8 @@ fn cells_made_by_spans_count_against_the_node_limit() {
         + &"<td colspan=1000 rowspan=65000>".repeat(9)
         + &"<tr><td>a".repeat(200);
     assert_eq!(read(&passed, &FRAGMENT), Err(Stopped::TooManyNodes));
+    let lines = "<table><tr><td><pre>".to_owned() + &"a\n".repeat(LIMITS.nodes + 1);
+    assert_eq!(read(&lines, &FRAGMENT), Err(Stopped::TooManyNodes));
     // A cell is counted once, so a table of over half the limit is read.
     let large =
         "<table>".to_owned() + &("<tr>".to_owned() + &"<td>".repeat(9) + "<td>x").repeat(600);
@@ -336,10 +338,17 @@ fn code_in_a_cell_keeps_its_lines() {
         markdown("<table><tr><td><div style='white-space:pre'>b\nc</div></table>"),
         "| `b` <br>`c` |\n| --- |"
     );
-    // Code can hold no link, and a destination is worth more than the typeface.
+    // Links among the lines, and the anchors that line numbers are made of.
     assert_eq!(
         markdown("<table><tr><td><pre>b <a href=c.md>d</a></pre></table>"),
-        "| b [d](c.md) |\n| --- |"
+        "| `b `[`d`](c.md) |\n| --- |"
+    );
+    assert_eq!(
+        markdown(
+            "<table><tr><td><pre><a name=l1></a>a = 1\n<a name=l2></a>b = 2<br>\
+             c<div>d</div>e</pre>f</table>"
+        ),
+        "| `a = 1` <br>`b = 2` <br>`c` <br>`d` <br>`e` <br>f |\n| --- |"
     );
 }
 

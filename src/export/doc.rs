@@ -33,8 +33,8 @@ pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
 /// beside the file an image names, and the receiving application does its own finding.
 ///
 /// `None` for a document nested deeper than [`crate::limits::MAX_NEST_DEPTH`], because the
-/// model is written and dropped by recursion, or one with more suggested deletions than
-/// [`crate::limits::MAX_COPIED_DELETIONS`]: a copy happens on a keystroke.
+/// model is written and dropped by recursion, or one whose suggested deletions cost
+/// more than [`crate::limits::MAX_COPIED_DELETION_READS`]: a copy happens on a keystroke.
 pub(crate) fn build_for_clipboard(source: &str) -> Option<ExportDoc> {
     build_with(
         source,
@@ -151,7 +151,7 @@ fn build_with(
 }
 
 /// Mark the text that suggested edits would delete: the one thing about a review that a
-/// copied selection shows. `None` where there are too many to mark on a keystroke.
+/// copied selection shows. `None` where they cost too much to mark on a keystroke.
 fn mark_deletions(
     blocks: &mut [Block],
     listed: &[&crate::annotate::Annotation],
@@ -166,16 +166,16 @@ fn mark_deletions(
         .flat_map(|(idx, ann)| ann.styled_runs().into_iter().map(move |run| (idx, run)))
         .filter(|(_, (_, of))| *of == style)
         .collect();
-    if deletions.len() > crate::limits::MAX_COPIED_DELETIONS {
-        return None;
-    }
     // Everything here is in document order, so each deletion looks only at its own events
     // and all of them are marked in one walk.
     let mut marks = Vec::with_capacity(deletions.len());
+    let mut unread = crate::limits::MAX_COPIED_DELETION_READS;
     for (idx, (run, _)) in deletions {
         let from = content_evs.partition_point(|&(_, end, _, _)| end <= run.start);
         let to = content_evs.partition_point(|&(start, _, _, _)| start < run.end);
         let events = content_evs.get(from..to).unwrap_or_default();
+        let reads = events.iter().map(|&(start, end, _, _)| end - start).sum();
+        unread = unread.checked_sub(reads)?;
         let placed = crate::annotate::map_cleaned_highlight_to_local(
             cleaned, run.start, run.end, events, scripts,
         );

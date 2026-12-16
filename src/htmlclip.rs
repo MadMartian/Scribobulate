@@ -382,16 +382,20 @@ mod tests {
 
     /// Each deletion reads its run of text again, on a keystroke.
     #[test]
-    fn a_copy_of_too_many_deletions_offers_text_alone() {
-        use crate::limits::MAX_COPIED_DELETIONS;
-        assert!(copied(&"{--a--} ".repeat(MAX_COPIED_DELETIONS)).is_some());
-        assert!(copied(&"{--a--} ".repeat(MAX_COPIED_DELETIONS + 1)).is_none());
+    fn a_copy_whose_deletions_cost_too_much_offers_text_alone() {
+        use crate::limits::MAX_COPIED_DELETION_READS;
+        // As text, each is its letter and a space.
+        let too_many = MAX_COPIED_DELETION_READS.isqrt();
+        assert!(copied(&"{--a--} ".repeat(too_many)).is_none());
+        assert!(copied(&"{--a--} ".repeat(too_many / 2)).is_some());
+        // In paragraphs of their own there is little to read.
+        assert!(copied(&"{--a--}\n\n".repeat(too_many)).is_some());
         // One may cover any number of formatted runs, which are marked in one walk.
         let start = std::time::Instant::now();
         assert!(copied(&format!("{{--{}--}} z", "*a* ".repeat(20_000))).is_some());
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
         // What is not shown costs nothing, so it is not counted.
-        assert!(copied(&"{==a==}{>>b<<} ".repeat(MAX_COPIED_DELETIONS + 1)).is_some());
+        assert!(copied(&"{==a==}{>>b<<} ".repeat(too_many)).is_some());
     }
 
     #[test]
@@ -432,6 +436,7 @@ mod tests {
             "<details>",
             "<table><tr><td>",
             "<b><div>",
+            "<table><tr><td><pre><b><b><b>",
         ];
         for shape in shapes {
             let per_repeat = shape.matches('<').count();
