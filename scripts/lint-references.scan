@@ -131,6 +131,7 @@ root sdd
 root scripts
 root packaging
 root gtktest
+root htmlmark
 root data
 # The hand-authored sections of THIRD-PARTY-LICENSES.md. They are INPUTS to
 # `src/notices.rs`'s generator, so the generated output at the repo root is not itself

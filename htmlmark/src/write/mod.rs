@@ -1,5 +1,5 @@
-//! The export model ([`Block`]/[`Inline`]) → Markdown source: the inverse of
-//! `export::doc::build`, and free of any idea of where the model came from.
+//! The document model ([`Block`]/[`Inline`]) → Markdown source: the inverse of the
+//! application's `export::doc::build`, and free of any idea of where the model came from.
 //!
 //! # The text it is given is not Markdown
 //!
@@ -19,22 +19,22 @@
 
 mod escape;
 mod inline;
-#[cfg(test)]
-mod tests;
 
-use crate::export::{Align, Block, Inline, ListItem};
-pub(crate) use inline::{Code, Place};
+use crate::model::{Block, Inline, ListItem};
+use crate::table::Align;
+pub use escape::parens_balanced;
+pub use inline::{Code, Place};
 
 /// The Markdown would be longer than the caller allows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TooLong;
+pub struct TooLong;
 
 /// Write `blocks`, separated by blank lines, with `\n` line endings and none at the end.
 ///
 /// At most `limit` bytes. A model is not bounded by the size of what it was read from:
 /// every line inside a quotation or a list item repeats that container's prefix, so
 /// nesting multiplies. Each level is checked as it is written, which bounds the time too.
-pub(crate) fn write(blocks: &[Block], limit: usize) -> Result<String, TooLong> {
+pub fn write(blocks: &[Block], limit: usize) -> Result<String, TooLong> {
     let mut out = String::new();
     let mut previous: Option<Marker> = None;
     for block in blocks {
@@ -55,7 +55,7 @@ pub(crate) fn write(blocks: &[Block], limit: usize) -> Result<String, TooLong> {
 
 /// Write `inlines` to stand in `place` between `before` and `after`, which are already on
 /// the line.
-pub(crate) fn phrase(
+pub fn phrase(
     before: Option<char>,
     inlines: &[Inline],
     after: Option<char>,
@@ -274,7 +274,7 @@ fn table(
     let mut out = row(head);
     out.push_str("\n|");
     for column in 0..head.len() {
-        out.push_str(match crate::mdtable::column_align(aligns, column) {
+        out.push_str(match crate::table::column_align(aligns, column) {
             Align::Left => " :--- |",
             Align::Center => " :---: |",
             Align::Right => " ---: |",
@@ -298,7 +298,7 @@ fn disclosure(
     limit: usize,
 ) -> Result<String, TooLong> {
     let open = if open { " open" } else { "" };
-    let label = escape::html(&crate::export::plain_text(summary));
+    let label = escape::html(&crate::model::plain_text(summary));
     let body = write(body, limit)?;
     Ok(format!(
         "<details{open}>\n<summary>{label}</summary>\n\n{body}\n\n</details>"

@@ -298,9 +298,9 @@ check_tree() (
 #
 # It is NOT the gate. The measured set is whatever llvm-cov reports on the Linux unit run,
 # and that depends on cfg, features and whether a file has any code at all — nothing this
-# hook can see. So it asks one narrow question per commit: did this commit add a src/*.rs
-# file that neither the manifest lists nor `IGNORE`/`IGNORE_TESTONLY` exclude? Those two
-# regexes are read from the commit's own scripts/coverage.sh, never restated here ("a
+# hook can see. So it asks one narrow question per commit: did this commit add a .rs file
+# to a measured crate (`src/`, `htmlmark/src/`) that neither the manifest lists nor
+# `IGNORE`/`IGNORE_TESTONLY` exclude? Those two regexes are read from the commit's own scripts/coverage.sh, never restated here ("a
 # number has one owner"). Added files the Linux unit run cannot measure by construction
 # are skipped: macOS and Windows platform code, test-only files (`tests.rs`, `*_tests.rs`,
 # anything under a `tests/` directory), and files with no `fn` (declarations only, so no
@@ -319,7 +319,7 @@ scope_check() {
             "SCRIB_PREPUSH_SKIP_SCOPE=1." >&2
         return 1
     fi
-    added="$(git diff-tree --root --no-commit-id -r --diff-filter=A --name-only "$oid" -- 'src/*.rs')"
+    added="$(git diff-tree --root --no-commit-id -r --diff-filter=A --name-only "$oid" -- 'src/*.rs' 'htmlmark/src/*.rs')"
     [ -n "$added" ] || return 0
     local scope
     scope="$(git show "$oid:scripts/coverage.scope" | sed '/^#/d;/^[[:space:]]*$/d')"

@@ -3,7 +3,7 @@
 //! Applications that write HTML for a clipboard often say "bold" in a style rather than a
 //! tag, and one wraps its whole output in `<b style="font-weight:normal">`.
 
-use crate::export::Align;
+use crate::table::Align;
 
 /// The lightest numeric weight that reads as bold, as CSS's own `bolder` treats it.
 const BOLD_FROM: u32 = 600;

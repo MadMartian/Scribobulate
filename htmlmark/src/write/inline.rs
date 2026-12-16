@@ -1,11 +1,11 @@
 //! Inline content on one Markdown line, or on several joined by hard breaks.
 
 use super::escape;
-use crate::export::{ImageRef, ImageSource, Inline};
+use crate::model::{ImageRef, ImageSource, Inline};
 
 /// Where a line stands, which decides what a break becomes and what its ends may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Place {
+pub enum Place {
     Paragraph,
     Heading,
     Cell,
@@ -13,7 +13,7 @@ pub(crate) enum Place {
 
 /// How inline code is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Code {
+pub enum Code {
     AsCode,
     /// As escaped text, `$` as well, so that nothing in it depends on being read as code.
     AsText,

@@ -10,13 +10,13 @@ pub(crate) mod cfhtml;
 
 use crate::annotate::{self, Standing};
 use crate::export::{Block, Inline};
-use crate::htmlread::{self, Limits, Options, Stopped};
 use crate::limits::{
     MAX_CLIPBOARD_HTML_BYTES, MAX_CLIPBOARD_HTML_DEPTH, MAX_CLIPBOARD_HTML_NODES,
     MAX_CLIPBOARD_LINK_BYTES, MAX_CLIPBOARD_MARKDOWN_BYTES, MAX_COPIED_MARKDOWN_BYTES,
 };
-use crate::mdwrite::{Code, Place};
 use crate::winstate::statusbar::LineEndings;
+use htmlmark::read::{self, Limits, Options, Stopped};
+use htmlmark::write::{self, Code, Place};
 
 /// Who wrote the HTML, as it declares it.
 const GENERATOR: &str = "Scribobulate";
@@ -112,7 +112,7 @@ pub(crate) fn pasted(bytes: &[u8]) -> Pasted {
         },
         keep_ids: false,
     };
-    let page = match htmlread::read(&html, &options) {
+    let page = match read::read(&html, &options) {
         Ok(page) => page,
         Err(stopped) => {
             log::info!(
@@ -134,7 +134,7 @@ pub(crate) fn pasted(bytes: &[u8]) -> Pasted {
         page.blocks.len(),
         page.dropped
     );
-    let Ok(text) = crate::mdwrite::write(&page.blocks, MAX_CLIPBOARD_MARKDOWN_BYTES) else {
+    let Ok(text) = write::write(&page.blocks, MAX_CLIPBOARD_MARKDOWN_BYTES) else {
         log::info!("paste: {} bytes of HTML is too much Markdown", html.len());
         return Pasted::TooMuch;
     };
@@ -214,7 +214,7 @@ fn phrase_between(before: &str, phrase: &[Inline], after: &str, code: Code) -> S
         Standing::Paragraph | Standing::Code => Place::Paragraph,
     };
     let beside = |c: Option<char>| c.filter(|c| !c.is_whitespace());
-    let text = crate::mdwrite::phrase(
+    let text = write::phrase(
         beside(before.chars().next_back()),
         phrase,
         beside(after.chars().next()),
@@ -301,6 +301,9 @@ fn blank_line_after(after: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod roundtrip;
+
     use crate::limits::MAX_NEST_DEPTH;
 
     fn inserted(html: &str) -> Markdown {

@@ -31,6 +31,8 @@
 // the tag-name-boundary rule — lives in `renderer::rawhtml`, which owns it for every
 // scanner and sink. It was extracted from here when the disclosure work made the set
 // span two features; this module reads it and never restates it.
+pub(crate) use htmlmark::model::DeclaredSize;
+
 use super::rawhtml::{attr, RawHtml, RawHtmlElement, RawItem, TagKind};
 
 /// One image-relevant tag from a raw-HTML fragment, in document order.
@@ -48,15 +50,6 @@ pub(crate) enum ImgTag {
     /// [`ImgTag::Candidate`] it belongs to (so an ungrouped image can take it as it
     /// renders). Only for an `<img>` stating at least one usable dimension.
     Declared(DeclaredSize),
-}
-
-/// An `<img>`'s `width` and `height` attributes read as CSS pixels. A value that is not
-/// a positive whole number of pixels (`100`, `100px`) — a percentage, `auto`, a unit,
-/// zero, nonsense — is absent, so the image keeps its natural size on that axis.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DeclaredSize {
-    pub(crate) width: Option<i32>,
-    pub(crate) height: Option<i32>,
 }
 
 /// One dimension attribute as CSS pixels, or `None`. Capped at the largest image the

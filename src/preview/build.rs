@@ -5631,8 +5631,8 @@ mod gtk_integration_tests {
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod table_alignment_tests {
     use super::build_render_products;
-    use crate::mdtable::Align;
     use crate::preview::cells::collect_cell_labels;
+    use htmlmark::table::Align;
 
     /// A three-column table whose delimiter row states one of each alignment, plus a
     /// column that states nothing.

@@ -41,7 +41,7 @@ Settled by the operator unless marked 💡.
 | D2 | Tables and the existing copy actions | **Reuse the existing copy actions; add none.** The preview already selects a whole table, all or nothing, and `wire_copy_clipboard` already resolves the selection to Markdown source. Table handling is the ordinary reader and emitter; a table-specific rule is allowed only where pasting to or from Excel does not land correctly (listed in the follow-up). |
 | D3 | Formula injection into Excel | **No mitigation.** Evaluating cell text is the receiving application's job. |
 | D4 | Header row | The first spreadsheet row is the header. |
-| D5 | HTML parser | **No new crate.** Reuse the lexer in `renderer/rawhtml/`. A crate is a fallback only if that lexer proves unfit, and then it must be small and permissively licensed (MIT or Apache-2.0, compatible with this project's Apache-2.0). |
+| D5 | HTML parser | **No new crate.** Reuse the lexer in `htmlmark/src/rawhtml/`. A crate is a fallback only if that lexer proves unfit, and then it must be small and permissively licensed (MIT or Apache-2.0, compatible with this project's Apache-2.0). |
 | D6 | Reader architecture | A general reader with caller-supplied options; the clipboard is one caller. |
 | D7 | Paste as Plain Text bypass | **Not built.** Revisit after the plan is implemented, only if absolutely necessary ([follow-up](#follow-up-validation-after-implementation)). |
 | D8 | Images on copy | **Keep the destination as written**, remote or relative, as `<img src>`. A relative path may be pasted into a sibling file on the same machine, so it is not turned into alt text. Never embed the bytes: a data URI is large and often rejected. An image the export could not find still copies as its `<img>`. |
@@ -130,7 +130,7 @@ Everything not in the table (paragraphs, emphasis, links, lists, quotes, tables,
 
 ### The reader is not a clipboard feature
 
-The reader (`htmlread`) knows HTML and the model. It knows nothing about clipboards. Everything
+The reader (`htmlmark::read`) knows HTML and the model. It knows nothing about clipboards. Everything
 that differs between a pasted fragment and a whole file is supplied by the caller through
 one options value and read back through one result value:
 
@@ -172,7 +172,7 @@ Consequence worth knowing: an application that declares HTML for what is really 
 
 ### Reading HTML: the lexer is already here
 
-`renderer/rawhtml/lex.rs` lexes a fragment once into tags and text runs, treats `<script>`, `<style>`, `<iframe>` and siblings as opaque (their content never reaches a consumer) and passes comments and doctypes through as non-elements. Its `RawTag` already carries the lowercased text, and `tags::attributes` parses attributes. The reader sits on this lexer instead of adding a tokenizer, and builds a small element tree with a **tag-to-construct table of its own**.
+`htmlmark/src/rawhtml/lex.rs` lexes a fragment once into tags and text runs, treats `<script>`, `<style>`, `<iframe>` and siblings as opaque (their content never reaches a consumer) and passes comments and doctypes through as non-elements. Its `RawTag` already carries the lowercased text, and `tags::attributes` parses attributes. The reader sits on this lexer instead of adding a tokenizer, and builds a small element tree with a **tag-to-construct table of its own**.
 
 That table is **not** `RENDERED_HTML_ELEMENTS`. The allowlist answers "which raw HTML in a *document* is rendered"; it must not widen (its header says so). The reader's table answers "which HTML maps to Markdown". The shared part is the posture, not the list:
 
@@ -197,11 +197,11 @@ A general serializer, the inverse of `export::doc::build`, free of clipboard kno
 
 ## Architecture
 
-- **New**: `src/htmlread/` (display-free, no GTK; added to `scripts/coverage.scope`). The general reader: options in, `ExportDoc` plus title plus diagnostics out. Holds the tag table, the style subset, table expansion and the limits it is handed. Names no clipboard type.
-- **New**: `src/mdwrite/` (display-free). `ExportDoc` → Markdown source, with the escaping above. Names no clipboard type.
-- **New**: `src/htmlclip.rs` (display-free). The clipboard *policy* only: the four rules in [Reading the clipboard](#reading-the-clipboard), the clipboard options handed to `htmlread`. Output: Markdown to insert, or "use the plain flavour".
+- **New**: `htmlmark/src/read/` (display-free, no GTK; added to `scripts/coverage.scope`). The general reader: options in, `ExportDoc` plus title plus diagnostics out. Holds the tag table, the style subset, table expansion and the limits it is handed. Names no clipboard type.
+- **New**: `htmlmark/src/write/` (display-free). `ExportDoc` → Markdown source, with the escaping above. Names no clipboard type.
+- **New**: `src/htmlclip.rs` (display-free). The clipboard *policy* only: the four rules in [Reading the clipboard](#reading-the-clipboard), the clipboard options handed to `htmlmark::read`. Output: Markdown to insert, or "use the plain flavour".
 - **Changed**: `src/export/html.rs` is split into the structure emitter, a presentation trait with a plain and a themed implementation, and the document shell. Its responsibility is unchanged; its internals gain two seams. The file export attaches the themed hooks and the shell; the fragment attaches neither.
-- **Changed**: `src/renderer/rawhtml/` — visibility of what the reader needs (`RawTag`, `tags::attributes`) only, if not already reachable. No change to the allowlist or to any existing consumer.
+- **Changed**: `htmlmark/src/rawhtml/` — visibility of what the reader needs (`RawTag`, `tags::attributes`) only, if not already reachable. No change to the allowlist or to any existing consumer.
 - **Changed**: `src/clipboard.rs` grows from the application's one writer of clipboard *text* to its one writer of text **plus HTML**, and gains the paste-side read and the call into `htmlclip`.
 - **Changed**: `src/window/editoractions.rs` and the editor's `paste-clipboard` handling (the signal Ctrl+V and every surface already go through, TDD 9.37): consult `htmlclip`, insert as one undo step, otherwise fall through to today's insert.
 - **Changed**: `src/preview/interactions.rs` (`wire_copy_clipboard`) and the editor copy path: publish both flavours. No new action.
@@ -213,7 +213,7 @@ A general serializer, the inverse of `export::doc::build`, free of clipboard kno
 - **Retired**: nothing.
 - **Also owed** ([POLICY](POLICY.md), [CAM](CAM.md)): the Document Rendering CAM (a new sink must show what the preview shows), new [TDD](TDD.md) sections with `tests/MANUAL-TEST.md` in the same change, a [TECH](TECH.md) entry, `sdd/system-overview.svg`, the Windows and macOS checks the platform table requires, and a MINOR version bump (behaviour users will notice).
 
-Flow, paste: `paste-clipboard` → synchronous format check → async read → `htmlclip` decides, calling `htmlread` then `mdwrite` → insert, or fall back. Flow, copy: selection → Markdown source → `export::doc::build` → emitter (plain hooks) → `clipboard.rs` publishes both.
+Flow, paste: `paste-clipboard` → synchronous format check → async read → `htmlclip` decides, calling `htmlmark::read` then `htmlmark::write` → insert, or fall back. Flow, copy: selection → Markdown source → `export::doc::build` → emitter (plain hooks) → `clipboard.rs` publishes both.
 
 ## Proposed TDD Rubrics
 

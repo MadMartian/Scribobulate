@@ -147,7 +147,7 @@ pub(crate) const MAX_CLIPBOARD_HTML_NODES: usize = 300_000;
 /// The longest link or image destination, or title, that a paste keeps, in bytes.
 ///
 /// Far past what any server or browser accepts. How often one may be written out is
-/// bounded beside it, by what all of them together cost (`htmlread::runs::LinkBudget`).
+/// bounded beside it, by what all of them together cost (`htmlmark::read::runs::LinkBudget`).
 pub(crate) const MAX_CLIPBOARD_LINK_BYTES: usize = 8 * 1024;
 
 /// The most Markdown a paste may become, in bytes.

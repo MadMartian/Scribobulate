@@ -118,7 +118,7 @@ impl Renderer {
                     aligns: aligns
                         .iter()
                         .copied()
-                        .map(crate::mdtable::align_of)
+                        .map(htmlmark::table::align_of)
                         .collect(),
                     col: 0,
                     rows: Vec::new(),

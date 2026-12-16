@@ -154,7 +154,7 @@ pub(crate) fn scan_disclosure_tags(html: &str) -> Vec<DetailsTag> {
             }
             RawHtmlElement::SummaryClose => {
                 if let Some(from) = summary_from.take() {
-                    let text = crate::htmlread::one_line(&doc.src()[from..tag.at]);
+                    let text = htmlmark::read::one_line(&doc.src()[from..tag.at]);
                     if !text.is_empty() {
                         tags.push(DetailsTag::SummaryText(text));
                     }

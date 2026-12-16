@@ -31,8 +31,8 @@
 mod lex;
 mod tags;
 
-pub(crate) use lex::{is_raw_text_name, RawHtml, RawItem, TagKind};
-pub(crate) use tags::{attr, attributes, element_name, has_attr, tag_name};
+pub use lex::{is_raw_text_name, RawHtml, RawItem, TagKind};
+pub use tags::{attr, attributes, element_name, has_attr, tag_name};
 
 /// One raw-HTML element this application renders rather than drops.
 ///
@@ -40,7 +40,7 @@ pub(crate) use tags::{attr, attributes, element_name, has_attr, tag_name};
 /// owner rather than control flow, so a second consumer reproduces the set by
 /// *reading* it rather than by restating it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RawHtmlElement {
+pub enum RawHtmlElement {
     /// `<picture>` — opens a fallback group.
     PictureOpen,
     /// `</picture>` — closes the current fallback group.
@@ -86,7 +86,7 @@ impl RawHtmlElement {
 /// is a prefix of nothing, while an unordered scan that tested `<details` before
 /// `</details` would still be correct only by accident of the leading `/`. Keeping
 /// the close-before-open order makes that independent of the rule's details.
-pub(crate) const RENDERED_HTML_ELEMENTS: [RawHtmlElement; 8] = [
+pub const RENDERED_HTML_ELEMENTS: [RawHtmlElement; 8] = [
     RawHtmlElement::PictureOpen,
     RawHtmlElement::PictureClose,
     RawHtmlElement::Source,
@@ -106,7 +106,7 @@ pub(crate) const RENDERED_HTML_ELEMENTS: [RawHtmlElement; 8] = [
 /// it — whitespace, `>`, or the `/` of a self-closing tag.
 ///
 /// `tag_lower` is one whole tag, already lowercased, from its `<` through its `>`.
-pub(crate) fn recognise_html_element(tag_lower: &str) -> Option<RawHtmlElement> {
+pub fn recognise_html_element(tag_lower: &str) -> Option<RawHtmlElement> {
     RENDERED_HTML_ELEMENTS.into_iter().find(|el| {
         let name = el.tag_prefix();
         tag_lower.starts_with(name)

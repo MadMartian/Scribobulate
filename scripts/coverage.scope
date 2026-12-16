@@ -41,6 +41,22 @@
 # comments and blank lines ignored. The separator is `/` even though llvm-cov reports
 # native paths (`src\theme\decor.rs` on Windows) — the gate normalises before it
 # compares, so this file is identical on every platform.
+htmlmark/src/destination.rs
+htmlmark/src/model.rs
+htmlmark/src/rawhtml/lex.rs
+htmlmark/src/rawhtml/mod.rs
+htmlmark/src/rawhtml/tags.rs
+htmlmark/src/read/convert.rs
+htmlmark/src/read/entities.rs
+htmlmark/src/read/mod.rs
+htmlmark/src/read/runs.rs
+htmlmark/src/read/style.rs
+htmlmark/src/read/table.rs
+htmlmark/src/read/tree.rs
+htmlmark/src/table.rs
+htmlmark/src/write/escape.rs
+htmlmark/src/write/inline.rs
+htmlmark/src/write/mod.rs
 src/a11y.rs
 src/accel.rs
 src/affordance.rs
@@ -118,13 +134,6 @@ src/format/quote.rs
 src/format/text.rs
 src/htmlclip.rs
 src/htmlclip/cfhtml.rs
-src/htmlread/convert.rs
-src/htmlread/entities.rs
-src/htmlread/mod.rs
-src/htmlread/runs.rs
-src/htmlread/style.rs
-src/htmlread/table.rs
-src/htmlread/tree.rs
 src/icons.rs
 src/imagecache/keys.rs
 src/imagecache/mod.rs
@@ -153,10 +162,6 @@ src/links.rs
 src/logrepeat.rs
 src/macwordnav.rs
 src/mdlanguage.rs
-src/mdtable.rs
-src/mdwrite/escape.rs
-src/mdwrite/inline.rs
-src/mdwrite/mod.rs
 src/memgate/footprint.rs
 src/memgate/growth.rs
 src/notices.rs
@@ -199,9 +204,6 @@ src/renderer/image.rs
 src/renderer/mod.rs
 src/renderer/normalize.rs
 src/renderer/picture.rs
-src/renderer/rawhtml/lex.rs
-src/renderer/rawhtml/mod.rs
-src/renderer/rawhtml/tags.rs
 src/renderer/scan.rs
 src/renderer/segments.rs
 src/renderer/start.rs

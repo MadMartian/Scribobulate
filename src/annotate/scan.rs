@@ -20,6 +20,8 @@
 //! pulldown-cmark 0.13.4 (researcher findings). Block-spanning constructs are
 //! **out of CriticMarkup spec** and are left as literal text (not extracted).
 
+pub(crate) use htmlmark::model::ClaimStyle;
+
 use super::mutate::{COMMENT_CLOSE, COMMENT_OPEN, HL_CLOSE, HL_OPEN};
 use super::written::{as_written, blank_lines, in_code};
 use crate::span::{CleanedByteOffset, OriginalByteOffset};
@@ -154,24 +156,6 @@ impl Annotation {
                 .collect(),
             AnnKind::Comment => Vec::new(),
         }
-    }
-}
-
-/// How the page marks a run of annotated text: the annotation highlight's wash, or a
-/// suggested edit's addition or deletion colours (the deletion struck through).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum ClaimStyle {
-    Highlight,
-    Addition,
-    Deletion,
-}
-
-impl ClaimStyle {
-    /// Whether text in this style is left out when the page is copied: what a suggested
-    /// edit would remove is not part of the text as it would read once accepted
-    /// (TDD 17.77).
-    pub(crate) fn copied(self) -> bool {
-        self != ClaimStyle::Deletion
     }
 }
 

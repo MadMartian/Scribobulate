@@ -19,7 +19,7 @@
 /// future default (a numeric column auto-aligning right, say) would need to tell them
 /// apart. Keep them separate for that reason and not because the pixels differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Align {
+pub enum Align {
     None,
     Left,
     Center,
@@ -32,7 +32,7 @@ impl Align {
     ///
     /// One conversion, so the preview's cell labels and any future drawn cell cannot
     /// disagree about what `Center` means.
-    pub(crate) fn xalign(self) -> f32 {
+    pub fn xalign(self) -> f32 {
         match self {
             Self::None | Self::Left => 0.0,
             Self::Center => 0.5,
@@ -45,7 +45,7 @@ impl Align {
 ///
 /// The single crossing point from the parser's vocabulary to the application's, so a
 /// change in the parser is one edit here rather than one per consumer.
-pub(crate) fn align_of(a: pulldown_cmark::Alignment) -> Align {
+pub fn align_of(a: pulldown_cmark::Alignment) -> Align {
     match a {
         pulldown_cmark::Alignment::None => Align::None,
         pulldown_cmark::Alignment::Left => Align::Left,
@@ -60,7 +60,7 @@ pub(crate) fn align_of(a: pulldown_cmark::Alignment) -> Align {
 /// (GFM truncates, but the renderer sees the events either way), and a cell past the end
 /// takes [`Align::None`] rather than panicking on a document the user typed. Untrusted
 /// content (TDD 2.7) reaches this function.
-pub(crate) fn column_align(aligns: &[Align], col: usize) -> Align {
+pub fn column_align(aligns: &[Align], col: usize) -> Align {
     aligns.get(col).copied().unwrap_or(Align::None)
 }
 

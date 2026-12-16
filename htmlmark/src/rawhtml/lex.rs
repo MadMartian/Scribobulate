@@ -35,7 +35,7 @@ use std::collections::HashMap;
 /// the lexer has already decided, so no consumer re-derives "is this void?" or "does
 /// this open something?" from the text and gets a different answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TagKind {
+pub enum TagKind {
     /// One of the allowlisted elements — the only kind a consumer acts on.
     Known(RawHtmlElement),
     /// An unrecognised OPEN tag: it encloses the markup that follows it, so text
@@ -62,33 +62,33 @@ pub(crate) enum TagKind {
 /// construct — which is the difference between a collapsed disclosure hiding its body
 /// and printing it beneath a toggle that then does nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LiteralRun<'a> {
+pub struct LiteralRun<'a> {
     /// Byte offset of the run within the fragment that was lexed.
-    pub(crate) at: usize,
+    pub at: usize,
     /// The run's text, untrimmed.
-    pub(crate) text: &'a str,
+    pub text: &'a str,
 }
 
 /// One tag from the lexed stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RawTag<'a> {
+pub struct RawTag<'a> {
     /// Byte offset of the tag's `<` within the fragment.
-    pub(crate) at: usize,
+    pub at: usize,
     /// Byte offset one past the tag's `>`.
-    pub(crate) end: usize,
+    pub end: usize,
     /// The tag exactly as the document spells it. Attribute **values** are
     /// case-sensitive — a URL is — so this is what `attr` must read.
-    pub(crate) text: &'a str,
+    pub text: &'a str,
     /// The same tag lowercased, which is what every name and boolean-attribute test
     /// reads. Sliced from the fragment's single lowercased twin, so it costs nothing.
-    pub(crate) lower: &'a str,
+    pub lower: &'a str,
     /// What this tag does to the walk — see [`TagKind`].
-    pub(crate) kind: TagKind,
+    pub kind: TagKind,
 }
 
 /// One item of the lexed stream, in document order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RawItem<'a> {
+pub enum RawItem<'a> {
     /// A literal-text run the page SHOWS. Runs inside a dropped element, and the
     /// summary's own text, are not in the stream — see [`RawHtml::lex`].
     Text(LiteralRun<'a>),
@@ -97,7 +97,7 @@ pub(crate) enum RawItem<'a> {
 }
 
 /// A raw-HTML fragment, lexed once.
-pub(crate) struct RawHtml<'a> {
+pub struct RawHtml<'a> {
     src: &'a str,
     /// The fragment lowercased. Byte-for-byte the same length as `src`, so one set of
     /// offsets indexes both.
@@ -154,7 +154,7 @@ impl<'a> RawHtml<'a> {
     /// the two, and `<script/>alert(1)</script>` printed its own source as page text.
     /// The two name sets are disjoint — no raw-text element is void — so the order is
     /// free to be the safe one.
-    pub(crate) fn lex(src: &'a str) -> Self {
+    pub fn lex(src: &'a str) -> Self {
         let lower = src.to_ascii_lowercase();
         let mut items: Vec<Item> = Vec::new();
         // The UNRECOGNISED elements enclosing the cursor, innermost last. Text is
@@ -281,12 +281,12 @@ impl<'a> RawHtml<'a> {
     /// The fragment this stream was lexed from — for a consumer that needs the bytes
     /// BETWEEN two tags, which the stream deliberately does not carry (a `<summary>`'s
     /// label is the standing case).
-    pub(crate) fn src(&self) -> &'a str {
+    pub fn src(&self) -> &'a str {
         self.src
     }
 
     /// The whole stream, in document order.
-    pub(crate) fn items(&self) -> impl Iterator<Item = RawItem<'_>> + '_ {
+    pub fn items(&self) -> impl Iterator<Item = RawItem<'_>> + '_ {
         self.items.iter().filter_map(move |item| match *item {
             Item::Text { .. } => self.shown_run(item).map(RawItem::Text),
             Item::Tag { at, end, kind } => Some(RawItem::Tag(self.tag(at, end, kind))),
@@ -299,7 +299,7 @@ impl<'a> RawHtml<'a> {
     ///
     /// Nothing that decides what a *document's* raw HTML displays may use this:
     /// [`Self::items`] is that stream.
-    pub(crate) fn every_item(&self) -> impl Iterator<Item = RawItem<'_>> + '_ {
+    pub fn every_item(&self) -> impl Iterator<Item = RawItem<'_>> + '_ {
         self.items.iter().map(move |item| match *item {
             Item::Text { at, end, .. } => RawItem::Text(LiteralRun {
                 at,
@@ -310,7 +310,7 @@ impl<'a> RawHtml<'a> {
     }
 
     /// Whether the fragment ended inside a tag, so that what followed was not read.
-    pub(crate) fn ends_inside_a_tag(&self) -> bool {
+    pub fn ends_inside_a_tag(&self) -> bool {
         self.cut_short
     }
 
@@ -404,7 +404,7 @@ fn skip_raw_text(lower: &str, from: usize, name: &str) -> Option<usize> {
 /// truncates the stack and releases every suppressor above it, the raw-text one
 /// included. `<div><iframe></div>LEAK</iframe>` printed `LEAK` for exactly that reason
 /// — in a browser the `</div>` is iframe *content* and nothing is shown.
-pub(crate) fn is_raw_text_name(name: &str) -> bool {
+pub fn is_raw_text_name(name: &str) -> bool {
     matches!(
         name,
         "script"

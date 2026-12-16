@@ -68,7 +68,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [N](#n-the-html-reader-and-markdown-writer-cannot-be-built-or-tested-apart-from-the-application) | Any | Project | The HTML reader and Markdown writer stand alone but live inside the application crate, so they cannot be built, tested or fuzzed without GTK, and nothing but convention keeps them from coming to depend on it | Low |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 | [Q](#q-the-preview-takes-minutes-to-draw-a-paragraph-of-many-thousands-of-lines) | Any | Production | Rendering one paragraph takes time that grows with the square of its length: 10 000 source lines take 19 s, the same text as separate paragraphs 0.4 s | Medium |
 
@@ -627,35 +626,6 @@ outside presses ourselves (more code, loses the popover's grab).
 **Not yet checked**: Linux and Windows.
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
-
-## N. The HTML reader and Markdown writer cannot be built or tested apart from the application
-
-**Severity**: Low (nothing a reader sees; costs build and test time, and invites tangling)
-
-**Platform**: Any.
-
-Turning HTML into Markdown needs no window, yet its code is part of the application crate:
-every test of it links GTK, a fuzzer must build the whole application, and only convention
-stops the two from growing together. It reads whatever another application puts on the
-clipboard, which is reason enough to be able to test it hard on its own.
-
-**What can move**, about 3 000 lines without tests, most of it unchanged:
-- `htmlread/` (HTML to the document model) and `mdwrite/` (the model to Markdown);
-- `renderer/rawhtml/`, the tokeniser, which the preview also uses;
-- the document model of `export/mod.rs` (`Block`, `Inline` and what they hold);
-- the few helpers they call: `links::clipboard_destination`, `format::parens_balanced` and
-  `mdtable::column_align`.
-
-**What stays**: the model to HTML (`export/html/`), which draws on themes and annotations, and
-the clipboard itself (`htmlclip`, `clipboard/`). Reading Markdown into the model stays with
-them, so the tests that write Markdown and read it back stay in the application too, or
-the new crate reads it back with plain `pulldown-cmark` and a smaller check.
-
-**Mitigation options**:
-- A workspace crate beside `richimg` and `winplace`, with the model in it and re-exported by
-  `export`. Recommended, as a change of its own: it moves code and alters no behaviour.
-- Leave it in place, and have the reference lint refuse a GTK import in those modules. That
-  keeps the boundary but not the faster build.
 
 ## O. Back from a search returns to a table's top after a scrollbar drag, with history already recorded
 

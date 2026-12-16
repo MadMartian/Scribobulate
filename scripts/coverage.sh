@@ -954,6 +954,12 @@ IGNORE_TESTONLY='src[/\\](testpump|testmotion|animation[/\\]sprites[/\\]testkit|
 # is the only filter, and the manifest is only ever an argument to `comm`.
 SCOPE_FILE="scripts/coverage.scope"
 
+# The crates measured: the application, and `htmlmark`, which is application logic in a
+# crate of its own so that it can be tested without GTK. Named on every RUN and on every
+# `report`: each leaves out the files of any workspace crate it is not told to keep, so a
+# `report` without this drops a crate the run measured, and says nothing.
+PACKAGES=(-p scribobulate -p htmlmark)
+
 UPDATE_SCOPE=0
 UNIT_ONLY=0
 for arg in "$@"; do
@@ -997,7 +1003,7 @@ done
 #    reads whatever profile data the last `cargo llvm-cov` left behind, so leg B's run
 #    replaces leg A's. The ordering below is load-bearing, not stylistic.
 # --------------------------------------------------------------------------------------
-cargo llvm-cov --summary-only --ignore-filename-regex "$IGNORE"
+cargo llvm-cov "${PACKAGES[@]}" --summary-only --ignore-filename-regex "$IGNORE"
 
 # --------------------------------------------------------------------------------------
 # 2. SCOPE verdict — reported first, and separately, from any verdict about the number.
@@ -1019,18 +1025,19 @@ cargo llvm-cov --summary-only --ignore-filename-regex "$IGNORE"
 # 'report'`, and the flagless report over a feature-enabled run returns the full 161-file
 # set rather than the unit-only one. `report` renders whatever profile data and object
 # list the preceding `cargo llvm-cov` RUN left behind; the feature selection belongs to
-# that run and is already baked into what it wrote. Recorded here so the next reader does
+# that run and is already baked into what it wrote. (Packages are the other way round:
+# see `PACKAGES`.) Recorded here so the next reader does
 # not re-derive it — the shape of the concern is right, and the answer is that this
 # particular tool has no second configuration to disagree with.
 measured_scope() {
-    cargo llvm-cov report --lcov --summary-only --ignore-filename-regex "$1" \
+    cargo llvm-cov report "${PACKAGES[@]}" --lcov --summary-only --ignore-filename-regex "$1" \
         | awk -v root="$PWD/" '
             /^SF:/ {
                 p = substr($0, 4)
                 gsub(/\\/, "/", p)
                 if (index(p, root) == 1)    p = substr(p, length(root) + 1)
                 else if (match(p, /.*\/src\//)) p = substr(p, RSTART + RLENGTH - 4)
-                if (p !~ /^src\//) {
+                if (p !~ /^(htmlmark\/)?src\//) {
                     print "coverage: SCOPE CHECK REFUSED — cannot make this repo-relative: " p > "/dev/stderr"
                     exit 3
                 }
@@ -1123,9 +1130,9 @@ fi
 #    `--fail-under-lines` stays the authority on the comparison (it reads the right column
 #    by construction); the number below is echoed for the reader, not used to decide.
 # --------------------------------------------------------------------------------------
-lines_pct="$(cargo llvm-cov report --summary-only --ignore-filename-regex "$IGNORE" \
+lines_pct="$(cargo llvm-cov report "${PACKAGES[@]}" --summary-only --ignore-filename-regex "$IGNORE" \
              | awk '$1 == "TOTAL" { print $10 }')"
-if ! cargo llvm-cov report --summary-only --fail-under-lines "$FLOOR" \
+if ! cargo llvm-cov report "${PACKAGES[@]}" --summary-only --fail-under-lines "$FLOOR" \
          --ignore-filename-regex "$IGNORE" >/dev/null; then
     echo "coverage: FLOOR FAILED — leg A (unit) scoped LINES ${lines_pct:-?} is below FLOOR=$FLOOR." >&2
     echo "coverage: the measured scope is UNCHANGED (SCOPE OK above), so this is a real" >&2
@@ -1164,7 +1171,7 @@ fi
 echo
 echo "coverage: leg B — measuring the same scope with the GTK integration suite..."
 if ! "$(dirname "$0")/gtk-run.sh" coverage "$FULL_BUDGET" \
-        cargo llvm-cov --summary-only --features gtk-integration-tests \
+        cargo llvm-cov "${PACKAGES[@]}" --summary-only --features gtk-integration-tests \
         --ignore-filename-regex "$IGNORE|$IGNORE_TESTONLY"; then
     echo "coverage: LEG B REFUSED — the instrumented integration run did not succeed, so" >&2
     echo "coverage: there is no full-suite figure to render a verdict on. That is a failure" >&2
@@ -1214,9 +1221,9 @@ echo "coverage: LEG B SCOPE OK — $(printf '%s\n' "$full_now" | wc -l) files me
 # --------------------------------------------------------------------------------------
 # 6. FLOOR_FULL verdict — the number that must go up.
 # --------------------------------------------------------------------------------------
-full_pct="$(cargo llvm-cov report --summary-only --ignore-filename-regex "$IGNORE|$IGNORE_TESTONLY" \
+full_pct="$(cargo llvm-cov report "${PACKAGES[@]}" --summary-only --ignore-filename-regex "$IGNORE|$IGNORE_TESTONLY" \
             | awk '$1 == "TOTAL" { print $10 }')"
-if cargo llvm-cov report --summary-only --fail-under-lines "$FLOOR_FULL" \
+if cargo llvm-cov report "${PACKAGES[@]}" --summary-only --fail-under-lines "$FLOOR_FULL" \
        --ignore-filename-regex "$IGNORE|$IGNORE_TESTONLY" >/dev/null; then
     echo "coverage: FLOOR_FULL OK — leg B (unit + GTK suite) scoped LINES ${full_pct:-?} >= FLOOR_FULL $FLOOR_FULL."
     exit 0
