@@ -33,7 +33,7 @@ pub(super) fn wire_html_paste(view: &sourceview::View) {
             let outcome = match read(&clipboard).await {
                 Ok(Read::Whole(bytes)) => crate::platform::html_from_clipboard(&bytes)
                     .map_or(Pasted::AsText, htmlclip::pasted),
-                Ok(Read::PastLimit) => Pasted::TooMuch,
+                Ok(Read::PastLimit(start)) => htmlclip::too_much(&start),
                 Err(e) => {
                     log::warn!("paste: the HTML flavour could not be read: {e}");
                     Pasted::AsText
@@ -94,13 +94,14 @@ pub(super) fn is_in_fenced_code(buffer: &gtk::TextBuffer, at: &gtk::TextIter) ->
         return false;
     }
     let whole = crate::saferizer::BufferText::of_range(buffer, &first, &last);
-    htmlclip::is_in_fenced_code(whole.as_str(), before.as_str().len())
+    crate::format::is_in_fenced_code(whole.as_str(), before.as_str().len())
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
 enum Read {
     Whole(Vec<u8>),
-    PastLimit,
+    /// What was read before giving up.
+    PastLimit(Vec<u8>),
 }
 
 /// Read the HTML flavour, giving up once it is past what would be converted: whoever is
@@ -127,7 +128,7 @@ async fn read_capped(stream: &gio::InputStream, limit: usize) -> Result<Read, gl
         }
         bytes.extend_from_slice(&chunk);
         if bytes.len() > limit {
-            return Ok(Read::PastLimit);
+            return Ok(Read::PastLimit(bytes));
         }
     }
 }
@@ -221,7 +222,7 @@ mod tests {
         assert_eq!(read(long, long), (Read::Whole(vec![7; long]), long));
         assert_eq!(read(0, 0), (Read::Whole(Vec::new()), 0));
         let (outcome, consumed) = read(READ_CHUNK * 9, READ_CHUNK);
-        assert_eq!(outcome, Read::PastLimit);
+        assert!(matches!(outcome, Read::PastLimit(_)));
         assert!(consumed <= READ_CHUNK * 2, "read {consumed}");
     }
 }

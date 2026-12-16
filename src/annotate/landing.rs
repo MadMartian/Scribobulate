@@ -222,6 +222,44 @@ fn is_blank(line: &str) -> bool {
         .is_empty()
 }
 
+/// A fenced code block of a document.
+pub(crate) struct Fenced {
+    /// From its opening fence to its end.
+    pub(crate) range: Range<usize>,
+    /// Where its code ends, or `None` if it holds none.
+    pub(crate) code_end: Option<usize>,
+}
+
+/// The fenced code blocks of `source`, as the page shows it: front matter holds none, and
+/// neither does a comment, whatever was pasted into it.
+pub(crate) fn fenced_blocks(source: &str) -> Vec<Fenced> {
+    let written = super::written::as_written(source);
+    let from = written.body_from;
+    let body = crate::renderer::NormalizedMd::new(&written.text[from..]);
+    let mut blocks: Vec<Fenced> = Vec::new();
+    let mut is_open = false;
+    for (ev, r) in body.parse_as_written().into_offset_iter() {
+        match ev {
+            Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(_))) => {
+                is_open = true;
+                blocks.push(Fenced {
+                    range: r.start + from..r.end + from,
+                    code_end: None,
+                });
+            }
+            Event::End(pulldown_cmark::TagEnd::CodeBlock) => is_open = false,
+            Event::Text(_) if is_open => {
+                if let Some(block) = blocks.last_mut() {
+                    block.code_end = Some(r.end + from);
+                }
+            }
+            // dispatch-selector: only fenced code is looked for, and only text is in it.
+            _ => {}
+        }
+    }
+    blocks
+}
+
 fn scan(source: &str) -> Verbatim {
     let mut blocks = Vec::new();
     let mut whole = Vec::new();

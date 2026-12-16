@@ -1,18 +1,15 @@
 //! The element table, and the walk that applies it.
 
-use super::runs::{Format, LinkTo, Runs};
+use super::runs::{Format, LinkBudget, LinkTo, Runs};
 use super::style::{self, Style};
 use super::tree::{Element, Node, NodeId, Tree, ROOT};
 use super::{Dropped, Options, Page, Stopped};
 use crate::export::{Block, ImageRef, ImageSource, Inline, ListItem, TASK_DONE, TASK_OPEN};
+use crate::limits::MAX_CLIPBOARD_LINK_BYTES;
 use std::rc::Rc;
 
 /// The most an ordered list may start at: CommonMark reads nine digits.
 const MAX_LIST_START: u64 = 999_999_999;
-
-/// The longest link destination or title that is kept, in bytes. Far past what any server
-/// or browser accepts, and short enough that a page cannot be made of one.
-const MAX_LINK_TEXT: usize = 8 * 1024;
 
 /// What an element becomes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,12 +108,15 @@ pub(super) fn page(tree: &Tree, options: &Options) -> Result<Page, Stopped> {
         },
         generator: None,
         cells: 0,
-        link_copies: 0,
+        // As much as the page itself may be, so one that runs no link on is never short.
+        links: LinkBudget::new(options.limits.bytes),
     };
-    let mut sink = Sink::blocks();
+    let mut sink = Sink::blocks(&reader.links);
     reader.flow(tree.children(ROOT), &Format::default(), &mut sink)?;
+    let blocks = sink.finish();
+    reader.dropped.destinations += reader.links.refused();
     Ok(Page {
-        blocks: sink.finish(),
+        blocks,
         title: tree.title.clone(),
         generator: reader.generator,
         dropped: reader.dropped,
@@ -135,19 +135,19 @@ pub(super) struct Sink {
 }
 
 impl Sink {
-    fn blocks() -> Self {
+    fn blocks(links: &Rc<LinkBudget>) -> Self {
         Self {
-            runs: Runs::new(),
+            runs: Runs::new(links),
             blocks: Vec::new(),
             one_line: false,
             task: None,
         }
     }
 
-    fn one_line() -> Self {
+    fn one_line(links: &Rc<LinkBudget>) -> Self {
         Self {
             one_line: true,
-            ..Self::blocks()
+            ..Self::blocks(links)
         }
     }
 
@@ -180,9 +180,7 @@ pub(super) struct Reader<'a> {
     generator: Option<String>,
     /// Table cells made so far, spans expanded.
     pub(super) cells: usize,
-    /// Bytes of link destinations and titles written again because a link ran on into
-    /// another paragraph.
-    link_copies: usize,
+    links: Rc<LinkBudget>,
 }
 
 impl Reader<'_> {
@@ -202,14 +200,14 @@ impl Reader<'_> {
 
     /// Convert `ids` as one line.
     pub(super) fn line(&mut self, ids: &[NodeId], format: &Format) -> Result<Vec<Inline>, Stopped> {
-        let mut sink = Sink::one_line();
+        let mut sink = Sink::one_line(&self.links);
         self.flow(ids, format, &mut sink)?;
         Ok(sink.runs.take())
     }
 
     /// Convert `ids` as blocks of their own.
     fn nested(&mut self, ids: &[NodeId], format: &Format) -> Result<Vec<Block>, Stopped> {
-        let mut sink = Sink::blocks();
+        let mut sink = Sink::blocks(&self.links);
         self.flow(ids, format, &mut sink)?;
         Ok(sink.finish())
     }
@@ -238,6 +236,8 @@ impl Reader<'_> {
                 sink.runs.anchor(id.to_owned());
             }
         }
+        let is_code =
+            kind == Construct::Preformatted || (kind == Construct::Group && style.preformatted);
         match kind {
             Construct::Image => self.image(element, &format, sink),
             Construct::LineBreak => sink.runs.line_break(&format),
@@ -247,14 +247,15 @@ impl Reader<'_> {
                 self.note_generator(element);
                 return self.flow(children, &format, sink);
             }
-            Construct::Preformatted if sink.one_line => self.code_in_line(element, &format, sink),
+            _ if is_code && sink.one_line && !self.holds_destination(children) => {
+                self.code_in_line(element, &format, sink);
+            }
             // Markdown has no block inside a line, so there each is its content alone.
             _ if sink.one_line => return self.group(children, &format, sink),
-            Construct::Group if style.preformatted => self.code(element, sink),
-            Construct::Group | Construct::Heading(_) => {
+            _ if is_code => self.code(element, sink),
+            Construct::Group | Construct::Preformatted | Construct::Heading(_) => {
                 return self.group(children, &format, sink);
             }
-            Construct::Preformatted => self.code(element, sink),
             Construct::Rule => sink.block(Block::Rule),
             Construct::Quote => {
                 let inner = self.nested(children, &format)?;
@@ -308,7 +309,7 @@ impl Reader<'_> {
         let mut format = outer.clone();
         if let Some(href) = element.attr("href") {
             match crate::links::clipboard_destination(href) {
-                Some(href) if self.affords_link(element, href.len()) => {
+                Some(href) if href.len() <= MAX_CLIPBOARD_LINK_BYTES => {
                     let title = title_of(element);
                     format.link = Some(Rc::new(LinkTo { href, title }));
                 }
@@ -318,47 +319,12 @@ impl Reader<'_> {
         self.flow(&element.children, &format, sink)
     }
 
-    /// Whether a link with a destination of `len` bytes may be kept.
-    ///
-    /// A link in Markdown ends with its paragraph, so one that encloses many is written
-    /// out in each. Those copies are counted together and allowed as many bytes as the
-    /// page itself; past that a link is its text alone.
-    fn affords_link(&mut self, element: &Element, len: usize) -> bool {
-        if len > MAX_LINK_TEXT {
-            return false;
-        }
-        let title = title_of(element).map_or(0, |title| title.len());
-        let copies = (len + title).saturating_mul(self.divisions(element));
-        self.link_copies = self.link_copies.saturating_add(copies);
-        self.link_copies <= self.options.limits.bytes
-    }
-
-    /// How many elements inside `element` end a run of linked text. Nodes are numbered as
-    /// they open, so everything inside an element has the numbers from its first child's
-    /// to its last descendant's.
-    fn divisions(&self, element: &Element) -> usize {
-        let Some(&first) = element.children.first() else {
-            return 0;
-        };
-        let mut last = first;
-        let mut children = element.children.as_slice();
-        while let Some(&child) = children.last() {
-            last = child;
-            children = self.tree.children(child);
-        }
-        let divides = |id: &NodeId| match self.tree.node(*id) {
-            Node::Element(e) => matches!(e.name.as_str(), "a" | "br") || ends_a_paragraph(&e.name),
-            Node::Text(_) => false,
-        };
-        (first..=last).filter(divides).count()
-    }
-
     fn image(&mut self, element: &Element, format: &Format, sink: &mut Sink) {
         let alt = one_line(element.attr("alt").unwrap_or_default());
         let source = element
             .attr("src")
             .and_then(crate::links::clipboard_destination)
-            .filter(|source| source.len() <= MAX_LINK_TEXT);
+            .filter(|source| source.len() <= MAX_CLIPBOARD_LINK_BYTES);
         let Some(source) = source else {
             self.dropped.destinations += 1;
             sink.runs.text(format, &alt);
@@ -402,7 +368,7 @@ impl Reader<'_> {
                 _ => None,
             };
             if let Some(li) = item {
-                let mut item = Sink::blocks();
+                let mut item = Sink::blocks(&self.links);
                 let style = style::parse(li.attr("style").unwrap_or_default());
                 self.flow(&li.children, &styled(format, &style), &mut item)?;
                 let control = item.task;
@@ -451,6 +417,17 @@ impl Reader<'_> {
         };
         sink.block(block);
         Ok(())
+    }
+
+    /// Whether a link or an image is among `ids` or inside them. Code holds neither.
+    fn holds_destination(&self, ids: &[NodeId]) -> bool {
+        ids.iter().any(|&id| match self.tree.node(id) {
+            Node::Element(e) => {
+                matches!(construct(&e.name), Some(Construct::Link | Construct::Image))
+                    || self.holds_destination(&e.children)
+            }
+            Node::Text(_) => false,
+        })
     }
 
     /// Preformatted text where only one line will do, such as a table cell: code, with its
@@ -590,7 +567,7 @@ pub(super) fn styled(outer: &Format, style: &Style) -> Format {
 
 /// An attribute's text as one line, as running text is read: a line break in it could end
 /// the construct it is written into, and a text buffer refuses a NUL.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for word in text.split_whitespace() {
         let start = out.len();
@@ -605,6 +582,8 @@ fn one_line(text: &str) -> String {
 
 /// What a link or an image says in its `title`.
 fn title_of(element: &Element) -> Option<String> {
-    let title = element.attr("title").filter(|t| t.len() <= MAX_LINK_TEXT);
+    let title = element
+        .attr("title")
+        .filter(|t| t.len() <= MAX_CLIPBOARD_LINK_BYTES);
     title.map(one_line).filter(|t| !t.is_empty())
 }

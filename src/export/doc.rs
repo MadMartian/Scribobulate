@@ -44,7 +44,8 @@ pub(crate) fn build_for_clipboard(source: &str) -> Option<ExportDoc> {
     )
 }
 
-/// `None` when [`mark_deletions`] refuses, or when the document nests deeper than `depth`, found as it is built so that a
+/// `None` when [`mark_deletions`] refuses, or when the document nests deeper than `depth`,
+/// found as it is built so that a
 /// disclosure, which the parser reports as a tag and not as a container, counts too.
 fn build_with(
     source: &str,
@@ -168,9 +169,9 @@ fn mark_deletions(
     if deletions.len() > crate::limits::MAX_COPIED_DELETIONS {
         return None;
     }
-    // Everything here is in document order, so each line looks only at its own deletions
-    // and each deletion only at its own events.
-    let mut ranges = Vec::with_capacity(deletions.len());
+    // Everything here is in document order, so each deletion looks only at its own events
+    // and all of them are marked in one walk.
+    let mut marks = Vec::with_capacity(deletions.len());
     for (idx, (run, _)) in deletions {
         let from = content_evs.partition_point(|&(_, end, _, _)| end <= run.start);
         let to = content_evs.partition_point(|&(start, _, _, _)| start < run.end);
@@ -178,17 +179,9 @@ fn mark_deletions(
         let placed = crate::annotate::map_cleaned_highlight_to_local(
             cleaned, run.start, run.end, events, scripts,
         );
-        ranges.extend(placed.into_iter().map(|range| (idx, range)));
+        marks.extend(placed.into_iter().map(|range| Mark { idx, range, style }));
     }
-    for_each_line(blocks, &mut |line| {
-        let Some((start, end)) = extent(line) else {
-            return;
-        };
-        let from = ranges.partition_point(|(_, range)| range.1 <= start);
-        for &(idx, range) in ranges[from..].iter().take_while(|(_, r)| r.0 < end) {
-            mark_inlines(line, idx, range, style);
-        }
-    });
+    for_each_line(blocks, &mut |line| mark_inlines(line, &marks));
     Some(())
 }
 
@@ -337,7 +330,9 @@ fn mark_claim(
     range: (i32, i32),
     style: crate::annotate::ClaimStyle,
 ) {
-    for_each_line(blocks, &mut |line| mark_inlines(line, idx, range, style));
+    for_each_line(blocks, &mut |line| {
+        mark_inlines(line, &[Mark { idx, range, style }])
+    });
 }
 
 /// Visit every run of inline content an annotation can land in, in document order.
@@ -362,17 +357,6 @@ fn for_each_line(blocks: &mut [Block], f: &mut impl FnMut(&mut Vec<Inline>)) {
             Block::CodeBlock { .. } | Block::Rule => {}
         }
     }
-}
-
-/// The rendered positions the text of `inlines` runs between, if it has any.
-fn extent(inlines: &[Inline]) -> Option<(i32, i32)> {
-    inlines
-        .iter()
-        .filter_map(|inline| match inline {
-            Inline::Text { span, .. } | Inline::Code { span, .. } => Some(*span),
-            _ => inline.nested().and_then(|inner| extent(inner)),
-        })
-        .reduce(|(start, end), (s, e)| (start.min(s), end.max(e)))
 }
 
 /// Set `tail` on the LAST [`Inline::Claim`] fragment carrying `idx`, in document order.
@@ -507,97 +491,29 @@ fn for_each_claim_mut(blocks: &mut [Block], idx: usize, f: &mut impl FnMut(&mut 
     }
 }
 
-fn mark_inlines(
-    inlines: &mut Vec<Inline>,
+/// A rendered range to mark for annotation `idx`.
+struct Mark {
     idx: usize,
     range: (i32, i32),
     style: crate::annotate::ClaimStyle,
-) {
-    let (rs, re) = range;
+}
+
+/// Mark each of `marks`, which are in document order, where it covers `inlines`.
+fn mark_inlines(inlines: &mut Vec<Inline>, marks: &[Mark]) {
     let mut out: Vec<Inline> = Vec::with_capacity(inlines.len());
     for inline in std::mem::take(inlines) {
         match inline {
             Inline::Text { text, span } => {
-                let (ts, te) = span;
-                let (os, oe) = (rs.max(ts), re.min(te));
-                if os >= oe {
-                    out.push(Inline::Text { text, span });
-                    continue;
-                }
-                // Split on CHAR boundaries: `span` counts rendered chars, which is
-                // what the mapper answers in, so a byte index would tear multi-byte
-                // text apart at the first accented character.
-                let chars: Vec<char> = text.chars().collect();
-                let cut = |a: i32, b: i32| -> String {
-                    chars[(a - ts).max(0) as usize..(b - ts).max(0) as usize]
-                        .iter()
-                        .collect()
-                };
-                let before = cut(ts, os);
-                let mid = cut(os, oe);
-                let after = cut(oe, te);
-                if !before.is_empty() {
-                    out.push(Inline::Text {
-                        text: before,
-                        span: (ts, os),
-                    });
-                }
-                out.push(Inline::Claim {
-                    idx,
-                    style,
-                    // Set by `mark_tail` once the whole tree is marked — only then is
-                    // it known which fragment is last.
-                    tail: false,
-                    inner: vec![Inline::Text {
-                        text: mid,
-                        span: (os, oe),
-                    }],
-                });
-                if !after.is_empty() {
-                    out.push(Inline::Text {
-                        text: after,
-                        span: (oe, te),
-                    });
-                }
+                let leaf = |text, span| Inline::Text { text, span };
+                mark_leaf(text, span, leaf, marks, &mut out);
             }
             // A code span is a leaf with a rendered extent, like a text run, and the
             // claim covers it the same way: it was left out of this pass, so
             // `{==see `code` here==}` highlighted `see` and `here` and not `code`, and the
             // tail fragment (which carries the comment) fell before it.
             Inline::Code { text, span } => {
-                let (ts, te) = span;
-                let (os, oe) = (rs.max(ts), re.min(te));
-                if os >= oe {
-                    out.push(Inline::Code { text, span });
-                    continue;
-                }
-                let chars: Vec<char> = text.chars().collect();
-                let cut = |a: i32, b: i32| -> String {
-                    chars[(a - ts).max(0) as usize..(b - ts).max(0) as usize]
-                        .iter()
-                        .collect()
-                };
-                if os > ts {
-                    out.push(Inline::Code {
-                        text: cut(ts, os),
-                        span: (ts, os),
-                    });
-                }
-                out.push(Inline::Claim {
-                    idx,
-                    style,
-                    tail: false,
-                    inner: vec![Inline::Code {
-                        text: cut(os, oe),
-                        span: (os, oe),
-                    }],
-                });
-                if oe < te {
-                    out.push(Inline::Code {
-                        text: cut(oe, te),
-                        span: (oe, te),
-                    });
-                }
+                let leaf = |text, span| Inline::Code { text, span };
+                mark_leaf(text, span, leaf, marks, &mut out);
             }
             // Every nesting variant, from the one place that knows which they are.
             // This arm used to be six hand-written cases followed by a catch-all, so a
@@ -605,13 +521,62 @@ fn mark_inlines(
             // never marked — losing the claim highlight inside it, silently.
             mut other => {
                 if let Some(nested) = other.nested_mut() {
-                    mark_inlines(nested, idx, range, style);
+                    mark_inlines(nested, marks);
                 }
                 out.push(other);
             }
         }
     }
     *inlines = out;
+}
+
+/// Add the leaf `text`, rendered at `span`, to `out`, cut where `marks` begin and end and
+/// each marked piece wrapped in its claim.
+fn mark_leaf(
+    text: String,
+    span: (i32, i32),
+    leaf: impl Fn(String, (i32, i32)) -> Inline,
+    marks: &[Mark],
+    out: &mut Vec<Inline>,
+) {
+    let (start, end) = span;
+    let from = marks.partition_point(|mark| mark.range.1 <= start);
+    let mut covering = marks[from..]
+        .iter()
+        .take_while(|mark| mark.range.0 < end)
+        .peekable();
+    if covering.peek().is_none() {
+        out.push(leaf(text, span));
+        return;
+    }
+    // Split on CHAR boundaries: `span` counts rendered chars, which is what the mapper
+    // answers in, so a byte index would tear multi-byte text apart at the first accented
+    // character.
+    let mut chars = text.chars();
+    let mut at = start;
+    let mut cut = |to: i32| -> Option<Inline> {
+        let from = std::mem::replace(&mut at, to);
+        let piece: String = chars.by_ref().take((to - from).max(0) as usize).collect();
+        (!piece.is_empty()).then(|| leaf(piece, (from, to)))
+    };
+    let mut done = start;
+    for mark in covering {
+        let (from, to) = (mark.range.0.max(done), mark.range.1.min(end));
+        if from >= to {
+            continue;
+        }
+        out.extend(cut(from));
+        out.extend(cut(to).map(|piece| Inline::Claim {
+            idx: mark.idx,
+            style: mark.style,
+            // Set by `mark_tail` once the whole tree is marked — only then is it known
+            // which fragment is last.
+            tail: false,
+            inner: vec![piece],
+        }));
+        done = to;
+    }
+    out.extend(cut(end));
 }
 
 /// Read an image the containment gate already admitted, and infer its type from its

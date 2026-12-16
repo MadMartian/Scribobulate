@@ -1,6 +1,6 @@
 //! Fenced code blocks: the Format-command wrap/unwrap ([`apply_code_block`]) and
 //! the Enter-convenience lone-opening-fence auto-close ([`code_fence_close`], which
-//! walks fence state via [`inside_fenced_block`]). See [`super`] for the rules.
+//! asks [`is_in_fenced_code`] whether a fence is open). See [`super`] for the rules.
 
 use super::text::{self, block_span};
 use super::Edit;
@@ -65,44 +65,33 @@ pub(crate) struct CodeFenceClose {
     pub(crate) fence: String,
 }
 
-/// Whether `text` (the document content strictly ABOVE a given line) ends inside an
-/// open fenced code block — i.e. an opening fence has not yet been matched by a
-/// closing one. Walks CommonMark fences (backtick or tilde, ≥3): an opening fence
-/// may carry an info string; a closing fence must be the same character, at least
-/// as long, and bare (only whitespace after the run). Used to tell an **opening**
-/// lone fence (auto-close it) from a **closing** one (don't) — [`code_fence_close`].
-fn inside_fenced_block(text: &str) -> bool {
-    let mut open: Option<(char, usize)> = None;
-    for line in text.split('\n') {
-        let after_indent = line.trim_start_matches([' ', '\t']);
-        let Some(fc) = after_indent
-            .chars()
-            .next()
-            .filter(|&c| c == '`' || c == '~')
-        else {
-            continue; // not a fence line
-        };
-        let run = after_indent.chars().take_while(|&c| c == fc).count();
-        match open {
-            // Outside: a run of ≥3 opens a block (info string allowed).
-            None => {
-                // CommonMark: a backtick after a backtick run makes it inline code.
-                let is_inline = fc == '`' && after_indent[run..].contains('`');
-                if run >= 3 && !is_inline {
-                    open = Some((fc, run));
-                }
-            }
-            // Inside: a matching, at-least-as-long, BARE fence closes it; any other
-            // line (including a shorter/mismatched backtick run) is code content.
-            Some((oc, ol)) => {
-                let bare = after_indent.chars().skip(run).all(|c| c.is_whitespace());
-                if fc == oc && run >= ol && bare {
-                    open = None;
-                }
-            }
-        }
-    }
-    open.is_some()
+/// Whether something written at byte `at` of the document `md` would be code of a fenced
+/// block. Straight after a closing fence is outside, although more on that line would keep
+/// the fence from closing.
+///
+/// The parser is asked, with something written there, because only it knows where a block
+/// that nobody closed ends: a fence may stand in a quotation or on a list item's own line,
+/// and a line may begin with backticks and be prose.
+pub(crate) fn is_in_fenced_code(md: &str, at: usize) -> bool {
+    let (Some(before), Some(after)) = (md.get(..at), md.get(at..)) else {
+        return false;
+    };
+    let holds = crate::annotate::fenced_blocks(&format!("{before}x{after}"))
+        .iter()
+        .any(|block| block.range.contains(&at) && block.range.start < at);
+    holds && !ends_a_block(md, at)
+}
+
+/// Whether `at` is straight after the closing fence of a block.
+fn ends_a_block(md: &str, at: usize) -> bool {
+    crate::annotate::fenced_blocks(md).iter().any(|block| {
+        let text = md.get(block.range.clone()).unwrap_or_default().trim_end();
+        let last_line = text
+            .rfind('\n')
+            .map(|newline| block.range.start + newline + 1);
+        at == block.range.start + text.len()
+            && last_line.is_some_and(|line| block.code_end.is_none_or(|end| end <= line))
+    })
 }
 
 /// When `line` is a **lone OPENING code fence** — leading indentation, then a run of
@@ -147,7 +136,8 @@ pub(crate) fn code_fence_close(
         return None;
     }
     // This lone fence CLOSES an already-open block → not an opening fence; leave it.
-    if inside_fenced_block(&text_before()) {
+    let above = text_before() + &indent;
+    if is_in_fenced_code(&above, above.len()) {
         return None;
     }
     Some(CodeFenceClose { indent, fence })
@@ -159,6 +149,58 @@ mod tests {
     // external caller names it), so reach it — and the fns under test — via `super`.
     use super::*;
     use crate::format::{applied, FormatCmd};
+
+    #[test]
+    fn a_lone_fence_closes_the_block_it_is_in_wherever_that_stands() {
+        for (above, line) in [
+            ("```\na\n", "```"),
+            ("- ```\n  a\n", "  ```"),
+            ("1. ```\n   a\n", "   ```"),
+        ] {
+            let closed = code_fence_close(|| above.to_owned(), line, line.len());
+            assert_eq!(closed, None, "{above:?}");
+        }
+        for above in ["", "a\n", "```x``` is inline\n", "```\na\n```\n"] {
+            let opened = code_fence_close(|| above.to_owned(), "```", 3);
+            assert!(opened.is_some(), "{above:?}");
+        }
+    }
+
+    #[test]
+    fn a_caret_is_in_code_where_the_parser_says_so() {
+        for (md, expected) in [
+            ("```\na|\n```\n", true),
+            ("```\na\n|", true),
+            ("```\n|", true),
+            ("> ```\n> a|", true),
+            ("> ```\n> a|\n> ```", true),
+            ("- ```\n  a|", true),
+            ("1. ```\n   a|\n   ```", true),
+            ("~~~\n```\na|", true),
+            ("|```\na\n```", false),
+            ("```\na\n```|", false),
+            ("```\na\n```\n|", false),
+            ("```\na\n```\n\nb|", false),
+            ("> ```\n> a\n\nb|", false),
+            ("```x``` is inline\n\na|", false),
+            // Nobody closed these, and the next line is outside what holds them.
+            ("> ```\n> a\n|", false),
+            ("> ```\n> a\n|b", false),
+            ("- ```\n  a\n|b", false),
+            ("> ```\r\n> a\r\n|b", false),
+            // Code that looks like a closing fence.
+            ("```\n> ```\n|", true),
+            ("```\n    ```\n|", true),
+            ("```\n```|", false),
+            // A fence in a comment or in front matter opens nothing on the page.
+            ("a{>>x\n```\ny<<} b\n\nc|", false),
+            ("---\nk: 2\n  ```\n---\n\nc|", false),
+        ] {
+            let at = md.find('|').expect("a caret");
+            let text = md.replace('|', "");
+            assert_eq!(is_in_fenced_code(&text, at), expected, "{md:?}");
+        }
+    }
 
     #[test]
     fn code_block_fences_the_spanned_lines() {

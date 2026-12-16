@@ -115,8 +115,9 @@ fn write_block(block: &Block, marker: Option<Marker>, limit: usize) -> Result<St
             body,
         } => disclosure(summary, *open, body, limit)?,
         // Not `---`: at the top of a file that opens front matter, and under a line of
-        // text it makes a heading.
-        Block::Rule => "***".to_owned(),
+        // text it makes a heading. Nor `***`, which a list marker before it lengthens into a
+        // rule of its own.
+        Block::Rule => "___".to_owned(),
     })
 }
 
@@ -149,7 +150,7 @@ fn code_block(lang: Option<&str>, text: &str) -> String {
             .max(MIN_FENCE),
     );
     // The language is one word on the fence's own line; anything else would end it.
-    let is_word = |l: &&str| !l.contains(|c: char| c.is_whitespace() || c == '`');
+    let is_word = |l: &&str| !l.contains(|c: char| c.is_whitespace() || c.is_control() || c == '`');
     let lang = lang.filter(is_word).unwrap_or_default();
     let text = text.strip_suffix('\n').unwrap_or(text);
     format!("{fence}{lang}\n{text}\n{fence}")
@@ -165,6 +166,9 @@ fn list(
     // only when some item needs one.
     let is_tight = |item: &ListItem| {
         let mut blocks = item.blocks.iter();
+        if item.task.is_some() && !item.blocks.first().is_none_or(is_text) {
+            return item.blocks.iter().all(may_follow_text);
+        }
         matches!(
             blocks.next(),
             None | Some(Block::Paragraph(_) | Block::List { .. })
@@ -180,6 +184,10 @@ fn list(
         let mut body = String::new();
         if let Some(checked) = item.task {
             body.push_str(if checked { "[x] " } else { "[ ] " });
+            // The box is read only before text, so before anything else it is given some.
+            if !item.blocks.first().is_none_or(is_text) {
+                body.push_str(if tight { "&nbsp;\n" } else { "&nbsp;\n\n" });
+            }
         }
         if tight {
             let mut previous = None;
@@ -189,6 +197,7 @@ fn list(
                 }
                 let marker = Marker::of(block, previous);
                 body.push_str(&write_block(block, marker, limit)?);
+                within(limit, &body)?;
                 previous = marker;
             }
         } else {
@@ -199,6 +208,10 @@ fn list(
         within(limit, &out)?;
     }
     Ok(out)
+}
+
+fn is_text(block: &Block) -> bool {
+    matches!(block, Block::Paragraph(_))
 }
 
 /// Whether `block` is read as itself directly under a line of text: a list that starts at

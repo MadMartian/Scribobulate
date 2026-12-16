@@ -66,7 +66,7 @@
 //! * [`indent`] — list-item indent / dedent (`list_indent`), shared by the two
 //!   format commands and the editor's Tab / Shift+Tab.
 //! * [`codeblock`] — fenced-code-block wrap/unwrap plus the Enter-convenience
-//!   `code_fence_close` (with the open-fence walker `inside_fenced_block`).
+//!   `code_fence_close` (with `is_in_fenced_code`, which the clipboard asks too).
 //! * [`hr`] — thematic-break insertion.
 //! * [`continuation`] — the Enter-convenience list/blockquote `line_continuation`.
 //! * [`insert`] — GTK-free link/image/table markup builders and their parsers,
@@ -88,7 +88,7 @@ mod list;
 mod quote;
 mod text;
 
-pub(crate) use codeblock::code_fence_close;
+pub(crate) use codeblock::{code_fence_close, is_in_fenced_code};
 pub(crate) use continuation::{line_continuation, LineContinuation};
 pub(crate) use indent::{list_indent, IndentDir, ListIndent};
 pub(crate) use insert::{

@@ -118,13 +118,15 @@ fn unclosed_label(
     )
 }
 
-/// What a link's or image's destination becomes in the model.
+/// What the model is for, which decides what a link's or image's destination becomes and,
+/// in [`super::doc`], how much of a review it carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Destinations {
     /// What an exported artefact can use: images looked up and read, and only links that
     /// still lead somewhere from wherever the artefact ends up.
     Resolved,
-    /// As the document wrote them, nothing looked up. For the clipboard.
+    /// As the document wrote them, nothing looked up. For the clipboard, which also leaves
+    /// out every mark of a review but a suggested deletion, and lists no annotations.
     AsWritten,
 }
 

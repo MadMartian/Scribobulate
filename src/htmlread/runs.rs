@@ -6,6 +6,7 @@
 //! that say the same thing merge, whatever elements said it.
 
 use crate::export::{ImageRef, Inline};
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// A link's destination and title.
@@ -17,6 +18,42 @@ use std::rc::Rc;
 pub(super) struct LinkTo {
     pub(super) href: String,
     pub(super) title: Option<String>,
+}
+
+/// How many more bytes of link destinations and titles a page may write.
+///
+/// A link in Markdown ends with its paragraph or its cell, and at a line break of a kind
+/// the page did not spell as an element, so one link may be written many times over. Each
+/// copy is charged as it is made, whatever made it; one that cannot be paid for is its
+/// text alone.
+#[derive(Debug)]
+pub(super) struct LinkBudget {
+    left: Cell<usize>,
+    refused: Cell<usize>,
+}
+
+impl LinkBudget {
+    pub(super) fn new(bytes: usize) -> Rc<Self> {
+        Rc::new(Self {
+            left: Cell::new(bytes),
+            refused: Cell::new(0),
+        })
+    }
+
+    /// How many copies could not be paid for.
+    pub(super) fn refused(&self) -> usize {
+        self.refused.get()
+    }
+
+    fn affords(&self, to: &LinkTo) -> bool {
+        let cost = to.href.len() + to.title.as_ref().map_or(0, String::len);
+        let left = self.left.get().checked_sub(cost);
+        match left {
+            Some(left) => self.left.set(left),
+            None => self.refused.set(self.refused.get() + 1),
+        }
+        left.is_some()
+    }
 }
 
 /// Every inline property in force at one point.
@@ -47,8 +84,9 @@ struct Piece {
 }
 
 /// The pieces of one paragraph, heading or cell, with whitespace collapsed as they arrive.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Runs {
+    links: Rc<LinkBudget>,
     pieces: Vec<Piece>,
     /// Nothing has been written since the start, or since the last line break, so a space
     /// here would show nowhere.
@@ -60,10 +98,13 @@ pub(super) struct Runs {
 }
 
 impl Runs {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(links: &Rc<LinkBudget>) -> Self {
         Self {
+            links: Rc::clone(links),
+            pieces: Vec::new(),
             at_line_start: true,
-            ..Self::default()
+            after_space: false,
+            has_content: false,
         }
     }
 
@@ -157,8 +198,8 @@ impl Runs {
     /// The same, as separate paragraphs wherever a blank line was made of line breaks.
     pub(super) fn take_paragraphs(&mut self) -> Vec<Vec<Inline>> {
         self.trim_end();
-        let pieces = std::mem::take(self).pieces;
-        *self = Self::new();
+        let fresh = Self::new(&self.links);
+        let pieces = std::mem::replace(self, fresh).pieces;
         let is_break = |p: &Piece| p.content == Content::Break;
         let mut paragraphs: Vec<Vec<Piece>> = vec![Vec::new()];
         let mut breaks = 0;
@@ -189,7 +230,7 @@ impl Runs {
         paragraphs
             .into_iter()
             .filter(|p| !p.is_empty())
-            .map(|p| nest(&p, Level::Link))
+            .map(|p| nest(&p, Level::Link, &self.links))
             .collect()
     }
 }
@@ -243,15 +284,15 @@ impl Level {
     }
 
     /// `inner`, wrapped in what `format` says at this level.
-    fn wrap(self, format: &Format, inner: Vec<Inline>) -> Vec<Inline> {
+    fn wrap(self, format: &Format, inner: Vec<Inline>, links: &LinkBudget) -> Vec<Inline> {
         match self {
             Self::Link => match &format.link {
-                Some(to) => vec![Inline::Link {
+                Some(to) if links.affords(to) => vec![Inline::Link {
                     href: to.href.clone(),
                     title: to.title.clone(),
                     inner,
                 }],
-                None => inner,
+                _ => inner,
             },
             Self::Struck if format.struck => vec![Inline::Strikethrough(inner)],
             Self::Marked if format.marked => vec![Inline::Highlight(inner)],
@@ -264,14 +305,14 @@ impl Level {
     }
 }
 
-fn nest(pieces: &[Piece], level: Level) -> Vec<Inline> {
+fn nest(pieces: &[Piece], level: Level, links: &LinkBudget) -> Vec<Inline> {
     let mut out = Vec::new();
     for group in pieces.chunk_by(|a, b| level.same(&a.format, &b.format)) {
         let inner = match level {
             Level::Leaf => leaves(group),
-            _ => nest(group, level.inner()),
+            _ => nest(group, level.inner(), links),
         };
-        out.extend(level.wrap(&group[0].format, inner));
+        out.extend(level.wrap(&group[0].format, inner, links));
     }
     out
 }

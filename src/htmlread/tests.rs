@@ -37,7 +37,7 @@ fn every_construct_the_exporter_writes_is_read_back() {
     let source = "# One\n\n## Two\n\nA *b* **c** ~~d~~ ==e== x^2^ H~2~O `f` \
                   [g](h.md \"t\") ![i](j.png)\\\nk\n\n> quote\n>\n> > deeper\n\n\
                   - a\n  - b\n- c\n\n3. x\n4. y\n\n- [x] done\n- [ ] open\n\n\
-                  ```rust\nfn f() {}\n\n    g();\n```\n\n***\n\n\
+                  ```rust\nfn f() {}\n\n    g();\n```\n\n___\n\n\
                   | h | i | j | k |\n| --- | :--- | :---: | ---: |\n| 1 | 2 | 3 | 4 |\n\n\
                   <details open>\n<summary>s</summary>\n\nbody\n\n</details>";
     let model = crate::export::doc::build_for_clipboard(source).expect("shallow");
@@ -318,6 +318,15 @@ fn code_in_a_cell_keeps_its_lines() {
         markdown("<table><tr><td>a</tr><tr><td><pre>b\nc</pre></tr></table>"),
         "| a |\n| --- |\n| `b` <br>`c` |"
     );
+    assert_eq!(
+        markdown("<table><tr><td><div style='white-space:pre'>b\nc</div></table>"),
+        "| `b` <br>`c` |\n| --- |"
+    );
+    // Code can hold no link, and a destination is worth more than the typeface.
+    assert_eq!(
+        markdown("<table><tr><td><pre>b <a href=c.md>d</a></pre></table>"),
+        "| b [d](c.md) |\n| --- |"
+    );
 }
 
 #[test]
@@ -327,6 +336,10 @@ fn a_head_need_not_be_closed() {
         "**a**"
     );
     assert_eq!(markdown("<head><title>t</title><p><b>a</b>"), "**a**");
+    assert_eq!(
+        markdown("<head><title>t</title>\na <b>b</b> c"),
+        "a **b** c"
+    );
 }
 
 /// A link is written again in each paragraph it encloses, so a long one over many would
@@ -335,15 +348,25 @@ fn a_head_need_not_be_closed() {
 fn a_links_copies_are_bounded() {
     let within = "<a href='/b'>".to_owned() + &"<p>a</p>".repeat(3) + "</a>";
     assert_eq!(markdown(&within), "[a](/b)\n\n[a](/b)\n\n[a](/b)");
-    let over = |len: usize, paragraphs: usize| {
-        let html = format!("<a href='/{}'>", "b".repeat(len)) + &"<p>a</p>".repeat(paragraphs);
-        page(&html)
-    };
-    for (len, paragraphs) in [(10_000, 1), (8_000, 1_000)] {
-        let page = over(len, paragraphs);
-        assert_eq!(page.dropped.destinations, 1);
-        assert_eq!(written(&page.blocks).len(), paragraphs * 3 - 2);
+    let long = "b".repeat(8_000);
+    let link = format!("<a href='/{long}' title='{long}'>");
+    let pieces = 1_000;
+    // However a link is made to run on: an element, a line of code, a list without items.
+    for html in [
+        link.clone() + &"<p>a</p>".repeat(pieces),
+        link.clone() + "<h1><pre>" + &"a\n".repeat(pieces),
+        link.clone() + "<table><tr><td><pre>" + &"a\n".repeat(pieces),
+        link.clone() + "<ul>" + &"a<wbr>".repeat(pieces),
+        link.clone() + &"a<br>".repeat(pieces),
+    ] {
+        let page = page(&html);
+        let source = written(&page.blocks);
+        assert!(source.len() < 3 * LIMITS.bytes, "{}", source.len());
+        assert!(source.contains("](/b"), "those that are paid for stay");
+        assert!(page.dropped.destinations > pieces / 2);
     }
+    let too_long = page(&format!("<a href='/{}'>a</a>", "b".repeat(9_000)));
+    assert_eq!(written(&too_long.blocks), "a");
 }
 
 /// Runs in time proportional to the input, whatever its shape. Each of these was chosen
@@ -364,13 +387,14 @@ fn hostile_shapes_are_read_in_linear_time() {
     let is_read = |read: &Result<Page, Stopped>| read.is_ok();
     type Outcome<'a> = &'a dyn Fn(&Result<Page, Stopped>) -> bool;
     let too_deep = refused(Stopped::TooDeep);
-    let shapes: [(String, Outcome); 11] = [
+    let shapes: [(String, Outcome); 12] = [
         ("<!-- a -->".repeat(repeats), &is_read),
         ("</x>".repeat(repeats), &is_read),
         // Many stray close tags, with as many elements open to look through.
         ("<i>".repeat(repeats) + &"</x>".repeat(repeats), &too_deep),
         ("<p>a".repeat(repeats), &is_read),
         ("&amp".repeat(repeats), &is_read),
+        ("&a;&eacute;".repeat(repeats), &is_read),
         ("a & b < c > d ".repeat(repeats), &is_read),
         ("<b>a</b> <i>b</i>".repeat(repeats), &is_read),
         ("<br>".repeat(repeats), &is_read),

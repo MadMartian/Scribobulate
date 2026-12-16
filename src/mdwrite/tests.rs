@@ -8,15 +8,18 @@ fn write(blocks: &[Block]) -> String {
     super::write(blocks, usize::MAX).expect("no limit to pass")
 }
 
+/// Whether `source` holds a review annotation. Asked of the extraction itself: the model
+/// read back is the clipboard's, which lists none.
+fn annotates(source: &str) -> bool {
+    !crate::annotate::extract(source).annotations.is_empty()
+}
+
 /// `blocks` and what their Markdown is read back as, both as plain HTML — the form that
 /// says what a reader would see and nothing about offsets.
 fn round_trip(blocks: &[Block]) -> (String, String, String) {
     let source = write(blocks);
     let read = doc::build_for_clipboard(&source).expect("shallow");
-    assert!(
-        read.annotations.is_empty(),
-        "an annotation was made of: {source}"
-    );
+    assert!(!annotates(&source), "an annotation was made of: {source}");
     let shown = |blocks: &[Block]| {
         html::fragment(&crate::export::ExportDoc {
             blocks: blocks.to_vec(),
@@ -289,7 +292,7 @@ fn no_arrangement_of_formats_changes_the_words() {
         }
         let source = write(&[Block::Paragraph(before.clone())]);
         let read = doc::build_for_clipboard(&source).expect("shallow");
-        assert!(read.annotations.is_empty(), "{source}");
+        assert!(!annotates(&source), "{source}");
         let [Block::Paragraph(after)] = read.blocks.as_slice() else {
             panic!("not one paragraph: {source:?} from {before:?}");
         };
@@ -365,6 +368,18 @@ fn writing_stops_at_its_limit() {
     }
     assert!(write(&blocks).len() > 200_000);
     assert_eq!(super::write(&blocks, 100_000), Err(TooLong));
+    // A tight item's nested lists are added up before the item is done.
+    let one = Block::List {
+        start: None,
+        items: vec![item(vec![paragraph(&"a".repeat(90_000))])],
+    };
+    let mut blocks = vec![paragraph("a")];
+    blocks.extend(std::iter::repeat_n(one, 1_000));
+    let list = [Block::List {
+        start: None,
+        items: vec![item(blocks)],
+    }];
+    assert_eq!(super::write(&list, 100_000), Err(TooLong));
     let short = [paragraph("abc")];
     assert_eq!(super::write(&short, 2), Err(TooLong));
     assert_eq!(super::write(&short, 3).as_deref(), Ok("abc"));
@@ -448,5 +463,59 @@ fn an_item_of_several_blocks_keeps_them_apart() {
                 item(vec![paragraph("z")]),
             ],
         }]);
+    }
+}
+
+/// A marker before a rule must not become part of it.
+#[test]
+fn a_rule_in_an_item_stays_in_it() {
+    let list = || Block::List {
+        start: None,
+        items: vec![item(vec![Block::Rule])],
+    };
+    survives(&[list(), list()]);
+    assert_eq!(write(&[Block::Rule]), "___");
+}
+
+#[test]
+fn a_task_that_begins_with_a_block_keeps_both() {
+    let code = Block::CodeBlock {
+        lang: None,
+        text: "b\n".to_owned(),
+    };
+    let nested = Block::List {
+        start: None,
+        items: vec![item(vec![paragraph("b")])],
+    };
+    for block in [code, nested] {
+        let source = write(&[Block::List {
+            start: None,
+            items: vec![ListItem {
+                task: Some(true),
+                blocks: vec![block.clone()],
+            }],
+        }]);
+        let read = doc::build_for_clipboard(&source).expect("shallow");
+        let [Block::List { items, .. }] = read.blocks.as_slice() else {
+            panic!("not one list: {source}");
+        };
+        assert_eq!(items[0].task, Some(true), "{source}");
+        assert_eq!(items[0].blocks.len(), 2, "{source}");
+        assert_eq!(
+            std::mem::discriminant(&items[0].blocks[1]),
+            std::mem::discriminant(&block),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_language_that_is_not_a_word_is_left_out() {
+    for lang in ["a b", "\0x", "a`"] {
+        let block = Block::CodeBlock {
+            lang: Some(lang.to_owned()),
+            text: "c\n".to_owned(),
+        };
+        assert_eq!(write(&[block]), "```\nc\n```", "{lang:?}");
     }
 }

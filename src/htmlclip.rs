@@ -48,8 +48,13 @@ pub(crate) fn copied(markdown: &str) -> Option<String> {
 
 /// The same for part of a line, such as a table cell's: `None` where what it says alone is
 /// not what it says in its place, as `# 5` in a cell is no heading.
+///
+/// A cell's pipes are escaped for the row's sake, in code too, where only a row takes the
+/// backslash off again.
 pub(crate) fn copied_phrase(markdown: &str) -> Option<String> {
-    html_of(markdown, |blocks| matches!(blocks, [Block::Paragraph(_)]))
+    html_of(&markdown.replace("\\|", "|"), |blocks| {
+        matches!(blocks, [Block::Paragraph(_)])
+    })
 }
 
 fn html_of(markdown: &str, is_usable: fn(&[Block]) -> bool) -> Option<String> {
@@ -86,7 +91,7 @@ pub(crate) struct Markdown {
 /// Decide what the HTML flavour `bytes` becomes.
 pub(crate) fn pasted(bytes: &[u8]) -> Pasted {
     if bytes.len() > MAX_CLIPBOARD_HTML_BYTES {
-        return Pasted::TooMuch;
+        return too_much(bytes);
     }
     let Some(html) = decode(bytes) else {
         log::debug!(
@@ -112,15 +117,7 @@ pub(crate) fn pasted(bytes: &[u8]) -> Pasted {
             );
             return match stopped {
                 Stopped::CutShort => Pasted::AsText,
-                // Its own copy is pasted as text whatever its size, so there is nothing to
-                // explain. What the clipboard puts before it is short.
-                _ if html
-                    .find(&generator_tag())
-                    .is_some_and(|at| at < OWN_TAG_WITHIN) =>
-                {
-                    Pasted::AsText
-                }
-                Stopped::TooLarge | Stopped::TooManyNodes | Stopped::TooDeep => Pasted::TooMuch,
+                Stopped::TooLarge | Stopped::TooManyNodes | Stopped::TooDeep => too_much(bytes),
             };
         }
     };
@@ -144,6 +141,19 @@ pub(crate) fn pasted(bytes: &[u8]) -> Pasted {
         text,
         is_phrase: matches!(page.blocks.as_slice(), [Block::Paragraph(_)]),
     })
+}
+
+/// What becomes of HTML that is too much to read, of which `start` is at least the
+/// beginning. This application's own copy is pasted as text whatever its size, so there
+/// is nothing to explain.
+pub(crate) fn too_much(start: &[u8]) -> Pasted {
+    let tag = generator_tag();
+    let start = &start[..start.len().min(OWN_TAG_WITHIN)];
+    if start.windows(tag.len()).any(|at| at == tag.as_bytes()) {
+        Pasted::AsText
+    } else {
+        Pasted::TooMuch
+    }
 }
 
 /// The flavour's bytes as text. A byte-order mark decides; without one it is UTF-8, which
@@ -176,6 +186,8 @@ impl Markdown {
         out.push_str(&self.text);
         if !self.is_phrase {
             out.push_str(&"\n".repeat(blank_line_after(after)));
+        } else if joins(&self.text, after) {
+            out.push(' ');
         }
         match endings {
             LineEndings::Crlf => out.replace('\n', "\r\n"),
@@ -189,45 +201,6 @@ impl Markdown {
 fn joins(before: &str, text: &str) -> bool {
     before.ends_with('!') && text.starts_with('[')
         || before.ends_with('{') && text.starts_with(['=', '~', '+', '-', '>'])
-}
-
-/// Whether byte `at` of the document `md` is inside a fenced code block, whose text is
-/// nobody's markup.
-///
-/// The parser is asked, because a fence may stand in a quotation or on a list item's own
-/// line, and a line may begin with backticks and be prose.
-pub(crate) fn is_in_fenced_code(md: &str, at: usize) -> bool {
-    use pulldown_cmark::{CodeBlockKind, Event, Tag};
-    let normalised = crate::renderer::NormalizedMd::new(md);
-    let holds_caret = normalised.parse_with_ranges().any(|(event, range)| {
-        let is_fenced = matches!(
-            event,
-            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
-        );
-        is_fenced && range.start < at && {
-            let block = md.get(range.clone()).unwrap_or_default();
-            if is_closed(block) {
-                at < range.start + block.trim_end().len()
-            } else {
-                // Open to the end of what holds it, where the caret may stand.
-                at <= range.end
-            }
-        }
-    });
-    holds_caret
-}
-
-/// Whether the fenced code block spelled `block` ends with its closing fence.
-fn is_closed(block: &str) -> bool {
-    let Some(mark) = block.chars().next() else {
-        return false;
-    };
-    let fence = block.len() - block.trim_start_matches(mark).len();
-    let mut lines = block.trim_end().lines();
-    let opener = lines.next();
-    let last = lines.next_back().unwrap_or_default();
-    let last = last.trim_start_matches([' ', '\t', '>']);
-    opener.is_some() && last.len() >= fence && last.chars().all(|c| c == mark)
 }
 
 /// How many line breaks make the caret stand at the start of a line with a blank one
@@ -351,6 +324,8 @@ mod tests {
     fn our_own_large_copy_is_not_reported_as_too_much() {
         let html = copied(&"a\n\n".repeat(MAX_CLIPBOARD_HTML_NODES / 2)).expect("has HTML");
         assert_eq!(pasted(html.as_bytes()), Pasted::AsText);
+        let larger = html.clone() + &"a".repeat(MAX_CLIPBOARD_HTML_BYTES);
+        assert_eq!(pasted(larger.as_bytes()), Pasted::AsText);
         let other = html.replace(GENERATOR, "Another");
         assert_eq!(pasted(other.as_bytes()), Pasted::TooMuch);
     }
@@ -365,43 +340,25 @@ mod tests {
     fn a_cell_is_offered_as_a_phrase_or_as_its_text() {
         let html = copied_phrase("**a**").expect("has HTML");
         assert!(html.ends_with("<p><strong>a</strong></p>\n"), "{html}");
+        let code = copied_phrase("`a\\|b`").expect("has HTML");
+        assert!(code.ends_with("<p><code>a|b</code></p>\n"), "{code}");
         for block in ["# 5", "- a", "1. a", "> a"] {
             assert_eq!(copied_phrase(block), None, "{block}");
         }
     }
 
-    /// Each deletion splits its paragraph again, on a keystroke.
+    /// Each deletion reads its run of text again, on a keystroke.
     #[test]
     fn a_copy_of_too_many_deletions_offers_text_alone() {
         use crate::limits::MAX_COPIED_DELETIONS;
         assert!(copied(&"{--a--} ".repeat(MAX_COPIED_DELETIONS)).is_some());
         assert!(copied(&"{--a--} ".repeat(MAX_COPIED_DELETIONS + 1)).is_none());
+        // One may cover any number of formatted runs, which are marked in one walk.
+        let start = std::time::Instant::now();
+        assert!(copied(&format!("{{--{}--}} z", "*a* ".repeat(20_000))).is_some());
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
         // What is not shown costs nothing, so it is not counted.
         assert!(copied(&"{==a==}{>>b<<} ".repeat(MAX_COPIED_DELETIONS + 1)).is_some());
-    }
-
-    #[test]
-    fn a_caret_is_in_code_where_the_parser_says_so() {
-        for (md, expected) in [
-            ("```\na|\n```\n", true),
-            ("```\na\n|", true),
-            ("```\n|", true),
-            ("> ```\n> a|", true),
-            ("> ```\n> a|\n> ```", true),
-            ("- ```\n  a|", true),
-            ("1. ```\n   a|\n   ```", true),
-            ("~~~\n```\na|", true),
-            ("|```\na\n```", false),
-            ("```\na\n```|", false),
-            ("```\na\n```\n|", false),
-            ("```\na\n```\n\nb|", false),
-            ("> ```\n> a\n\nb|", false),
-            ("```x``` is inline\n\na|", false),
-        ] {
-            let at = md.find('|').expect("a caret");
-            let text = md.replace('|', "");
-            assert_eq!(is_in_fenced_code(&text, at), expected, "{md:?}");
-        }
     }
 
     #[test]
@@ -411,6 +368,8 @@ mod tests {
         assert_eq!(link.placed("x", "", LineEndings::Lf), "[a](b.md)");
         let marked = inserted("<mark>a</mark>");
         assert_eq!(marked.placed("{", "}", LineEndings::Lf), " ==a==");
+        let exclaimed = inserted("a!");
+        assert_eq!(exclaimed.placed("", "[b](c)", LineEndings::Lf), "a! ");
     }
 
     #[test]

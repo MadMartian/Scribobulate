@@ -3,6 +3,7 @@
 //! An arena of nodes rather than nested boxes: dropping it takes no recursion, and a node
 //! costs one allocation for its children at most.
 
+use super::entities::References;
 use super::{Limits, Stopped};
 use crate::renderer::rawhtml::{self, RawHtml, RawItem, TagKind};
 
@@ -87,6 +88,7 @@ pub(super) fn parse(html: &str, limits: &Limits) -> Result<Tree, Stopped> {
         },
         open: vec![ROOT],
         limits,
+        references: References::default(),
     };
     for item in lexed.every_item() {
         match item {
@@ -104,14 +106,15 @@ pub(super) fn parse(html: &str, limits: &Limits) -> Result<Tree, Stopped> {
                 } else if rawhtml::is_raw_text_name(name) {
                     builder.tree.opaque += usize::from(name != "title");
                     if name == "title" && builder.tree.title.is_none() {
-                        builder.tree.title = title(&lexed.src()[tag.end..]);
+                        builder.tree.title =
+                            title(&lexed.src()[tag.end..], &mut builder.references);
                     }
                 } else {
                     let attributes = rawhtml::attributes(tag.text)
                         .into_iter()
                         .map(|a| {
                             let value = a.value.unwrap_or_default();
-                            (a.name, super::entities::decode(&value).into_owned())
+                            (a.name, builder.references.decode(&value).into_owned())
                         })
                         .collect();
                     let encloses = tag.kind != TagKind::Empty && !VOID.contains(&name);
@@ -124,10 +127,9 @@ pub(super) fn parse(html: &str, limits: &Limits) -> Result<Tree, Stopped> {
 }
 
 /// The title's text: everything up to its close tag, which the lexer stepped over.
-fn title(after: &str) -> Option<String> {
+fn title(after: &str, references: &mut References) -> Option<String> {
     let end = after.find("</").unwrap_or(after.len());
-    let text = super::entities::decode(&after[..end]);
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = super::convert::one_line(&references.decode(&after[..end]));
     (!text.is_empty()).then_some(text)
 }
 
@@ -136,6 +138,7 @@ struct Builder<'a> {
     /// The open elements, outermost first; never empty, because the root never closes.
     open: Vec<NodeId>,
     limits: &'a Limits,
+    references: References,
 }
 
 impl Builder<'_> {
@@ -143,8 +146,20 @@ impl Builder<'_> {
         if text.is_empty() {
             return Ok(());
         }
-        let decoded = super::entities::decode(text).into_owned();
+        if !text.trim().is_empty() {
+            self.end_head();
+        }
+        let decoded = self.references.decode(text).into_owned();
         self.add(Node::Text(decoded)).map(drop)
+    }
+
+    /// The page has begun, so a head still open is over: `</head>` may be left out, and
+    /// what is in a head is skipped.
+    fn end_head(&mut self) {
+        let innermost = self.open.last().copied().unwrap_or(ROOT);
+        if self.name_of(innermost) == "head" {
+            self.open.pop();
+        }
     }
 
     fn element(
@@ -203,10 +218,8 @@ impl Builder<'_> {
     /// Close what opening `name` ends without a close tag of its own: HTML lets a list
     /// item, a paragraph, a cell and a row go unclosed.
     fn close_implied_by(&mut self, name: &str) {
-        // `</head>` may be left out, and what is in a head is skipped.
-        let innermost = self.open.last().copied().unwrap_or(ROOT);
-        if self.name_of(innermost) == "head" && !IN_HEAD.contains(&name) {
-            self.open.pop();
+        if !IN_HEAD.contains(&name) {
+            self.end_head();
         }
         const CELL_BOUNDS: [&str; 3] = ["table", "td", "th"];
         match name {
