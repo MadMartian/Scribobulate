@@ -3,9 +3,12 @@
 
 use super::*;
 
+mod pages;
+
 const LIMITS: Limits = Limits {
     bytes: 1 << 20,
     nodes: 10_000,
+    link_bytes: 8 * 1024,
     depth: 64,
 };
 
@@ -83,6 +86,7 @@ fn emphasis_in_a_style_is_read_and_one_that_denies_the_tag_wins() {
         ),
         "plain **bold** *it* ~~gone~~"
     );
+    assert_eq!(markdown("<em style='font-style:normal'>a</em>"), "a");
 }
 
 #[test]
@@ -98,6 +102,27 @@ fn a_heading_is_not_also_bold() {
     assert_eq!(
         markdown("<h2 style='font-weight:600'>A <em>b</em></h2>"),
         "## A *b*"
+    );
+    assert_eq!(markdown("<b><h2>A</h2></b>"), "## A");
+}
+
+#[test]
+fn control_characters_are_left_out() {
+    assert_eq!(
+        markdown("a&#1;b\u{0}c<pre>d\u{1}\te\r\nf</pre>"),
+        "abc\n\n```\nd\te\nf\n```"
+    );
+}
+
+#[test]
+fn a_column_is_aligned_as_its_cells_agree() {
+    assert_eq!(
+        markdown(
+            "<table><tr><th style='text-align:center'>a<th align=right>b<th>c\
+             <tr><td style='text-align:center'>1<td align=right>2<td align=left>3\
+             <tr><td style='text-align:center'>1<td align=right>2<td align=right>3</table>"
+        ),
+        "| a | b | c |\n| :---: | ---: | --- |\n| 1 | 2 | 3 |\n| 1 | 2 | 3 |"
     );
 }
 
@@ -384,7 +409,9 @@ fn a_links_copies_are_bounded() {
     ] {
         let page = page(&html);
         let source = written(&page.blocks);
-        assert!(source.len() < 3 * LIMITS.bytes, "{}", source.len());
+        // What the budget allows, and what each piece holds beside its link.
+        let allowed = LIMITS.bytes + 16 * pieces;
+        assert!(source.len() <= allowed, "{}", source.len());
         assert!(source.contains("](/b"), "those that are paid for stay");
         assert!(page.dropped.destinations > pieces / 2);
     }
@@ -399,6 +426,14 @@ fn a_links_copies_are_bounded() {
     assert_eq!(written(&titled.blocks), "[a](/b)");
 }
 
+/// Where a cell reaches down is forgotten past the table's width, or every later row
+/// would be as wide as the widest before it.
+#[test]
+fn an_empty_row_costs_nothing_for_the_wide_one_above() {
+    let table = "<table><tr>".to_owned() + &"<td rowspan=9>".repeat(1_000) + &"<tr>".repeat(100);
+    assert!(read(&table, &FRAGMENT).is_ok());
+}
+
 /// Runs in time proportional to the input, whatever its shape. Each of these was chosen
 /// to make one search per tag run to the end of something.
 #[test]
@@ -408,6 +443,7 @@ fn hostile_shapes_are_read_in_linear_time() {
         limits: Limits {
             bytes: usize::MAX,
             nodes: usize::MAX,
+            link_bytes: 8 * 1024,
             depth: 64,
         },
         keep_ids: false,
@@ -424,7 +460,7 @@ fn hostile_shapes_are_read_in_linear_time() {
         ("<i>".repeat(repeats) + &"</x>".repeat(repeats), &too_deep),
         ("<p>a".repeat(repeats), &is_read),
         ("&amp".repeat(repeats), &is_read),
-        ("&a;&eacute;".repeat(repeats), &is_read),
+        ("&a;&eacute;".repeat(repeats * 12), &is_read),
         ("a & b < c > d ".repeat(repeats), &is_read),
         ("<b>a</b> <i>b</i>".repeat(repeats), &is_read),
         ("<br>".repeat(repeats), &is_read),
@@ -454,4 +490,202 @@ fn hostile_shapes_are_read_in_linear_time() {
         let took = start.elapsed();
         assert!(took < CEILING, "{:?}… took {took:?}", &shape[..12]);
     }
+}
+
+#[test]
+fn formats_side_by_side_keep_their_own() {
+    for (html, expected) in [
+        ("<em>a <strong>b</strong> c</em>", "*a* ***b*** *c*"),
+        (
+            "<i>The <b>Oak</b> book</i>, 2nd",
+            "*The* ***Oak*** *book*, 2nd",
+        ),
+        ("<b>Name:</b><i> x</i> y", "**Name:** *x* y"),
+        ("<i>A</i><b> x</b>", "*A* **x**"),
+        ("<i>A</i><b>x</b>", "*A*x"),
+        ("Yes.<b> </b>I<i>'ll</i> go", "Yes. I'll go"),
+        ("<del>see <code>f</code> </del>b", "~~see~~ `f` b"),
+        ("<code>a</code><del><code>b</code></del>", "`ab`"),
+        ("call <code>f<b>g</b></code>s", "call `fg`s"),
+        ("<code><b>a</b><i>b</i><b>`c</b></code>", "`ab`**`` `c ``**"),
+        (
+            "<code>a<mark>``</mark></code> x <code>&lt;https://x.example&gt; {--b--}</code>",
+            "``` a`` ``` x `<https://x.example> {--b--}`",
+        ),
+        ("<mark>x{</mark> y <mark>}z</mark>", "x{ y ==}z=="),
+        ("<mark>a =</mark> b", "a = b"),
+        // At the start of a line this would define a link and show nothing.
+        ("<a href='/b'><code>a]: c</code></a>", "`a]: c`"),
+        ("d <a href='/b'><code>a]: c</code></a>", "d [`a]: c`](/b)"),
+        ("a<br><mark>key</mark> b", "a\\\n==key== b"),
+    ] {
+        assert_eq!(markdown(html), expected, "{html}");
+    }
+}
+
+/// Runs of text under every mixture of bold and italic, as an editor writes them: whatever
+/// formatting has no spelling, the words are the same and no mark shows.
+#[test]
+fn no_mixture_of_neighbouring_formats_shows_a_mark() {
+    const WORDS: [&str; 12] = [
+        "a",
+        "I",
+        " ",
+        "Yes.",
+        "\u{2019}ll",
+        "(",
+        ")",
+        "\u{201d}",
+        "b c",
+        " d",
+        "e ",
+        ":",
+    ];
+    const TAGS: [(&str, &str); 7] = [
+        ("", ""),
+        ("<b>", "</b>"),
+        ("<i>", "</i>"),
+        ("<b><i>", "</i></b>"),
+        ("<code>", "</code>"),
+        ("<code><b>", "</b></code>"),
+        ("<mark>", "</mark>"),
+    ];
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut roll = |sides: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % sides as u64) as usize
+    };
+    for _ in 0..40_000 {
+        let (mut html, mut words) = (String::new(), String::new());
+        for _ in 0..2 + roll(5) {
+            let (open, close) = TAGS[roll(TAGS.len())];
+            let word = WORDS[roll(WORDS.len())];
+            html += &format!("{open}{word}{close}");
+            words += word;
+        }
+        let source = markdown(&html);
+        let read = crate::export::doc::build_for_clipboard(&source).expect("shallow");
+        let shown: String = read
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Paragraph(inlines) => Some(crate::export::plain_text(inlines)),
+                _ => None,
+            })
+            .collect();
+        // Full stops in a row are shown as an ellipsis.
+        let squeezed = |text: &str| {
+            text.replace("...", "\u{2026}")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(squeezed(&shown), squeezed(&words), "{html} as {source}");
+    }
+}
+
+#[test]
+fn a_tag_left_open_or_crossed_ends_where_a_browser_ends_it() {
+    for (html, expected) in [
+        ("<h2>a<h3>b</h2><p>c", "## a\n\n### b\n\nc"),
+        ("<h2>a</h3><p>b</p>", "## a\n\nb"),
+        (
+            "<ul><li><b>a</b><ul><li>b</ul></li></li><li>c</ul>d",
+            "- **a**\n  - b\n- c\n\nd",
+        ),
+        (
+            "<b><ul><li>a</b></li><li>c</li></ul>d",
+            "- **a**\n- **c**\n\nd",
+        ),
+        ("<b><p>a</b>b</p>c", "**ab**\n\nc"),
+        ("a</br>b", "a\\\nb"),
+        ("<b>1 < 2</b> <3<p title='<'>a", "**1 \\< 2** \\<3\n\na"),
+        (
+            "<a href=http://x.example/>a</a>b",
+            "[a](http://x.example/)b",
+        ),
+        ("<head><bgsound src=x><p>a", "a"),
+        ("a<span style='display:none'>b</span>c", "ac"),
+        ("<math><mi>x</mi><annotation>TeX</annotation></math>", "x"),
+        (
+            "<details><summary>Q&amp;A: 3 &lt; 4</summary>a</details>",
+            "<details>\n<summary>Q&amp;A: 3 &lt; 4</summary>\n\na\n\n</details>",
+        ),
+    ] {
+        assert_eq!(markdown(html), expected, "{html}");
+    }
+}
+
+#[test]
+fn a_table_keeps_what_is_not_where_it_belongs() {
+    for (html, expected) in [
+        ("<table><td>a<td>b</table>", "| a | b |\n| --- | --- |"),
+        (
+            "<table><tr><form><td>a<td>b</form><tr><td>c</table>",
+            "| a | b |\n| --- | --- |\n| c | |",
+        ),
+        (
+            "<table>x<tbody><form><tr><td>a</form><div>y</div></table>",
+            "x\n\n| a <br>y |\n| --- |",
+        ),
+        // A cell reaches no further than its section, and zero rows is all of them.
+        (
+            "<table><thead><tr><th rowspan=2>h<th>i</thead><tbody><tr><td>1<td>2</tbody></table>",
+            "| h | i |\n| --- | --- |\n| 1 | 2 |",
+        ),
+        (
+            "<table><tr><td rowspan=0>a<td>b<tr><td>c<tr><td>d</table>",
+            "| a | b |\n| --- | --- |\n| | c |\n| | d |",
+        ),
+        (
+            "<table><tr><td>a</tr><tbody style='font-style:italic'><tr><td>b</tbody></table>",
+            "| a |\n| --- |\n| *b* |",
+        ),
+        (
+            "<table><tr><td>a<td style='display:none'>b</table>",
+            "| a |\n| --- |",
+        ),
+    ] {
+        assert_eq!(markdown(html), expected, "{html}");
+    }
+}
+
+#[test]
+fn code_is_what_the_page_shows_in_a_cell_as_out_of_one() {
+    let code = "if x:\n\u{a0}   y  = 1<svg><text>no</text></svg><img src=i alt=pic>";
+    assert_eq!(
+        markdown(&format!("<pre>{code}</pre>")),
+        "```\nif x:\n    y  = 1pic\n```"
+    );
+    assert_eq!(
+        markdown(&format!("<table><tr><td><pre>{code}</pre></table>")),
+        "| `if x:` <br>`    y  = 1`![pic](i) |\n| --- |"
+    );
+}
+
+/// A word processor writes a list as paragraphs that each say how deep they are.
+#[test]
+fn a_list_drawn_as_paragraphs_is_a_list() {
+    let item = |level: usize, marker: &str, text: &str| {
+        format!(
+            "<p style='text-indent:-18pt;mso-list:l0 level{level} lfo1'><![if !supportLists]>\
+             <span><span style='mso-list:Ignore'>{marker}<span>&nbsp;&nbsp; </span></span></span>\
+             <![endif]>{text}</p>\n"
+        )
+    };
+    let list = item(1, "1.", "<b>a</b>")
+        + &item(2, "\u{b7}", "b")
+        + &item(2, "\u{b7}", "c")
+        + &item(3, "(a)", "d")
+        + &item(1, "2.", "e")
+        + &item(1, "o", "f")
+        + "<p>g</p>"
+        + &item(2, "7)", "h");
+    assert_eq!(
+        markdown(&list),
+        "1. **a**\n   - b\n   - c\n     1. d\n2. e\n\n- f\n\ng\n\n7. h"
+    );
+    assert_eq!(markdown("<p style='mso-list:none'>a</p>"), "a");
 }

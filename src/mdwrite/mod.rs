@@ -23,7 +23,7 @@ mod inline;
 mod tests;
 
 use crate::export::{Align, Block, Inline, ListItem};
-use inline::Place;
+pub(crate) use inline::Place;
 
 /// The Markdown would be longer than the caller allows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +51,17 @@ pub(crate) fn write(blocks: &[Block], limit: usize) -> Result<String, TooLong> {
         previous = marker;
     }
     Ok(out)
+}
+
+/// Write `inlines` to stand in `place` between `before` and `after`, which are already on
+/// the line.
+pub(crate) fn phrase(
+    before: Option<char>,
+    inlines: &[Inline],
+    after: Option<char>,
+    place: Place,
+) -> String {
+    inline::line_between(before, inlines, after, place)
 }
 
 fn within(limit: usize, written: &str) -> Result<(), TooLong> {
@@ -156,6 +167,9 @@ fn code_block(lang: Option<&str>, text: &str) -> String {
     format!("{fence}{lang}\n{text}\n{fence}")
 }
 
+/// The highest number an item may have: CommonMark reads nine digits.
+const MAX_LIST_NUMBER: u64 = 999_999_999;
+
 fn list(
     start: Option<u64>,
     items: &[ListItem],
@@ -166,7 +180,7 @@ fn list(
     // only when some item needs one.
     let is_tight = |item: &ListItem| {
         let mut blocks = item.blocks.iter();
-        if item.task.is_some() && !item.blocks.first().is_none_or(is_text) {
+        if item.task.is_some() && !item.blocks.first().is_some_and(is_text) {
             return item.blocks.iter().all(may_follow_text);
         }
         matches!(
@@ -176,7 +190,11 @@ fn list(
     };
     let tight = items.iter().all(is_tight);
     let mut out = String::new();
-    for (number, (index, item)) in (start.unwrap_or_default()..).zip(items.iter().enumerate()) {
+    let last = items.len().saturating_sub(1) as u64;
+    let first = start
+        .unwrap_or_default()
+        .min(MAX_LIST_NUMBER.saturating_sub(last));
+    for (number, (index, item)) in (first..).zip(items.iter().enumerate()) {
         if index > 0 {
             out.push_str(if tight { "\n" } else { "\n\n" });
         }
@@ -185,7 +203,7 @@ fn list(
         if let Some(checked) = item.task {
             body.push_str(if checked { "[x] " } else { "[ ] " });
             // The box is read only before text, so before anything else it is given some.
-            if !item.blocks.first().is_none_or(is_text) {
+            if !item.blocks.first().is_some_and(is_text) {
                 body.push_str(if tight { "&nbsp;\n" } else { "&nbsp;\n\n" });
             }
         }

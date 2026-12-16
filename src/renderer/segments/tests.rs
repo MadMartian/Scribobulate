@@ -4,7 +4,7 @@
 //! [`super::super::scan`]; these are about what the BLOCK adds — a fence that
 //! spans nested markup, and the four things that must not let one form.
 
-use super::{segments_of, BlockScripts, Seg};
+use super::{segments_of, BlockScripts, Nesting, Seg};
 use crate::renderer::scan::Script;
 
 /// Every rendered (non-delimiter) run of `md`, in document order, as the
@@ -338,4 +338,54 @@ fn an_escaped_delimiter_opens_and_closes_nothing() {
 fn an_escape_reaches_exactly_one_character() {
     assert_eq!(outer_sources("~~a\\~b~~"), vec!["~~a\\~b~~"]);
     assert_eq!(outer_sources("\\\\ ~a~"), vec!["~a~"]);
+}
+
+/// The ordered lookup gives the answer that asking every construct gives.
+#[test]
+fn nesting_is_judged_as_if_every_construct_were_asked() {
+    let mut seed = 7_usize;
+    let mut roll = |sides: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7FFF_FFFF;
+        (seed >> 8) % sides
+    };
+    let (mut clean, mut crossed) = (0, 0);
+    for _ in 0..5_000 {
+        let mut range = || {
+            let start = roll(12);
+            start..start + roll(6)
+        };
+        let inline: Vec<_> = (0..4).map(|_| range()).collect();
+        let span = range();
+        if span.is_empty() {
+            continue;
+        }
+        let expected = inline.iter().all(|r| {
+            let disjoint = r.end <= span.start || span.end <= r.start;
+            let inside = span.start >= r.start && span.end <= r.end;
+            let outside = r.start >= span.start && r.end <= span.end;
+            disjoint || inside || outside
+        });
+        assert_eq!(
+            Nesting::of(&inline).is_clean(&span),
+            expected,
+            "{span:?} in {inline:?}"
+        );
+        *if expected { &mut clean } else { &mut crossed } += 1;
+    }
+    assert!(
+        clean > 500 && crossed > 500,
+        "{clean} clean, {crossed} crossed"
+    );
+}
+
+/// The size is one that took a minute when every span looked at every construct.
+#[test]
+fn one_paragraph_of_many_constructs_is_scanned_at_once() {
+    let start = std::time::Instant::now();
+    for unit in ["^a^ *b* ", "~~a~~ [^1] ", "==a== `b` "] {
+        let md = unit.repeat(60_000);
+        let _ = BlockScripts::scan(&md);
+    }
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
 }

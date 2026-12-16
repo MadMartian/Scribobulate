@@ -222,27 +222,44 @@ fn is_blank(line: &str) -> bool {
         .is_empty()
 }
 
-/// A fenced code block of a document.
-pub(crate) struct Fenced {
-    /// From its opening fence to its end.
+/// A code block of a document.
+pub(crate) struct CodeBlock {
+    /// Between fences, and not only indented.
+    pub(crate) is_fenced: bool,
+    /// From its opening fence, or the first of its code, to its end.
     pub(crate) range: Range<usize>,
     /// Where its code ends, or `None` if it holds none.
     pub(crate) code_end: Option<usize>,
 }
 
-/// The fenced code blocks of `source`, as the page shows it: front matter holds none, and
-/// neither does a comment, whatever was pasted into it.
-pub(crate) fn fenced_blocks(source: &str) -> Vec<Fenced> {
+/// Whether the line of `source` that starts at byte `line_start` is a row of a table.
+pub(crate) fn is_table_row(source: &str, line_start: usize) -> bool {
+    let line = source.get(line_start..).unwrap_or_default();
+    let at = line_start + (line.len() - line.trim_start().len());
     let written = super::written::as_written(source);
     let from = written.body_from;
     let body = crate::renderer::NormalizedMd::new(&written.text[from..]);
-    let mut blocks: Vec<Fenced> = Vec::new();
+    let mut events = body.parse_as_written().into_offset_iter();
+    events.any(|(ev, r)| {
+        matches!(ev, Event::Start(Tag::TableHead | Tag::TableRow))
+            && (r.start + from..r.end + from).contains(&at)
+    })
+}
+
+/// The code blocks of `source`, as the page shows it: front matter holds none, and
+/// neither does a comment, whatever was pasted into it.
+pub(crate) fn code_blocks(source: &str) -> Vec<CodeBlock> {
+    let written = super::written::as_written(source);
+    let from = written.body_from;
+    let body = crate::renderer::NormalizedMd::new(&written.text[from..]);
+    let mut blocks: Vec<CodeBlock> = Vec::new();
     let mut is_open = false;
     for (ev, r) in body.parse_as_written().into_offset_iter() {
         match ev {
-            Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(_))) => {
+            Event::Start(Tag::CodeBlock(kind)) => {
                 is_open = true;
-                blocks.push(Fenced {
+                blocks.push(CodeBlock {
+                    is_fenced: kind.is_fenced(),
                     range: r.start + from..r.end + from,
                     code_end: None,
                 });
@@ -253,7 +270,7 @@ pub(crate) fn fenced_blocks(source: &str) -> Vec<Fenced> {
                     block.code_end = Some(r.end + from);
                 }
             }
-            // dispatch-selector: only fenced code is looked for, and only text is in it.
+            // dispatch-selector: only code is looked for, and only text is in it.
             _ => {}
         }
     }

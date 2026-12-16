@@ -562,6 +562,9 @@ mod literal_text_tests {
             !runs.contains('b'),
             "the `<div>` still suppresses: {runs:?}"
         );
+        // The name was open once, and is no longer.
+        let runs = joined("<details>a<div>b</div><span>c</div>LEAK</span>d</details>");
+        assert!(!runs.contains("LEAK") && runs.contains('d'), "{runs:?}");
     }
 
     #[test]

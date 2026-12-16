@@ -1,15 +1,11 @@
 //! The element table, and the walk that applies it.
 
-use super::runs::{Format, LinkBudget, LinkTo, Runs};
-use super::style::{self, Style};
+use super::runs::{code_chars, Format, LinkBudget, LinkTo, Runs};
+use super::style::{DrawnList, Style};
 use super::tree::{Element, Node, NodeId, Tree, ROOT};
 use super::{Dropped, Options, Page, Stopped};
 use crate::export::{Block, ImageRef, ImageSource, Inline, ListItem, TASK_DONE, TASK_OPEN};
-use crate::limits::MAX_CLIPBOARD_LINK_BYTES;
 use std::rc::Rc;
-
-/// The most an ordered list may start at: CommonMark reads nine digits.
-const MAX_LIST_START: u64 = 999_999_999;
 
 /// What an element becomes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +128,9 @@ pub(super) struct Sink {
     one_line: bool,
     /// For a list item, the state of the checkbox it began with.
     task: Option<bool>,
+    /// How many blocks there were once the last drawn item was added: while there are no
+    /// more, the next one belongs to the same list.
+    drawn: Option<usize>,
 }
 
 impl Sink {
@@ -141,6 +140,7 @@ impl Sink {
             blocks: Vec::new(),
             one_line: false,
             task: None,
+            drawn: None,
         }
     }
 
@@ -165,6 +165,24 @@ impl Sink {
     fn block(&mut self, block: Block) {
         self.flush();
         self.blocks.push(block);
+    }
+
+    /// Add an item of a list that was written as paragraphs. `start` is its number, where it
+    /// has one, and `level` how deep it is.
+    fn drawn_item(&mut self, level: usize, start: Option<u64>, item: ListItem) {
+        self.flush();
+        // Only the list just written goes on, and only its last item has items within.
+        let within = if self.drawn == Some(self.blocks.len()) {
+            level
+        } else {
+            self.blocks.push(Block::List {
+                start,
+                items: Vec::new(),
+            });
+            1
+        };
+        add_drawn(&mut self.blocks, within, start, item);
+        self.drawn = Some(self.blocks.len());
     }
 
     fn finish(mut self) -> Vec<Block> {
@@ -206,7 +224,11 @@ impl Reader<'_> {
     }
 
     /// Convert `ids` as blocks of their own.
-    fn nested(&mut self, ids: &[NodeId], format: &Format) -> Result<Vec<Block>, Stopped> {
+    pub(super) fn nested(
+        &mut self,
+        ids: &[NodeId],
+        format: &Format,
+    ) -> Result<Vec<Block>, Stopped> {
         let mut sink = Sink::blocks(&self.links);
         self.flow(ids, format, &mut sink)?;
         Ok(sink.finish())
@@ -222,7 +244,10 @@ impl Reader<'_> {
             self.dropped.unsupported += 1;
             Construct::Transparent
         });
-        let style = style::parse(element.attr("style").unwrap_or_default());
+        let style = element.style();
+        if style.hidden || style.drawn_list == Some(DrawnList::Marker) {
+            return Ok(());
+        }
         // A heading is its own emphasis, whatever its style says on top.
         if let Construct::Heading(level) = kind {
             if !sink.one_line {
@@ -238,6 +263,16 @@ impl Reader<'_> {
         }
         let is_code =
             kind == Construct::Preformatted || (kind == Construct::Group && style.preformatted);
+        if let (Construct::Group, Some(DrawnList::Item(level))) = (kind, style.drawn_list) {
+            if !sink.one_line {
+                let item = ListItem {
+                    task: None,
+                    blocks: self.nested(children, &format)?,
+                };
+                sink.drawn_item(level, self.drawn_start(children), item);
+                return Ok(());
+            }
+        }
         match kind {
             Construct::Image => self.image(element, &format, sink),
             Construct::LineBreak => sink.runs.line_break(&format),
@@ -319,8 +354,8 @@ impl Reader<'_> {
         let mut format = outer.clone();
         if let Some(href) = element.attr("href") {
             match crate::links::clipboard_destination(href) {
-                Some(href) if href.len() <= MAX_CLIPBOARD_LINK_BYTES => {
-                    let title = title_of(element);
+                Some(href) if href.len() <= self.options.limits.link_bytes => {
+                    let title = self.title_of(element);
                     format.link = Some(Rc::new(LinkTo { href, title }));
                 }
                 _ => self.dropped.destinations += 1,
@@ -329,12 +364,20 @@ impl Reader<'_> {
         format
     }
 
+    /// What a link or an image says in its `title`.
+    fn title_of(&self, element: &Element) -> Option<String> {
+        let title = element
+            .attr("title")
+            .filter(|t| t.len() <= self.options.limits.link_bytes);
+        title.map(one_line).filter(|t| !t.is_empty())
+    }
+
     fn image(&mut self, element: &Element, format: &Format, sink: &mut Sink) {
         let alt = one_line(element.attr("alt").unwrap_or_default());
         let source = element
             .attr("src")
             .and_then(crate::links::clipboard_destination)
-            .filter(|source| source.len() <= MAX_CLIPBOARD_LINK_BYTES);
+            .filter(|source| source.len() <= self.options.limits.link_bytes);
         let Some(source) = source else {
             self.dropped.destinations += 1;
             sink.runs.text(format, &alt);
@@ -342,7 +385,7 @@ impl Reader<'_> {
         };
         let image = ImageRef {
             alt,
-            title: title_of(element),
+            title: self.title_of(element),
             source: ImageSource::Remote(source),
             declared: None,
         };
@@ -379,8 +422,7 @@ impl Reader<'_> {
             };
             if let Some(li) = item {
                 let mut item = Sink::blocks(&self.links);
-                let style = style::parse(li.attr("style").unwrap_or_default());
-                self.flow(&li.children, &styled(format, &style), &mut item)?;
+                self.flow(&li.children, &styled(format, &li.style()), &mut item)?;
                 let control = item.task;
                 let mut blocks = item.finish();
                 let task = control.or_else(|| take_drawn_checkbox(&mut blocks));
@@ -403,10 +445,38 @@ impl Reader<'_> {
         }
         let start = (element.name == "ol").then(|| {
             let start = element.attr("start").and_then(|s| s.trim().parse().ok());
-            start.unwrap_or(1).min(MAX_LIST_START)
+            start.unwrap_or(1)
         });
         sink.block(Block::List { start, items });
         Ok(())
+    }
+
+    /// The number that the marker among `ids` gives a drawn item, or `None` for a bullet. A
+    /// letter or a numeral in another script counts as one.
+    fn drawn_start(&self, ids: &[NodeId]) -> Option<u64> {
+        let tree = self.tree;
+        let marker = ids.iter().find_map(|&id| match tree.node(id) {
+            Node::Element(e) if e.style().drawn_list == Some(DrawnList::Marker) => Some(e),
+            _ => None,
+        });
+        let mut text = String::new();
+        match marker {
+            Some(marker) => preformatted(tree, &marker.children, &mut text),
+            // It may stand inside the item's own formatting.
+            None => {
+                return ids
+                    .iter()
+                    .find_map(|&id| self.drawn_start(tree.children(id)))
+            }
+        }
+        let mark = text
+            .trim()
+            .trim_start_matches('(')
+            .strip_suffix(['.', ')'])?;
+        let is_numbered = !mark.is_empty() && mark.chars().all(|c| c.is_alphanumeric() || c == '.');
+        // `1.2` numbers a nested item by its parents too.
+        let own = mark.rsplit('.').next().unwrap_or_default();
+        is_numbered.then(|| own.parse().unwrap_or(1))
     }
 
     fn disclosure(
@@ -448,7 +518,7 @@ impl Reader<'_> {
                             self.spend(1)?;
                             sink.runs.boundary();
                         }
-                        sink.runs.text(format, line);
+                        sink.runs.verbatim(format, line);
                     }
                     continue;
                 }
@@ -496,6 +566,29 @@ impl Reader<'_> {
     }
 }
 
+/// Add `item` to the list that ends `blocks`, or to one `level`s deep in its last items, or
+/// to a new list after it where that one is of the other kind.
+fn add_drawn(blocks: &mut Vec<Block>, level: usize, start: Option<u64>, item: ListItem) {
+    if let Some(Block::List {
+        start: first,
+        items,
+    }) = blocks.last_mut()
+    {
+        if let Some(last) = items.last_mut().filter(|_| level > 1) {
+            add_drawn(&mut last.blocks, level - 1, start, item);
+            return;
+        }
+        if first.is_some() == start.is_some() {
+            items.push(item);
+            return;
+        }
+    }
+    blocks.push(Block::List {
+        start,
+        items: vec![item],
+    });
+}
+
 /// The language a code element names, in the one spelling this application writes.
 fn language(element: &Element) -> Option<String> {
     element
@@ -511,15 +604,14 @@ fn language(element: &Element) -> Option<String> {
 fn preformatted(tree: &Tree, ids: &[NodeId], out: &mut String) {
     for &id in ids {
         match tree.node(id) {
-            Node::Text(text) => out.extend(
-                text.replace("\r\n", "\n")
-                    .chars()
-                    .map(|c| if c == '\u{a0}' { ' ' } else { c })
-                    .filter(|c| matches!(c, '\n' | '\t') || !c.is_control()),
-            ),
+            Node::Text(text) => out.extend(code_chars(text)),
+            Node::Element(e) if Tree::is_skipped(e) => {}
             Node::Element(e) if e.name == "br" => out.push('\n'),
+            Node::Element(e) if e.name == "img" => {
+                out.push_str(&one_line(e.attr("alt").unwrap_or_default()));
+            }
             Node::Element(e) => {
-                let own_line = construct(&e.name) == Some(Construct::Group);
+                let own_line = ends_a_paragraph(&e.name);
                 if own_line && !out.is_empty() && !out.ends_with('\n') {
                     out.push('\n');
                 }
@@ -546,7 +638,7 @@ fn checkbox(element: &Element, sink: &mut Sink) {
 /// The state of a checkbox written as a character at the start of an item, which is taken
 /// off the item's text. This application copies a task that way, and so do word processors,
 /// whose own sign for a ticked box is the crossed one.
-fn take_drawn_checkbox(blocks: &mut [Block]) -> Option<bool> {
+fn take_drawn_checkbox(blocks: &mut Vec<Block>) -> Option<bool> {
     let Some(Block::Paragraph(inlines)) = blocks.first_mut() else {
         return None;
     };
@@ -559,8 +651,16 @@ fn take_drawn_checkbox(blocks: &mut [Block]) -> Option<bool> {
         TASK_DONE | '\u{2612}' => true,
         _ => return None,
     };
-    let rest = rest.as_str().strip_prefix(' ')?.to_owned();
+    let rest = rest.as_str();
+    let rest = match rest.strip_prefix(' ') {
+        Some(rest) => rest.to_owned(),
+        None if rest.is_empty() => String::new(),
+        None => return None,
+    };
     *text = rest;
+    if text.is_empty() && inlines.len() == 1 {
+        blocks.remove(0);
+    }
     Some(done)
 }
 
@@ -605,12 +705,4 @@ pub(super) fn one_line(text: &str) -> String {
     }
     out.pop();
     out
-}
-
-/// What a link or an image says in its `title`.
-fn title_of(element: &Element) -> Option<String> {
-    let title = element
-        .attr("title")
-        .filter(|t| t.len() <= MAX_CLIPBOARD_LINK_BYTES);
-    title.map(one_line).filter(|t| !t.is_empty())
 }

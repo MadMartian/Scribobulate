@@ -24,6 +24,9 @@ pub(crate) const DOCUMENT_COPIED: &str = "Document copied";
 pub(crate) const PASTED_AS_TEXT: &str =
     "Pasted as plain text: the formatted version is too large to convert";
 
+/// The same where there was no text to paste.
+pub(crate) const NOT_PASTED: &str = "Nothing pasted: the clipboard holds too much to convert";
+
 /// Annotate refused: the selection lies wholly inside an existing comment, whose text is
 /// not annotatable (TDD 17.59).
 pub(crate) const COMMENT_NOT_ANNOTATABLE: &str =

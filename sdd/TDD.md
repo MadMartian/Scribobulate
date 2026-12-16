@@ -4973,7 +4973,7 @@ up doing.
 
 ### 29.1 Pasting structured content converts it to Markdown
 - **Given** the clipboard declares HTML with structure Markdown can express (headings, emphasis, links, lists, tables, quotes, code)
-- **When** the reader pastes into the editor outside a fenced code block
+- **When** the reader pastes into the editor outside a code block
 - **Then** the Markdown equivalent is inserted at the caret as one undo step, separated from surrounding text so it parses as intended
 
 ### 29.2 Pasting a spreadsheet table of any shape
@@ -4992,7 +4992,7 @@ up doing.
 - **Then** the document renders that text literally, and no annotation is created
 
 ### 29.5 Plain-text paste is untouched
-- **Given** a clipboard that declares only plain text, whatever the text looks like (including tab-separated columns or Markdown syntax), or the caret is inside a fenced code block
+- **Given** a clipboard that declares only plain text, whatever the text looks like (including tab-separated columns or Markdown syntax), or the caret is inside a code block, fenced or indented
 - **When** the reader pastes
 - **Then** the text is inserted exactly as it is today, including between Scribobulate's own buffers
 
@@ -5004,7 +5004,7 @@ up doing.
 ### 29.7 Unsafe or oversized clipboard content
 - **Given** clipboard HTML that is oversized, deeply nested, malformed, or carries scripts or unsafe link and image destinations
 - **When** the reader pastes
-- **Then** the application stays responsive, runs and fetches nothing, no unsafe destination reaches the document, and an oversized payload falls back to plain text with a status notice
+- **Then** the application stays responsive, runs and fetches nothing, no unsafe destination reaches the document, and an oversized payload falls back to the plain text offered beside it, with a status notice that says so, or that nothing was pasted where there was none
 
 ### 29.8 Relative links and images survive a paste
 - **Given** pasted HTML whose links and images use relative destinations

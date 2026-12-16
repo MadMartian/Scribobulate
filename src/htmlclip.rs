@@ -8,12 +8,13 @@
 
 pub(crate) mod cfhtml;
 
-use crate::export::Block;
+use crate::export::{Block, Inline};
 use crate::htmlread::{self, Limits, Options, Stopped};
 use crate::limits::{
     MAX_CLIPBOARD_HTML_BYTES, MAX_CLIPBOARD_HTML_DEPTH, MAX_CLIPBOARD_HTML_NODES,
-    MAX_CLIPBOARD_MARKDOWN_BYTES, MAX_COPIED_MARKDOWN_BYTES,
+    MAX_CLIPBOARD_LINK_BYTES, MAX_CLIPBOARD_MARKDOWN_BYTES, MAX_COPIED_MARKDOWN_BYTES,
 };
+use crate::mdwrite::Place;
 use crate::winstate::statusbar::LineEndings;
 
 /// Who wrote the HTML, as it declares it.
@@ -84,8 +85,9 @@ pub(crate) enum Pasted {
 #[derive(Debug, PartialEq)]
 pub(crate) struct Markdown {
     text: String,
-    /// One paragraph, so it belongs in the middle of a sentence as well as anywhere else.
-    is_phrase: bool,
+    /// What it is made of where it is one paragraph, which belongs in the middle of a
+    /// sentence as well as anywhere else, and is written to suit.
+    phrase: Option<Vec<Inline>>,
 }
 
 /// Decide what the HTML flavour `bytes` becomes.
@@ -104,6 +106,7 @@ pub(crate) fn pasted(bytes: &[u8]) -> Pasted {
         limits: Limits {
             bytes: MAX_CLIPBOARD_HTML_BYTES,
             nodes: MAX_CLIPBOARD_HTML_NODES,
+            link_bytes: MAX_CLIPBOARD_LINK_BYTES,
             depth: MAX_CLIPBOARD_HTML_DEPTH,
         },
         keep_ids: false,
@@ -137,10 +140,12 @@ pub(crate) fn pasted(bytes: &[u8]) -> Pasted {
     if text.is_empty() {
         return Pasted::AsText;
     }
-    Pasted::Insert(Markdown {
-        text,
-        is_phrase: matches!(page.blocks.as_slice(), [Block::Paragraph(_)]),
-    })
+    let mut blocks = page.blocks;
+    let phrase = match blocks.pop() {
+        Some(Block::Paragraph(inlines)) if blocks.is_empty() => Some(inlines),
+        _ => None,
+    };
+    Pasted::Insert(Markdown { text, phrase })
 }
 
 /// What becomes of HTML that is too much to read, of which `start` is at least the
@@ -178,16 +183,25 @@ impl Markdown {
     /// as the block it is; line endings are `endings`.
     pub(crate) fn placed(&self, before: &str, after: &str, endings: LineEndings) -> String {
         let mut out = String::new();
-        if !self.is_phrase {
+        if let Some(phrase) = &self.phrase {
+            let beside = |c: Option<char>| c.filter(|c| !c.is_whitespace());
+            let text = crate::mdwrite::phrase(
+                beside(before.chars().next_back()),
+                phrase,
+                beside(after.chars().next()),
+                place_between(before, after),
+            );
+            if joins(before, &text) {
+                out.push(' ');
+            }
+            out.push_str(&text);
+            if joins(&text, after) {
+                out.push(' ');
+            }
+        } else {
             out.push_str(&"\n".repeat(blank_line_before(before)));
-        } else if joins(before, &self.text) {
-            out.push(' ');
-        }
-        out.push_str(&self.text);
-        if !self.is_phrase {
+            out.push_str(&self.text);
             out.push_str(&"\n".repeat(blank_line_after(after)));
-        } else if joins(&self.text, after) {
-            out.push(' ');
         }
         match endings {
             LineEndings::Crlf => out.replace('\n', "\r\n"),
@@ -196,10 +210,36 @@ impl Markdown {
     }
 }
 
+/// What the line between `before` and `after` is, which decides how a phrase is written
+/// there: a pipe would end a cell, and a line break a heading or a row.
+fn place_between(before: &str, after: &str) -> Place {
+    let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
+    let line = &before[line_start..];
+    let text = line.trim_start_matches(' ');
+    let marks = text.bytes().take_while(|b| *b == b'#').count();
+    if line.len() - text.len() < 4
+        && (1..=6).contains(&marks)
+        && text[marks..].starts_with([' ', '\t'])
+    {
+        return Place::Heading;
+    }
+    let rest = after.split('\n').next().unwrap_or_default();
+    // Only a row needs the parser, which alone knows whether a line of pipes is one.
+    let is_row = (line.contains('|') || rest.contains('|'))
+        && crate::annotate::is_table_row(&format!("{before}{after}"), line_start);
+    if is_row {
+        Place::Cell
+    } else {
+        Place::Paragraph
+    }
+}
+
 /// Whether `text` straight after `before` would be read as something neither is: a link
-/// after `!` is an image, and some marks after a brace are a review annotation.
+/// after `!` is an image, some marks after a brace are a review annotation, and two code
+/// spans are one.
 fn joins(before: &str, text: &str) -> bool {
     before.ends_with('!') && text.starts_with('[')
+        || before.ends_with('`') && text.starts_with('`')
         || before.ends_with('{') && text.starts_with(['=', '~', '+', '-', '>'])
 }
 
@@ -463,14 +503,75 @@ mod tests {
             wide([0xFE, 0xFF], u16::to_be_bytes),
             [&[0xEF, 0xBB, 0xBF], html.as_bytes()].concat(),
         ] {
-            assert_eq!(
-                pasted(&bytes),
-                Pasted::Insert(Markdown {
-                    text: "**é**".to_owned(),
-                    is_phrase: true
-                })
-            );
+            assert!(matches!(pasted(&bytes), Pasted::Insert(m) if m.text == "**é**"));
         }
+    }
+
+    #[test]
+    fn a_phrase_is_written_for_the_line_it_lands_on() {
+        let table = "| h |\n| - |\n| x";
+        for (html, before, after, expected) in [
+            ("a | b", table, " |\n| z |", "a \\| b"),
+            ("a<br>b", table, " |\n| z |", "a <br>b"),
+            // No table, whatever the line looks like.
+            ("a | b", "x | y", "", "a | b"),
+            ("a<br>b", "# T", "\ny", "a b"),
+            ("a<br>b", "x", "", "a\\\nb"),
+            // Marks are read as marks only beside the right characters.
+            ("<b>Note:</b>", "", "foo", "Note:"),
+            ("<b>Note:</b>", "", " foo", "**Note:**"),
+            ("<b>\"x\"</b>", "foo", "", "\"x\""),
+            ("<i>x</i>", "*", "", "x"),
+        ] {
+            let placed = inserted(html).placed(before, after, LineEndings::Lf);
+            assert_eq!(placed, expected, "{before:?} | {after:?}");
+        }
+    }
+
+    /// What other applications put on a clipboard, and pages written to be awkward. Each is
+    /// beside the Markdown it becomes, and, where the source offered text as well, that text.
+    #[test]
+    fn every_fixture_becomes_its_markdown_and_loses_no_word() {
+        let words = |text: &str| -> Vec<String> {
+            let is_mark = |c: char| matches!(c, '*' | '~' | '^' | '=' | '`' | '\\');
+            text.replace(is_mark, "")
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| word.chars().any(char::is_alphabetic))
+                .map(str::to_owned)
+                .collect()
+        };
+        let folder =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/htmlclip");
+        let mut read = 0;
+        for entry in std::fs::read_dir(&folder).expect("checked in") {
+            let path = entry.expect("readable").path();
+            let Some(kind) = path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            if !matches!(kind, "html" | "cfhtml") {
+                continue;
+            }
+            let bytes = std::fs::read(&path).expect("readable");
+            let html = match kind {
+                "cfhtml" => cfhtml::decode(&bytes).expect("a whole header"),
+                _ => &bytes,
+            };
+            let Pasted::Insert(markdown) = pasted(html) else {
+                panic!("{path:?} was not converted");
+            };
+            let expected = std::fs::read_to_string(path.with_extension("md")).expect("its result");
+            assert_eq!(markdown.text + "\n", expected, "{path:?}");
+            // The source's own text is a witness that owes nothing to this reader.
+            if let Ok(text) = std::fs::read_to_string(path.with_extension("txt")) {
+                let written = words(&expected);
+                let mut rest = written.iter();
+                for word in words(&text) {
+                    assert!(rest.any(|w| *w == word), "{path:?} lost {word:?}");
+                }
+            }
+            read += 1;
+        }
+        assert!(read >= 15, "only {read} fixtures were found");
     }
 
     #[test]

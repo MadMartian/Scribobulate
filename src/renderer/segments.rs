@@ -352,6 +352,7 @@ impl BlockAcc {
             self.reset();
             return;
         }
+        let nesting = Nesting::of(&self.inline);
         let mut cuts: Vec<Cut> = Vec::new();
         for span in scan_script_spans(&self.stitched) {
             let (Some(lo), Some(hi)) = (
@@ -360,7 +361,7 @@ impl BlockAcc {
             ) else {
                 continue;
             };
-            if !self.nests_cleanly(lo..hi) || !self.markers_abut_content(&span) {
+            if !nesting.is_clean(&(lo..hi)) || !self.markers_abut_content(&span) {
                 continue;
             }
             out.outers.push(lo..hi);
@@ -440,29 +441,54 @@ impl BlockAcc {
             && self.chunk_at(span.inner.end - 1).is_some()
             && self.chunk_at(span.outer.end - 1).is_some()
     }
+}
+
+/// A block's inline constructs, ordered so that only those with an end inside a span are
+/// looked at: asking every span of every construct costs their product, and one paragraph
+/// may hold a hundred thousand of each.
+struct Nesting {
+    by_start: Vec<Range<usize>>,
+    by_end: Vec<Range<usize>>,
+}
+
+impl Nesting {
+    fn of(inline: &[Range<usize>]) -> Self {
+        let mut by_start = inline.to_vec();
+        by_start.sort_by_key(|r| r.start);
+        let mut by_end = inline.to_vec();
+        by_end.sort_by_key(|r| r.end);
+        Self { by_start, by_end }
+    }
 
     /// Whether `span` is properly nested with every inline construct in the block
     /// — contained by it, containing it, or disjoint from it, but never
     /// straddling its boundary (the module header's interleaving rule).
-    fn nests_cleanly(&self, span: Range<usize>) -> bool {
-        self.inline.iter().all(|r| {
-            let disjoint = r.end <= span.start || span.end <= r.start;
-            let inside = span.start >= r.start && span.end <= r.end;
-            let outside = r.start >= span.start && r.end <= span.end;
-            disjoint || inside || outside
-        })
+    ///
+    /// One that straddles has one end strictly inside the span and the other outside.
+    fn is_clean(&self, span: &Range<usize>) -> bool {
+        let from = self.by_start.partition_point(|r| r.start <= span.start);
+        let mut starting = self.by_start[from..]
+            .iter()
+            .take_while(|r| r.start < span.end);
+        let from = self.by_end.partition_point(|r| r.end <= span.start);
+        let mut ending = self.by_end[from..].iter().take_while(|r| r.end < span.end);
+        starting.all(|r| r.end <= span.end) && ending.all(|r| r.start >= span.start)
     }
 }
 
 /// Cut `[base, base + len)` of the stitched text into segments, using the
 /// construct intervals that overlap it. Positions are rebased to the chunk, so
-/// the result indexes the event's own rendered text.
+/// the result indexes the event's own rendered text. `cuts` are in order and apart.
 fn cut_chunk(cuts: &[Cut], base: usize, len: usize) -> Vec<Seg> {
     let end = base + len;
     let mut segs: Vec<Seg> = Vec::new();
     let mut at = base;
-    for cut in cuts {
-        if cut.stitch.end <= at || cut.stitch.start >= end || cut.stitch.is_empty() {
+    let first = cuts.partition_point(|cut| cut.stitch.end <= base);
+    for cut in cuts[first..]
+        .iter()
+        .take_while(|cut| cut.stitch.start < end)
+    {
+        if cut.stitch.end <= at || cut.stitch.is_empty() {
             continue;
         }
         let lo = cut.stitch.start.max(at);

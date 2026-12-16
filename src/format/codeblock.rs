@@ -4,6 +4,7 @@
 
 use super::text::{self, block_span};
 use super::Edit;
+use crate::annotate::CodeBlock;
 
 pub(super) fn apply_code_block(chars: &[char], start: usize, end: usize) -> Edit {
     let span = block_span(chars, start, end);
@@ -72,19 +73,31 @@ pub(crate) struct CodeFenceClose {
 /// The parser is asked, with something written there, because only it knows where a block
 /// that nobody closed ends: a fence may stand in a quotation or on a list item's own line,
 /// and a line may begin with backticks and be prose.
-pub(crate) fn is_in_fenced_code(md: &str, at: usize) -> bool {
+fn is_in_fenced_code(md: &str, at: usize) -> bool {
+    is_in_code(md, at, |block| block.is_fenced)
+}
+
+/// The same of any code block, so of one that is only indented as well.
+pub(crate) fn is_in_code_block(md: &str, at: usize) -> bool {
+    is_in_code(md, at, |_| true)
+}
+
+fn is_in_code(md: &str, at: usize, counts: fn(&CodeBlock) -> bool) -> bool {
     let (Some(before), Some(after)) = (md.get(..at), md.get(at..)) else {
         return false;
     };
-    let holds = crate::annotate::fenced_blocks(&format!("{before}x{after}"))
+    let holds = crate::annotate::code_blocks(&format!("{before}x{after}"))
         .iter()
-        .any(|block| block.range.contains(&at) && block.range.start < at);
+        .filter(|block| counts(block))
+        // Before a fence is outside; before the first of indented code is not.
+        .any(|block| block.range.contains(&at) && !(block.is_fenced && block.range.start == at));
     holds && !ends_a_block(md, at)
 }
 
 /// Whether `at` is straight after the closing fence of a block.
 fn ends_a_block(md: &str, at: usize) -> bool {
-    crate::annotate::fenced_blocks(md).iter().any(|block| {
+    let blocks = crate::annotate::code_blocks(md);
+    blocks.iter().filter(|block| block.is_fenced).any(|block| {
         let text = md.get(block.range.clone()).unwrap_or_default().trim_end();
         let last_line = text
             .rfind('\n')

@@ -5,22 +5,35 @@ use crate::export::{ImageRef, ImageSource, Inline};
 
 /// Where a line stands, which decides what a break becomes and what its ends may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Place {
+pub(crate) enum Place {
     Paragraph,
     Heading,
     Cell,
 }
 
-/// Write `inlines` as they read in `place`.
+/// Write `inlines` as they read in `place`, on lines of their own.
 pub(super) fn line(inlines: &[Inline], place: Place) -> String {
+    line_between(None, inlines, None, place)
+}
+
+/// The same, where `before` and `after` already stand on the line either side of them.
+pub(super) fn line_between(
+    before: Option<char>,
+    inlines: &[Inline],
+    after: Option<char>,
+    place: Place,
+) -> String {
     let mut line = Line {
+        before,
+        escapes_dollars: may_lose_code(inlines),
         out: String::new(),
         place,
         tight: false,
         emphasis: Vec::new(),
         run: None,
+        code: None,
     };
-    line.inlines(inlines, None);
+    line.inlines(inlines, after);
     match place {
         Place::Paragraph => line
             .out
@@ -43,6 +56,11 @@ const HARD_BREAK: &str = "\\\n";
 const CELL_BREAK: &str = " <br>";
 
 struct Line {
+    /// What stands on the line already.
+    before: Option<char>,
+    /// The annotation scan reads mathematics, so a `$` in text would pair with another past
+    /// the start of some code, and what that code holds would be live text.
+    escapes_dollars: bool,
     out: String,
     place: Place,
     /// Inside one of this application's own constructs, which do not nest.
@@ -54,7 +72,21 @@ struct Line {
     /// by side are read as one run, so what stands before the second pair is what stands
     /// before the first.
     run: Option<(usize, Option<char>)>,
+    code: Option<LastCode>,
 }
+
+/// The last code span written.
+#[derive(Clone)]
+struct LastCode {
+    start: usize,
+    end: usize,
+    /// What it holds, unless that is past [`MAX_MERGED_CODE`].
+    text: Option<String>,
+}
+
+/// The longest code span, in bytes, that another is merged into. Each merge writes the span
+/// again, so without an end to it many in a row would cost their square.
+const MAX_MERGED_CODE: usize = 1024;
 
 impl Line {
     /// `next` is the character that follows the last of `inlines`, where it is known.
@@ -67,7 +99,7 @@ impl Line {
 
     fn inline(&mut self, inline: &Inline, next: Option<char>) {
         match inline {
-            Inline::Text { text, .. } => escape::text(text, &mut self.out),
+            Inline::Text { text, .. } => self.text(text),
             Inline::Code { text, .. } => self.code(text),
             Inline::Emphasis(inner) => self.emphasised("*", inner, next),
             Inline::Strong(inner) => self.emphasised("**", inner, next),
@@ -79,8 +111,16 @@ impl Line {
             Inline::Link { inner, .. } if !shows_something(inner) => self.inlines(inner, next),
             Inline::Link { href, title, inner } => {
                 self.before_bracket();
+                let (start, run, code) = (self.out.len(), self.run, self.code.clone());
                 self.out.push('[');
                 self.inlines(inner, Some(']'));
+                let opens_line = self.out[..start].trim().is_empty();
+                if opens_line && defines_a_reference(&self.out[start + 1..]) {
+                    self.out.truncate(start);
+                    (self.run, self.code) = (run, code);
+                    self.inlines(inner, next);
+                    return;
+                }
                 self.target(href, title.as_deref());
             }
             Inline::Image(image) => self.image(image),
@@ -115,6 +155,7 @@ impl Line {
     }
 
     fn target(&mut self, destination: &str, title: Option<&str>) {
+        let start = self.out.len();
         self.out.push_str("](");
         self.out.push_str(&escape::destination(destination));
         if let Some(title) = title {
@@ -122,23 +163,61 @@ impl Line {
             self.out.push_str(&escape::title(title));
         }
         self.out.push(')');
+        self.escape_dollars_from(start);
+    }
+
+    fn text(&mut self, text: &str) {
+        let start = self.out.len();
+        escape::text(text, &mut self.out);
+        self.escape_dollars_from(start);
+    }
+
+    fn escape_dollars_from(&mut self, start: usize) {
+        if self.escapes_dollars && self.out[start..].contains('$') {
+            let escaped = self.out[start..].replace('$', "\\$");
+            self.out.truncate(start);
+            self.out.push_str(&escaped);
+        }
     }
 
     fn image(&mut self, image: &ImageRef) {
         // One that is not referred to by an address has nothing to point at here.
         let ImageSource::Remote(destination) = &image.source else {
-            escape::text(&image.alt, &mut self.out);
+            self.text(&image.alt);
             return;
         };
         self.out.push_str("![");
-        escape::text(&image.alt, &mut self.out);
+        self.text(&image.alt);
         self.target(destination, image.title.as_deref());
     }
 
+    /// Two spans side by side would be read as one that holds the backticks between them, and
+    /// everything after as code where it is text. They are two only because a format of one
+    /// could not be written, so they are written as one.
     fn code(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
+        let at = self.out.len();
+        match self.code.take().filter(|last| last.end == at) {
+            Some(LastCode {
+                start,
+                text: Some(before),
+                ..
+            }) => {
+                self.out.truncate(start);
+                self.code_alone(&(before + text));
+            }
+            Some(_) => {
+                self.out.push(' ');
+                self.code_alone(text);
+            }
+            None => self.code_alone(text),
+        }
+    }
+
+    fn code_alone(&mut self, text: &str) {
+        let start = self.out.len();
         let fence = "`".repeat(escape::longest_run(text, '`') + 1);
         // One space each side is taken off again, so one is added where the content needs
         // it: against a backtick of its own, or around spaces that would be taken.
@@ -148,9 +227,14 @@ impl Line {
         } else {
             ""
         };
-        let text = text.replace(['\n', '\r'], " ");
+        let shown = text.replace(['\n', '\r'], " ");
         self.out
-            .push_str(&format!("{fence}{pad}{text}{pad}{fence}"));
+            .push_str(&format!("{fence}{pad}{shown}{pad}{fence}"));
+        self.code = Some(LastCode {
+            start,
+            end: self.out.len(),
+            text: (text.len() <= MAX_MERGED_CODE).then(|| text.to_owned()),
+        });
     }
 
     /// Emphasis or strong, which a parser reads only where the marks stand against the
@@ -178,7 +262,10 @@ impl Line {
     /// Strikethrough or highlight, which may hold other markup but not begin or end with
     /// something that is not text.
     fn fenced(&mut self, mark: &str, inner: &[Inline], next: Option<char>) {
-        let is_usable = is_text(inner.first(), <[Inline]>::first) && is_text(inner.last(), <[Inline]>::last)
+        // Spaces at the ends are written outside the marks, so they are not what is there.
+        let ends = trimmed(inner);
+        let is_usable = is_text(ends.first(), |i| trimmed(i).first())
+            && is_text(ends.last(), |i| trimmed(i).last())
             // After a brace these marks would open a review annotation.
             && !self.out.ends_with('{');
         self.own(mark, inner, next, is_usable, |_| true);
@@ -206,7 +293,9 @@ impl Line {
         }
         self.tight = true;
         self.marked(mark, inner, next, mark.chars().next(), |_, content, _| {
-            fits(content)
+            // A brace before the closing marks opens an annotation as one before the opening
+            // marks does, and a character like theirs would be read as one of them.
+            fits(content) && !content.ends_with('{') && !ends_as(mark, content)
         });
         self.tight = false;
     }
@@ -225,10 +314,8 @@ impl Line {
         inner_next: Option<char>,
         fits: impl Fn(Option<char>, &str, Option<char>) -> bool,
     ) {
-        if self.joins_closed_marks(mark) {
-            self.inlines(inner, next);
-            return;
-        }
+        let joins = self.joins_closed_marks(mark);
+        let (run, code) = (self.run, self.code.clone());
         let start = self.out.len();
         let before = self.before_marks();
         // Written after its mark, so that each part of it sees what will stand before it.
@@ -240,6 +327,8 @@ impl Line {
         self.inlines(inner, inner_next);
         let written = self.out.split_off(inner_start);
         self.out.truncate(start);
+        // Known by their positions alone, which something else may reach now.
+        (self.run, self.code) = (run, code);
 
         let content = written.trim_matches(' ');
         if content.is_empty() {
@@ -250,7 +339,8 @@ impl Line {
         let trail = &rest[content.len()..];
         let before = if lead.is_empty() { before } else { Some(' ') };
         let after = if trail.is_empty() { next } else { Some(' ') };
-        if fits(before, content, after) {
+        // Marks that would be read as more of those before them need a space between.
+        if (!joins || !lead.is_empty()) && fits(before, content, after) {
             let marked = format!("{lead}{mark}{content}{mark}{trail}");
             self.out.push_str(&marked);
         } else {
@@ -262,18 +352,17 @@ impl Line {
     fn before_marks(&self) -> Option<char> {
         match self.run {
             Some((at, before)) if at == self.out.len() => before,
-            _ => self.out.chars().next_back(),
+            _ => self.out.chars().next_back().or(self.before),
         }
     }
 
     /// Whether marks have just closed here that `mark` would be read as more of.
     fn joins_closed_marks(&self, mark: &str) -> bool {
         let is_run_start = self.run.is_some_and(|(at, _)| at == self.out.len());
-        let Some(before) = mark.chars().next().and_then(|c| self.out.strip_suffix(c)) else {
-            return false;
-        };
-        let backslashes = before.len() - before.trim_end_matches('\\').len();
-        !is_run_start && backslashes % 2 == 0
+        if self.out.is_empty() && self.before.is_some() && self.before == mark.chars().next() {
+            return true;
+        }
+        !is_run_start && ends_as(mark, &self.out)
     }
 }
 
@@ -307,14 +396,53 @@ fn first_char(inlines: &[Inline]) -> Option<char> {
         Inline::Image(_) => Some('!'),
         Inline::Break => Some(' '),
         Inline::Anchor(_) => Some('<'),
-        Inline::Emphasis(_)
-        | Inline::Strong(_)
-        | Inline::Strikethrough(_)
-        | Inline::Superscript(_)
-        | Inline::Subscript(_)
-        | Inline::Highlight(_)
-        | Inline::Claim { .. } => Some(WORST_CASE),
+        Inline::Emphasis(inner)
+        | Inline::Strong(inner)
+        | Inline::Strikethrough(inner)
+        | Inline::Superscript(inner)
+        | Inline::Subscript(inner)
+        | Inline::Highlight(inner)
+        | Inline::Claim { inner, .. } => {
+            // A space is written before the marks.
+            let first = first_char(inner);
+            Some(first.filter(|c| *c == ' ').unwrap_or(WORST_CASE))
+        }
     })
+}
+
+/// Whether `content` ends with the character `mark` is made of, unescaped.
+fn ends_as(mark: &str, content: &str) -> bool {
+    let Some(before) = mark.chars().next().and_then(|c| content.strip_suffix(c)) else {
+        return false;
+    };
+    let backslashes = before.len() - before.trim_end_matches('\\').len();
+    backslashes % 2 == 0
+}
+
+/// Whether a line that starts with a bracket and then `label` is read as a link reference
+/// definition, which shows nothing. Only code can hold the `]:` that does it, because
+/// there it cannot be escaped.
+fn defines_a_reference(label: &str) -> bool {
+    label.match_indices("]:").any(|(at, _)| {
+        let before = &label[..at];
+        (before.len() - before.trim_end_matches('\\').len()).is_multiple_of(2)
+    })
+}
+
+/// Whether code here holds what would matter if it were not read as code.
+fn may_lose_code(inlines: &[Inline]) -> bool {
+    inlines.iter().any(|inline| match inline {
+        Inline::Code { text, .. } => text.contains(['$', '{']),
+        other => other.nested().is_some_and(|inner| may_lose_code(inner)),
+    })
+}
+
+/// `inlines` without the spaces at either end.
+fn trimmed(inlines: &[Inline]) -> &[Inline] {
+    let shows = |inline: &Inline| shows_something(std::slice::from_ref(inline));
+    let first = inlines.iter().position(shows).unwrap_or_default();
+    let end = inlines.iter().rposition(shows).map_or(first, |at| at + 1);
+    &inlines[first..end]
 }
 
 /// Whether `inline` comes down to text at the end `pick` looks from.

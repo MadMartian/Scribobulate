@@ -117,6 +117,14 @@ without the operator recording why.
   becomes a fixed case in `xinclude/tests.rs` and a "Leaks found and closed" line in
   ScrSEC-1, in the fixing commit.
 
+### Test fixtures
+
+- Test fixtures must not contain any real-world identifying things outside of
+  Scribobulate, nor any copyrighted material: this repository is public. Replace a brand,
+  company, product, person, place, address, account or machine name with something
+  completely fictional, in the fixture's name and metadata as well as its text.
+- Scrub before the first commit. A later commit leaves the original in the history.
+
 ### GTK-object integration tests
 
 - The exception, for behaviour that is genuinely about live widget or signal state.

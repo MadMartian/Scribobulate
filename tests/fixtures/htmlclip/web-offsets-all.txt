@@ -1,0 +1,32 @@
+Garden Notes
+Plain words with bold, italic, struck and a link, plus inline_code().
+
+Symbols as text: a <tag> & a pipe | and *stars* and _underscores_ and [brackets]. Accents: café, naïve, Ångström. Emoji: 🌱 🍅.
+
+A quoted line about tomatoes.
+
+Second quoted paragraph.
+
+First step
+loose soil
+water gently
+Second step
+sub-step one
+sub-step two
+Third step
+Bullet one
+Bullet two
+numbered inside
+ sow seeds
+ harvest
+Plant	Bed	Notes
+Tomato	A|1	needs *sun*
+line one
+line two
+spans two columns	3.5 kg
+def water(plant):
+    if plant.dry < 3 && plant.ok:
+        return "| ok *"
+An image: red swatch beside text.
+
+Only this phrase

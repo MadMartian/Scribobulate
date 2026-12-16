@@ -24,3 +24,7 @@ tests/fixtures/crlf-doc.md -text
 # `goto`/`call` and run the wrong branch. Nothing warns; it simply does the wrong
 # thing. Git stores LF and converts on checkout.
 *.bat text eol=crlf
+
+# Real clipboard captures: CF_HTML offsets are byte counts over CRLF text, so any
+# normalisation would break them. Stored exactly as captured.
+tests/fixtures/htmlclip/** -text

@@ -42,8 +42,11 @@ use crate::export::Block;
 pub(crate) struct Limits {
     /// Bytes of HTML.
     pub(crate) bytes: usize,
-    /// Elements, text runs and table cells, counted together.
+    /// Elements and text runs; and as many again of what those make, which are table cells
+    /// and lines of code in them.
     pub(crate) nodes: usize,
+    /// Bytes of one link or image destination, or title; a longer one is left out.
+    pub(crate) link_bytes: usize,
     /// How deeply elements may nest. The reader recurses once per level.
     pub(crate) depth: usize,
 }
@@ -53,7 +56,8 @@ pub(crate) struct Limits {
 pub(crate) struct Options {
     pub(crate) limits: Limits,
     /// Keep `id`s as heading ids and named positions, for a caller that wants links
-    /// within the document to keep working.
+    /// within the document to keep working. Those of list items and table parts are not
+    /// kept.
     pub(crate) keep_ids: bool,
 }
 
@@ -92,6 +96,11 @@ pub(crate) struct Page {
     /// The application that says it wrote the HTML, from `<meta name="generator">`.
     pub(crate) generator: Option<String>,
     pub(crate) dropped: Dropped,
+}
+
+/// `text`, which is HTML that holds no tags worth reading, as the one line it shows.
+pub(crate) fn one_line(text: &str) -> String {
+    convert::one_line(&entities::References::default().decode(text))
 }
 
 /// Read `html` into the model.

@@ -89,7 +89,8 @@ pub(super) fn line_start(line: &str, continues: bool) -> String {
         Some('>') => true,
         Some('-' | '+') => ends_marker(&line[1..]),
         // Under a line of text these could underline it, or make it a table's header.
-        Some('=' | ':' | '|') => continues,
+        Some('=') => continues && line.trim_end().bytes().all(|b| b == b'='),
+        Some(':' | '|') => continues,
         _ => false,
     };
     if opens {

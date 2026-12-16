@@ -146,9 +146,9 @@ pub(crate) fn scan_disclosure_tags(html: &str) -> Vec<DetailsTag> {
             }
             RawHtmlElement::SummaryClose => {
                 if let Some(from) = summary_from.take() {
-                    let text = doc.src()[from..tag.at].trim();
+                    let text = crate::htmlread::one_line(&doc.src()[from..tag.at]);
                     if !text.is_empty() {
-                        tags.push(DetailsTag::SummaryText(text.to_owned()));
+                        tags.push(DetailsTag::SummaryText(text));
                     }
                 }
                 tags.push(DetailsTag::SummaryClose);
@@ -831,6 +831,11 @@ mod tests {
                 DetailsTag::SummaryClose,
                 DetailsTag::DetailsClose
             ]
+        );
+        // Its character references are read, as the page they are on would be.
+        assert!(
+            scan_disclosure_tags("<details><summary>Q&amp;A &lt; 4</summary></details>")
+                .contains(&DetailsTag::SummaryText("Q&A < 4".into()))
         );
     }
 

@@ -241,8 +241,13 @@ fn wire_plaintext_clipboard(view: &sourceview::View, holds: Holds) {
         let buf = v.buffer();
         let (start, end) = buf.selection_bounds()?;
         let selected = crate::saferizer::BufferText::of_range(&buf, &start, &end);
-        // Lines of a code block are not Markdown: a shell comment is not a heading.
-        if holds == Holds::Document && !paste::is_in_fenced_code(&buf, &start) {
+        let is_markdown = holds == Holds::Document
+            // Cheapest first: none of this may be felt.
+            && selected.as_str().len() <= crate::limits::MAX_COPIED_MARKDOWN_BYTES
+            && buf.char_count() <= crate::limits::MAX_COPIED_FROM_CHARS
+            // Lines of a code block are not Markdown: a shell comment is not a heading.
+            && !paste::is_in_code(&buf, &start);
+        if is_markdown {
             set_markdown(&v.clipboard(), selected.as_str());
         } else {
             set_text(&v.clipboard(), selected.as_str());

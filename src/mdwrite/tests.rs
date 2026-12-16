@@ -210,6 +210,7 @@ fn destinations_and_titles_survive() {
         "https://x.example/?a=1&copy;=2&b=*c*",
         "../a%20b.md#c",
         "https://x.example/~me/{++a++}",
+        "https://x.example/a b",
     ] {
         let link = Inline::Link {
             href: href.to_owned(),
@@ -225,7 +226,7 @@ fn destinations_and_titles_survive() {
             Inline::Link { href, title, .. } => Some((href.as_str(), title.as_deref())),
             _ => None,
         });
-        let expected = href.replace('{', "%7B");
+        let expected = href.replace('{', "%7B").replace(' ', "%20");
         assert_eq!(
             found,
             Some((expected.as_str(), Some("say \"hi\" \\ {==x==} &amp;"))),
@@ -251,12 +252,14 @@ impl Dice {
 /// formatted content is lost, and no character is added to or taken from the text.
 #[test]
 fn no_arrangement_of_formats_changes_the_words() {
-    const WORDS: [&str; 22] = [
+    const WORDS: [&str; 31] = [
         "a", "bc", " ", " d ", "*", "**", "_", "~", "~~", "==", "^", "`", "[", "](", "!", "|",
-        "{==", "(e)", "\\", "&lt;", "--", "é",
+        "{==", "(e)", "\\", "&lt;", "--", "é", "I", ".", "(", ")", "’ll", "Yes. ", "$", ":", "(d)",
     ];
     fn words(inlines: &[Inline]) -> String {
+        // Full stops in a row are shown as an ellipsis.
         crate::export::plain_text(inlines)
+            .replace("...", "…")
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
@@ -264,7 +267,7 @@ fn no_arrangement_of_formats_changes_the_words() {
     fn inlines(dice: &mut Dice, depth: usize) -> Vec<Inline> {
         (0..=dice.roll(3))
             .map(|_| {
-                let kind = if depth == 0 { 0 } else { dice.roll(9) };
+                let kind = if depth == 0 { 0 } else { dice.roll(10) };
                 let mut inner = || inlines(dice, depth - 1);
                 match kind {
                     1 => Inline::Strong(inner()),
@@ -273,6 +276,12 @@ fn no_arrangement_of_formats_changes_the_words() {
                     4 => Inline::Highlight(inner()),
                     5 => Inline::Superscript(inner()),
                     6 => Inline::Subscript(inner()),
+                    7 => Inline::Code {
+                        text: ["a", "`", "b c", "``<b>", "[x](y) {--z--}", "a$ {--b--}"]
+                            [dice.roll(6)]
+                        .to_owned(),
+                        span: (0, 0),
+                    },
                     _ => {
                         let t: String = (0..=dice.roll(3))
                             .map(|_| WORDS[dice.roll(WORDS.len())])
@@ -347,6 +356,53 @@ fn a_mark_after_a_brace_opens_no_annotation() {
 
 /// A label is raw HTML, which a blank line ends: what followed would be live Markdown.
 #[test]
+fn a_disclosures_label_is_read_as_written() {
+    for label in [
+        "R&D AT&T; &amp;",
+        "> a",
+        "{#id}",
+        "{++a++} {==b==}",
+        "<b>c</b>",
+        "3 < 4",
+    ] {
+        let source = write(&[Block::Disclosure {
+            summary: vec![text(label)],
+            open: false,
+            body: vec![paragraph("e")],
+        }]);
+        assert!(!annotates(&source), "{source}");
+        let read = doc::build_for_clipboard(&source).expect("shallow");
+        let Block::Disclosure { summary, .. } = &read.blocks[0] else {
+            panic!("{source}");
+        };
+        assert_eq!(crate::export::plain_text(summary), label);
+    }
+}
+
+/// The annotation scan reads mathematics, which the preview does not.
+#[test]
+fn a_dollar_before_code_does_not_open_it() {
+    let code = || Inline::Code {
+        text: "a$ {>>b<<}".to_owned(),
+        span: (0, 0),
+    };
+    let link = Inline::Link {
+        href: "c$d".to_owned(),
+        title: None,
+        inner: vec![text("e")],
+    };
+    for before in [text("costs $"), link] {
+        let source = write(&[Block::Paragraph(vec![before, code()])]);
+        assert!(!annotates(&source), "{source}");
+        assert!(source.contains("\\$"), "{source}");
+    }
+    let source = write(&[Block::Paragraph(vec![text("$5 "), code(), text(" $")])]);
+    assert!(!annotates(&source), "{source}");
+    // A price is otherwise left alone.
+    assert_eq!(write(&[paragraph("$5 or $6")]), "$5 or $6");
+}
+
+#[test]
 fn a_disclosures_label_is_one_line() {
     let source = write(&[Block::Disclosure {
         summary: vec![text("a\n\n[b](c)\r\nd")],
@@ -379,7 +435,11 @@ fn writing_stops_at_its_limit() {
         start: None,
         items: vec![item(blocks)],
     }];
+    let start = std::time::Instant::now();
     assert_eq!(super::write(&list, 100_000), Err(TooLong));
+    let took = start.elapsed();
+    // Written whole first, it takes seconds and a hundred megabytes.
+    assert!(took < std::time::Duration::from_secs(1), "took {took:?}");
     let short = [paragraph("abc")];
     assert_eq!(super::write(&short, 2), Err(TooLong));
     assert_eq!(super::write(&short, 3).as_deref(), Ok("abc"));
@@ -400,7 +460,8 @@ fn formatted(inlines: &[Inline], within: u8, out: &mut Vec<(char, u8)>) {
         match inline.nested() {
             Some(inner) => formatted(inner, within | own, out),
             None => {
-                let shown = crate::export::plain_text(std::slice::from_ref(inline));
+                let shown =
+                    crate::export::plain_text(std::slice::from_ref(inline)).replace("…", "...");
                 let visible = shown.chars().filter(|c| !c.is_whitespace());
                 out.extend(visible.map(|c| (c, within)));
             }
@@ -467,6 +528,31 @@ fn an_item_of_several_blocks_keeps_them_apart() {
 }
 
 /// A marker before a rule must not become part of it.
+#[test]
+fn an_item_number_is_one_a_list_may_have() {
+    let items = |n: usize| (0..n).map(|_| item(vec![paragraph("a")])).collect();
+    let list = Block::List {
+        start: Some(u64::MAX),
+        items: items(3),
+    };
+    assert_eq!(write(&[list]), "999999997. a\n999999998. a\n999999999. a");
+}
+
+#[test]
+fn a_task_without_text_is_still_a_task() {
+    let list = Block::List {
+        start: None,
+        items: vec![ListItem {
+            task: Some(false),
+            blocks: Vec::new(),
+        }],
+    };
+    let source = write(&[list]);
+    assert_eq!(source, "- [ ] &nbsp;");
+    let html = crate::htmlclip::copied(&source).expect("has HTML");
+    assert!(html.contains("☐"), "{html}");
+}
+
 #[test]
 fn a_rule_in_an_item_stays_in_it() {
     let list = || Block::List {

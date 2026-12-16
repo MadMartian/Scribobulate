@@ -1,0 +1,48 @@
+Home
+Guides
+Growing tomatoes 🍅 in a cold café
+By Ada Example · 3 May
+
+Tomatoes want six hours of sun, even in spring, and never a frost. Water them daily when the soil is dry: about 2 * 3 litres, if a < b | c, at 5_000_m.
+
+Sowing #
+Fill the tray
+Use fine compost
+Leave a gap of 1 cm
+Press
+Water
+Sow the seed.
+
+Cover it lightly.
+
+Label the tray
+Fourth
+Fifth
+ Buy seed
+ Buy pots
+A seed in time
+saves nine.
+
+— Old saying
+
+Note
+Seedlings lean to the light.
+Turn them.
+def water(pots):
+    # twice a week
+    for p in pots:
+        p.add("2 * 3 <l>")
+
+    return pots
+Press Ctrl+S. H2O and m2, marked, underlined, styled bold, styled italic.
+
+A leaf, close up
+Fig. 1. A leaf.
+Pot
+A container.
+Tray
+A flat container.
+Subscribe Odd link
+
+More detail
+Inside.

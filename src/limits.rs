@@ -136,7 +136,8 @@ pub(crate) const MAX_REMOTE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 /// of a quarter of a second, for some 80 000 styled cells.
 pub(crate) const MAX_CLIPBOARD_HTML_BYTES: usize = 4 * 1024 * 1024;
 
-/// The most elements, text runs and table cells a pasted page may hold.
+/// The most elements and text runs a pasted page may hold, and separately the most table
+/// cells and pieces of text made from them.
 ///
 /// Bounds what bytes do not: one `colspan` makes a thousand cells, and unstyled markup
 /// holds more elements per byte. **Measured** as above: 168 000 bare cells, 336 000 nodes
@@ -172,6 +173,13 @@ pub(crate) const MAX_CLIPBOARD_HTML_DEPTH: usize = 128;
 /// not be felt. **Measured** as above: 1 MiB of this project's own documentation takes
 /// 44 ms.
 pub(crate) const MAX_COPIED_MARKDOWN_BYTES: usize = 1024 * 1024;
+
+/// The longest document that a copy is also offered as HTML from, in characters. Past it
+/// the copy offers its Markdown alone.
+///
+/// Whether a selection is code is asked of the whole document, however little is selected.
+/// **Measured** as above: 17 ms per MiB, and it may be asked twice.
+pub(crate) const MAX_COPIED_FROM_CHARS: i32 = 4 * 1024 * 1024;
 
 /// How much text placing a copied selection's suggested deletions may read, in bytes. Past
 /// it the copy offers its Markdown alone.

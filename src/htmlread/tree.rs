@@ -4,8 +4,10 @@
 //! costs one allocation for its children at most.
 
 use super::entities::References;
+use super::style::{self, Style};
 use super::{Limits, Stopped};
 use crate::renderer::rawhtml::{self, RawHtml, RawItem, TagKind};
+use std::borrow::Cow;
 
 /// An index into [`Tree::nodes`].
 pub(super) type NodeId = usize;
@@ -22,6 +24,10 @@ pub(super) struct Element {
 }
 
 impl Element {
+    pub(super) fn style(&self) -> Style {
+        style::parse(self.attr("style").unwrap_or_default())
+    }
+
     /// The value of attribute `name`, empty for one written without a value.
     pub(super) fn attr(&self, name: &str) -> Option<&str> {
         let is_named = |(n, _): &&(String, String)| n == name;
@@ -62,7 +68,8 @@ impl Tree {
 }
 
 /// Elements that carry no content of the page: what is inside them is skipped whole.
-const SKIPPED: [&str; 3] = ["head", "template", "svg"];
+/// (An `annotation` is a formula's source, which no browser shows beside the formula.)
+const SKIPPED: [&str; 5] = ["head", "template", "svg", "annotation", "annotation-xml"];
 
 /// What may stand in a head. Anything else begins the page. (Raw-text elements, such as a
 /// style sheet, never get this far.)
@@ -71,12 +78,17 @@ const IN_HEAD: [&str; 5] = ["meta", "link", "base", "template", "bgsound"];
 /// Elements that never enclose anything and that the lexer does not report so: it calls an
 /// allowlisted element `Known` either way, and lists only the voids a document plausibly
 /// carries.
-const VOID: [&str; 7] = ["img", "source", "col", "base", "embed", "param", "track"];
+const VOID: [&str; 10] = [
+    "img", "source", "col", "base", "embed", "param", "track", "bgsound", "basefont", "frame",
+];
+
+const HEADINGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
 
 /// Parse `html`. Malformed nesting is repaired the way a browser repairs it, as far as the
 /// elements this reader maps are concerned.
 pub(super) fn parse(html: &str, limits: &Limits) -> Result<Tree, Stopped> {
-    let lexed = RawHtml::lex(html);
+    let html = with_bare_brackets_escaped(html);
+    let lexed = RawHtml::lex(&html);
     if lexed.ends_inside_a_tag() {
         return Err(Stopped::CutShort);
     }
@@ -96,11 +108,9 @@ pub(super) fn parse(html: &str, limits: &Limits) -> Result<Tree, Stopped> {
             RawItem::Tag(tag) => {
                 let (closes, name) = rawhtml::tag_name(tag.lower);
                 if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
-                    // A comment, a doctype, or a bare `<` in careless prose. Only the last
-                    // is text, and it is the one no `!` or `?` follows.
-                    if !closes && !name.starts_with(['!', '?']) {
-                        builder.text(tag.text)?;
-                    }
+                    // A comment or a doctype.
+                } else if closes && name == "br" {
+                    builder.element(name, Vec::new(), false)?;
                 } else if closes {
                     builder.close(name);
                 } else if rawhtml::is_raw_text_name(name) {
@@ -110,20 +120,51 @@ pub(super) fn parse(html: &str, limits: &Limits) -> Result<Tree, Stopped> {
                             title(&lexed.src()[tag.end..], &mut builder.references);
                     }
                 } else {
-                    let attributes = rawhtml::attributes(tag.text)
+                    let attributes = rawhtml::attributes(tag.text);
+                    // An address written without quotes may end in the slash that looks
+                    // like the tag's own.
+                    let ends_in_address = name == "a"
+                        && attributes
+                            .last()
+                            .and_then(|a| a.value.as_deref())
+                            .is_some_and(|value| value.ends_with('/'));
+                    let is_empty = tag.kind == TagKind::Empty && !ends_in_address;
+                    let attributes = attributes
                         .into_iter()
                         .map(|a| {
                             let value = a.value.unwrap_or_default();
                             (a.name, builder.references.decode(&value).into_owned())
                         })
                         .collect();
-                    let encloses = tag.kind != TagKind::Empty && !VOID.contains(&name);
+                    let encloses = !is_empty && !VOID.contains(&name);
                     builder.element(name, attributes, encloses)?;
                 }
             }
         }
     }
     Ok(builder.tree)
+}
+
+/// `html` with each `<` that begins no tag written as the text it is, as a browser reads
+/// it. Left alone, one in careless prose would reach to the end of the next tag.
+fn with_bare_brackets_escaped(html: &str) -> Cow<'_, str> {
+    let begins_tag = |after: &str| {
+        after.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'))
+    };
+    let mut out = String::new();
+    let mut copied = 0;
+    for (at, _) in html.match_indices('<') {
+        if !begins_tag(&html[at + 1..]) {
+            out.push_str(&html[copied..at]);
+            out.push_str("&lt;");
+            copied = at + 1;
+        }
+    }
+    if copied == 0 {
+        return Cow::Borrowed(html);
+    }
+    out.push_str(&html[copied..]);
+    Cow::Owned(out)
 }
 
 /// The title's text: everything up to its close tag, which the lexer stepped over.
@@ -205,14 +246,32 @@ impl Builder<'_> {
 
     /// Close the innermost open element called `name`, and whatever is open inside it. One
     /// that matches nothing closes nothing.
+    ///
+    /// A formatting element whose blocks are still open ends with them instead: closing
+    /// them for it would cut a list or a paragraph short.
     fn close(&mut self, name: &str) {
         // A cell keeps its own mistakes: a stray `</div>` in one must not end the table.
         let bounds: &[&str] = match name {
             "table" => &[],
             "td" | "th" | "tr" | "thead" | "tbody" | "tfoot" => &["table"],
+            "li" => &["table", "td", "th", "ul", "ol"],
             _ => &["table", "td", "th"],
         };
-        self.close_innermost(&[name], bounds);
+        // Whatever level it names, it ends the heading.
+        let targets: &[&str] = if HEADINGS.contains(&name) {
+            &HEADINGS
+        } else {
+            &[name]
+        };
+        let Some(at) = self.innermost(targets, bounds) else {
+            return;
+        };
+        let is_block = |id: &NodeId| super::convert::ends_a_paragraph(self.name_of(*id));
+        if !is_block(&self.open[at]) && self.open[at + 1..].iter().any(is_block) {
+            self.open.remove(at);
+        } else {
+            self.open.truncate(at);
+        }
     }
 
     /// Close what opening `name` ends without a close tag of its own: HTML lets a list
@@ -232,6 +291,10 @@ impl Builder<'_> {
             }
             _ if super::convert::ends_a_paragraph(name) => {
                 self.close_innermost(&["p"], &CELL_BOUNDS);
+                let innermost = self.open.last().copied().unwrap_or(ROOT);
+                if HEADINGS.contains(&name) && HEADINGS.contains(&self.name_of(innermost)) {
+                    self.open.pop();
+                }
             }
             _ => {}
         }
@@ -240,16 +303,22 @@ impl Builder<'_> {
     /// Close the innermost open element named in `targets`, looking no further out than
     /// one named in `bounds`.
     fn close_innermost(&mut self, targets: &[&str], bounds: &[&str]) {
+        if let Some(at) = self.innermost(targets, bounds) {
+            self.open.truncate(at);
+        }
+    }
+
+    fn innermost(&self, targets: &[&str], bounds: &[&str]) -> Option<usize> {
         for at in (1..self.open.len()).rev() {
             let name = self.name_of(self.open[at]);
             if targets.contains(&name) {
-                self.open.truncate(at);
-                return;
+                return Some(at);
             }
             if bounds.contains(&name) {
-                return;
+                return None;
             }
         }
+        None
     }
 }
 

@@ -1,9 +1,9 @@
 //! Tables: spans expanded to empty cells, so a column is the same column in every row.
 
-use super::convert::{styled, Reader};
+use super::convert::{ends_a_paragraph, styled, Reader};
 use super::runs::Format;
 use super::style;
-use super::tree::{Element, Node, NodeId};
+use super::tree::{Element, Node, NodeId, Tree};
 use super::Stopped;
 use crate::export::{Align, Block, Inline};
 
@@ -19,6 +19,26 @@ struct Cell {
 
 type Row = Vec<Cell>;
 
+/// A row as the HTML has it.
+struct Source<'a> {
+    cells: Vec<&'a Element>,
+    format: Format,
+    /// Which of the table's sections it is in. A cell reaches no further down than its own.
+    section: usize,
+}
+
+/// What a table element holds, sorted by what it is.
+#[derive(Default)]
+struct Parts<'a> {
+    captions: Vec<(&'a Element, Format)>,
+    rows: Vec<Source<'a>>,
+    /// What stands where only rows and cells may. A browser shows it before the table.
+    strays: Vec<NodeId>,
+    sections: usize,
+    /// A cell found now belongs to the last row.
+    in_row: bool,
+}
+
 impl<'a> Reader<'a> {
     /// `element` as a Markdown table, after its caption as a paragraph. The first row is
     /// the header, whatever the source called it.
@@ -28,24 +48,16 @@ impl<'a> Reader<'a> {
         outer: &Format,
     ) -> Result<Vec<Block>, Stopped> {
         let mut out = Vec::new();
-        let mut rows: Vec<&Element> = Vec::new();
-        for part in self.elements(&element.children) {
-            match part.name.as_str() {
-                "caption" => {
-                    let caption = self.line(&part.children, outer)?;
-                    if !caption.is_empty() {
-                        out.push(Block::Paragraph(caption));
-                    }
-                }
-                "tr" => rows.push(part),
-                _ => rows.extend(
-                    self.elements(&part.children)
-                        .into_iter()
-                        .filter(|e| e.name == "tr"),
-                ),
+        let mut parts = Parts::default();
+        self.sort(&element.children, outer, &mut parts);
+        for (caption, format) in &parts.captions {
+            let caption = self.line(&caption.children, format)?;
+            if !caption.is_empty() {
+                out.push(Block::Paragraph(caption));
             }
         }
-        let mut grid = self.grid(&rows, outer)?;
+        out.extend(self.nested(&parts.strays, outer)?);
+        let mut grid = self.grid(&parts.rows)?;
         trim(&mut grid);
         let width = grid.iter().map(Vec::len).max().unwrap_or_default();
         if width == 0 {
@@ -69,14 +81,53 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
-    fn elements(&self, ids: &[NodeId]) -> Vec<&'a Element> {
+    /// Sort `ids`, which are in a table, into `parts`. An element that is no part of a table
+    /// is looked through for what is, unless it is a block of its own.
+    fn sort(&self, ids: &[NodeId], outer: &Format, parts: &mut Parts<'a>) {
         let tree = self.tree;
-        ids.iter()
-            .filter_map(|&id| match tree.node(id) {
-                Node::Element(e) => Some(e),
-                Node::Text(_) => None,
-            })
-            .collect()
+        for &id in ids {
+            let element = match tree.node(id) {
+                Node::Text(text) => {
+                    if !text.trim().is_empty() {
+                        parts.strays.push(id);
+                    }
+                    continue;
+                }
+                Node::Element(element) => element,
+            };
+            let style = element.style();
+            if style.hidden || Tree::is_skipped(element) {
+                continue;
+            }
+            let format = styled(outer, &style);
+            match element.name.as_str() {
+                "caption" => parts.captions.push((element, format)),
+                "td" | "th" => {
+                    if !parts.in_row {
+                        parts.start_row(outer.clone());
+                    }
+                    if let Some(row) = parts.rows.last_mut() {
+                        row.cells.push(element);
+                    }
+                }
+                "tr" => {
+                    parts.start_row(format.clone());
+                    self.sort(&element.children, &format, parts);
+                    parts.in_row = false;
+                }
+                "thead" | "tbody" | "tfoot" => {
+                    parts.start_section();
+                    self.sort(&element.children, &format, parts);
+                    parts.start_section();
+                }
+                name if name == "form"
+                    || !ends_a_paragraph(name) && !element.children.is_empty() =>
+                {
+                    self.sort(&element.children, &format, parts);
+                }
+                _ => parts.strays.push(id),
+            }
+        }
     }
 
     /// Count `cells`, or lines of code in them, against the caller's node limit: neither is
@@ -89,24 +140,29 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn grid(&mut self, rows: &[&Element], outer: &Format) -> Result<Vec<Row>, Stopped> {
+    fn grid(&mut self, rows: &[Source]) -> Result<Vec<Row>, Stopped> {
         let mut grid = Vec::with_capacity(rows.len());
         // For each column, how many more rows a cell above reaches down into.
         let mut reach: Vec<usize> = Vec::new();
+        // The last row of each section.
+        let mut last_of = vec![0; rows.last().map_or(0, |row| row.section + 1)];
         for (index, row) in rows.iter().enumerate() {
-            let rows_below = rows.len() - index - 1;
+            last_of[row.section] = index;
+        }
+        for (index, row) in rows.iter().enumerate() {
+            let rows_below = last_of[row.section].saturating_sub(index);
             let mut cells = Row::new();
-            let outer = &styled(outer, &style::parse(row.attr("style").unwrap_or_default()));
-            for cell in self.elements(&row.children) {
-                if !matches!(cell.name.as_str(), "td" | "th") {
-                    continue;
-                }
+            for cell in &row.cells {
                 self.skip_reached(&mut cells, &mut reach)?;
-                let across = span(cell, "colspan").min(MAX_COLUMN_SPAN);
-                let down = (span(cell, "rowspan") - 1).min(rows_below);
+                let across = span(cell, "colspan").clamp(1, MAX_COLUMN_SPAN);
+                // Zero rows is as many as there are.
+                let down = match span(cell, "rowspan") {
+                    0 => rows_below,
+                    rows => (rows - 1).min(rows_below),
+                };
                 self.spend(across)?;
                 let first = cells.len();
-                cells.push(self.cell(cell, outer)?);
+                cells.push(self.cell(cell, &row.format)?);
                 cells.resize_with(first + across, Cell::default);
                 if reach.len() < cells.len() {
                     reach.resize(cells.len(), 0);
@@ -144,7 +200,7 @@ impl<'a> Reader<'a> {
     }
 
     fn cell(&mut self, element: &Element, outer: &Format) -> Result<Cell, Stopped> {
-        let style = style::parse(element.attr("style").unwrap_or_default());
+        let style = element.style();
         let mut format = styled(outer, &style);
         // A header cell is its own emphasis, as a heading is.
         format.bold &= element.name == "td";
@@ -157,10 +213,26 @@ impl<'a> Reader<'a> {
     }
 }
 
+impl Parts<'_> {
+    fn start_row(&mut self, format: Format) {
+        self.rows.push(Source {
+            cells: Vec::new(),
+            format,
+            section: self.sections,
+        });
+        self.in_row = true;
+    }
+
+    fn start_section(&mut self) {
+        self.sections += 1;
+        self.in_row = false;
+    }
+}
+
 /// A span attribute's value; anything unreadable is one.
 fn span(cell: &Element, name: &str) -> usize {
     let stated = cell.attr(name).and_then(|v| v.trim().parse().ok());
-    stated.unwrap_or(1).max(1)
+    stated.unwrap_or(1)
 }
 
 /// Drop the empty rows at the bottom and the empty columns at the right, which a

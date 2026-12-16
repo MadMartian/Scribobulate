@@ -30,35 +30,55 @@ pub(super) fn wire_html_paste(view: &sourceview::View) {
             let Some(clipboard) = view.upgrade().map(|view| view.clipboard()) else {
                 return;
             };
-            let outcome = match read(&clipboard).await {
-                Ok(Read::Whole(bytes)) => crate::platform::html_from_clipboard(&bytes)
-                    .map_or(Pasted::AsText, htmlclip::pasted),
-                Ok(Read::PastLimit(start)) => htmlclip::too_much(&start),
-                Err(e) => {
-                    log::warn!("paste: the HTML flavour could not be read: {e}");
-                    Pasted::AsText
-                }
-            };
-            let Some(view) = view.upgrade() else { return };
-            // The view may have been given another document, or made read-only, meanwhile.
-            if view.buffer() != target.buffer || !view.is_editable() {
-                return;
-            }
-            let notice = outcome == Pasted::TooMuch;
-            if let Pasted::Insert(markdown) = outcome {
-                target.insert(&markdown);
-                view.scroll_mark_onscreen(&target.buffer.get_insert());
-                return;
-            }
-            target.select();
-            as_text.set(true);
-            view.emit_paste_clipboard();
-            as_text.set(false);
-            if notice {
-                say_pasted_as_text(&view);
+            let outcome = outcome_of(read(&clipboard).await);
+            if let Some(view) = view.upgrade() {
+                finish(&view, &target, &as_text, &outcome);
             }
         });
     });
+}
+
+/// What the read of the HTML flavour says to paste.
+fn outcome_of(read: Result<Read, glib::Error>) -> Pasted {
+    match read {
+        Ok(Read::Whole(bytes)) => {
+            crate::platform::html_from_clipboard(&bytes).map_or(Pasted::AsText, htmlclip::pasted)
+        }
+        Ok(Read::PastLimit(start)) => htmlclip::too_much(&start),
+        Err(e) => {
+            log::warn!("paste: the HTML flavour could not be read: {e}");
+            Pasted::AsText
+        }
+    }
+}
+
+/// Paste what was decided on, where the paste was asked for. `as_text` is raised while the
+/// paste goes back to GTK.
+fn finish(view: &sourceview::View, target: &Target, as_text: &Cell<bool>, outcome: &Pasted) {
+    // The view may have been given another document, or made read-only, meanwhile.
+    if view.buffer() != target.buffer || !view.is_editable() {
+        return;
+    }
+    if let Pasted::Insert(markdown) = outcome {
+        target.insert(markdown);
+        view.scroll_mark_onscreen(&target.buffer.get_insert());
+        return;
+    }
+    target.select();
+    as_text.set(true);
+    view.emit_paste_clipboard();
+    as_text.set(false);
+    if *outcome == Pasted::TooMuch {
+        let has_text = view.clipboard().formats().contains_type(glib::Type::STRING);
+        say(
+            view,
+            if has_text {
+                crate::winstate::statusbar::PASTED_AS_TEXT
+            } else {
+                crate::winstate::statusbar::NOT_PASTED
+            },
+        );
+    }
 }
 
 /// Whether this paste is one to convert, from what can be known without reading it: the
@@ -82,19 +102,23 @@ fn offers_foreign_html(view: &sourceview::View) -> bool {
         Some((start, _)) => start,
         None => buffer.iter_at_mark(&buffer.get_insert()),
     };
-    !is_in_fenced_code(&buffer, &caret)
+    !is_in_code(&buffer, &caret)
 }
 
-/// Whether `at` is inside a fenced code block, whose text is nobody's markup.
-pub(super) fn is_in_fenced_code(buffer: &gtk::TextBuffer, at: &gtk::TextIter) -> bool {
+/// Whether `at` is inside a code block, whose text is nobody's markup.
+pub(super) fn is_in_code(buffer: &gtk::TextBuffer, at: &gtk::TextIter) -> bool {
     let (first, last) = buffer.bounds();
     let before = crate::saferizer::BufferText::of_range(buffer, &first, at);
-    // Most documents hold no fence above most carets, and need no parsing to say so.
-    if !["```", "~~~"].iter().any(|f| before.as_str().contains(f)) {
+    // Most carets have no fence above them and no indent before, and need no parsing to
+    // say so.
+    let line = before.as_str().rsplit('\n').next().unwrap_or_default();
+    let may_be = ["```", "~~~"].iter().any(|f| before.as_str().contains(f))
+        || ["    ", "\t"].iter().any(|indent| line.contains(indent));
+    if !may_be {
         return false;
     }
     let whole = crate::saferizer::BufferText::of_range(buffer, &first, &last);
-    crate::format::is_in_fenced_code(whole.as_str(), before.as_str().len())
+    crate::format::is_in_code_block(whole.as_str(), before.as_str().len())
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -202,22 +226,36 @@ impl Drop for Target {
     }
 }
 
-fn say_pasted_as_text(view: &sourceview::View) {
+fn say(view: &sourceview::View, notice: &'static str) {
     let chrome = view
         .root()
         .and_downcast::<gtk::ApplicationWindow>()
         .and_then(|window| crate::winstate::chrome(&window));
     if let Some(chrome) = chrome {
-        chrome.push_timed_notice(
-            crate::winstate::statusbar::PASTED_AS_TEXT,
-            crate::window::toast::INFO_STATUS_TIME,
-        );
+        chrome.push_timed_notice(notice, crate::window::toast::INFO_STATUS_TIME);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What was read decides what is pasted: its Markdown, or its text where it could not
+    /// be read or is too much.
+    #[test]
+    fn a_read_decides_what_is_pasted() {
+        let html = crate::platform::html_for_clipboard("<b>a</b>").into_bytes();
+        assert!(matches!(
+            outcome_of(Ok(Read::Whole(html.clone()))),
+            Pasted::Insert(_)
+        ));
+        assert_eq!(outcome_of(Ok(Read::PastLimit(html))), Pasted::TooMuch);
+        let ours = crate::htmlclip::copied("**a**").expect("has HTML");
+        let ours = crate::platform::html_for_clipboard(&ours).into_bytes();
+        assert_eq!(outcome_of(Ok(Read::PastLimit(ours))), Pasted::AsText);
+        let failed = glib::Error::new(gio::IOErrorEnum::TimedOut, "no answer");
+        assert_eq!(outcome_of(Err(failed)), Pasted::AsText);
+    }
 
     /// A sender need never stop, so the read does.
     #[test]
@@ -343,6 +381,36 @@ mod gtk_integration_tests {
         window.destroy();
     }
 
+    /// A paste answered late does nothing to a view that has moved on.
+    #[gtktest::test]
+    fn a_late_paste_leaves_another_document_and_a_read_only_one_alone() {
+        let html = crate::platform::html_for_clipboard("<b>a</b>").into_bytes();
+        let outcome = outcome_of(Ok(Read::Whole(html)));
+        let as_text = Cell::new(false);
+
+        let (buffer, view, window) = editor("one ", Holds::Document);
+        let target = Target::of(buffer.upcast_ref());
+        view.set_editable(false);
+        finish(&view, &target, &as_text, &outcome);
+        assert_eq!(text_of(&buffer), "one ", "read-only");
+
+        view.set_editable(true);
+        let other = crate::lineendings::new_editor_buffer();
+        other.set_text("two ");
+        view.set_buffer(Some(&other));
+        finish(&view, &target, &as_text, &outcome);
+        assert_eq!(
+            (text_of(&buffer), text_of(&other)),
+            ("one ".into(), "two ".into())
+        );
+
+        // The same paste lands where nothing has changed.
+        view.set_buffer(Some(&buffer));
+        finish(&view, &target, &as_text, &outcome);
+        assert_eq!(text_of(&buffer), "one **a**");
+        window.destroy();
+    }
+
     /// Keystrokes land while the clipboard is being read, in the very place pasted to.
     #[cfg(target_os = "linux")]
     #[gtktest::test]
@@ -448,6 +516,8 @@ mod gtk_integration_tests {
             };
             for cut in [false, true] {
                 select();
+                // So that a cut which offered nothing does not pass on the copy's HTML.
+                super::super::set_text(&view.clipboard(), "before");
                 if cut {
                     view.emit_cut_clipboard();
                 } else {

@@ -83,6 +83,14 @@ struct Piece {
     content: Content,
 }
 
+/// The characters of code: as written, but for the no-break spaces that stand for plain
+/// ones and the control characters a text buffer refuses.
+pub(super) fn code_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars()
+        .map(|c| if c == '\u{a0}' { ' ' } else { c })
+        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
+}
+
 /// The pieces of one paragraph, heading or cell, with whitespace collapsed as they arrive.
 #[derive(Debug)]
 pub(super) struct Runs {
@@ -125,15 +133,37 @@ impl Runs {
                 self.after_space = false;
             }
         }
-        if kept.is_empty() {
-            return;
+        if !kept.is_empty() {
+            self.add_text(format, kept);
         }
+    }
+
+    fn add_text(&mut self, format: &Format, kept: String) {
+        // Code carries none of these, and is not to be cut where one begins.
+        let code = Format {
+            struck: false,
+            marked: false,
+            raised: false,
+            lowered: false,
+            ..format.clone()
+        };
+        let format = if format.code { &code } else { format };
         match self.pieces.last_mut() {
             Some(Piece {
                 format: last,
                 content: Content::Text(t),
             }) if last == format => t.push_str(&kept),
             _ => self.push(format, Content::Text(kept)),
+        }
+    }
+
+    /// Add `text`, one line of code, with its spaces as written.
+    pub(super) fn verbatim(&mut self, format: &Format, text: &str) {
+        let kept: String = code_chars(text).collect();
+        if !kept.is_empty() {
+            self.at_line_start = false;
+            self.after_space = false;
+            self.add_text(format, kept);
         }
     }
 
