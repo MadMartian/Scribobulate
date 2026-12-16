@@ -12,10 +12,12 @@
 # uncommitted fix in the tree would otherwise pass a push whose commits fail, and an
 # uncommitted mess would refuse a push whose commits are clean. EVERY commit, not only each
 # ref's tip: a fmt slip in commit 3 of 5, fixed in commit 4, is still a pushed commit that
-# fails the step. Per ref that is `git rev-list <remote oid>..<local oid>`; for a new ref
-# (or a remote oid this clone does not have) it is every commit not already on a remote,
+# fails the step. Per ref that is every commit not already on a remote,
 # `git rev-list <local oid> --not --remotes`, since a commit any remote holds was gated when
-# it got there. Deleted refs send nothing and are skipped.
+# it got there; the ref's own remote oid is left out too, when this clone has it. Merging a
+# pushed branch therefore checks the merge commit alone. That matters beyond the time saved:
+# git connects before it runs this hook, and a remote hangs up on a connection left idle.
+# Deleted refs send nothing and are skipped.
 #
 # When the commit is HEAD and the tree holds nothing uncommitted (untracked files
 # included), the tree IS that commit and is checked in place. Every other commit is checked
@@ -112,6 +114,25 @@ if [ "${1-}" = "--self-test" ]; then
             tail -3 "$st/pos.log" >&2
             exit 1
         }
+        # Merging a branch the remote already holds checks the merge commit and no other.
+        git checkout -q -b topic
+        echo t1 >TOPIC && git add TOPIC && git commit -qm "topic 1"
+        echo t2 >TOPIC && git commit -qam "topic 2"
+        git push -q origin topic >"$st/topic.log" 2>&1
+        git checkout -q main && git merge -q --no-ff -m "merge topic" topic
+        git push -q origin main >"$st/merge.log" 2>&1 || {
+            echo "pre-push self-test: FAILED — merging a pushed branch was refused:" >&2
+            tail -3 "$st/merge.log" >&2
+            exit 1
+        }
+        merged="$(git rev-parse --short HEAD)"
+        if ! grep -q "checking 1 commit(s)" "$st/merge.log" ||
+            ! grep -q "checking $merged " "$st/merge.log"; then
+            echo "pre-push self-test: FAILED — a merge of a pushed branch did not check" \
+                "its merge commit alone:" >&2
+            grep "checking" "$st/merge.log" >&2
+            exit 1
+        fi
         # A commit that DELETES the contract has no contract either, and must not pass as
         # one that predates it.
         git rm -q scripts/pipeline.steps && git commit -qm "drop the contract"
@@ -167,7 +188,7 @@ if [ "${1-}" = "--self-test" ]; then
             exit 1
         }
     ) || exit 1
-    echo "pre-push self-test: ok (buried failing commit refused on an existing and a new ref; clean history accepted; contract deletion refused; unlisted new source refused, listed or excluded accepted; pre-contract history accepted UNCHECKED)"
+    echo "pre-push self-test: ok (buried failing commit refused on an existing and a new ref; clean history accepted; merge of a pushed branch checks the merge alone; contract deletion refused; unlisted new source refused, listed or excluded accepted; pre-contract history accepted UNCHECKED)"
     exit 0
 fi
 
@@ -198,10 +219,9 @@ export PLATFORM CONTRACT
 oids=()
 while read -r _lref loid _rref roid; do
     [[ "$loid" =~ ^0+$ ]] && continue
-    if [[ "$roid" =~ ^0+$ ]] || ! git cat-file -e "$roid^{commit}" 2>/dev/null; then
-        range=("$loid" --not --remotes)
-    else
-        range=("$roid..$loid")
+    range=("$loid" --not --remotes)
+    if ! [[ "$roid" =~ ^0+$ ]] && git cat-file -e "$roid^{commit}" 2>/dev/null; then
+        range+=("$roid")
     fi
     list="$(git rev-list --reverse "${range[@]}")" || {
         echo "pre-push: could not list the commits being pushed; refusing to push unchecked." >&2
