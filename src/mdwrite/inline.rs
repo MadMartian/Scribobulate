@@ -42,7 +42,7 @@ const HARD_BREAK: &str = "\\\n";
 /// the space keeps the words apart in a tool that does not read the tag.
 const CELL_BREAK: &str = " <br>";
 
-pub(super) struct Line {
+struct Line {
     out: String,
     place: Place,
     /// Inside one of this application's own constructs, which do not nest.
@@ -57,21 +57,6 @@ pub(super) struct Line {
 }
 
 impl Line {
-    /// The text of `inlines` alone.
-    pub(super) fn plain(inlines: &[Inline]) -> String {
-        let mut out = String::new();
-        for inline in inlines {
-            match inline {
-                Inline::Text { text, .. } | Inline::Code { text, .. } => out.push_str(text),
-                Inline::Image(image) => out.push_str(&image.alt),
-                Inline::Break => out.push(' '),
-                Inline::Anchor(_) => {}
-                _ => out.push_str(&Self::plain(inline.nested().map_or(&[], Vec::as_slice))),
-            }
-        }
-        out
-    }
-
     /// `next` is the character that follows the last of `inlines`, where it is known.
     fn inlines(&mut self, inlines: &[Inline], next: Option<char>) {
         for (index, inline) in inlines.iter().enumerate() {
@@ -103,7 +88,7 @@ impl Line {
             Inline::Anchor(name) => {
                 self.out.push_str(&format!(
                     "<a id=\"{}\"></a>",
-                    crate::export::html::escape(name)
+                    escape::html(name).replace('"', "&quot;")
                 ));
             }
             // What a review marked is content; that it was marked is not written.
@@ -193,8 +178,9 @@ impl Line {
     /// Strikethrough or highlight, which may hold other markup but not begin or end with
     /// something that is not text.
     fn fenced(&mut self, mark: &str, inner: &[Inline], next: Option<char>) {
-        let is_usable =
-            is_text(inner.first(), <[Inline]>::first) && is_text(inner.last(), <[Inline]>::last);
+        let is_usable = is_text(inner.first(), <[Inline]>::first) && is_text(inner.last(), <[Inline]>::last)
+            // After a brace these marks would open a review annotation.
+            && !self.out.ends_with('{');
         self.own(mark, inner, next, is_usable, |_| true);
     }
 
@@ -342,7 +328,7 @@ fn is_text(inline: Option<&Inline>, pick: fn(&[Inline]) -> Option<&Inline>) -> b
     }
 }
 
-fn shows_something(inlines: &[Inline]) -> bool {
+pub(super) fn shows_something(inlines: &[Inline]) -> bool {
     inlines.iter().any(|inline| match inline {
         Inline::Text { text, .. } | Inline::Code { text, .. } => !text.trim().is_empty(),
         Inline::Image(_) => true,

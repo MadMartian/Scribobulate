@@ -738,7 +738,8 @@ fn cell_products(cleaned: &str) -> Vec<(SourceMap, Vec<(usize, usize, i32, i32)>
     let mut plain = String::new();
     let mut off = 0i32;
     let scripts = std::rc::Rc::new(crate::renderer::BlockScripts::scan(cleaned));
-    for (ev, src) in Parser::new_ext(cleaned, crate::renderer::md_options()).into_offset_iter() {
+    let events = Parser::new_ext(cleaned, crate::renderer::md_options()).into_offset_iter();
+    for (ev, src) in crate::renderer::read_break_tags(events) {
         let kind = crate::sourcemap::classify(&ev);
         match &ev {
             Event::Start(Tag::TableCell) => {

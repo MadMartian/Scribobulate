@@ -75,7 +75,8 @@ mod tests {
             parse("color:red; Font-Weight: 700 !important").bold,
             Some(true)
         );
-        assert_eq!(parse("font-weight:400").bold, Some(false));
+        assert_eq!(parse("font-weight:599").bold, Some(false));
+        assert_eq!(parse("font-weight:600").bold, Some(true));
         assert_eq!(parse("color:red").bold, None);
     }
 

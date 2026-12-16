@@ -63,6 +63,10 @@ impl Tree {
 /// Elements that carry no content of the page: what is inside them is skipped whole.
 const SKIPPED: [&str; 3] = ["head", "template", "svg"];
 
+/// What may stand in a head. Anything else begins the page. (Raw-text elements, such as a
+/// style sheet, never get this far.)
+const IN_HEAD: [&str; 5] = ["meta", "link", "base", "template", "bgsound"];
+
 /// Elements that never enclose anything and that the lexer does not report so: it calls an
 /// allowlisted element `Known` either way, and lists only the voids a document plausibly
 /// carries.
@@ -199,6 +203,11 @@ impl Builder<'_> {
     /// Close what opening `name` ends without a close tag of its own: HTML lets a list
     /// item, a paragraph, a cell and a row go unclosed.
     fn close_implied_by(&mut self, name: &str) {
+        // `</head>` may be left out, and what is in a head is skipped.
+        let innermost = self.open.last().copied().unwrap_or(ROOT);
+        if self.name_of(innermost) == "head" && !IN_HEAD.contains(&name) {
+            self.open.pop();
+        }
         const CELL_BOUNDS: [&str; 3] = ["table", "td", "th"];
         match name {
             "li" => self.close_innermost(&["li"], &["ul", "ol", "table", "td", "th"]),

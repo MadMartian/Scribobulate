@@ -2,8 +2,8 @@
 
 use crate::htmlclip::{self, Markdown, Pasted};
 use crate::limits::MAX_CLIPBOARD_HTML_BYTES;
-use gtk::glib;
 use gtk::prelude::*;
+use gtk::{gio, glib};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -87,10 +87,17 @@ fn offers_foreign_html(view: &sourceview::View) -> bool {
 
 /// Whether `at` is inside a fenced code block, whose text is nobody's markup.
 pub(super) fn is_in_fenced_code(buffer: &gtk::TextBuffer, at: &gtk::TextIter) -> bool {
-    let before = crate::saferizer::BufferText::of_range(buffer, &buffer.start_iter(), at);
-    crate::format::inside_fenced_block(before.as_str())
+    let (first, last) = buffer.bounds();
+    let before = crate::saferizer::BufferText::of_range(buffer, &first, at);
+    // Most documents hold no fence above most carets, and need no parsing to say so.
+    if !["```", "~~~"].iter().any(|f| before.as_str().contains(f)) {
+        return false;
+    }
+    let whole = crate::saferizer::BufferText::of_range(buffer, &first, &last);
+    htmlclip::is_in_fenced_code(whole.as_str(), before.as_str().len())
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 enum Read {
     Whole(Vec<u8>),
     PastLimit,
@@ -105,6 +112,11 @@ async fn read(clipboard: &gtk::gdk::Clipboard) -> Result<Read, glib::Error> {
             glib::Priority::DEFAULT,
         )
         .await?;
+    read_capped(&stream, MAX_CLIPBOARD_HTML_BYTES).await
+}
+
+/// Read `stream` to its end, or until it has given more than `limit` bytes.
+async fn read_capped(stream: &gio::InputStream, limit: usize) -> Result<Read, glib::Error> {
     let mut bytes = Vec::new();
     loop {
         let chunk = stream
@@ -114,7 +126,7 @@ async fn read(clipboard: &gtk::gdk::Clipboard) -> Result<Read, glib::Error> {
             return Ok(Read::Whole(bytes));
         }
         bytes.extend_from_slice(&chunk);
-        if bytes.len() > MAX_CLIPBOARD_HTML_BYTES {
+        if bytes.len() > limit {
             return Ok(Read::PastLimit);
         }
     }
@@ -186,6 +198,31 @@ impl Drop for Target {
     fn drop(&mut self) {
         self.buffer.delete_mark(&self.start);
         self.buffer.delete_mark(&self.end);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sender need never stop, so the read does.
+    #[test]
+    fn a_read_stops_past_its_limit() {
+        let read = |len: usize, limit: usize| {
+            let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(vec![7; len]));
+            let context = glib::MainContext::new();
+            let outcome = context
+                .with_thread_default(|| context.block_on(read_capped(stream.upcast_ref(), limit)))
+                .expect("a context of its own")
+                .expect("memory can be read");
+            (outcome, stream.tell() as usize)
+        };
+        let long = READ_CHUNK * 2 + 1;
+        assert_eq!(read(long, long), (Read::Whole(vec![7; long]), long));
+        assert_eq!(read(0, 0), (Read::Whole(Vec::new()), 0));
+        let (outcome, consumed) = read(READ_CHUNK * 9, READ_CHUNK);
+        assert_eq!(outcome, Read::PastLimit);
+        assert!(consumed <= READ_CHUNK * 2, "read {consumed}");
     }
 }
 

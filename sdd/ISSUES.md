@@ -69,7 +69,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
-| [Q](#q-on-macos-a-paste-of-a-few-megabytes-of-plain-text-freezes-the-window-for-over-a-minute) | Mac | Production | On macOS, pasting 2.5 MB of plain text (30 000 lines) holds the main thread for about 80 s; the same size takes 0.12 s on Linux | Medium |
+| [Q](#q-the-preview-takes-minutes-to-draw-a-paragraph-of-many-thousands-of-lines) | Any | Production | Rendering one paragraph takes time that grows with the square of its length: 10 000 source lines take 19 s, the same text as separate paragraphs 0.4 s | Medium |
 
 ## Monitored issues
 
@@ -873,26 +873,35 @@ macOS and Windows have not been driven.
 
 **Decision** (operator, 2026-12-05): deferred past v1.1.0.
 
-## Q. On macOS a paste of a few megabytes of plain text freezes the window for over a minute
+## Q. The preview takes minutes to draw a paragraph of many thousands of lines
 
 **Severity**: Medium (looks like a hang, but completes and loses nothing)
 
-Pasting 30 000 lines, 2.5 MB, of plain text takes about 80 s at full CPU with the window
-unresponsive, reaching about 600 MB of memory (macOS seat, GTK 4.24.1, release build,
-2026-12-15), with or without HTML on the clipboard. A sample is inside
-`_gtk_text_btree_insert` → `gtk_text_iter_forward_chars` →
-`_gtk_text_line_byte_to_char_offsets`. A formatted paste past the size limit falls back to its
-plain text and so meets the same cost.
+**Platform**: Any. Measured on Linux (GTK 4.6.9) and on macOS (GTK 4.24.1).
 
-**Not on Linux**: GTK 4.6.9, a debug build, text offered by `xclip`: 2 490 000 bytes land in
-0.12 s, in one insertion. The Windows seat's 17 MB HTML paste, which also fell back to text, left
-the window responsive on GTK 4.24.1.
+The time to render one paragraph grows with the square of its length. On Linux, lines of 82
+characters, rendered as one paragraph and as separate paragraphs:
 
-**Not established**: how many insertions the paste arrives in on macOS, and so whether this is
-GTK's or ours.
+| Lines | As one paragraph | As separate paragraphs |
+|---|---|---|
+| 5 000 | 5 s | 0.2 s |
+| 10 000 | 19 s | 0.4 s |
+| 20 000 | 78 s | 0.5 s |
+| 40 000 | 309 s | 1.5 s |
 
-**Mitigation options**: count the `insert-text` emissions on macOS first. If GTK inserts the
-text piece by piece, read it whole and insert it once, as the middle-click paste does.
+The window is unresponsive meanwhile, on opening such a file in the preview, and in split view
+after each edit. On macOS, pasting 30 000 lines, 2.5 MB, in split view freezes the window for
+about 80 s: the paste itself is one insertion and takes 0.13 s, and in the editor alone the
+window settles in 4.5 s.
+
+**Cause**: a paragraph is one line of the preview's buffer, and the renderer inserts it piece by
+piece: each source line, and the space that stands for each line break between two
+(`Event::SoftBreak` in `renderer/events.rs`). GTK walks the line from its start to place each
+insertion (`_gtk_text_line_byte_to_char_offsets`, in the macOS sample).
+
+**Fix idea**: gather neighbouring pieces that carry the same tags and insert them once. The maps
+keyed on buffer offsets are built as the pieces arrive, so they must keep the offsets they would
+have had. A paragraph of many differently formatted pieces would stay slow.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 

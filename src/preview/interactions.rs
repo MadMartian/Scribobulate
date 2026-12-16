@@ -742,7 +742,7 @@ pub(super) fn wire_copy_clipboard(
             }
             if let Some(cmap) = cell_sourcemap(label) {
                 let md = crate::sourcemap::resolve_cell(&cmap, &rd.md_owned, start, end);
-                crate::clipboard::set_markdown(&view.clipboard(), &md);
+                crate::clipboard::set_phrase(&view.clipboard(), &md);
             } else {
                 let shown: String = label
                     .layout()

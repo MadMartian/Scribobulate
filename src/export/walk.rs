@@ -824,13 +824,14 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Resolve an image `src` through the SAME gate the preview resolves it through,
-    /// and read its bytes only where that gate admitted them.
     /// How many constructs are open.
     pub(super) fn depth(&self) -> usize {
         self.open.len()
     }
 
+    /// Resolve an image `src` through the SAME gate the preview resolves it through,
+    /// and read its bytes only where that gate admitted them. A copy looks nothing up: its
+    /// images keep the destination the document wrote.
     fn resolve(&mut self, src: &str, alt: String, title: Option<String>) -> ImageRef {
         if self.destinations == Destinations::AsWritten {
             let source = match links::clipboard_destination(src) {

@@ -32,8 +32,9 @@ pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
 /// Nothing is looked up, so no image is read from disk: what is copied may be pasted
 /// beside the file an image names, and the receiving application does its own finding.
 ///
-/// `None` for a document nested deeper than [`crate::limits::MAX_NEST_DEPTH`]. The model is
-/// written and dropped by recursion, and a copy happens on a keystroke.
+/// `None` for a document nested deeper than [`crate::limits::MAX_NEST_DEPTH`], because the
+/// model is written and dropped by recursion, or one with more suggested deletions than
+/// [`crate::limits::MAX_COPIED_DELETIONS`]: a copy happens on a keystroke.
 pub(crate) fn build_for_clipboard(source: &str) -> Option<ExportDoc> {
     build_with(
         source,
@@ -43,7 +44,7 @@ pub(crate) fn build_for_clipboard(source: &str) -> Option<ExportDoc> {
     )
 }
 
-/// `None` when the document nests deeper than `depth`, found as it is built so that a
+/// `None` when [`mark_deletions`] refuses, or when the document nests deeper than `depth`, found as it is built so that a
 /// disclosure, which the parser reports as a tag and not as a container, counts too.
 fn build_with(
     source: &str,
@@ -92,6 +93,10 @@ fn build_with(
         .iter()
         .filter(|a| a.is_listed())
         .collect();
+    if destinations == Destinations::AsWritten {
+        mark_deletions(&mut doc.blocks, &listed, cleaned, &content_evs, &scripts)?;
+        return Some(doc);
+    }
     for (idx, ann) in listed.iter().enumerate() {
         let (hs, he) = (
             ann.cleaned_content.start.raw(),
@@ -142,6 +147,49 @@ fn build_with(
         });
     }
     Some(doc)
+}
+
+/// Mark the text that suggested edits would delete: the one thing about a review that a
+/// copied selection shows. `None` where there are too many to mark on a keystroke.
+fn mark_deletions(
+    blocks: &mut [Block],
+    listed: &[&crate::annotate::Annotation],
+    cleaned: &str,
+    content_evs: &[(usize, usize, i32, i32)],
+    scripts: &crate::renderer::BlockScripts,
+) -> Option<()> {
+    let style = crate::annotate::ClaimStyle::Deletion;
+    let deletions: Vec<_> = listed
+        .iter()
+        .enumerate()
+        .flat_map(|(idx, ann)| ann.styled_runs().into_iter().map(move |run| (idx, run)))
+        .filter(|(_, (_, of))| *of == style)
+        .collect();
+    if deletions.len() > crate::limits::MAX_COPIED_DELETIONS {
+        return None;
+    }
+    // Everything here is in document order, so each line looks only at its own deletions
+    // and each deletion only at its own events.
+    let mut ranges = Vec::with_capacity(deletions.len());
+    for (idx, (run, _)) in deletions {
+        let from = content_evs.partition_point(|&(_, end, _, _)| end <= run.start);
+        let to = content_evs.partition_point(|&(start, _, _, _)| start < run.end);
+        let events = content_evs.get(from..to).unwrap_or_default();
+        let placed = crate::annotate::map_cleaned_highlight_to_local(
+            cleaned, run.start, run.end, events, scripts,
+        );
+        ranges.extend(placed.into_iter().map(|range| (idx, range)));
+    }
+    for_each_line(blocks, &mut |line| {
+        let Some((start, end)) = extent(line) else {
+            return;
+        };
+        let from = ranges.partition_point(|(_, range)| range.1 <= start);
+        for &(idx, range) in ranges[from..].iter().take_while(|(_, r)| r.0 < end) {
+            mark_inlines(line, idx, range, style);
+        }
+    });
+    Some(())
 }
 
 /// Put an empty, tail [`Inline::Claim`] carrying annotation `idx` at the rendered
@@ -284,39 +332,47 @@ fn claim_text(cleaned: &str, hs: usize, he: usize) -> String {
 /// [`Inline::Claim`]. Recursive, because a claim can land inside emphasis, a link, a
 /// list item or a table cell — every context Document Rendering CAM row 2 names.
 fn mark_claim(
-    blocks: &mut Vec<Block>,
+    blocks: &mut [Block],
     idx: usize,
     range: (i32, i32),
     style: crate::annotate::ClaimStyle,
 ) {
+    for_each_line(blocks, &mut |line| mark_inlines(line, idx, range, style));
+}
+
+/// Visit every run of inline content an annotation can land in, in document order.
+fn for_each_line(blocks: &mut [Block], f: &mut impl FnMut(&mut Vec<Inline>)) {
     for block in blocks {
         match block {
-            Block::Heading { inlines, .. } | Block::Paragraph(inlines) => {
-                mark_inlines(inlines, idx, range, style)
-            }
-            Block::BlockQuote(inner) => mark_claim(inner, idx, range, style),
+            Block::Heading { inlines, .. } | Block::Paragraph(inlines) => f(inlines),
+            Block::BlockQuote(inner) => for_each_line(inner, f),
             // The BODY takes claims like any other content — it is ordinary document
             // text that the preview happened not to draw. The summary does not: it
             // lives inside raw HTML, which carries no annotations.
-            Block::Disclosure { body, .. } => mark_claim(body, idx, range, style),
+            Block::Disclosure { body, .. } => for_each_line(body, f),
             Block::List { items, .. } => {
                 for item in items {
-                    mark_claim(&mut item.blocks, idx, range, style);
+                    for_each_line(&mut item.blocks, f);
                 }
             }
             Block::Table { head, rows, .. } => {
-                for cell in head {
-                    mark_inlines(cell, idx, range, style);
-                }
-                for row in rows {
-                    for cell in row {
-                        mark_inlines(cell, idx, range, style);
-                    }
-                }
+                head.iter_mut().for_each(&mut *f);
+                rows.iter_mut().flatten().for_each(&mut *f);
             }
             Block::CodeBlock { .. } | Block::Rule => {}
         }
     }
+}
+
+/// The rendered positions the text of `inlines` runs between, if it has any.
+fn extent(inlines: &[Inline]) -> Option<(i32, i32)> {
+    inlines
+        .iter()
+        .filter_map(|inline| match inline {
+            Inline::Text { span, .. } | Inline::Code { span, .. } => Some(*span),
+            _ => inline.nested().and_then(|inner| extent(inner)),
+        })
+        .reduce(|(start, end), (s, e)| (start.min(s), end.max(e)))
 }
 
 /// Set `tail` on the LAST [`Inline::Claim`] fragment carrying `idx`, in document order.

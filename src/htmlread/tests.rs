@@ -24,8 +24,12 @@ fn page(html: &str) -> Page {
     read(html, &FRAGMENT).expect("within the limits")
 }
 
+fn written(blocks: &[Block]) -> String {
+    crate::mdwrite::write(blocks, usize::MAX).expect("no limit to pass")
+}
+
 fn markdown(html: &str) -> String {
-    crate::mdwrite::write(&page(html).blocks)
+    written(&page(html).blocks)
 }
 
 #[test]
@@ -46,7 +50,7 @@ fn unknown_elements_give_their_text_and_opaque_ones_nothing() {
     let html = "<p>a <blink>b</blink><script>alert(1)</script><style>p{}</style> c</p>\
                 <svg><text>no</text></svg><!-- no --><iframe>no</iframe>";
     let page = page(html);
-    assert_eq!(crate::mdwrite::write(&page.blocks), "a b c");
+    assert_eq!(written(&page.blocks), "a b c");
     assert_eq!(page.dropped.opaque, 3);
     assert_eq!(page.dropped.unsupported, 1);
 }
@@ -57,10 +61,7 @@ fn unsafe_destinations_are_dropped_and_their_text_kept() {
                 <a href='file:///etc/passwd'>c</a> <img src='data:image/png;base64,AA' alt='d'> \
                 <a href='//host/share'>e</a> <a href='https://x.example/'>f</a>";
     let page = page(html);
-    assert_eq!(
-        crate::mdwrite::write(&page.blocks),
-        "a b c d e [f](https://x.example/)"
-    );
+    assert_eq!(written(&page.blocks), "a b c d e [f](https://x.example/)");
     assert_eq!(page.dropped.destinations, 5);
 }
 
@@ -235,7 +236,7 @@ fn a_whole_document_gives_its_title_and_keeps_its_ids() {
         document.blocks
     );
     assert_eq!(
-        crate::mdwrite::write(&document.blocks),
+        written(&document.blocks),
         "# T\n\n[up](#top) [on](other.html)"
     );
     let fragment = page(html);
@@ -268,6 +269,81 @@ fn cells_made_by_spans_count_against_the_node_limit() {
     let one_wide_row =
         "<table><tr><td colspan=999>a<td>b".to_owned() + &"<tr><td>c".repeat(100) + "</table>";
     assert_eq!(read(&one_wide_row, &FRAGMENT), Err(Stopped::TooManyNodes));
+    // Counted before they are made: were they not, this would be forty million.
+    let reached = "<table><tr>".to_owned()
+        + &"<td colspan=1000 rowspan=65000>".repeat(10)
+        + &"<tr>".repeat(4_000);
+    assert_eq!(read(&reached, &FRAGMENT), Err(Stopped::TooManyNodes));
+}
+
+#[test]
+fn a_cell_that_reaches_past_a_short_row_ends_where_it_says() {
+    let table = markdown(
+        "<table><tr><td>a<td>b<td rowspan=2>c</tr><tr><td>d</tr>\
+         <tr><td>e<td>f<td>g</tr></table>",
+    );
+    assert_eq!(
+        table,
+        "| a | b | c |\n| --- | --- | --- |\n| d | | |\n| e | f | g |"
+    );
+}
+
+#[test]
+fn a_style_on_an_item_or_a_row_covers_what_is_in_it() {
+    assert_eq!(
+        markdown("<ul><li style='font-weight:bold'>a</li></ul>"),
+        "- **a**"
+    );
+    assert_eq!(
+        markdown("<table><tr><td>a</tr><tr style='font-style:italic'><td>b</tr></table>"),
+        "| a |\n| --- |\n| *b* |"
+    );
+}
+
+#[test]
+fn an_attributes_text_is_one_clean_line() {
+    let html = "<p><img src=a.png alt='x\0\n\n y' title='t\n\nu\0'> \
+                <a href=b.md title=' v\n\nw '>c</a></p>";
+    assert_eq!(markdown(html), "![x y](a.png \"t u\") [c](b.md \"v w\")");
+    let label = "<details><summary><img src=a.png alt='x\n\n[y](z)'></summary>b</details>";
+    assert_eq!(
+        markdown(label),
+        "<details>\n<summary>x [y](z)</summary>\n\nb\n\n</details>"
+    );
+}
+
+#[test]
+fn code_in_a_cell_keeps_its_lines() {
+    assert_eq!(
+        markdown("<table><tr><td>a</tr><tr><td><pre>b\nc</pre></tr></table>"),
+        "| a |\n| --- |\n| `b` <br>`c` |"
+    );
+}
+
+#[test]
+fn a_head_need_not_be_closed() {
+    assert_eq!(
+        markdown("<html><head><meta charset=utf-8><body><b>a</b>"),
+        "**a**"
+    );
+    assert_eq!(markdown("<head><title>t</title><p><b>a</b>"), "**a**");
+}
+
+/// A link is written again in each paragraph it encloses, so a long one over many would
+/// multiply.
+#[test]
+fn a_links_copies_are_bounded() {
+    let within = "<a href='/b'>".to_owned() + &"<p>a</p>".repeat(3) + "</a>";
+    assert_eq!(markdown(&within), "[a](/b)\n\n[a](/b)\n\n[a](/b)");
+    let over = |len: usize, paragraphs: usize| {
+        let html = format!("<a href='/{}'>", "b".repeat(len)) + &"<p>a</p>".repeat(paragraphs);
+        page(&html)
+    };
+    for (len, paragraphs) in [(10_000, 1), (8_000, 1_000)] {
+        let page = over(len, paragraphs);
+        assert_eq!(page.dropped.destinations, 1);
+        assert_eq!(written(&page.blocks).len(), paragraphs * 3 - 2);
+    }
 }
 
 /// Runs in time proportional to the input, whatever its shape. Each of these was chosen
@@ -284,19 +360,39 @@ fn hostile_shapes_are_read_in_linear_time() {
         keep_ids: false,
     };
     let repeats = 100_000;
-    for shape in [
-        "<!-- a -->".repeat(repeats),
-        "</x>".repeat(repeats),
-        "<p>a".repeat(repeats),
-        "&amp".repeat(repeats),
-        "a & b < c ".repeat(repeats),
-        "<b>a</b> <i>b</i>".repeat(repeats),
-        "<br>".repeat(repeats),
-    ] {
+    let refused = |why| move |read: &Result<Page, Stopped>| read.as_ref().err() == Some(&why);
+    let is_read = |read: &Result<Page, Stopped>| read.is_ok();
+    type Outcome<'a> = &'a dyn Fn(&Result<Page, Stopped>) -> bool;
+    let too_deep = refused(Stopped::TooDeep);
+    let shapes: [(String, Outcome); 11] = [
+        ("<!-- a -->".repeat(repeats), &is_read),
+        ("</x>".repeat(repeats), &is_read),
+        // Many stray close tags, with as many elements open to look through.
+        ("<i>".repeat(repeats) + &"</x>".repeat(repeats), &too_deep),
+        ("<p>a".repeat(repeats), &is_read),
+        ("&amp".repeat(repeats), &is_read),
+        ("a & b < c > d ".repeat(repeats), &is_read),
+        ("<b>a</b> <i>b</i>".repeat(repeats), &is_read),
+        ("<br>".repeat(repeats), &is_read),
+        (
+            "<ul><li>".to_owned() + &"<br><input type=checkbox>".repeat(repeats),
+            &is_read,
+        ),
+        (
+            format!("<a href='/{}'>", "b".repeat(8_000)) + &"a<b>b</b>".repeat(repeats),
+            &is_read,
+        ),
+        (
+            "<table><tr>".to_owned() + &"<td rowspan=9>".repeat(1_000) + &"<tr>".repeat(100),
+            &is_read,
+        ),
+    ];
+    for (shape, is_expected) in shapes {
         let start = std::time::Instant::now();
         let page = read(&shape, &options);
+        assert!(is_expected(&page), "{:?}…", &shape[..12]);
         if let Ok(page) = page {
-            let _ = crate::mdwrite::write(&page.blocks);
+            let _ = written(&page.blocks);
         }
         let took = start.elapsed();
         assert!(took < CEILING, "{:?}… took {took:?}", &shape[..12]);

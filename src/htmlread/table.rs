@@ -1,6 +1,6 @@
 //! Tables: spans expanded to empty cells, so a column is the same column in every row.
 
-use super::convert::Reader;
+use super::convert::{styled, Reader};
 use super::runs::Format;
 use super::style;
 use super::tree::{Element, Node, NodeId};
@@ -51,7 +51,9 @@ impl<'a> Reader<'a> {
         if width == 0 {
             return Ok(out);
         }
-        self.spend(grid.len().saturating_mul(width))?;
+        // What is spelled out or reached has been counted; this is the padding.
+        let made: usize = grid.iter().map(Vec::len).sum();
+        self.spend(grid.len().saturating_mul(width).saturating_sub(made))?;
         for row in &mut grid {
             row.resize_with(width, Cell::default);
         }
@@ -94,11 +96,12 @@ impl<'a> Reader<'a> {
         for (index, row) in rows.iter().enumerate() {
             let rows_below = rows.len() - index - 1;
             let mut cells = Row::new();
+            let outer = &styled(outer, &style::parse(row.attr("style").unwrap_or_default()));
             for cell in self.elements(&row.children) {
                 if !matches!(cell.name.as_str(), "td" | "th") {
                     continue;
                 }
-                skip_reached(&mut cells, &mut reach);
+                self.skip_reached(&mut cells, &mut reach)?;
                 let across = span(cell, "colspan").min(MAX_COLUMN_SPAN);
                 let down = (span(cell, "rowspan") - 1).min(rows_below);
                 self.spend(across)?;
@@ -113,36 +116,44 @@ impl<'a> Reader<'a> {
                     .take(across)
                     .for_each(|r| *r = down);
             }
-            skip_reached(&mut cells, &mut reach);
+            // The row may stop short of a column a cell above reaches into, and that column
+            // is one row nearer its end all the same.
+            while let Some(down) = reach.get_mut(cells.len()) {
+                *down = down.saturating_sub(1);
+                self.spend(1)?;
+                cells.push(Cell::default());
+            }
+            // So that the next row looks no further than the last column still reached.
+            let reached = reach.iter().rposition(|down| *down > 0);
+            reach.truncate(reached.map_or(0, |at| at + 1));
             grid.push(cells);
         }
         Ok(grid)
     }
 
+    /// Add an empty cell for each column, from where the row has got to, that a cell above
+    /// reaches into. Counted one by one, before it is made: a few bytes of `rowspan` reach
+    /// every row below.
+    fn skip_reached(&mut self, cells: &mut Row, reach: &mut [usize]) -> Result<(), Stopped> {
+        while let Some(down) = reach.get_mut(cells.len()).filter(|down| **down > 0) {
+            *down -= 1;
+            self.spend(1)?;
+            cells.push(Cell::default());
+        }
+        Ok(())
+    }
+
     fn cell(&mut self, element: &Element, outer: &Format) -> Result<Cell, Stopped> {
         let style = style::parse(element.attr("style").unwrap_or_default());
-        let format = Format {
-            // A header cell is its own emphasis, as a heading is.
-            bold: element.name == "td" && style.bold.unwrap_or(outer.bold),
-            italic: style.italic.unwrap_or(outer.italic),
-            struck: style.struck || outer.struck,
-            ..outer.clone()
-        };
+        let mut format = styled(outer, &style);
+        // A header cell is its own emphasis, as a heading is.
+        format.bold &= element.name == "td";
         Ok(Cell {
             content: self.line(&element.children, &format)?,
             align: style
                 .align
                 .or_else(|| style::align(element.attr("align").unwrap_or_default())),
         })
-    }
-}
-
-/// Add an empty cell for each column, from where the row has got to, that a cell above
-/// reaches into.
-fn skip_reached(cells: &mut Row, reach: &mut [usize]) {
-    while let Some(down) = reach.get_mut(cells.len()).filter(|down| **down > 0) {
-        *down -= 1;
-        cells.push(Cell::default());
     }
 }
 

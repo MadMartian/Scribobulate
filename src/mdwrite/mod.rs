@@ -23,20 +23,23 @@ mod inline;
 mod tests;
 
 use crate::export::{Align, Block, Inline, ListItem};
-use inline::{Line, Place};
+use inline::Place;
+
+/// The Markdown would be longer than the caller allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TooLong;
 
 /// Write `blocks`, separated by blank lines, with `\n` line endings and none at the end.
-pub(crate) fn write(blocks: &[Block]) -> String {
+///
+/// At most `limit` bytes. A model is not bounded by the size of what it was read from:
+/// every line inside a quotation or a list item repeats that container's prefix, so
+/// nesting multiplies. Each level is checked as it is written, which bounds the time too.
+pub(crate) fn write(blocks: &[Block], limit: usize) -> Result<String, TooLong> {
     let mut out = String::new();
-    // Two lists of one kind in a row would be read as one, so the second is marked
-    // differently.
     let mut previous: Option<Marker> = None;
     for block in blocks {
-        let marker = match block {
-            Block::List { start, .. } => Some(Marker::after(previous, start.is_some())),
-            _ => None,
-        };
-        let written = write_block(block, marker);
+        let marker = Marker::of(block, previous);
+        let written = write_block(block, marker, limit)?;
         if written.is_empty() {
             continue;
         }
@@ -44,9 +47,17 @@ pub(crate) fn write(blocks: &[Block]) -> String {
             out.push_str("\n\n");
         }
         out.push_str(&written);
+        within(limit, &out)?;
         previous = marker;
     }
-    out
+    Ok(out)
+}
+
+fn within(limit: usize, written: &str) -> Result<(), TooLong> {
+    if written.len() > limit {
+        return Err(TooLong);
+    }
+    Ok(())
 }
 
 /// Which of the two spellings of a list marker a list uses.
@@ -57,9 +68,16 @@ struct Marker {
 }
 
 impl Marker {
-    fn after(previous: Option<Self>, ordered: bool) -> Self {
+    /// The marker for `block`, if it is a list, where `previous` is that of the block
+    /// before it. Two lists of one kind in a row would be read as one, so the second is
+    /// marked differently.
+    fn of(block: &Block, previous: Option<Self>) -> Option<Self> {
+        let Block::List { start, .. } = block else {
+            return None;
+        };
+        let ordered = start.is_some();
         let alternate = previous.is_some_and(|p| p.ordered == ordered && !p.alternate);
-        Self { ordered, alternate }
+        Some(Self { ordered, alternate })
     }
 
     fn text(self, number: u64) -> String {
@@ -72,8 +90,8 @@ impl Marker {
     }
 }
 
-fn write_block(block: &Block, marker: Option<Marker>) -> String {
-    match block {
+fn write_block(block: &Block, marker: Option<Marker>, limit: usize) -> Result<String, TooLong> {
+    Ok(match block {
         Block::Heading { level, inlines, .. } => {
             let text = inline::line(inlines, Place::Heading);
             format!("{} {text}", "#".repeat(usize::from(*level)))
@@ -82,24 +100,24 @@ fn write_block(block: &Block, marker: Option<Marker>) -> String {
         }
         Block::Paragraph(inlines) => inline::line(inlines, Place::Paragraph),
         Block::CodeBlock { lang, text } => code_block(lang.as_deref(), text),
-        Block::BlockQuote(inner) => prefixed(&write(inner), "> ", "> "),
+        Block::BlockQuote(inner) => prefixed(&write(inner, limit)?, "> ", "> "),
         Block::List { start, items } => {
             let marker = marker.unwrap_or(Marker {
                 ordered: start.is_some(),
                 alternate: false,
             });
-            list(*start, items, marker)
+            list(*start, items, marker, limit)?
         }
-        Block::Table { aligns, head, rows } => table(aligns, head, rows),
+        Block::Table { aligns, head, rows } => table(aligns, head, rows, limit)?,
         Block::Disclosure {
             summary,
             open,
             body,
-        } => disclosure(summary, *open, body),
+        } => disclosure(summary, *open, body, limit)?,
         // Not `---`: at the top of a file that opens front matter, and under a line of
         // text it makes a heading.
         Block::Rule => "***".to_owned(),
-    }
+    })
 }
 
 /// `text` with `first` before its first line and `rest` before each other one. A blank
@@ -137,7 +155,12 @@ fn code_block(lang: Option<&str>, text: &str) -> String {
     format!("{fence}{lang}\n{text}\n{fence}")
 }
 
-fn list(start: Option<u64>, items: &[ListItem], marker: Marker) -> String {
+fn list(
+    start: Option<u64>,
+    items: &[ListItem],
+    marker: Marker,
+    limit: usize,
+) -> Result<String, TooLong> {
     // One blank line anywhere between items makes every item a paragraph, so it is used
     // only when some item needs one.
     let is_tight = |item: &ListItem| {
@@ -145,7 +168,7 @@ fn list(start: Option<u64>, items: &[ListItem], marker: Marker) -> String {
         matches!(
             blocks.next(),
             None | Some(Block::Paragraph(_) | Block::List { .. })
-        ) && blocks.all(|b| matches!(b, Block::List { .. }))
+        ) && blocks.all(may_follow_text)
     };
     let tight = items.iter().all(is_tight);
     let mut out = String::new();
@@ -159,24 +182,51 @@ fn list(start: Option<u64>, items: &[ListItem], marker: Marker) -> String {
             body.push_str(if checked { "[x] " } else { "[ ] " });
         }
         if tight {
+            let mut previous = None;
             for (index, block) in item.blocks.iter().enumerate() {
                 if index > 0 {
                     body.push('\n');
                 }
-                body.push_str(&write_block(block, None));
+                let marker = Marker::of(block, previous);
+                body.push_str(&write_block(block, marker, limit)?);
+                previous = marker;
             }
         } else {
-            body.push_str(&write(&item.blocks));
+            body.push_str(&write(&item.blocks, limit)?);
         }
         let indent = " ".repeat(mark.len());
         out.push_str(prefixed(&body, &mark, &indent).trim_end());
+        within(limit, &out)?;
     }
-    out
+    Ok(out)
 }
 
-fn table(aligns: &[Align], head: &[Vec<Inline>], rows: &[Vec<Vec<Inline>>]) -> String {
+/// Whether `block` is read as itself directly under a line of text: a list that starts at
+/// one, with something on its first line.
+fn may_follow_text(block: &Block) -> bool {
+    matches!(block, Block::List { start, items }
+        if start.is_none_or(|number| number == 1) && items.first().is_some_and(has_first_line))
+}
+
+/// Whether `item` has something after its marker.
+fn has_first_line(item: &ListItem) -> bool {
+    item.task.is_some()
+        || match item.blocks.first() {
+            None => false,
+            Some(Block::Paragraph(inlines)) => inline::shows_something(inlines),
+            Some(Block::List { items, .. }) => items.first().is_some_and(has_first_line),
+            Some(_) => true,
+        }
+}
+
+fn table(
+    aligns: &[Align],
+    head: &[Vec<Inline>],
+    rows: &[Vec<Vec<Inline>>],
+    limit: usize,
+) -> Result<String, TooLong> {
     if head.is_empty() {
-        return String::new();
+        return Ok(String::new());
     }
     let row = |cells: &[Vec<Inline>]| {
         let mut out = String::from("|");
@@ -192,25 +242,33 @@ fn table(aligns: &[Align], head: &[Vec<Inline>], rows: &[Vec<Vec<Inline>>]) -> S
     let mut out = row(head);
     out.push_str("\n|");
     for column in 0..head.len() {
-        out.push_str(match aligns.get(column) {
-            Some(Align::Left) => " :--- |",
-            Some(Align::Center) => " :---: |",
-            Some(Align::Right) => " ---: |",
-            Some(Align::None) | None => " --- |",
+        out.push_str(match crate::mdtable::column_align(aligns, column) {
+            Align::Left => " :--- |",
+            Align::Center => " :---: |",
+            Align::Right => " ---: |",
+            Align::None => " --- |",
         });
     }
     for cells in rows {
         out.push('\n');
         out.push_str(&row(cells));
+        within(limit, &out)?;
     }
-    out
+    Ok(out)
 }
 
 /// A disclosure is raw HTML in Markdown. The blank lines are what make its body Markdown
 /// again.
-fn disclosure(summary: &[Inline], open: bool, body: &[Block]) -> String {
+fn disclosure(
+    summary: &[Inline],
+    open: bool,
+    body: &[Block],
+    limit: usize,
+) -> Result<String, TooLong> {
     let open = if open { " open" } else { "" };
-    let label = escape::html(&Line::plain(summary));
-    let body = write(body);
-    format!("<details{open}>\n<summary>{label}</summary>\n\n{body}\n\n</details>")
+    let label = escape::html(&crate::export::plain_text(summary));
+    let body = write(body, limit)?;
+    Ok(format!(
+        "<details{open}>\n<summary>{label}</summary>\n\n{body}\n\n</details>"
+    ))
 }

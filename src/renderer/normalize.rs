@@ -196,6 +196,12 @@ pub(crate) fn read_break_tags<'a>(
                     Some((Event::End(end), _)) if !super::is_inline_tag_end(end) => {
                         return Some((event, src));
                     }
+                    // In a tight list item or a disclosure's raw HTML the next block can
+                    // follow with no `End` between.
+                    Some((Event::Start(tag), _)) if !super::is_inline_tag_end(&tag.to_end()) => {
+                        return Some((event, src));
+                    }
+                    Some((Event::Rule, _)) => return Some((event, src)),
                     // dispatch-selector: only what directly follows the tag can join it
                     // or make it the block's last; anything else leaves it a break.
                     _ => {}

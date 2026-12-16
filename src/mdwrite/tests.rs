@@ -4,6 +4,10 @@
 use super::*;
 use crate::export::{doc, html};
 
+fn write(blocks: &[Block]) -> String {
+    super::write(blocks, usize::MAX).expect("no limit to pass")
+}
+
 /// `blocks` and what their Markdown is read back as, both as plain HTML — the form that
 /// says what a reader would see and nothing about offsets.
 fn round_trip(blocks: &[Block]) -> (String, String, String) {
@@ -249,7 +253,7 @@ fn no_arrangement_of_formats_changes_the_words() {
         "{==", "(e)", "\\", "&lt;", "--", "é",
     ];
     fn words(inlines: &[Inline]) -> String {
-        inline::Line::plain(inlines)
+        crate::export::plain_text(inlines)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
@@ -296,5 +300,153 @@ fn no_arrangement_of_formats_changes_the_words() {
             expected,
             "written as {source:?} from {before:?}"
         );
+        // A format may be left out where it has no spelling, but never made up.
+        let (mut asked, mut given) = (Vec::new(), Vec::new());
+        formatted(&before, 0, &mut asked);
+        formatted(after, 0, &mut given);
+        for ((c, asked), (_, given)) in asked.into_iter().zip(given) {
+            assert_eq!(given & !asked, 0, "{c:?} in {source:?} from {before:?}");
+        }
+    }
+}
+
+fn item(blocks: Vec<Block>) -> ListItem {
+    ListItem { task: None, blocks }
+}
+
+#[test]
+fn a_list_under_an_items_text_stays_a_list() {
+    let list = |start, items| Block::List { start, items };
+    let one = |t: &str| item(vec![paragraph(t)]);
+    for nested in [
+        vec![list(Some(3), vec![one("b")])],
+        vec![list(Some(1), vec![one("b")])],
+        vec![list(None, vec![item(vec![]), one("b")])],
+        vec![list(Some(1), vec![item(vec![]), one("b")])],
+        vec![list(None, vec![one("b")]), list(None, vec![one("c")])],
+        vec![list(Some(1), vec![one("b")]), list(Some(1), vec![one("c")])],
+    ] {
+        let mut blocks = vec![paragraph("a")];
+        blocks.extend(nested);
+        survives(&[list(None, vec![item(blocks), one("z")])]);
+    }
+}
+
+#[test]
+fn a_mark_after_a_brace_opens_no_annotation() {
+    let highlight = Inline::Highlight(vec![text("x")]);
+    let struck = Inline::Strikethrough(vec![text("x")]);
+    for marked in [highlight, struck] {
+        let source = write(&[Block::Paragraph(vec![text("{"), marked, text("}")])]);
+        assert_eq!(source, "{x}");
+    }
+}
+
+/// A label is raw HTML, which a blank line ends: what followed would be live Markdown.
+#[test]
+fn a_disclosures_label_is_one_line() {
+    let source = write(&[Block::Disclosure {
+        summary: vec![text("a\n\n[b](c)\r\nd")],
+        open: false,
+        body: vec![paragraph("e")],
+    }]);
+    assert!(
+        source.starts_with("<details>\n<summary>a  [b](c)  d</summary>\n"),
+        "{source}"
+    );
+}
+
+/// Nesting multiplies: every line repeats each container's prefix.
+#[test]
+fn writing_stops_at_its_limit() {
+    let mut blocks = vec![paragraph("a"); 1_000];
+    for _ in 0..100 {
+        blocks = vec![Block::BlockQuote(blocks)];
+    }
+    assert!(write(&blocks).len() > 200_000);
+    assert_eq!(super::write(&blocks, 100_000), Err(TooLong));
+    let short = [paragraph("abc")];
+    assert_eq!(super::write(&short, 2), Err(TooLong));
+    assert_eq!(super::write(&short, 3).as_deref(), Ok("abc"));
+}
+
+/// Each character shown, with the formats it is shown in.
+fn formatted(inlines: &[Inline], within: u8, out: &mut Vec<(char, u8)>) {
+    for inline in inlines {
+        let own = match inline {
+            Inline::Strong(_) => 1,
+            Inline::Emphasis(_) => 2,
+            Inline::Strikethrough(_) => 4,
+            Inline::Highlight(_) => 8,
+            Inline::Superscript(_) => 16,
+            Inline::Subscript(_) => 32,
+            _ => 0,
+        };
+        match inline.nested() {
+            Some(inner) => formatted(inner, within | own, out),
+            None => {
+                let shown = crate::export::plain_text(std::slice::from_ref(inline));
+                let visible = shown.chars().filter(|c| !c.is_whitespace());
+                out.extend(visible.map(|c| (c, within)));
+            }
+        }
+    }
+}
+
+/// What has a spelling keeps its formats, nested ones too.
+#[test]
+fn nested_formats_survive() {
+    let strong = |inner| Inline::Strong(inner);
+    let emphasis = |inner| Inline::Emphasis(inner);
+    for inlines in [
+        vec![strong(vec![
+            text("a "),
+            emphasis(vec![text("b")]),
+            text(" c"),
+        ])],
+        vec![emphasis(vec![
+            text("a "),
+            strong(vec![text("b")]),
+            text(" c"),
+        ])],
+        vec![Inline::Strikethrough(vec![
+            strong(vec![text("a")]),
+            text(" b"),
+        ])],
+        vec![Inline::Highlight(vec![
+            text("a "),
+            emphasis(vec![text("b")]),
+        ])],
+        vec![text("a"), strong(vec![text("b")]), text("c")],
+        vec![strong(vec![emphasis(vec![text("a")])])],
+    ] {
+        let source = write(&[Block::Paragraph(inlines.clone())]);
+        let read = doc::build_for_clipboard(&source).expect("shallow");
+        let [Block::Paragraph(after)] = read.blocks.as_slice() else {
+            panic!("not one paragraph: {source}");
+        };
+        // Which of two formats encloses the other shows nowhere, so it is not compared.
+        let (mut asked, mut given) = (Vec::new(), Vec::new());
+        formatted(&inlines, 0, &mut asked);
+        formatted(after, 0, &mut given);
+        assert_eq!(given, asked, "{source}");
+    }
+}
+
+#[test]
+fn an_item_of_several_blocks_keeps_them_apart() {
+    let code = Block::CodeBlock {
+        lang: None,
+        text: "b\n".to_owned(),
+    };
+    let quote = Block::BlockQuote(vec![paragraph("b")]);
+    for second in [paragraph("b"), code, quote] {
+        survives(&[Block::List {
+            start: None,
+            items: vec![
+                item(vec![paragraph("a"), second]),
+                item(vec![paragraph("z")]),
+            ],
+        }]);
     }
 }

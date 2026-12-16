@@ -118,7 +118,20 @@ pub(crate) fn set_text(clipboard: &gtk::gdk::Clipboard, text: &str) {
 /// read as it. Both flavours come from one provider, so a receiver cannot be handed two
 /// copies' halves.
 pub(crate) fn set_markdown(clipboard: &gtk::gdk::Clipboard, markdown: &str) {
-    let Some(html) = crate::htmlclip::copied(markdown) else {
+    set_both(clipboard, markdown, crate::htmlclip::copied(markdown));
+}
+
+/// [`set_markdown`] for part of a line, such as a table cell's content.
+pub(crate) fn set_phrase(clipboard: &gtk::gdk::Clipboard, markdown: &str) {
+    set_both(
+        clipboard,
+        markdown,
+        crate::htmlclip::copied_phrase(markdown),
+    );
+}
+
+fn set_both(clipboard: &gtk::gdk::Clipboard, markdown: &str, html: Option<String>) {
+    let Some(html) = html else {
         set_text(clipboard, markdown);
         return;
     };

@@ -143,6 +143,14 @@ pub(crate) const MAX_CLIPBOARD_HTML_BYTES: usize = 4 * 1024 * 1024;
 /// in 2 MB, convert in 230 ms, so this allows no more time than the byte limit does.
 pub(crate) const MAX_CLIPBOARD_HTML_NODES: usize = 300_000;
 
+/// The most Markdown a paste may become, in bytes.
+///
+/// Bounds what the HTML's own limits do not: each line inside a quotation or a list item
+/// repeats that container's prefix, so 800 KB of nested HTML could otherwise become
+/// 264 MB. A page that is not built to do that gives less Markdown than it had HTML, so
+/// twice the HTML's limit refuses nothing real.
+pub(crate) const MAX_CLIPBOARD_MARKDOWN_BYTES: usize = 2 * MAX_CLIPBOARD_HTML_BYTES;
+
 /// The deepest a pasted page's elements may nest.
 ///
 /// The reader and the writer each recurse once per level, so this bounds stack. It is held
@@ -158,6 +166,12 @@ pub(crate) const MAX_CLIPBOARD_HTML_DEPTH: usize = 128;
 /// not be felt. **Measured** as above: 1 MiB of this project's own documentation takes
 /// 44 ms.
 pub(crate) const MAX_COPIED_MARKDOWN_BYTES: usize = 1024 * 1024;
+
+/// The most deletions a copied selection may suggest and still be offered as HTML. Past it
+/// the copy offers its Markdown alone.
+///
+/// Each splits the paragraph it is in, so many in one paragraph cost their square.
+pub(crate) const MAX_COPIED_DELETIONS: usize = 500;
 
 /// Maximum size of a LOCAL image file [`crate::imagedecode`] will read, in bytes.
 ///

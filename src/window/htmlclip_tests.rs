@@ -65,19 +65,21 @@ fn paste_converts_html_and_says_when_it_was_too_much() {
     let tab = crate::winstate::state(&window).expect("a tab");
     let other = gtk::gdk::Display::open(None).expect("a second connection");
     let deep = "<div>".repeat(crate::limits::MAX_CLIPBOARD_HTML_DEPTH + 1) + "x";
-    for (html, landed, notice) in [
-        ("<i>one</i>", "*one*", false),
-        (deep.as_str(), "the text", true),
+    for (html, landed, notice, mark) in [
+        ("<i>one</i>", "*one*", false, "application/x-first"),
+        (deep.as_str(), "the text", true, "application/x-second"),
     ] {
         let content = gtk::gdk::ContentProvider::new_union(&[
             gtk::gdk::ContentProvider::for_value(&"the text".to_value()),
             gtk::gdk::ContentProvider::for_bytes("text/html", &glib::Bytes::from(html.as_bytes())),
+            // Tells this offer's arrival from the last one's, whose formats are the same.
+            gtk::gdk::ContentProvider::for_bytes(mark, &glib::Bytes::from_static(b"x")),
         ]);
         other.clipboard().set_content(Some(&content)).expect("set");
-        // Both offers have the same formats, so the arrival of the second shows only in
-        // what a read returns; a round trip to the server orders the two.
-        other.sync();
-        crate::testpump::drain_for(Clock::Idle, std::time::Duration::from_millis(200));
+        let clipboard = tab.editor.clipboard();
+        until(Clock::Idle, "the offer to arrive", || {
+            !clipboard.is_local() && clipboard.formats().contain_mime_type(mark)
+        });
         tab.editor
             .buffer()
             .place_cursor(&tab.editor.buffer().start_iter());

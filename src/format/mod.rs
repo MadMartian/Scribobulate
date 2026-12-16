@@ -88,11 +88,12 @@ mod list;
 mod quote;
 mod text;
 
-pub(crate) use codeblock::{code_fence_close, inside_fenced_block};
+pub(crate) use codeblock::code_fence_close;
 pub(crate) use continuation::{line_continuation, LineContinuation};
 pub(crate) use indent::{list_indent, IndentDir, ListIndent};
 pub(crate) use insert::{
-    image_markup, link_markup, link_target_at, parse_image, parse_link, table_markup,
+    image_markup, link_markup, link_target_at, parens_balanced, parse_image, parse_link,
+    table_markup,
 };
 
 /// A formatting command.  `Heading` carries its tier (1..=6, validated by the

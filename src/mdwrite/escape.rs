@@ -11,7 +11,8 @@ pub(super) fn longest_run(text: &str, c: char) -> usize {
     longest
 }
 
-/// Text inside raw HTML. A brace is written as a reference too, so that an annotation
+/// Text inside raw HTML, on one line: a blank line would end the HTML and begin Markdown
+/// in the middle of it. A brace is written as a reference too, so that an annotation
 /// opener in it is not one.
 pub(super) fn html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -21,6 +22,7 @@ pub(super) fn html(text: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '{' => out.push_str("&#123;"),
+            '\n' | '\r' => out.push(' '),
             _ => out.push(c),
         }
     }
@@ -112,17 +114,7 @@ pub(super) fn heading_end(line: &str) -> String {
 /// characters and angle brackets are percent-encoded because nothing else carries them.
 pub(super) fn destination(destination: &str) -> String {
     let mut out = String::with_capacity(destination.len());
-    let mut depth = 0_usize;
-    let mut balanced = true;
-    for c in destination.chars() {
-        match c {
-            '(' => depth += 1,
-            ')' if depth == 0 => balanced = false,
-            ')' => depth -= 1,
-            _ => {}
-        }
-    }
-    balanced &= depth == 0;
+    let balanced = crate::format::parens_balanced(destination);
     let mut rest = destination.chars();
     while let Some(c) = rest.next() {
         match c {

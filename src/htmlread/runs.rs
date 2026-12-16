@@ -9,7 +9,11 @@ use crate::export::{ImageRef, Inline};
 use std::rc::Rc;
 
 /// A link's destination and title.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `Eq` is what lets two [`Rc`]s of one link compare by address. Every run of text asks
+/// whether its link is the last run's, and without it each answer reads the destination
+/// through.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LinkTo {
     pub(super) href: String,
     pub(super) title: Option<String>,
@@ -51,6 +55,8 @@ pub(super) struct Runs {
     at_line_start: bool,
     /// The last character written was a space.
     after_space: bool,
+    /// Something other than a line break has been added.
+    has_content: bool,
 }
 
 impl Runs {
@@ -114,14 +120,13 @@ impl Runs {
         self.push(&Format::default(), Content::Anchor(name));
     }
 
-    /// Whether nothing visible has been added.
+    /// Whether nothing but line breaks has been added.
     pub(super) fn is_blank(&self) -> bool {
-        self.pieces
-            .iter()
-            .all(|p| matches!(p.content, Content::Break))
+        !self.has_content
     }
 
     fn push(&mut self, format: &Format, content: Content) {
+        self.has_content |= content != Content::Break;
         self.pieces.push(Piece {
             format: format.clone(),
             content,

@@ -12,12 +12,16 @@ use crate::export::Block;
 use crate::htmlread::{self, Limits, Options, Stopped};
 use crate::limits::{
     MAX_CLIPBOARD_HTML_BYTES, MAX_CLIPBOARD_HTML_DEPTH, MAX_CLIPBOARD_HTML_NODES,
-    MAX_COPIED_MARKDOWN_BYTES,
+    MAX_CLIPBOARD_MARKDOWN_BYTES, MAX_COPIED_MARKDOWN_BYTES,
 };
 use crate::winstate::statusbar::LineEndings;
 
 /// Who wrote the HTML, as it declares it.
 const GENERATOR: &str = "Scribobulate";
+
+/// How far into the HTML [`generator_tag`] is looked for, where the HTML is too much to
+/// read: past what a platform or a clipboard tool puts in front of a fragment.
+const OWN_TAG_WITHIN: usize = 1024;
 
 /// What stands in front of every fragment this application publishes.
 ///
@@ -27,20 +31,35 @@ const GENERATOR: &str = "Scribobulate";
 /// carries a clipboard between machines as well, where "this process owns the clipboard"
 /// does not.
 fn preamble() -> String {
-    format!(
-        "<meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">\
-         <meta name=\"generator\" content=\"{GENERATOR}\">"
-    )
+    "<meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">".to_owned()
+        + &generator_tag()
+}
+
+fn generator_tag() -> String {
+    format!("<meta name=\"generator\" content=\"{GENERATOR}\">")
 }
 
 /// `markdown` as the HTML to offer beside it, or `None` where it has none worth offering
 /// or would cost too much to make: a copy must not be felt, and the Markdown is offered
 /// either way.
 pub(crate) fn copied(markdown: &str) -> Option<String> {
+    html_of(markdown, |_| true)
+}
+
+/// The same for part of a line, such as a table cell's: `None` where what it says alone is
+/// not what it says in its place, as `# 5` in a cell is no heading.
+pub(crate) fn copied_phrase(markdown: &str) -> Option<String> {
+    html_of(markdown, |blocks| matches!(blocks, [Block::Paragraph(_)]))
+}
+
+fn html_of(markdown: &str, is_usable: fn(&[Block]) -> bool) -> Option<String> {
     if markdown.trim().is_empty() || markdown.len() > MAX_COPIED_MARKDOWN_BYTES {
         return None;
     }
     let model = crate::export::doc::build_for_clipboard(markdown)?;
+    if !is_usable(&model.blocks) {
+        return None;
+    }
     let html = crate::export::html::fragment(&model);
     (!html.trim().is_empty()).then(|| preamble() + &html)
 }
@@ -93,6 +112,14 @@ pub(crate) fn pasted(bytes: &[u8]) -> Pasted {
             );
             return match stopped {
                 Stopped::CutShort => Pasted::AsText,
+                // Its own copy is pasted as text whatever its size, so there is nothing to
+                // explain. What the clipboard puts before it is short.
+                _ if html
+                    .find(&generator_tag())
+                    .is_some_and(|at| at < OWN_TAG_WITHIN) =>
+                {
+                    Pasted::AsText
+                }
                 Stopped::TooLarge | Stopped::TooManyNodes | Stopped::TooDeep => Pasted::TooMuch,
             };
         }
@@ -106,7 +133,10 @@ pub(crate) fn pasted(bytes: &[u8]) -> Pasted {
         page.blocks.len(),
         page.dropped
     );
-    let text = crate::mdwrite::write(&page.blocks);
+    let Ok(text) = crate::mdwrite::write(&page.blocks, MAX_CLIPBOARD_MARKDOWN_BYTES) else {
+        log::info!("paste: {} bytes of HTML is too much Markdown", html.len());
+        return Pasted::TooMuch;
+    };
     if text.is_empty() {
         return Pasted::AsText;
     }
@@ -140,6 +170,8 @@ impl Markdown {
         let mut out = String::new();
         if !self.is_phrase {
             out.push_str(&"\n".repeat(blank_line_before(before)));
+        } else if joins(before, &self.text) {
+            out.push(' ');
         }
         out.push_str(&self.text);
         if !self.is_phrase {
@@ -150,6 +182,52 @@ impl Markdown {
             LineEndings::Lf | LineEndings::Mixed => out,
         }
     }
+}
+
+/// Whether `text` straight after `before` would be read as something neither is: a link
+/// after `!` is an image, and some marks after a brace are a review annotation.
+fn joins(before: &str, text: &str) -> bool {
+    before.ends_with('!') && text.starts_with('[')
+        || before.ends_with('{') && text.starts_with(['=', '~', '+', '-', '>'])
+}
+
+/// Whether byte `at` of the document `md` is inside a fenced code block, whose text is
+/// nobody's markup.
+///
+/// The parser is asked, because a fence may stand in a quotation or on a list item's own
+/// line, and a line may begin with backticks and be prose.
+pub(crate) fn is_in_fenced_code(md: &str, at: usize) -> bool {
+    use pulldown_cmark::{CodeBlockKind, Event, Tag};
+    let normalised = crate::renderer::NormalizedMd::new(md);
+    let holds_caret = normalised.parse_with_ranges().any(|(event, range)| {
+        let is_fenced = matches!(
+            event,
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
+        );
+        is_fenced && range.start < at && {
+            let block = md.get(range.clone()).unwrap_or_default();
+            if is_closed(block) {
+                at < range.start + block.trim_end().len()
+            } else {
+                // Open to the end of what holds it, where the caret may stand.
+                at <= range.end
+            }
+        }
+    });
+    holds_caret
+}
+
+/// Whether the fenced code block spelled `block` ends with its closing fence.
+fn is_closed(block: &str) -> bool {
+    let Some(mark) = block.chars().next() else {
+        return false;
+    };
+    let fence = block.len() - block.trim_start_matches(mark).len();
+    let mut lines = block.trim_end().lines();
+    let opener = lines.next();
+    let last = lines.next_back().unwrap_or_default();
+    let last = last.trim_start_matches([' ', '\t', '>']);
+    opener.is_some() && last.len() >= fence && last.chars().all(|c| c == mark)
 }
 
 /// How many line breaks make the caret stand at the start of a line with a blank one
@@ -192,6 +270,18 @@ mod tests {
             Pasted::Insert(markdown) => markdown,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Spelled out, because other applications read it: without the character set, one that
+    /// assumes a legacy encoding garbles every accented letter.
+    #[test]
+    fn a_copy_declares_its_character_set_and_its_author() {
+        let html = copied("\u{e9}").expect("has HTML");
+        assert_eq!(
+            html,
+            "<meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">\
+             <meta name=\"generator\" content=\"Scribobulate\"><p>\u{e9}</p>\n"
+        );
     }
 
     #[test]
@@ -256,6 +346,73 @@ mod tests {
         assert_eq!(pasted(wrapped.as_bytes()), Pasted::AsText);
     }
 
+    /// Its text is pasted either way, so saying it was too much would be false.
+    #[test]
+    fn our_own_large_copy_is_not_reported_as_too_much() {
+        let html = copied(&"a\n\n".repeat(MAX_CLIPBOARD_HTML_NODES / 2)).expect("has HTML");
+        assert_eq!(pasted(html.as_bytes()), Pasted::AsText);
+        let other = html.replace(GENERATOR, "Another");
+        assert_eq!(pasted(other.as_bytes()), Pasted::TooMuch);
+    }
+
+    #[test]
+    fn nesting_that_multiplies_is_too_much() {
+        let html = "<blockquote>".repeat(100) + &"<p>a".repeat(60_000);
+        assert_eq!(pasted(html.as_bytes()), Pasted::TooMuch);
+    }
+
+    #[test]
+    fn a_cell_is_offered_as_a_phrase_or_as_its_text() {
+        let html = copied_phrase("**a**").expect("has HTML");
+        assert!(html.ends_with("<p><strong>a</strong></p>\n"), "{html}");
+        for block in ["# 5", "- a", "1. a", "> a"] {
+            assert_eq!(copied_phrase(block), None, "{block}");
+        }
+    }
+
+    /// Each deletion splits its paragraph again, on a keystroke.
+    #[test]
+    fn a_copy_of_too_many_deletions_offers_text_alone() {
+        use crate::limits::MAX_COPIED_DELETIONS;
+        assert!(copied(&"{--a--} ".repeat(MAX_COPIED_DELETIONS)).is_some());
+        assert!(copied(&"{--a--} ".repeat(MAX_COPIED_DELETIONS + 1)).is_none());
+        // What is not shown costs nothing, so it is not counted.
+        assert!(copied(&"{==a==}{>>b<<} ".repeat(MAX_COPIED_DELETIONS + 1)).is_some());
+    }
+
+    #[test]
+    fn a_caret_is_in_code_where_the_parser_says_so() {
+        for (md, expected) in [
+            ("```\na|\n```\n", true),
+            ("```\na\n|", true),
+            ("```\n|", true),
+            ("> ```\n> a|", true),
+            ("> ```\n> a|\n> ```", true),
+            ("- ```\n  a|", true),
+            ("1. ```\n   a|\n   ```", true),
+            ("~~~\n```\na|", true),
+            ("|```\na\n```", false),
+            ("```\na\n```|", false),
+            ("```\na\n```\n|", false),
+            ("```\na\n```\n\nb|", false),
+            ("> ```\n> a\n\nb|", false),
+            ("```x``` is inline\n\na|", false),
+        ] {
+            let at = md.find('|').expect("a caret");
+            let text = md.replace('|', "");
+            assert_eq!(is_in_fenced_code(&text, at), expected, "{md:?}");
+        }
+    }
+
+    #[test]
+    fn a_phrase_does_not_become_part_of_what_stands_before_it() {
+        let link = inserted("<a href='b.md'>a</a>");
+        assert_eq!(link.placed("x!", "", LineEndings::Lf), " [a](b.md)");
+        assert_eq!(link.placed("x", "", LineEndings::Lf), "[a](b.md)");
+        let marked = inserted("<mark>a</mark>");
+        assert_eq!(marked.placed("{", "}", LineEndings::Lf), " ==a==");
+    }
+
     #[test]
     fn html_that_says_nothing_is_pasted_as_text() {
         assert_eq!(pasted(b"<div><br></div>"), Pasted::AsText);
@@ -271,8 +428,8 @@ mod tests {
         assert_eq!(pasted(deep.as_bytes()), Pasted::TooMuch);
     }
 
-    /// The depth limit exists for the stack, so it is proved against one smaller than any
-    /// the application runs on (Windows gives a main thread 1 MiB). Mutation: multiply the
+    /// The depth limit exists for the stack, so it is proved against the smallest the
+    /// application runs on (Windows gives a main thread 1 MiB). Mutation: multiply the
     /// limit by 16 and this aborts.
     #[test]
     fn html_at_the_depth_limit_fits_a_small_stack() {
@@ -297,16 +454,26 @@ mod tests {
     }
 
     #[test]
-    fn utf_16_is_read_by_its_mark() {
-        let mut bytes = vec![0xFF, 0xFE];
-        bytes.extend("<b>é</b>".encode_utf16().flat_map(u16::to_le_bytes));
-        assert_eq!(
-            pasted(&bytes),
-            Pasted::Insert(Markdown {
-                text: "**é**".to_owned(),
-                is_phrase: true
-            })
-        );
+    fn an_encoding_is_read_by_its_mark() {
+        let html = "<b>é</b>";
+        let wide = |mark: [u8; 2], unit: fn(u16) -> [u8; 2]| {
+            let mut bytes = mark.to_vec();
+            bytes.extend(html.encode_utf16().flat_map(unit));
+            bytes
+        };
+        for bytes in [
+            wide([0xFF, 0xFE], u16::to_le_bytes),
+            wide([0xFE, 0xFF], u16::to_be_bytes),
+            [&[0xEF, 0xBB, 0xBF], html.as_bytes()].concat(),
+        ] {
+            assert_eq!(
+                pasted(&bytes),
+                Pasted::Insert(Markdown {
+                    text: "**é**".to_owned(),
+                    is_phrase: true
+                })
+            );
+        }
     }
 
     #[test]

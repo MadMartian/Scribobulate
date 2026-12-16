@@ -82,6 +82,24 @@ fn a_break_tag_breaks_and_copies_as_written() {
     }
 }
 
+#[gtktest::test]
+fn part_of_a_line_copies_across_a_break_tag_as_written() {
+    for (md, expected) in [("one<br>two", "e<br>t"), ("one<br>\ntwo", "e<br>\nt")] {
+        let products = render(md);
+        let text = slice(&products);
+        let a = text.find("e\nt").expect("rendered") as i32;
+        let copied = crate::sourcemap::resolve(&products.maps.sourcemap, md, a, a + 3);
+        assert_eq!(copied, expected);
+    }
+}
+
+/// In a tight list nothing ends the item's text before the block under it begins.
+#[gtktest::test]
+fn a_break_tag_before_a_nested_list_breaks_nothing() {
+    let nested = slice(&render("- one<br>\n  - two"));
+    assert!(!nested.contains("one\n\n"), "{nested:?}");
+}
+
 /// A row is one source line, so the tag is the only break a cell can hold. It belongs to
 /// the cell's label: none of it may land in the buffer the table is anchored in.
 #[gtktest::test]

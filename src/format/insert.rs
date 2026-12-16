@@ -76,7 +76,7 @@ fn markdown_destination(url: &str) -> String {
 /// has no escapes; the writer then doubles a backslash before punctuation, so `x\).png`
 /// is emitted as `x\\).png`, where the `)` is bare. Treating the value's backslash as an
 /// escape here passed exactly that destination as balanced.
-fn parens_balanced(s: &str) -> bool {
+pub(crate) fn parens_balanced(s: &str) -> bool {
     let mut depth = 0usize;
     for c in s.chars() {
         match c {

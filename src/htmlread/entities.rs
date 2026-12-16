@@ -51,9 +51,23 @@ fn reference(at: &str) -> Option<(Cow<'static, str>, usize)> {
         "gt" => ">",
         "quot" => "\"",
         "nbsp" | "#160" => "\u{a0}",
+        _ if body.starts_with('#') => {
+            return numeric(&body[1..]).map(|c| (Cow::Owned(c.to_string()), len));
+        }
         _ => return looked_up(whole).map(|decoded| (Cow::Owned(decoded), len)),
     };
     Some((Cow::Borrowed(known), len))
+}
+
+/// The character a numeric reference names, from what follows its `#`.
+fn numeric(digits: &str) -> Option<char> {
+    let code = match digits.strip_prefix(['x', 'X']) {
+        Some(hex) => u32::from_str_radix(hex, 16),
+        None => digits.parse(),
+    };
+    // Zero and what is not a character are shown as one that could not be.
+    let shown = |code| char::from_u32(code).filter(|c| *c != '\0');
+    Some(shown(code.ok()?).unwrap_or(char::REPLACEMENT_CHARACTER))
 }
 
 /// CommonMark uses HTML's own table of references, and the Markdown parser already
@@ -79,5 +93,12 @@ mod tests {
         assert_eq!(decode("AT&T; R&D &nosuch; &"), "AT&T; R&D &nosuch; &");
         assert_eq!(decode("&amp;lt;"), "&lt;", "decoded once, not twice");
         assert_eq!(decode("&é; x"), "&é; x", "a boundary inside a character");
+    }
+
+    #[test]
+    fn numeric_references_are_read_in_both_bases() {
+        assert_eq!(decode("&#65;&#x42;&#X43;&#8212;"), "ABC\u{2014}");
+        assert_eq!(decode("&#0;&#xD800;"), "\u{fffd}\u{fffd}");
+        assert_eq!(decode("&#;&#x;&#6a;"), "&#;&#x;&#6a;");
     }
 }
