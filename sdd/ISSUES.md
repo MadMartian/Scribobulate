@@ -71,6 +71,8 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 | [Q](#q-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Production | One paragraph of many differently formatted pieces renders in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s | Low |
+| [R](#r-a-paragraph-of-several-hundred-thousand-characters-draws-as-one-unwrapped-line) | Any | Upstream | A paragraph longer than about 366 000 characters is drawn as one line, unwrapped and overprinted, with the rest of the preview blank | Medium |
+| [S](#s-on-windows-pasting-a-very-large-formatted-copy-freezes-the-window-for-seconds) | Windows | Upstream | Pasting a 17.7 MB formatted copy leaves the window unresponsive for about 5.5 s before the plain-text fallback lands | Low |
 
 ## Monitored issues
 
@@ -713,11 +715,51 @@ holding `**bold**` and a code span:
 | 5 000 | 17.5 s |
 
 The window is unresponsive meanwhile, on opening such a file in the preview and in split view
-after each edit.
+after each edit. A plain paragraph of 40 000 lines opens in about 7 s on Windows and 3 s on
+macOS, and in split view each keystroke still takes about 6 s there, against 0.7 s for the
+same text as separate paragraphs: what is left is the toolkit laying out one very long line.
 
 **Fix idea**: build the paragraph's text and tag ranges off the buffer, insert the text once,
 then apply the tags. Whether GTK offers a cheaper exact way to apply many tags along one long
 line is unknown and goes to the researcher before any attempt.
+
+## R. A paragraph of several hundred thousand characters draws as one unwrapped line
+
+**Severity**: Medium (the paragraph is unreadable in the preview; the editor and the file are
+unaffected, and nothing is lost)
+
+**Platform**: Any. Seen on Linux (GTK 4.6.9) and macOS (GTK 4.24.1, Pango 1.58.2), in builds
+with and without the long-paragraph insertion fix, so it predates it.
+
+A plain paragraph of generated lowercase words, 83 characters a line with no blank line, draws
+correctly up to 4 355 lines (about 365 800 characters) and as one line, not wrapped, with the
+glyphs overprinted and the rest of the pane blank, from 4 356 lines (bisected on macOS, both
+ways; Linux shows 4 000 lines correct and 5 000 lines broken). A different paragraph of 2.52
+million characters drew correctly on macOS, so it is not the length alone.
+
+**Hypothesis, not verified**: the paragraph's unwrapped width, in Pango units (1/1024 px), passes
+2^31 at about 2.1 million pixels, which is about 366 000 characters of this text, and wraps
+round; where it lands negative the wrapping breaks. The text that drew correctly at 2.52 million
+characters would then be a width that wrapped round to a positive number. Goes to the
+researcher before any fix.
+
+**Fix idea**: none chosen. Splitting a very long paragraph into several lines of the preview's
+buffer would avoid the limit but changes what copy and the source map see.
+
+## S. On Windows, pasting a very large formatted copy freezes the window for seconds
+
+**Severity**: Low (the paste completes correctly, with its notice; only a payload far beyond
+what the converter accepts does this)
+
+**Platform**: Windows (GTK 4.24.1). macOS takes about 0.33 s for the same check.
+
+Pasting an Excel-shaped copy of 300 000 cells (17.7 MB of HTML) shows the right notice ("Pasted
+as plain text: the formatted version is too large to convert") at 0.6 s and inserts the plain
+text, but the window answers no window message from 0.18 s to 5.8 s. The same 5.2 MB of text
+with no HTML blocks for about 0.2 s, so the stall belongs to the HTML flavour.
+
+**Cause, inferred and not probed**: GDK-Win32 reads the whole clipboard HTML on the main thread
+before the application's capped read can refuse it.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
