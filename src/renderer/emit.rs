@@ -24,6 +24,13 @@ const HEADING_TAGS: [TagName; crate::theme::HEADING_LEVELS] = [
     TagName::H5,
 ];
 
+/// The tag a heading of `level` renders with — [`HEADING_TAGS`] at the level's slot.
+pub(super) fn heading_tag(level: pulldown_cmark::HeadingLevel) -> TagName {
+    // Indexed by `theme::heading_slot`, the one definition of the h6→h5 fold, rather
+    // than re-deriving it here (TDD 2.1a).
+    HEADING_TAGS[crate::theme::heading_slot(level as u8)]
+}
+
 /// Whether `iter`'s line has already been given a list-item content margin — i.e. it
 /// carries any tag from the `li-*` family. Used to keep the "exactly one `li-*` tag per
 /// line" invariant that the ACCUMULATIVE margins depend on (see
@@ -56,6 +63,12 @@ fn run_family(iter: &gtk::TextIter) -> Option<String> {
         .map(|family| family.to_string())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only: how many times [`Renderer::cover_marks`] read the buffer. Each read
+    /// walks a long line from its start, so a paragraph must not take one per piece.
+    pub(crate) static COVER_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 impl Renderer {
     /// The SINGLE sink through which every **fixed** [`TagName`] is applied to the
     /// buffer (harvest N6). The name is resolved from the enum, never a string
@@ -66,7 +79,7 @@ impl Renderer {
         // The ONE sanctioned fixed-tag `apply_tag_by_name` (clippy.toml bans the rest,
         // N6): the name is `TagName`-derived, so it cannot typo or drift from `tags.rs`.
         #[expect(clippy::disallowed_methods)]
-        self.buf.apply_tag_by_name(tag.name(), si, ei);
+        self.buf().apply_tag_by_name(tag.name(), si, ei);
     }
 
     pub(super) fn in_table_cell(&self) -> bool {
@@ -141,39 +154,15 @@ impl Renderer {
     /// `buf.char_count()` — the whole buffer's length — which is the same number only
     /// while every render appends. A region render would have recorded every map entry
     /// at the document's end instead of at the splice.
+    ///
+    /// A run [`Renderer::insert`] is still gathering counts as written: the answer is
+    /// where the run ends, which is what the buffer will say once it is (the renderer's
+    /// `pending` module).
     pub(crate) fn end_offset(&self) -> i32 {
-        self.tip().offset()
-    }
-
-    /// Insert `text` at the buffer end, applying all currently active inline
-    /// tags (plus heading / blockquote context tags).
-    pub(super) fn insert(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
+        match self.pending_end() {
+            Some(end) => end,
+            None => self.tip().offset(),
         }
-        let start = self.end_offset();
-        let mut iter = self.tip();
-        self.buf.insert(&mut iter, text);
-
-        let apply = |tag: TagName| {
-            let si = self.buf.iter_at_offset(start);
-            let ei = self.tip();
-            self.apply(tag, &si, &ei);
-        };
-
-        for tag in self.inter.inline_tags.clone() {
-            apply(tag);
-        }
-        if let Some(level) = self.heading {
-            // Indexed by `theme::heading_slot`, the one definition of the h6→h5
-            // fold, rather than re-deriving it here — this arm was one of five
-            // hand-rolled copies (TDD 2.1a).
-            apply(HEADING_TAGS[crate::theme::heading_slot(level as u8)]);
-        }
-        // After the tags, because they decide the face each cluster is set in.
-        self.cover_marks(start, self.end_offset());
-        self.inter.trailing_newlines = 0;
-        self.inter.at_start = false;
     }
 
     /// Set each cluster in `[from, to)` whose combining marks its run's face lacks in the
@@ -191,17 +180,22 @@ impl Renderer {
         if crate::platform::mark_fallback_family().is_none() || to <= from {
             return;
         }
-        let (si, ei) = (self.buf.iter_at_offset(from), self.buf.iter_at_offset(to));
+        #[cfg(test)]
+        COVER_READS.with(|reads| reads.set(reads.get() + 1));
+        let (si, ei) = (
+            self.buf().iter_at_offset(from),
+            self.buf().iter_at_offset(to),
+        );
         // `slice`, which keeps a U+FFFC per anchored child, so a char count into it is a
         // buffer offset (ScrAP-74).
-        let text = self.buf.slice(&si, &ei, true).to_string();
+        let text = self.buf().slice(&si, &ei, true).to_string();
         if !crate::pangospan::has_combining_mark(&text) {
             return;
         }
-        let table = self.buf.tag_table();
+        let table = self.buf().tag_table();
         let existing = table.lookup(MARK_COVER_TAG);
         if let Some(tag) = &existing {
-            self.buf.remove_tag(tag, &si, &ei);
+            self.buf().remove_tag(tag, &si, &ei);
         }
         let ctx = crate::pangospan::widget_font_context();
         let page = crate::pangospan::page_family(&self.theme);
@@ -210,7 +204,7 @@ impl Renderer {
         let mut faces: Vec<(String, Option<gtk::pango::Font>)> = Vec::new();
         let lead_at = |byte: usize| {
             let family =
-                run_family(&self.buf.iter_at_offset(offset_of(byte))).or_else(|| page.clone())?;
+                run_family(&self.buf().iter_at_offset(offset_of(byte))).or_else(|| page.clone())?;
             if let Some((_, face)) = faces.iter().find(|(named, _)| *named == family) {
                 return face.clone();
             }
@@ -229,10 +223,10 @@ impl Renderer {
             tag
         });
         for range in &cover.clusters {
-            self.buf.apply_tag(
+            self.buf().apply_tag(
                 &tag,
-                &self.buf.iter_at_offset(offset_of(range.start)),
-                &self.buf.iter_at_offset(offset_of(range.end)),
+                &self.buf().iter_at_offset(offset_of(range.start)),
+                &self.buf().iter_at_offset(offset_of(range.end)),
             );
         }
     }
@@ -301,7 +295,7 @@ impl Renderer {
         self.insert(" ");
         let mut iter = self.tip();
         if crate::sprite::animated_bytes(sprite).is_some() {
-            let anchor = self.buf.create_child_anchor(&mut iter);
+            let anchor = self.buf().create_child_anchor(&mut iter);
             crate::sourcemap::mark_decoration_anchor(&anchor);
             let icon = crate::widgets::sprite_icon::SpriteIcon::sized(
                 sprite.clone(),
@@ -311,13 +305,13 @@ impl Renderer {
             );
             self.push_anchored(anchor, icon.upcast());
         } else {
-            self.buf.insert_paintable(&mut iter, &tex);
+            self.buf().insert_paintable(&mut iter, &tex);
         }
     }
 
     pub(super) fn newline(&mut self) {
         let mut iter = self.tip();
-        self.buf.insert(&mut iter, "\n");
+        self.buf().insert(&mut iter, "\n");
         self.inter.trailing_newlines += 1;
         self.inter.at_start = false;
     }
@@ -332,14 +326,14 @@ impl Renderer {
     /// A continuous apply instead lets a wrapped/multi-line list item's continuation
     /// lines lose their left-margin and outdent left of the marker.
     pub(super) fn apply_tag_per_line(&self, tag: TagName, start: i32, end: i32) {
-        let full = self.buf.slice(
-            &self.buf.iter_at_offset(start),
-            &self.buf.iter_at_offset(end),
+        let full = self.buf().slice(
+            &self.buf().iter_at_offset(start),
+            &self.buf().iter_at_offset(end),
             true,
         );
         for (si, ei) in logical_line_ranges(&full, start, end) {
-            let s = self.buf.iter_at_offset(si);
-            let e = self.buf.iter_at_offset(ei);
+            let s = self.buf().iter_at_offset(si);
+            let e = self.buf().iter_at_offset(ei);
             self.apply(tag, &s, &e);
         }
     }
@@ -393,16 +387,16 @@ impl Renderer {
         // comment above said `MAX_LIST_DEPTH`, so lowering the constant compiled
         // clean and armed an out-of-bounds index in `TagName::name`.
         let depth = depth.clamp(1, crate::tags::MAX_LIST_DEPTH as usize);
-        let full = self.buf.slice(
-            &self.buf.iter_at_offset(start),
-            &self.buf.iter_at_offset(end),
+        let full = self.buf().slice(
+            &self.buf().iter_at_offset(start),
+            &self.buf().iter_at_offset(end),
             true,
         );
         for (idx, (si, ei)) in logical_line_ranges(&full, start, end)
             .into_iter()
             .enumerate()
         {
-            let s = self.buf.iter_at_offset(si);
+            let s = self.buf().iter_at_offset(si);
             // A nested list's lines already carry their own, deeper `li-*` — leave them.
             if is_list_tagged(&s) {
                 continue;
@@ -414,7 +408,7 @@ impl Renderer {
                 depth: depth as u8,
                 cont: first_line_cont || idx != 0,
             };
-            let e = self.buf.iter_at_offset(ei);
+            let e = self.buf().iter_at_offset(ei);
             self.apply(tag, &s, &e);
         }
     }
@@ -464,7 +458,7 @@ impl Renderer {
             for (style, s) in ranges {
                 let tok_start = self.end_offset();
                 let mut iter = self.tip();
-                self.buf.insert(&mut iter, s);
+                self.buf().insert(&mut iter, s);
                 let tok_end = self.end_offset();
 
                 // NOTE: `code-block` is NOT applied per-token here. Each syntect token
@@ -478,17 +472,17 @@ impl Renderer {
                 let g = style.foreground.g;
                 let b = style.foreground.b;
                 let fg_name = format!("fg-{r:02x}{g:02x}{b:02x}");
-                if self.buf.tag_table().lookup(&fg_name).is_none() {
+                if self.buf().tag_table().lookup(&fg_name).is_none() {
                     let tag = TextTag::new(Some(&fg_name));
                     tag.set_foreground(Some(&format!("#{r:02x}{g:02x}{b:02x}")));
-                    self.buf.tag_table().add(&tag);
+                    self.buf().tag_table().add(&tag);
                 }
-                let si = self.buf.iter_at_offset(tok_start);
-                let ei = self.buf.iter_at_offset(tok_end);
+                let si = self.buf().iter_at_offset(tok_start);
+                let ei = self.buf().iter_at_offset(tok_end);
                 // Dynamic per-syntect-colour tag: NOT a fixed, enumerable name, so it
                 // stays outside `TagName`/the typed sink and keeps its own apply (N6).
                 #[expect(clippy::disallowed_methods)]
-                self.buf.apply_tag_by_name(&fg_name, &si, &ei);
+                self.buf().apply_tag_by_name(&fg_name, &si, &ei);
             }
         }
 
@@ -522,11 +516,11 @@ impl Renderer {
         // 12 px top padding on the first line; 12 px bottom padding on the last.
         // pixels_above/below_lines expand the paragraph height, and paragraph_background
         // covers the expanded area, so the padding is filled with the block colour.
-        let mut first_end = self.buf.iter_at_offset(block_start);
+        let mut first_end = self.buf().iter_at_offset(block_start);
         first_end.forward_line();
         self.apply(
             TagName::CodeBlockTop,
-            &self.buf.iter_at_offset(block_start),
+            &self.buf().iter_at_offset(block_start),
             &first_end,
         );
         let mut last_start = self.tip();

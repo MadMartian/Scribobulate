@@ -5,6 +5,48 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
+## v1.2.0 — 2026-12-17
+
+A feature release: the clipboard carries formatting both ways, and a web page, an HTML
+file or a Markdown file at a web address opens as a new document. Shortcuts are given
+in their Linux and Windows form; on macOS, Ctrl becomes Cmd.
+
+### New
+
+- **Copy with formatting.** A copy also offers the text as formatted content, so
+  tables, lists, links and emphasis arrive formatted in word processors, spreadsheets
+  and mail. Task items copy as ☐ and ☑, and a line break inside a table cell stays in
+  that cell in a spreadsheet.
+- **Paste formatted content as Markdown.** Pasting from a web page, word processor or
+  spreadsheet inserts the equivalent Markdown as one undo step. What is pasted fits
+  where it lands: inside a table row, a heading or code it stays plain enough not to
+  break them, and code is never turned into live formatting. Plain text, code and
+  Scribobulate's own copies paste as before. Nothing is fetched while pasting.
+- **Import ▸ HTML…** (File menu) opens an HTML file as a new, unsaved Markdown
+  document; Save asks where to put it, so the HTML file is never overwritten.
+- **Import ▸ From URL…** opens a web page or a Markdown file from its address as a new,
+  unsaved document. Its links and pictures keep pointing where they did. Only that
+  address is contacted; pictures follow your usual setting for remote images.
+
+### Changed
+
+- **Line breaks written as `<br>`** show as line breaks in the preview, the exports,
+  find and the outline, including inside table cells; in a heading it reads as a space.
+- **A backslash before `~`, `^` or `=`** keeps that character as written in the
+  preview and the exports.
+
+### Fixed
+
+- **Long paragraphs appear at once.** A paragraph of many thousands of lines with no
+  blank line between them used to freeze the window for minutes (40 000 lines: about
+  five minutes); it now draws in under a second.
+- **Very long paragraphs wrap.** A paragraph of several hundred thousand characters used
+  to be drawn as one overprinted line with the rest of the preview blank; it now wraps
+  like any other.
+- **Linux:** a menu that closed while it was still opening, or whose window was closed
+  beneath it, could leave every window unable to take a click until the app was
+  restarted.
+
 ## v1.1.1 — 2026-12-09
 
 A patch release: fixes from v1.1.0's release testing, around menus, pop-ups,

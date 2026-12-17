@@ -67,9 +67,12 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which predates the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | High |
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
+| [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286); clearing the cache between cases was not enough | Medium |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
-| [Q](#q-the-preview-takes-minutes-to-draw-a-paragraph-of-many-thousands-of-lines) | Any | Production | Rendering one paragraph takes time that grows with the square of its length: 10 000 source lines take 19 s, the same text as separate paragraphs 0.4 s | Medium |
+| [Q](#q-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Production | One paragraph of many differently formatted pieces renders in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s | Low |
+| [R](#r-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it | Low |
+| [S](#s-on-windows-pasting-a-very-large-formatted-copy-freezes-the-window-for-seconds) | Windows | Upstream | Pasting a 17.7 MB formatted copy leaves the window unresponsive for about 5.5 s before the plain-text fallback lands | Low |
 
 ## Monitored issues
 
@@ -79,7 +82,6 @@ and record each qualifying observation in its tally.
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
 | [G](#g-split-mode-live-reload-tests-sometimes-find-the-editor-short-of-where-they-parked-it-on-windows-ci) | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
-| [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286); the suite now clears the cache between cases | Medium |
 | [N](#n-a-menu-that-goes-away-can-leave-every-window-deaf-to-clicks-on-linux) | Linux | Upstream | A menu that closes while it is still opening, or whose window is closed under it, leaves every window of the process ignoring clicks while hover effects still work. GTK before 4.10.3 (GNOME/gtk#5730, closed); worked around. What closed the menu in the reported freeze is unknown | High |
 
 ## Closed issues
@@ -466,6 +468,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 49927065994 (`refactor/html-crate`): pass
 - run 49949817513 (`master`, macOS attempt 2): pass
 - run 49955344407 (`feature/import-html`): pass
+- run 49967578479 (`merge/imports-and-menu-grab`, macOS attempt 2): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -543,7 +546,7 @@ full-screen window, a visible cost for a log line; it has not been tried.
 
 **Severity**: Medium (test-only in practice; each sighting costs a re-run of the gate).
 
-**Symptom**: five sightings, 2026-11-11 to 2026-12-07 (four macOS GTK 4.24.x, one Linux GTK
+**Symptom**: six sightings, 2026-11-11 to 2026-12-16 (five macOS GTK 4.24.x, one Linux GTK
 4.6.9 coverage pass), each in an unrelated test: `GLib-GObject-CRITICAL object_ref: assertion
 '!object_already_finalized' failed`, then the child dies (signal 11, or 6 on Linux); green on
 re-run; never reproduced locally in about 2.5 hours of looping.
@@ -562,41 +565,18 @@ a loader thread held at `gtk_icon_paintable_finalize` (reached from
 `icon_cache_mark_used_if_cached`), then a main-thread lookup of that key gives the same
 critical and the same SIGSEGV in `icon_cache_lookup`.
 
-**Candidate fix** (test side, on `fix/icon-cache-race`, 2026-12-07): the suite's child
-re-sets the icon theme's resource path to its own value after every case, which clears the
-cache and releases the LRU on the main thread, after letting in-flight loads finish. Probe on
-GTK 4.6.9, 40 simulated cases of 60 icon keys: worker-thread finalizes fell from 40 to 1.
-The remaining one is a load task dropping the last reference, a narrower path. The app
-itself keeps the race: a long session that caches more than 100 icons and rebuilds a window
-can hit it; only the upstream fix closes that.
+**A fix that failed** (test side, 2026-12-07): the suite's child re-sets the icon theme's
+resource path to its own value after every case, which clears the cache and releases the LRU
+on the main thread. Probe on GTK 4.6.9, 40 simulated cases of 60 icon keys: worker-thread
+finalizes fell from 40 to 1. After 16 clean runs it recurred (run 49967578479, macOS GTK
+4.24.2, `a_window_maximized_then_unmaximized_is_saved_plain_beside_a_full_screen_sibling`),
+and the crash report holds the same two stacks as above. That case builds more than one
+window, so a likely reading, not measured, is that one case can overflow the LRU by itself
+where a clear between cases cannot help. The clearing stays: it narrows the window.
 
-**Trigger**: any pipeline run on CI completes.
-
-**Counts**: runs whose GTK suite ran to completion on macOS or Linux.
-
-**Fixed when**: 120 consecutive qualifying passes. **Review by**: 2027-01-31.
-
-**Falsified when**: the critical recurs in a run that includes the candidate fix; keep its
-`crash-reports-macos` artifact and compare the loader thread's stack with the one above.
-
-**Tally**:
-
-- run 47991511725 (`fix/icon-cache-race`): pass
-- run 47996893262 (`master`): pass
-- run 48408404993 (`release/1.1.1`): pass
-- run 48416095273 (`release/1.1.1, packaging`): pass
-- run 49629636900 (`feature/html-clipboard`): pass
-- run 49840895864 (`feature/html-clipboard`): pass
-- run 49858059563 (`feature/html-clipboard`): pass
-- run 49865859045 (`feature/html-clipboard`): pass
-- run 49897035997 (`feature/html-clipboard`): pass
-- run 49907525960 (`master`): pass
-- run 49907755892 (`fix/pre-push-recheck`): pass
-- run 49919249659 (`refactor/html-crate`): pass
-- run 49922656868 (`master`): pass
-- run 49927065994 (`refactor/html-crate`): pass
-- run 49949817513 (`master`, macOS attempt 2): pass
-- run 49955344407 (`feature/import-html`): pass
+**What is left**: the app keeps the race too, as a long session that caches more than 100
+icons and rebuilds a window can hit it. Only the upstream fix closes it; until then a run
+that dies this way is re-run.
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -713,35 +693,75 @@ macOS and Windows have not been driven.
 
 **Decision** (operator, 2026-12-05): deferred past v1.1.0.
 
-## Q. The preview takes minutes to draw a paragraph of many thousands of lines
+## Q. A long paragraph whose lines each carry their own formatting takes seconds to draw
 
-**Severity**: Medium (looks like a hang, but completes and loses nothing)
+**Severity**: Low (looks like a hang, but completes and loses nothing; needs a paragraph of
+thousands of lines with formatting on nearly every line, which ordinary documents do not have)
 
-**Platform**: Any. Measured on Linux (GTK 4.6.9) and on macOS (GTK 4.24.1).
+**Platform**: Any. Measured on Linux (GTK 4.6.9).
 
-The time to render one paragraph grows with the square of its length. On Linux, lines of 82
-characters, rendered as one paragraph and as separate paragraphs:
+A paragraph is one line of the preview's buffer. The renderer gathers neighbouring pieces that
+carry the same tags and inserts each gathered run once, so a plain paragraph of 40 000 lines
+renders in 0.27 s. A paragraph whose pieces change formatting on every line still costs one
+insertion per piece, and on GTK 4.6.9 each insertion, and each lookup of a position by
+character offset, walks the line's segments from its start. Measured, release build, each line
+holding `**bold**` and a code span:
 
-| Lines | As one paragraph | As separate paragraphs |
-|---|---|---|
-| 5 000 | 5 s | 0.2 s |
-| 10 000 | 19 s | 0.4 s |
-| 20 000 | 78 s | 0.5 s |
-| 40 000 | 309 s | 1.5 s |
+| Lines | Time |
+|---|---|
+| 1 000 | 0.97 s |
+| 2 000 | 4.0 s |
+| 4 000 | 12.2 s |
+| 5 000 | 17.5 s |
 
-The window is unresponsive meanwhile, on opening such a file in the preview, and in split view
-after each edit. On macOS, pasting 30 000 lines, 2.5 MB, in split view freezes the window for
-about 80 s: the paste itself is one insertion and takes 0.13 s, and in the editor alone the
-window settles in 4.5 s.
+The window is unresponsive meanwhile, on opening such a file in the preview and in split view
+after each edit. A plain paragraph of 40 000 lines opens in about 7 s on Windows and 3 s on
+macOS, and in split view each keystroke still takes about 6 s there, against 0.7 s for the
+same text as separate paragraphs: what is left is the toolkit laying out one very long line.
 
-**Cause**: a paragraph is one line of the preview's buffer, and the renderer inserts it piece by
-piece: each source line, and the space that stands for each line break between two
-(`Event::SoftBreak` in `renderer/events.rs`). GTK walks the line from its start to place each
-insertion (`_gtk_text_line_byte_to_char_offsets`, in the macOS sample).
+**Fix idea**: build the paragraph's text and tag ranges off the buffer, insert the text once,
+then apply the tags. Whether GTK offers a cheaper exact way to apply many tags along one long
+line is unknown and goes to the researcher before any attempt.
 
-**Fix idea**: gather neighbouring pieces that carry the same tags and insert them once. The maps
-keyed on buffer offsets are built as the pieces arrive, so they must keep the offsets they would
-have had. A paragraph of many differently formatted pieces would stay slow.
+## R. A source line of several hundred thousand characters shows as one unwrapped line in the editor
+
+**Severity**: Low (needs one physical line of several hundred thousand characters, which a
+soft-wrapped Markdown file rarely has; the preview shows the text, and nothing is lost)
+
+**Platform**: Any. Measured on Linux (GTK 4.6.9, GtkSourceView with word wrap); the same Pango
+limit was seen on macOS (GTK 4.24.1, Pango 1.58.2).
+
+Pango measures a run of text in 32-bit units of 1/1024 px, so one run wider than about 2.1
+million pixels, roughly 366 000 characters of prose, wraps round to nothing, and a wrapped
+GtkTextView draws its line as a single overprinted row. The preview cuts any line past a bound
+into chunks with an invisible tag (TECH's `renderer/` entry), so a
+long paragraph wraps there. The editor does not: a 405 000-character physical line is one 18 px
+row in it, while an 81 000-character line wraps (10 296 px). A file written as many short
+source lines, the usual shape, is unaffected in the editor.
+
+**Fix idea**: the same tag in the editor's buffer, re-cut on the edited line after each insertion
+or deletion when that line is past the bound — about a millisecond per keystroke on such a line,
+nothing elsewhere. To settle first: whether the editor's syntax highlighting re-tagging interacts
+with it, and that applying it never enters the undo history.
+
+**Not measured, same limit likely**: a table cell of several hundred thousand characters (a
+label with its own layout), one code-block line that long, and the PDF export, which lays each
+paragraph out in one layout.
+
+## S. On Windows, pasting a very large formatted copy freezes the window for seconds
+
+**Severity**: Low (the paste completes correctly, with its notice; only a payload far beyond
+what the converter accepts does this)
+
+**Platform**: Windows (GTK 4.24.1). macOS takes about 0.33 s for the same check.
+
+Pasting an Excel-shaped copy of 300 000 cells (17.7 MB of HTML) shows the right notice ("Pasted
+as plain text: the formatted version is too large to convert") at 0.6 s and inserts the plain
+text, but the window answers no window message from 0.18 s to 5.8 s. The same 5.2 MB of text
+with no HTML blocks for about 0.2 s, so the stall belongs to the HTML flavour.
+
+**Cause, inferred and not probed**: GDK-Win32 reads the whole clipboard HTML on the main thread
+before the application's capped read can refuse it.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 

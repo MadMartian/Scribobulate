@@ -45,8 +45,8 @@ impl Renderer {
 
         // From the start of the line `from` falls in: a region begins where the summary
         // line it belongs to is still open, and a paragraph is decided as a whole.
-        let stale = self.buf.tag_table().lookup(TagName::WrapChar.name());
-        let mut line = self.buf.iter_at_offset(from);
+        let stale = self.buf().tag_table().lookup(TagName::WrapChar.name());
+        let mut line = self.buf().iter_at_offset(from);
         line.set_line_offset(0);
         while line.offset() < to {
             // A paragraph the region only partly rewrote (a summary line whose collapsed
@@ -54,7 +54,7 @@ impl Renderer {
             if let Some(tag) = &stale {
                 let mut first = line;
                 if first.forward_char() {
-                    self.buf.remove_tag(tag, &line, &first);
+                    self.buf().remove_tag(tag, &line, &first);
                 }
             }
             let mut end = line;
@@ -99,7 +99,7 @@ impl Renderer {
             }
         }
         // An anchored child is one U+FFFC; it breaks like a space for this purpose.
-        let text = self.buf.slice(line, end, true).replace('\u{FFFC}', " ");
+        let text = self.buf().slice(line, end, true).replace('\u{FFFC}', " ");
         let limit = crate::tags::run_limit(pane - left - right, em * scale);
         if crate::tags::longest_unbreakable_run(&text) > limit {
             let mut first_end = *line;
