@@ -806,6 +806,8 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
     // Everything below reads `buf` directly, so the renderer's last gathered run must be
     // in it (`Renderer::flush`; `mark_wide_runs` writes it too, but not by contract).
     r.flush();
+    // The text is final, so a paragraph too long for one Pango item is cut now.
+    r.split_long_lines(0, r.end_offset());
     let char_count = buf.char_count();
     let waypoint_map = finalize_waypoint_map(waypoint_map, char_count, md_owned.len());
     let mut sourcemap = crate::sourcemap::build(md, &raw_evs, char_count, &r.scripts);

@@ -51,6 +51,7 @@ mod end;
 mod events;
 pub(crate) mod frontmatter;
 pub(crate) mod image;
+pub(crate) mod itemsplit;
 mod normalize;
 pub(crate) mod pending;
 pub(crate) mod picture;
@@ -1184,6 +1185,7 @@ impl Renderer {
         self.apply_enclosing_container_tags();
         if let Some(start) = self.region_start {
             self.mark_wide_runs(start, self.end_offset());
+            self.split_long_lines(start, self.end_offset());
         }
     }
 

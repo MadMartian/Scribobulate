@@ -464,3 +464,35 @@ fn a_spliced_expand_switches_exactly_the_paragraphs_a_full_render_does() {
          stays untouched (policy {policy:?})"
     );
 }
+
+/// **Expanding a block whose body holds a paragraph too long for one Pango item cuts it
+/// exactly as a full render does** (the renderer's `itemsplit` module).
+///
+/// A region render writes the body itself, so the cut has to happen on that route too or
+/// the expanded paragraph draws as one unwrapped row until the next full render.
+#[gtktest::test]
+fn a_spliced_expand_cuts_a_long_paragraph_the_way_a_full_render_does() {
+    let body: String = (0..300)
+        .map(|i| format!("{i:05} alpha bravo charlie delta echo foxtrot golf hotel india\n"))
+        .collect();
+    let md =
+        format!("# Title\n\n<details>\n<summary>Long</summary>\n\n{body}\n</details>\n\ntail\n");
+    let key = crate::renderer::disclosure::scan_document(
+        &md,
+        crate::renderer::frontmatter::Show::AsDisclosure,
+    )[0]
+    .fold_key();
+    let mut opened = FoldState::default();
+    opened.toggle(key);
+
+    let name = crate::renderer::itemsplit::ITEM_SPLIT_TAG;
+    let BothWays { spliced, fresh } = ranges_both_ways(&md, &FoldState::default(), &opened, name);
+    assert!(
+        fresh.len() >= 2,
+        "the oracle is dead: a full render of the expanded block cut nothing, got {fresh:?}"
+    );
+    assert_eq!(
+        spliced, fresh,
+        "the spliced body is cut where a full render cuts it"
+    );
+}
