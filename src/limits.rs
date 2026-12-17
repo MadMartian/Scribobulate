@@ -166,6 +166,26 @@ pub(crate) const MAX_CLIPBOARD_MARKDOWN_BYTES: usize = 2 * MAX_CLIPBOARD_HTML_BY
 /// page's nesting is `<div>`s that leave nothing in the document.
 pub(crate) const MAX_CLIPBOARD_HTML_DEPTH: usize = 128;
 
+/// The largest document File ▸ Import ▸ From URL downloads, in bytes. Below
+/// [`MAX_DOCUMENT_BYTES`], because a server chooses how much it sends and no page of text
+/// comes near this.
+pub(crate) const MAX_FETCHED_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
+
+/// The most elements and text runs an imported HTML file may hold. Its bytes are bounded
+/// by [`MAX_DOCUMENT_BYTES`], as is the Markdown it becomes.
+///
+/// Larger than [`MAX_CLIPBOARD_HTML_NODES`] because the conversion runs off the main
+/// thread, so what it bounds is memory. **Measured** (Linux x86-64, optimised build): two
+/// million nodes built to cost the most took 1.5 GB and 4.8 s, and this is half of that.
+pub(crate) const MAX_IMPORT_HTML_NODES: usize = 1_000_000;
+
+/// The deepest an imported page's elements may nest: where browsers stop nesting too.
+pub(crate) const MAX_IMPORT_HTML_DEPTH: usize = 512;
+
+/// The stack an import converts on: 1 MiB holds [`MAX_CLIPBOARD_HTML_DEPTH`] levels in an
+/// unoptimised build, so this is twice what [`MAX_IMPORT_HTML_DEPTH`] needs.
+pub(crate) const IMPORT_STACK_BYTES: usize = 8 * 1024 * 1024;
+
 /// The most copied Markdown that is also offered as HTML, in bytes. Past it the copy
 /// offers its Markdown alone.
 ///

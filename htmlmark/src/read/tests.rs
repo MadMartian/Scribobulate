@@ -14,10 +14,12 @@ const LIMITS: Limits = Limits {
 /// whole document, whose links to itself should keep working.
 const FRAGMENT: Options = Options {
     limits: LIMITS,
+    address: None,
     keep_ids: false,
 };
 const DOCUMENT: Options = Options {
     limits: LIMITS,
+    address: None,
     keep_ids: true,
 };
 
@@ -431,6 +433,7 @@ fn hostile_shapes_are_read_in_linear_time() {
             link_bytes: 8 * 1024,
             depth: 64,
         },
+        address: None,
         keep_ids: false,
     };
     let repeats = 60_000;
@@ -618,4 +621,26 @@ fn a_list_drawn_as_paragraphs_is_a_list() {
         "1. **a**\n   - b\n   - c\n     1. d\n2. e\n\n- f\n\ng\n\n7. h"
     );
     assert_eq!(markdown("<p style='mso-list:none'>a</p>"), "a");
+}
+
+#[test]
+fn a_page_with_an_address_has_whole_links() {
+    let read_at = |html: &str| {
+        let options = Options {
+            address: Some("https://a.example/docs/page"),
+            ..DOCUMENT
+        };
+        let page = read(html, &options).expect("readable");
+        crate::write::write(&page.blocks, usize::MAX).expect("no limit")
+    };
+    let links =
+        "<a href=\"b\">b</a> <a href=\"#c\">c</a> <img src=\"//d.example/e.png\" alt=\"e\">";
+    assert_eq!(
+        read_at(links).trim(),
+        "[b](https://a.example/docs/b) [c](#c) ![e](https://d.example/e.png)"
+    );
+    let moved = "<head><base target=_top><base href=\"/v2/\"><base href=\"/v3/\"></head>";
+    assert!(read_at(&format!("{moved}{links}")).starts_with("[b](https://a.example/v2/b)"));
+    let refused = "<base href=\"javascript:x\">";
+    assert!(read_at(&format!("{refused}{links}")).starts_with("[b](https://a.example/docs/b)"));
 }

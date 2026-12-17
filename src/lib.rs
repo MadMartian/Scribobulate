@@ -53,6 +53,7 @@ pub(crate) mod colorscheme;
 pub(crate) mod config;
 pub(crate) mod cssfrag;
 pub(crate) mod decorplan;
+pub(crate) mod docimport;
 pub(crate) mod docio;
 pub(crate) mod docref;
 pub(crate) mod export;

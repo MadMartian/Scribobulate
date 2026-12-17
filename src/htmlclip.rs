@@ -110,6 +110,7 @@ pub(crate) fn pasted(bytes: &[u8]) -> Pasted {
             link_bytes: MAX_CLIPBOARD_LINK_BYTES,
             depth: MAX_CLIPBOARD_HTML_DEPTH,
         },
+        address: None,
         keep_ids: false,
     };
     let page = match read::read(&html, &options) {

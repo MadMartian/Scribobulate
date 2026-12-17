@@ -93,6 +93,7 @@ mod colorscheme;
 mod config;
 mod cssfrag;
 mod decorplan;
+mod docimport;
 mod docio;
 mod docref;
 mod export;

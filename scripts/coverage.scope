@@ -87,6 +87,8 @@ src/atomic_io.rs
 src/config.rs
 src/cssfrag.rs
 src/decorplan.rs
+src/docimport.rs
+src/docimport/whole.rs
 src/docio/budget.rs
 src/docio/content.rs
 src/docio/mod.rs

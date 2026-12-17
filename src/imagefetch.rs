@@ -1,4 +1,6 @@
-//! Remote image fetch — the HTTP(S) half of the "Show Unsafe Images" path.
+//! Everything this application fetches over HTTP(S): remote images, for the "Show Unsafe
+//! Images" path, which is what the rest of this comment is about, and the one document
+//! that File ▸ Import ▸ From URL names ([`fetch_document`]).
 //!
 //! ## Why this exists rather than `gio::File::for_uri(url)`
 //!
@@ -48,6 +50,15 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// "Could not load image" placeholder, which is a better outcome than a window
 /// that stops repainting.
 const GLOBAL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The same for an imported document. Longer, because it runs off the main thread and the
+/// reader is waiting for this one thing; bounded, because it holds a document I/O slot.
+const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What an import asks for, best first. Some sites keep a Markdown copy of each page for
+/// whoever asks.
+const DOCUMENT_TYPES: &str = "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.9, \
+                              text/plain;q=0.8, */*;q=0.1";
 
 /// Redirects to follow. Badge and asset URLs in real documents redirect once or
 /// twice (`github.com` → a CDN); a chain longer than this is a loop or a tarpit.
@@ -156,14 +167,59 @@ fn fetch_capped(uri: &str, cap: usize) -> Result<Vec<u8>, FetchError> {
     if !is_fetchable(uri) {
         return Err(FetchError::UnsupportedScheme);
     }
-    let mut response = agent().get(uri).call().map_err(|err| match err {
+    let mut response = agent().get(uri).call().map_err(call_failure)?;
+    read_capped(&mut response.body_mut().as_reader(), cap)
+}
+
+fn call_failure(err: ureq::Error) -> FetchError {
+    match err {
         // `ureq` reports a non-success status as an error by default; keep it a
         // status, because "the server said 404" and "the server never answered"
         // are different things to anyone reading the log.
         ureq::Error::StatusCode(code) => FetchError::Status(code),
         other => FetchError::Transport(other.to_string()),
-    })?;
-    read_capped(&mut response.body_mut().as_reader(), cap)
+    }
+}
+
+/// A document as the server sent it.
+#[derive(Debug)]
+pub(crate) struct FetchedDocument {
+    pub(crate) bytes: Vec<u8>,
+    /// The `Content-Type` header, as written.
+    pub(crate) content_type: Option<String>,
+    /// Where it was found once every redirect was followed.
+    pub(crate) address: String,
+}
+
+/// GET the document at `uri`. **Blocks the calling thread** for up to
+/// [`DOCUMENT_TIMEOUT`], so it is called on the document I/O pool.
+pub(crate) fn fetch_document(uri: &str) -> Result<FetchedDocument, FetchError> {
+    use ureq::ResponseExt;
+    if !is_fetchable(uri) {
+        return Err(FetchError::UnsupportedScheme);
+    }
+    let mut response = agent()
+        .get(uri)
+        .config()
+        .timeout_global(Some(DOCUMENT_TIMEOUT))
+        .build()
+        .header("Accept", DOCUMENT_TYPES)
+        .call()
+        .map_err(call_failure)?;
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
+    let address = response.get_uri().to_string();
+    let bytes = read_capped(
+        &mut response.body_mut().as_reader(),
+        limits::MAX_FETCHED_DOCUMENT_BYTES,
+    )?;
+    Ok(FetchedDocument {
+        bytes,
+        content_type,
+        address,
+    })
 }
 
 /// Read at most `cap` bytes, refusing anything longer.

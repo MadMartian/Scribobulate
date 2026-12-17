@@ -122,6 +122,9 @@ ureq = { version = "3.4.0", default-features = false, features = [
     "platform-verifier",
     "win-system-proxy",
 ] }
+# Decodes an imported HTML file, whose encoding is whatever its author used: the labels
+# and tables browsers use, and no failure case. GLib's iconv has neither.
+encoding_rs = "0.8"
 # Both are TEST-ONLY and optional, pulled in by `gtk-integration-tests` alone, so a
 # default build and a release build link neither. They exist for `src/gtk_suite.rs`:
 # `gtktest` is the registration attribute, `inventory` the registry it submits into,

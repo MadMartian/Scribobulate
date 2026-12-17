@@ -31,6 +31,7 @@
 | 27 | Animated images | 27.1 – 27.9 |
 | 28 | Keymaps | 28.1 – 28.6 |
 | 29 | Formatted content on the clipboard | 29.1 – 29.12 |
+| 30 | Importing a document | 30.1 – 30.10 |
 
 ---
 
@@ -5032,3 +5033,57 @@ up doing.
 - **Given** a table copied from the document and pasted into a spreadsheet
 - **When** it is copied back from the spreadsheet and pasted into the editor
 - **Then** the resulting table has the same cells as the original
+
+---
+
+## 30. Importing a document
+
+### 30.1 An HTML file becomes a new Markdown document
+- **Given** an HTML file whose content Markdown can express (headings, emphasis, links, lists, tables, quotes, code, images)
+- **When** the reader imports it with File ▸ Import ▸ HTML
+- **Then** its Markdown equivalent opens as a new document in front, and neither the HTML file nor any open document is changed
+
+### 30.2 An imported document is unsaved work
+- **Given** a document just imported
+- **When** the reader closes it, or the application stops unexpectedly, before it is saved
+- **Then** it is protected as any unsaved document is: closing asks first, and a crash does not lose it
+
+### 30.3 The first save proposes the original's name and folder
+- **Given** an imported document that was never saved
+- **When** the reader saves it
+- **Then** the dialog proposes the HTML file's name with the Markdown extension, in the HTML file's folder unless another folder was chosen in a dialog since
+
+### 30.4 Links and images are kept as written
+- **Given** an HTML file that refers to images and other files
+- **When** it is imported
+- **Then** every safe destination is kept as the page wrote it, nothing is downloaded or copied, and relative ones work once the document is saved beside the HTML file
+
+### 30.5 An import that cannot be done says why
+- **Given** a file or an address that cannot be read or reached, is not text of a kind that can be imported, is incomplete, is too large or complex, or holds nothing Markdown can show
+- **When** the reader imports it
+- **Then** a notice gives the reason, no document is opened, and the application stays responsive throughout
+
+### 30.6 Text arrives in the characters its author wrote
+- **Given** an HTML file in any encoding a browser understands, declared by the page or not
+- **When** it is imported
+- **Then** its text reads as it does in a browser
+
+### 30.7 A web address becomes a new Markdown document
+- **Given** the web address of a page or of a Markdown file
+- **When** the reader imports it with File ▸ Import ▸ From URL
+- **Then** it opens as a new document in front, unsaved like any imported one: a page as its Markdown equivalent, Markdown as it was written but for its relative links
+
+### 30.8 What is imported from an address links where it did
+- **Given** a web page or a Markdown file whose links and images are relative to it, whether written as Markdown or as HTML
+- **When** it is imported from its address
+- **Then** each becomes a whole address, so it still leads to the same place, and a link to a place within the page still does that; an example in a code block is left as written
+
+### 30.9 An address is checked as it is typed
+- **Given** the address prompt
+- **When** what is typed cannot be a web address
+- **Then** it cannot be confirmed and the reason is shown; an address typed without `https://` is accepted, as in a browser
+
+### 30.10 Only the address asked for is contacted
+- **Given** an import from a web address
+- **When** it runs
+- **Then** nothing is contacted but that address and wherever its site forwards it, within a limited time and size, and the page's images are subject to the same consent as any document's
