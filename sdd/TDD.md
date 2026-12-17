@@ -7,7 +7,7 @@
 | 3 | Live reload (external edits) | 3.1 – 3.6 |
 | 4 | Editing & saving | 4.1 – 4.14 |
 | 5 | Reconciliation (conflict handling) | 5.1 – 5.4 |
-| 6 | Resource footprint (viability gate) | 6.1 – 6.14 |
+| 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.30 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.42 |
@@ -1048,6 +1048,12 @@
 - **When** the preview draws it, on opening the document or after an edit in split view
 - **Then** the time it takes grows in proportion to the paragraph's length, not with its square: doubling the paragraph roughly doubles the time, and the window is not frozen for seconds or minutes (measured on Linux, 40 000 lines: about five minutes before, a quarter of a second after)
 - **And** the preview shows exactly what it showed when the paragraph was written piece by piece — the same text, formatting, links, anchors and copy as Markdown — whether the whole document is drawn or a folded section is opened in place
+
+### 6.15 A paragraph too long for one text run still wraps
+- **Given** a paragraph of several hundred thousand characters, more than the text layout can measure as one run, at any zoom and under any theme
+- **When** the preview draws it — on opening, after a live reload, a zoom or theme change, or when a folded section holding it is expanded
+- **Then** it wraps to the pane's width like any paragraph, never one overprinted row with the rest of the pane blank
+- **And** an ordinary document draws exactly as before; nothing is added to it
 
 ---
 
