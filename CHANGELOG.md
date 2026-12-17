@@ -37,6 +37,9 @@ in their Linux and Windows form; on macOS, Ctrl becomes Cmd.
 
 ### Fixed
 
+- **Long paragraphs appear at once.** A paragraph of many thousands of lines with no
+  blank line between them used to freeze the window for minutes (40 000 lines: about
+  five minutes); it now draws in under a second.
 - **Linux:** a menu that closed while it was still opening, or whose window was closed
   beneath it, could leave every window unable to take a click until the app was
   restarted.
