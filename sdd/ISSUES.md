@@ -466,6 +466,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 49927065994 (`refactor/html-crate`): pass
 - run 49949817513 (`master`, macOS attempt 2): pass
 - run 49955344407 (`feature/import-html`): pass
+- run 49967578479 (`merge/imports-and-menu-grab`, macOS attempt 2): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
