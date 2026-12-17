@@ -60,6 +60,8 @@ pub(crate) mod segments;
 pub(crate) mod start;
 mod wrapchar;
 
+#[cfg(test)]
+pub(crate) use emit::COVER_READS;
 pub(crate) use image::image_placeholder_tooltip;
 pub(crate) use normalize::{md_options, read_break_tags, NormalizedMd};
 pub(crate) use picture::{scan_image_tags, DeclaredSize, ImgTag};

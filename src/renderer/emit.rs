@@ -63,6 +63,12 @@ fn run_family(iter: &gtk::TextIter) -> Option<String> {
         .map(|family| family.to_string())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only: how many times [`Renderer::cover_marks`] read the buffer. Each read
+    /// walks a long line from its start, so a paragraph must not take one per piece.
+    pub(crate) static COVER_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 impl Renderer {
     /// The SINGLE sink through which every **fixed** [`TagName`] is applied to the
     /// buffer (harvest N6). The name is resolved from the enum, never a string
@@ -174,6 +180,8 @@ impl Renderer {
         if crate::platform::mark_fallback_family().is_none() || to <= from {
             return;
         }
+        #[cfg(test)]
+        COVER_READS.with(|reads| reads.set(reads.get() + 1));
         let (si, ei) = (
             self.buf().iter_at_offset(from),
             self.buf().iter_at_offset(to),

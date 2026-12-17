@@ -69,6 +69,36 @@ fn a_paragraph_takes_the_same_insertions_however_long_it_is() {
     );
 }
 
+/// **A paragraph reads its text back for combining marks only where it has some.**
+///
+/// The cover that keeps a combining mark on its letter (Windows only) read each piece back
+/// from the buffer, and on one long line every read walks the line from its start: a
+/// 40 000-line paragraph took six and a half minutes to open there with insertions
+/// already gathered. Off Windows nothing reads, so this holds trivially; the positive
+/// control runs where the cover does.
+#[gtktest::test]
+fn a_paragraph_reads_back_for_combining_marks_only_where_it_has_them() {
+    use crate::renderer::COVER_READS;
+    let reads = |md: &str| {
+        COVER_READS.with(|reads| reads.set(0));
+        insertions(md);
+        COVER_READS.with(std::cell::Cell::get)
+    };
+    let plain = reads(&paragraph(400));
+    assert_eq!(
+        plain, 0,
+        "a paragraph with no combining mark read back {plain} times"
+    );
+    if crate::platform::mark_fallback_family().is_some() {
+        let marked: String = (0..400).map(|i| line(i) + " cafe\u{301}\n").collect();
+        let marked = reads(&marked);
+        assert!(
+            marked >= 400,
+            "positive control: a mark on every line is read back per line, got {marked}"
+        );
+    }
+}
+
 /// Every tag's ranges, as `name: [(start, end), …]` lines in name order.
 fn tag_ranges(buf: &gtk::TextBuffer) -> String {
     let mut tags: Vec<gtk::TextTag> = Vec::new();

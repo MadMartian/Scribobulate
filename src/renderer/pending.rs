@@ -139,10 +139,24 @@ impl Renderer {
             let ei = self.tip();
             self.apply(*tag, &si, &ei);
         }
-        // After the tags, because they decide the face each cluster is set in.
+        // After the tags, because they decide the face each cluster is set in. A piece
+        // with no combining mark is skipped here, from the run's own text: `cover_marks`
+        // would decide the same by reading the buffer, and on one long line every such
+        // read walks the line from its start, which made a long paragraph quadratic on
+        // the platform that covers marks (Windows).
         if crate::platform::mark_fallback_family().is_some() {
+            let mut rest = run.text.as_str();
             for (from, to) in run.pieces() {
-                self.cover_marks(from, to);
+                let len = (to - from) as usize;
+                let split = rest
+                    .char_indices()
+                    .nth(len)
+                    .map_or(rest.len(), |(at, _)| at);
+                let (piece, tail) = rest.split_at(split);
+                rest = tail;
+                if crate::pangospan::has_combining_mark(piece) {
+                    self.cover_marks(from, to);
+                }
             }
         }
     }
