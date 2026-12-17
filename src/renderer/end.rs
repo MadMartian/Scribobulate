@@ -98,7 +98,7 @@ impl Renderer {
                     // Guarded, not assumed — `preview::build`'s nested-quote test
                     // renders the LF and CRLF twins and compares both.
                     let start = (start..end)
-                        .find(|&off| self.buf.iter_at_offset(off).char() != '\n')
+                        .find(|&off| self.buf().iter_at_offset(off).char() != '\n')
                         .unwrap_or(end);
                     if end > start {
                         let depth = depth.clamp(1, usize::from(crate::tags::MAX_QUOTE_DEPTH)) as u8;
@@ -260,7 +260,7 @@ impl Renderer {
                     // Zero for a top-level table.
                     table.set_bound_inset(self.block_inset());
                     let mut iter = self.tip();
-                    let anchor = self.buf.create_child_anchor(&mut iter);
+                    let anchor = self.buf().create_child_anchor(&mut iter);
                     self.tables.push(table.clone());
                     self.push_anchored(anchor, table.upcast());
                     // Anchor char is not a newline; reset so block_sep inserts \n\n after.

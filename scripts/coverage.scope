@@ -206,6 +206,7 @@ src/renderer/frontmatter.rs
 src/renderer/image.rs
 src/renderer/mod.rs
 src/renderer/normalize.rs
+src/renderer/pending.rs
 src/renderer/picture.rs
 src/renderer/scan.rs
 src/renderer/segments.rs

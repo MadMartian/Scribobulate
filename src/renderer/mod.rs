@@ -52,6 +52,7 @@ mod events;
 pub(crate) mod frontmatter;
 pub(crate) mod image;
 mod normalize;
+pub(crate) mod pending;
 pub(crate) mod picture;
 pub(crate) use htmlmark::rawhtml;
 mod scan;
@@ -499,7 +500,11 @@ struct InterBlock {
 }
 
 pub(crate) struct Renderer {
-    buf: TextBuffer,
+    /// The buffer being filled. Reached only through [`Self::buf`], which writes any
+    /// gathered run first (`pending`).
+    sink: TextBuffer,
+    /// Neighbouring pieces with the same tags, not yet written (`pending`).
+    pending: std::cell::RefCell<Option<pending::PendingRun>>,
     /// Cleaned-document runs every annotation marks, with the style each takes
     /// (table-cell annotation — painted into cell labels via [`annotate_markup_styled`]).
     pub(crate) ann_highlights: Vec<(std::ops::Range<usize>, crate::annotate::ClaimStyle)>,
@@ -1001,10 +1006,10 @@ impl Renderer {
     /// toggle's own path — see that module's docs for the whole mechanism.
     pub(crate) fn write_at(&mut self, offset: i32) {
         use gtk::prelude::TextBufferExt;
-        let iter = self.buf.iter_at_offset(offset);
+        let iter = self.buf().iter_at_offset(offset);
         // Assigning over an existing mark drops it, and dropping it deletes it: a
         // second `write_at` cannot strand the first.
-        self.at = Some(OwnedMark::new(self.buf.create_mark(None, &iter, false)));
+        self.at = Some(OwnedMark::new(self.buf().create_mark(None, &iter, false)));
         self.region_start = Some(offset);
     }
 
@@ -1016,8 +1021,8 @@ impl Renderer {
     pub(super) fn tip(&self) -> gtk::TextIter {
         use gtk::prelude::TextBufferExt;
         match &self.at {
-            Some(mark) => self.buf.iter_at_mark(mark.mark()),
-            None => self.buf.end_iter(),
+            Some(mark) => self.buf().iter_at_mark(mark.mark()),
+            None => self.buf().end_iter(),
         }
     }
 
@@ -1135,8 +1140,8 @@ impl Renderer {
             if let Some(insert) = disclosure::preview_insert_text(&self.cleaned, body_range) {
                 let preview_start = self.end_offset();
                 let mut iter = self.tip();
-                self.buf.insert(&mut iter, &insert);
-                let si = self.buf.iter_at_offset(preview_start);
+                self.buf().insert(&mut iter, &insert);
+                let si = self.buf().iter_at_offset(preview_start);
                 let ei = self.tip();
                 self.apply(crate::tags::TagName::DisclosurePreview, &si, &ei);
                 // `emit_pending_summary` writes its twin through `insert`, which does this.
@@ -1153,13 +1158,13 @@ impl Renderer {
             let (foldable, summary_offset) = (frame.foldable, frame.summary_offset);
             let summary_end = self.end_offset();
             if foldable && summary_end > summary_offset {
-                let si = self.buf.iter_at_offset(summary_offset);
-                let ei = self.buf.iter_at_offset(summary_end);
+                let si = self.buf().iter_at_offset(summary_offset);
+                let ei = self.buf().iter_at_offset(summary_end);
                 self.apply(crate::tags::TagName::DisclosureInk, &si, &ei);
             }
         }
         let mut iter = self.tip();
-        self.buf.insert(&mut iter, "\n");
+        self.buf().insert(&mut iter, "\n");
         self.inter.trailing_newlines = trailing_newlines;
         self.inter.at_start = at_start;
     }
@@ -1172,6 +1177,8 @@ impl Renderer {
     /// render's last action, whichever fold state it wrote.
     pub(crate) fn finish_region(&mut self) {
         self.block_sep();
+        // The caller reads the buffer directly once this returns.
+        self.flush();
         self.apply_enclosing_container_tags();
         if let Some(start) = self.region_start {
             self.mark_wide_runs(start, self.end_offset());
@@ -1303,7 +1310,8 @@ impl Renderer {
         // Nth `<details>` the walk opens.
         let scanned = cleaned.clone();
         Renderer {
-            buf,
+            sink: buf,
+            pending: std::cell::RefCell::new(None),
             theme,
             code_chips,
             ann_highlights,

@@ -564,7 +564,7 @@ impl Renderer {
         // to fold — the block has no end, so "collapse" would mean hiding the rest
         // of the document (`DisclosureFrame::foldable`, rubric 2.26d).
         if foldable {
-            let anchor = self.buf.create_child_anchor(&mut iter);
+            let anchor = self.buf().create_child_anchor(&mut iter);
             let toggle = crate::widgets::disclosure::build(expanded, self.zoom, &label);
             // Handed back paired with its fold so the preview layer can wire
             // activation without re-deriving which block a widget belongs to.
@@ -602,7 +602,7 @@ impl Renderer {
                 if let Some(insert) = insert {
                     let preview_start = self.end_offset();
                     self.insert(&insert);
-                    let si = self.buf.iter_at_offset(preview_start);
+                    let si = self.buf().iter_at_offset(preview_start);
                     let ei = self.tip();
                     self.apply(crate::tags::TagName::DisclosurePreview, &si, &ei);
                 }
@@ -635,8 +635,8 @@ impl Renderer {
         // and are absent together. `foldable` is exactly "this block is closed", so it
         // is the same fact both sides read rather than two conditions that can drift.
         if foldable && summary_end > summary_offset {
-            let si = self.buf.iter_at_offset(summary_offset);
-            let ei = self.buf.iter_at_offset(summary_end);
+            let si = self.buf().iter_at_offset(summary_offset);
+            let ei = self.buf().iter_at_offset(summary_end);
             self.apply(crate::tags::TagName::DisclosureInk, &si, &ei);
         }
         self.newline();
@@ -743,7 +743,7 @@ impl Renderer {
     ) {
         self.block_sep();
         let mut iter = self.tip();
-        let anchor = self.buf.create_child_anchor(&mut iter);
+        let anchor = self.buf().create_child_anchor(&mut iter);
         // GTK4Rs/AP-58 (researcher-sourced, 4.6 source-verified): an anchored GtkPicture
         // defaults to `can_shrink` → `min_width` 0, so the GtkTextView measures its
         // HEIGHT at for-width 0, which gtk_picture_measure short-circuits to height 0 →
@@ -835,7 +835,7 @@ impl Renderer {
         // with can_shrink).
         self.block_sep();
         let mut iter = self.tip();
-        let anchor = self.buf.create_child_anchor(&mut iter);
+        let anchor = self.buf().create_child_anchor(&mut iter);
         let icon = gtk::Image::from_icon_name(crate::icons::Icon::ImageMissing.name());
         // A design-time metric at zoom 1.0, scaled explicitly like every other pixel
         // metric — otherwise a document of blocked images is the one document whose

@@ -193,7 +193,7 @@ impl Renderer {
                     }
                     let start = self.end_offset();
                     self.insert(&t);
-                    let si = self.buf.iter_at_offset(start);
+                    let si = self.buf().iter_at_offset(start);
                     let ei = self.tip();
                     // WHICH chip — decided by what is drawn behind this run, from the
                     // one precedence function every sink reads. A run inside a banded
@@ -339,7 +339,7 @@ impl Renderer {
                 sep.set_margin_top(space);
                 sep.set_margin_bottom(space);
                 let mut iter = self.tip();
-                let anchor = self.buf.create_child_anchor(&mut iter);
+                let anchor = self.buf().create_child_anchor(&mut iter);
                 // Inset a rule nested in a list/blockquote by its enclosing content margin
                 // so it fills `content − inset`, not the whole column — an indented rule
                 // sized to the full column overflows by the indent → spurious Automatic

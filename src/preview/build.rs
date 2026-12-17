@@ -713,6 +713,11 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
             // start of the NEXT line. Its record ends before those newlines instead, on
             // the block's last line, where a comment after the block belongs.
             let mut after = after;
+            // Read the buffer only once the renderer has written what it gathered
+            // (`Renderer::flush`): `after` may still be a pending run's end.
+            if is_code_block_end {
+                r.flush();
+            }
             while is_code_block_end
                 && after > before
                 && buf.iter_at_offset(after - 1).char() == '\n'
@@ -798,6 +803,9 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
     // Every margin and scale tag is on now, so a paragraph's real width is readable:
     // the one place the paragraph-level wrap mode is decided for a full render.
     r.mark_wide_runs(0, r.end_offset());
+    // Everything below reads `buf` directly, so the renderer's last gathered run must be
+    // in it (`Renderer::flush`; `mark_wide_runs` writes it too, but not by contract).
+    r.flush();
     let char_count = buf.char_count();
     let waypoint_map = finalize_waypoint_map(waypoint_map, char_count, md_owned.len());
     let mut sourcemap = crate::sourcemap::build(md, &raw_evs, char_count, &r.scripts);
@@ -4785,6 +4793,9 @@ mod gtk_integration_tests {
             r.event_src = src;
             r.process(ev);
         }
+        // A caller reading the buffer itself writes the renderer's last gathered run
+        // first, as `build_products` and `finish_region` do.
+        r.flush();
 
         let out = buf
             .slice(&buf.start_iter(), &buf.end_iter(), true)
