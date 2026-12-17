@@ -67,6 +67,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which predates the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | High |
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
+| [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286); clearing the cache between cases was not enough | Medium |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 | [Q](#q-the-preview-takes-minutes-to-draw-a-paragraph-of-many-thousands-of-lines) | Any | Production | Rendering one paragraph takes time that grows with the square of its length: 10 000 source lines take 19 s, the same text as separate paragraphs 0.4 s | Medium |
@@ -79,7 +80,6 @@ and record each qualifying observation in its tally.
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
 | [G](#g-split-mode-live-reload-tests-sometimes-find-the-editor-short-of-where-they-parked-it-on-windows-ci) | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
-| [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286); the suite now clears the cache between cases | Medium |
 | [N](#n-a-menu-that-goes-away-can-leave-every-window-deaf-to-clicks-on-linux) | Linux | Upstream | A menu that closes while it is still opening, or whose window is closed under it, leaves every window of the process ignoring clicks while hover effects still work. GTK before 4.10.3 (GNOME/gtk#5730, closed); worked around. What closed the menu in the reported freeze is unknown | High |
 
 ## Closed issues
@@ -543,7 +543,7 @@ full-screen window, a visible cost for a log line; it has not been tried.
 
 **Severity**: Medium (test-only in practice; each sighting costs a re-run of the gate).
 
-**Symptom**: five sightings, 2026-11-11 to 2026-12-07 (four macOS GTK 4.24.x, one Linux GTK
+**Symptom**: six sightings, 2026-11-11 to 2026-12-16 (five macOS GTK 4.24.x, one Linux GTK
 4.6.9 coverage pass), each in an unrelated test: `GLib-GObject-CRITICAL object_ref: assertion
 '!object_already_finalized' failed`, then the child dies (signal 11, or 6 on Linux); green on
 re-run; never reproduced locally in about 2.5 hours of looping.
@@ -562,41 +562,18 @@ a loader thread held at `gtk_icon_paintable_finalize` (reached from
 `icon_cache_mark_used_if_cached`), then a main-thread lookup of that key gives the same
 critical and the same SIGSEGV in `icon_cache_lookup`.
 
-**Candidate fix** (test side, on `fix/icon-cache-race`, 2026-12-07): the suite's child
-re-sets the icon theme's resource path to its own value after every case, which clears the
-cache and releases the LRU on the main thread, after letting in-flight loads finish. Probe on
-GTK 4.6.9, 40 simulated cases of 60 icon keys: worker-thread finalizes fell from 40 to 1.
-The remaining one is a load task dropping the last reference, a narrower path. The app
-itself keeps the race: a long session that caches more than 100 icons and rebuilds a window
-can hit it; only the upstream fix closes that.
+**A fix that failed** (test side, 2026-12-07): the suite's child re-sets the icon theme's
+resource path to its own value after every case, which clears the cache and releases the LRU
+on the main thread. Probe on GTK 4.6.9, 40 simulated cases of 60 icon keys: worker-thread
+finalizes fell from 40 to 1. After 16 clean runs it recurred (run 49967578479, macOS GTK
+4.24.2, `a_window_maximized_then_unmaximized_is_saved_plain_beside_a_full_screen_sibling`),
+and the crash report holds the same two stacks as above. That case builds more than one
+window, so a likely reading, not measured, is that one case can overflow the LRU by itself
+where a clear between cases cannot help. The clearing stays: it narrows the window.
 
-**Trigger**: any pipeline run on CI completes.
-
-**Counts**: runs whose GTK suite ran to completion on macOS or Linux.
-
-**Fixed when**: 120 consecutive qualifying passes. **Review by**: 2027-01-31.
-
-**Falsified when**: the critical recurs in a run that includes the candidate fix; keep its
-`crash-reports-macos` artifact and compare the loader thread's stack with the one above.
-
-**Tally**:
-
-- run 47991511725 (`fix/icon-cache-race`): pass
-- run 47996893262 (`master`): pass
-- run 48408404993 (`release/1.1.1`): pass
-- run 48416095273 (`release/1.1.1, packaging`): pass
-- run 49629636900 (`feature/html-clipboard`): pass
-- run 49840895864 (`feature/html-clipboard`): pass
-- run 49858059563 (`feature/html-clipboard`): pass
-- run 49865859045 (`feature/html-clipboard`): pass
-- run 49897035997 (`feature/html-clipboard`): pass
-- run 49907525960 (`master`): pass
-- run 49907755892 (`fix/pre-push-recheck`): pass
-- run 49919249659 (`refactor/html-crate`): pass
-- run 49922656868 (`master`): pass
-- run 49927065994 (`refactor/html-crate`): pass
-- run 49949817513 (`master`, macOS attempt 2): pass
-- run 49955344407 (`feature/import-html`): pass
+**What is left**: the app keeps the race too, as a long session that caches more than 100
+icons and rebuilds a window can hit it. Only the upstream fix closes it; until then a run
+that dies this way is re-run.
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
