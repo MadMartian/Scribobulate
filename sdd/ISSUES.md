@@ -461,6 +461,8 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 49907525960 (`master`): pass
 - run 49907755892 (`fix/pre-push-recheck`): pass
 - run 49919249659 (`refactor/html-crate`): pass
+- run 49922656868 (`master`): pass
+- run 49927065994 (`refactor/html-crate`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -588,6 +590,8 @@ can hit it; only the upstream fix closes that.
 - run 49907525960 (`master`): pass
 - run 49907755892 (`fix/pre-push-recheck`): pass
 - run 49919249659 (`refactor/html-crate`): pass
+- run 49922656868 (`master`): pass
+- run 49927065994 (`refactor/html-crate`): pass
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
