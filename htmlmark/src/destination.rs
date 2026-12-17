@@ -51,6 +51,63 @@ pub fn clipboard_destination(href: &str) -> Option<String> {
     is_relative_reference(&encoded).then_some(encoded)
 }
 
+/// `href` as a whole address, as read on the page at `base`: RFC 3986 § 5.2, for a `base`
+/// that is an `http` or `https` address. A place within the page (`#here`) is left alone.
+///
+/// This admits nothing: what comes back still has to pass a gate.
+pub fn resolve(base: &str, href: &str) -> String {
+    // As a browser does first. What it repairs is then read as it reads it.
+    let href: String = href
+        .trim_matches(|c: char| c <= ' ')
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .collect();
+    let has_scheme = href.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    });
+    if href.is_empty() || href.starts_with('#') || has_scheme {
+        return href;
+    }
+    let Some((scheme, rest)) = base.split_once("://") else {
+        return href;
+    };
+    if href.starts_with("//") {
+        return format!("{scheme}:{href}");
+    }
+    let rest = &rest[..rest.find('#').unwrap_or(rest.len())];
+    let (host, path) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let path = &path[..path.find('?').unwrap_or(path.len())];
+    if href.starts_with('?') {
+        let path = if path.is_empty() { "/" } else { path };
+        return format!("{scheme}://{host}{path}{href}");
+    }
+    let (named, after) = href.split_at(href.find(['?', '#']).unwrap_or(href.len()));
+    let folder = match path.rfind('/') {
+        Some(end) if !named.starts_with('/') => &path[..=end],
+        None if !named.starts_with('/') => "/",
+        _ => "",
+    };
+    let whole = format!("{folder}{named}");
+    let mut kept: Vec<&str> = Vec::new();
+    let mut segments = whole.split('/').skip(1).peekable();
+    while let Some(segment) = segments.next() {
+        let is_dots = matches!(segment, "." | "..");
+        if segment == ".." {
+            kept.pop();
+        }
+        if !is_dots {
+            kept.push(segment);
+        } else if segments.peek().is_none() {
+            // A folder, so it keeps its slash.
+            kept.push("");
+        }
+    }
+    format!("{scheme}://{host}/{}{after}", kept.join("/"))
+}
+
 /// Does `href` POSITIVELY look like a relative reference an artefact can resolve?
 ///
 /// # This is an allowlist, and the previous version's failure is why
@@ -245,6 +302,57 @@ mod tests {
             "",
         ] {
             assert_eq!(super::clipboard_destination(dropped), None, "{dropped:?}");
+        }
+    }
+
+    /// RFC 3986 § 5.4's own examples, but for the two that name a place in the page.
+    #[test]
+    fn a_relative_reference_resolves_as_the_standard_says() {
+        for (href, whole) in [
+            ("g:h", "g:h"),
+            ("g", "http://a/b/c/g"),
+            ("./g", "http://a/b/c/g"),
+            ("g/", "http://a/b/c/g/"),
+            ("/g", "http://a/g"),
+            ("//g", "http://g"),
+            ("?y", "http://a/b/c/d;p?y"),
+            ("g?y", "http://a/b/c/g?y"),
+            ("g#s", "http://a/b/c/g#s"),
+            ("g?y#s", "http://a/b/c/g?y#s"),
+            (";x", "http://a/b/c/;x"),
+            (".", "http://a/b/c/"),
+            ("./", "http://a/b/c/"),
+            ("..", "http://a/b/"),
+            ("../g", "http://a/b/g"),
+            ("../..", "http://a/"),
+            ("../../../g", "http://a/g"),
+            ("/./g", "http://a/g"),
+            ("/../g", "http://a/g"),
+            ("g..", "http://a/b/c/g.."),
+            ("./g/.", "http://a/b/c/g/"),
+            ("g/../h", "http://a/b/c/h"),
+            ("g?y/../x", "http://a/b/c/g?y/../x"),
+            ("", ""),
+            ("#s", "#s"),
+        ] {
+            assert_eq!(resolve("http://a/b/c/d;p?q", href), whole, "{href}");
+        }
+        assert_eq!(resolve("https://a", "g"), "https://a/g");
+        assert_eq!(resolve("https://a?q", "?r"), "https://a/?r");
+        assert_eq!(resolve("https://a#f/g", "h"), "https://a/h");
+        assert_eq!(resolve("not an address", "h"), "h");
+    }
+
+    /// What a browser would repair into a scheme is not mistaken for a path.
+    #[test]
+    fn resolving_a_dangerous_reference_does_not_make_it_safe() {
+        for href in [
+            "javascript:alert(1)//#x",
+            "\tjava\nscript:x",
+            "data:text/html,x",
+        ] {
+            let whole = resolve("https://a/b", href);
+            assert_eq!(clipboard_destination(&whole), None, "{href:?} -> {whole}");
         }
     }
 }

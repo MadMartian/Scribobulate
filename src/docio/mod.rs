@@ -507,21 +507,49 @@ pub(crate) async fn read_document_bytes(path: PathBuf) -> std::io::Result<Vec<u8
     .await
 }
 
-/// Read the HTML file at `path` and convert it to Markdown ([`crate::htmlimport`]), both
+/// Read the HTML file at `path` and convert it to Markdown ([`crate::docimport`]), both
 /// off the main thread. The error is the file's, the refusal its content's.
 ///
 /// Admitted like a document, but not screened for a NUL: UTF-16 is full of them, so that
 /// is asked of the decoded text.
 pub(crate) async fn import_html(
     path: PathBuf,
-) -> std::io::Result<Result<String, crate::htmlimport::Refusal>> {
+) -> std::io::Result<Result<String, crate::docimport::Refusal>> {
     off_main(move || {
         screen_name(&path).map_err(Refusal::into_io_error)?;
         let meta = std::fs::metadata(&path)?;
         if let Err(refusal) = limits::is_regular_file_within_limit(&meta) {
             return Err(Refusal::from(refusal).into_io_error());
         }
-        crate::htmlimport::convert(std::fs::read(&path)?)
+        crate::docimport::convert(std::fs::read(&path)?)
+    })
+    .await
+}
+
+/// Download the document at `address` and turn it into Markdown ([`crate::docimport`]),
+/// both off the main thread. The error is worded for the reader.
+///
+/// It holds one of this module's slots for as long as the site takes, so its caller has
+/// only one out at a time (`window::import`).
+pub(crate) async fn import_address(address: String) -> Result<(String, Option<String>), String> {
+    off_main(move || {
+        let document = crate::imagefetch::fetch_document(&address).map_err(|error| {
+            let detail = error.to_string();
+            // The client names an address it cannot parse, such as a redirect's.
+            let detail = if detail.contains("://") {
+                "a bad address"
+            } else {
+                &detail
+            };
+            log::info!("import: download failed: {detail}");
+            crate::docimport::describe_fetch_error(&error)
+        })?;
+        let name = crate::docimport::suggested_name_at(&document.address);
+        match crate::docimport::fetched(document) {
+            Ok(Ok(markdown)) => Ok((markdown, name)),
+            Ok(Err(refusal)) => Err(refusal.to_string()),
+            Err(error) => Err(error.to_string()),
+        }
     })
     .await
 }

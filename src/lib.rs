@@ -53,6 +53,7 @@ pub(crate) mod colorscheme;
 pub(crate) mod config;
 pub(crate) mod cssfrag;
 pub(crate) mod decorplan;
+pub(crate) mod docimport;
 pub(crate) mod docio;
 pub(crate) mod docref;
 pub(crate) mod export;
@@ -73,7 +74,6 @@ pub(crate) mod format;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) mod gtk_log_harness;
 pub(crate) mod htmlclip;
-pub(crate) mod htmlimport;
 pub(crate) mod icons;
 pub(crate) mod imagecache;
 /// The application's one decode choke point: sniffs

@@ -32,7 +32,7 @@ const MENU_MNEMONICS: &[(&str, &str)] = &[
     // they do not collide with Copy Full _Path one level up.
     ("Export", "_Export"), ("PDF", "_PDF"), ("HTML", "_HTML"),
     // File ▸ Import, with the same HTML in a submenu of its own.
-    ("Import", "_Import"),
+    ("Import", "_Import"), ("From URL…", "From _URL…"),
     // Edit
     ("Undo", "_Undo"), ("Redo", "_Redo"), ("Copy", "_Copy"), ("Cut", "Cu_t"),
     ("Paste", "Pa_ste"), ("Copy Document", "Copy Docu_ment"),

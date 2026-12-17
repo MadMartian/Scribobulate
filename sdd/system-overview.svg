@@ -255,5 +255,5 @@
   <text class="t grp-t" x="36" y="1205" font-size="11">Formatted clipboard — the same ExportDoc, out and back in (htmlclip.rs decides, clipboard.rs reads and writes)</text>
   <text class="lbl" x="36" y="1219" font-size="9.5"><tspan font-weight="bold">Copy</tspan> offers the Markdown and, beside it, html.rs's unthemed fragment. <tspan font-weight="bold">Paste</tspan> of another application's HTML: <tspan class="mono">htmlmark</tspan> (a workspace crate with no GTK) → Markdown at the caret,</text>
   <text class="lbl" x="36" y="1231" font-size="9.5">one undo step. Nothing is fetched or run, sizes are capped, and text alone is pasted as text. Both directions are display-free up to the clipboard itself.</text>
-  <text class="lbl" x="36" y="1243" font-size="9.5"><tspan font-weight="bold">File ▸ Import</tspan> reads an HTML file through the same crate, off the main thread (docio → htmlimport.rs), into a new unsaved document.</text>
+  <text class="lbl" x="36" y="1243" font-size="9.5"><tspan font-weight="bold">File ▸ Import</tspan> reads an HTML file or a web address through the same crate, off the main thread (docio → docimport.rs), into a new unsaved document.</text>
 </svg>

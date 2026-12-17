@@ -93,6 +93,7 @@ mod colorscheme;
 mod config;
 mod cssfrag;
 mod decorplan;
+mod docimport;
 mod docio;
 mod docref;
 mod export;
@@ -108,7 +109,6 @@ mod sourcemap;
 // nothing failing (`cargo xtask lint-references` check 4).
 mod gtk_log_harness;
 mod htmlclip;
-mod htmlimport;
 mod icons;
 mod imagecache;
 mod imagedecode;

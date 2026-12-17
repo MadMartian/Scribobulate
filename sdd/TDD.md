@@ -31,7 +31,7 @@
 | 27 | Animated images | 27.1 – 27.9 |
 | 28 | Keymaps | 28.1 – 28.6 |
 | 29 | Formatted content on the clipboard | 29.1 – 29.12 |
-| 30 | Importing a document | 30.1 – 30.6 |
+| 30 | Importing a document | 30.1 – 30.10 |
 
 ---
 
@@ -5059,7 +5059,7 @@ up doing.
 - **Then** every safe destination is kept as the page wrote it, nothing is downloaded or copied, and relative ones work once the document is saved beside the HTML file
 
 ### 30.5 An import that cannot be done says why
-- **Given** a file that cannot be read, is not HTML text, is incomplete, is too large or complex, or holds nothing Markdown can show
+- **Given** a file or an address that cannot be read or reached, is not text of a kind that can be imported, is incomplete, is too large or complex, or holds nothing Markdown can show
 - **When** the reader imports it
 - **Then** a notice gives the reason, no document is opened, and the application stays responsive throughout
 
@@ -5067,3 +5067,23 @@ up doing.
 - **Given** an HTML file in any encoding a browser understands, declared by the page or not
 - **When** it is imported
 - **Then** its text reads as it does in a browser
+
+### 30.7 A web address becomes a new Markdown document
+- **Given** the web address of a page or of a Markdown file
+- **When** the reader imports it with File ▸ Import ▸ From URL
+- **Then** it opens as a new document in front, unsaved like any imported one: a page as its Markdown equivalent, Markdown exactly as it was written
+
+### 30.8 A web page's links and images lead where they did
+- **Given** a web page whose links and images are relative to it
+- **When** it is imported from its address
+- **Then** each becomes a whole address, so it still leads to the same place, and a link to a place within the page still does that
+
+### 30.9 An address is checked as it is typed
+- **Given** the address prompt
+- **When** what is typed cannot be a web address
+- **Then** it cannot be confirmed and the reason is shown; an address typed without `https://` is accepted, as in a browser
+
+### 30.10 Only the address asked for is contacted
+- **Given** an import from a web address
+- **When** it runs
+- **Then** nothing is contacted but that address and wherever its site forwards it, within a limited time and size, and the page's images are subject to the same consent as any document's

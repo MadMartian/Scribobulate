@@ -4,6 +4,7 @@ use super::runs::{code_chars, Format, LinkBudget, LinkTo, Runs};
 use super::style::{DrawnList, Style};
 use super::tree::{Element, Node, NodeId, Tree, ROOT};
 use super::{Dropped, Options, Page, Stopped};
+use crate::destination::{clipboard_destination, is_allowed_url, resolve};
 use crate::model::{Block, ImageRef, ImageSource, Inline, ListItem, TASK_DONE, TASK_OPEN};
 use std::rc::Rc;
 
@@ -49,7 +50,7 @@ fn construct(name: &str) -> Option<Construct> {
         | "dd" | "li" | "caption" | "tr" | "td" | "th" | "summary" => C::Group,
         "" | "html" | "body" | "span" | "font" | "u" | "ins" | "small" | "big" | "abbr"
         | "label" | "time" | "picture" | "tbody" | "thead" | "tfoot" | "colgroup" | "col"
-        | "wbr" | "meta" | "link" | "source" => C::Transparent,
+        | "wbr" | "meta" | "base" | "link" | "source" => C::Transparent,
         "b" | "strong" => C::Inline(Property::Bold),
         "i" | "em" => C::Inline(Property::Italic),
         "s" | "del" | "strike" => C::Inline(Property::Struck),
@@ -98,6 +99,8 @@ pub(super) fn page(tree: &Tree, options: &Options) -> Result<Page, Stopped> {
     let mut reader = Reader {
         tree,
         options,
+        base: options.address.map(str::to_owned),
+        is_rebased: false,
         dropped: Dropped {
             opaque: tree.opaque,
             ..Dropped::default()
@@ -193,7 +196,11 @@ impl Sink {
 
 pub(super) struct Reader<'a> {
     pub(super) tree: &'a Tree,
-    pub(super) options: &'a Options,
+    pub(super) options: &'a Options<'a>,
+    /// What a relative destination is relative to, where it is to be made whole: the
+    /// page's address, or what its `<base>` says instead.
+    base: Option<String>,
+    is_rebased: bool,
     dropped: Dropped,
     generator: Option<String>,
     /// Table cells made so far, spans expanded, and lines of code in them.
@@ -208,7 +215,7 @@ impl Reader<'_> {
             match tree.node(id) {
                 Node::Text(text) => sink.runs.text(format, text),
                 Node::Element(element) if Tree::is_skipped(element) => {
-                    self.note_generator(element);
+                    self.note_head(element);
                 }
                 Node::Element(element) => self.element(element, format, sink)?,
             }
@@ -282,7 +289,7 @@ impl Reader<'_> {
                 return self.flow(children, &format, sink);
             }
             Construct::Transparent | Construct::Inline(_) => {
-                self.note_generator(element);
+                self.note_head(element);
                 return self.flow(children, &format, sink);
             }
             _ if is_code && sink.one_line => {
@@ -353,7 +360,7 @@ impl Reader<'_> {
     fn linked(&mut self, element: &Element, outer: &Format) -> Format {
         let mut format = outer.clone();
         if let Some(href) = element.attr("href") {
-            match crate::destination::clipboard_destination(href) {
+            match self.destination(href) {
                 Some(href) if href.len() <= self.options.limits.link_bytes => {
                     let title = self.title_of(element);
                     format.link = Some(Rc::new(LinkTo { href, title }));
@@ -362,6 +369,12 @@ impl Reader<'_> {
             }
         }
         format
+    }
+
+    /// `href` as it is to be written, or `None` if it may not be.
+    fn destination(&self, href: &str) -> Option<String> {
+        let whole = self.base.as_deref().map(|base| resolve(base, href));
+        clipboard_destination(whole.as_deref().unwrap_or(href))
     }
 
     /// What a link or an image says in its `title`.
@@ -376,7 +389,7 @@ impl Reader<'_> {
         let alt = one_line(element.attr("alt").unwrap_or_default());
         let source = element
             .attr("src")
-            .and_then(crate::destination::clipboard_destination)
+            .and_then(|src| self.destination(src))
             .filter(|source| source.len() <= self.options.limits.link_bytes);
         let Some(source) = source else {
             self.dropped.destinations += 1;
@@ -392,7 +405,7 @@ impl Reader<'_> {
         sink.runs.image(format, image);
     }
 
-    fn note_generator(&mut self, element: &Element) {
+    fn note_head(&mut self, element: &Element) {
         let is_generator = |e: &Element| {
             e.name == "meta"
                 && e.attr("name")
@@ -404,11 +417,19 @@ impl Reader<'_> {
             Node::Element(e) => Some(e),
             Node::Text(_) => None,
         });
-        if let Some(meta) = std::iter::once(element)
-            .chain(within)
-            .find(|e| is_generator(e))
-        {
+        let mut here = std::iter::once(element).chain(within);
+        if let Some(meta) = here.clone().find(|e| is_generator(e)) {
             self.generator = meta.attr("content").map(str::to_owned);
+        }
+        // The first `<base>` with an address is the page's only one.
+        if let (Some(address), false) = (self.options.address, self.is_rebased) {
+            if let Some(href) = here.find_map(|e| e.attr("href").filter(|_| e.name == "base")) {
+                self.is_rebased = true;
+                let base = resolve(address, href);
+                if is_allowed_url(&base) && base.len() <= self.options.limits.link_bytes {
+                    self.base = Some(base);
+                }
+            }
         }
     }
 

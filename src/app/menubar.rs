@@ -709,15 +709,16 @@ fn build_file_menu() -> Menu {
         item.set_action_and_target_value(Some("win.export"), Some(&target.target().to_variant()));
         export_menu.append_item(&item);
     }
-    // File ▸ Import ▸ { HTML }, a submenu though it has one item, because it is Export's
-    // counterpart and is where a second format would go.
+    // File ▸ Import ▸ { HTML, From URL… }, Export's counterpart and built ad-hoc as it is.
     let import_menu = Menu::new();
-    let import_html = MenuItem::new(Some(&mnem(ExportTarget::Html.label())), None);
-    import_html.set_action_and_target_value(
-        Some("win.import"),
-        Some(&crate::window::IMPORT_HTML.to_variant()),
-    );
-    import_menu.append_item(&import_html);
+    for (label, target) in [
+        (ExportTarget::Html.label(), crate::window::IMPORT_HTML),
+        ("From URL…", crate::window::IMPORT_ADDRESS),
+    ] {
+        let item = MenuItem::new(Some(&mnem(label)), None);
+        item.set_action_and_target_value(Some("win.import"), Some(&target.to_variant()));
+        import_menu.append_item(&item);
+    }
     let export_section = Menu::new();
     export_section.append_submenu(Some(&mnem("Import")), &import_menu);
     export_section.append_submenu(Some(&mnem("Export")), &export_menu);

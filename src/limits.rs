@@ -166,6 +166,11 @@ pub(crate) const MAX_CLIPBOARD_MARKDOWN_BYTES: usize = 2 * MAX_CLIPBOARD_HTML_BY
 /// page's nesting is `<div>`s that leave nothing in the document.
 pub(crate) const MAX_CLIPBOARD_HTML_DEPTH: usize = 128;
 
+/// The largest document File ▸ Import ▸ From URL downloads, in bytes. Below
+/// [`MAX_DOCUMENT_BYTES`], because a server chooses how much it sends and no page of text
+/// comes near this.
+pub(crate) const MAX_FETCHED_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
+
 /// The most elements and text runs an imported HTML file may hold. Its bytes are bounded
 /// by [`MAX_DOCUMENT_BYTES`], as is the Markdown it becomes.
 ///

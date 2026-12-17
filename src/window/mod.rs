@@ -104,7 +104,7 @@ pub(crate) use findbar::refresh_preview_find_highlight;
 pub(crate) use foldreveal::defer_with_tab;
 pub(crate) use foldsplice::splice_disclosure_in_place;
 pub(crate) use imagerefusal::install as install_image_refusal_notice;
-pub(crate) use import::HTML as IMPORT_HTML;
+pub(crate) use import::{ADDRESS as IMPORT_ADDRESS, HTML as IMPORT_HTML};
 pub(crate) use lifecycle::quit_all_windows;
 pub(crate) use outline_nav::apply_scroll_spy;
 pub(crate) use outline_nav::refresh_outline;

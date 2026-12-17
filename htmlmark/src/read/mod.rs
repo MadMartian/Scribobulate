@@ -53,8 +53,11 @@ pub struct Limits {
 
 /// What differs between one caller and another.
 #[derive(Debug, Clone, Copy)]
-pub struct Options {
+pub struct Options<'a> {
     pub limits: Limits,
+    /// Where the page came from, for a caller whose result will not stay beside it: links
+    /// and images are then written as whole addresses. `None` keeps them as written.
+    pub address: Option<&'a str>,
     /// Keep `id`s as heading ids and named positions, for a caller that wants links
     /// within the document to keep working. Those of list items and table parts are not
     /// kept.

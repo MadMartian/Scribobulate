@@ -15,6 +15,7 @@ const FRAGMENT: Options = Options {
         link_bytes: 8 * 1024,
         depth: 64,
     },
+    address: None,
     keep_ids: false,
 };
 

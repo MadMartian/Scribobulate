@@ -336,11 +336,12 @@ confident falsehood. MANUAL-TEST §A.2 and §A.3 each state their own rule.
   is justified, say why in the code.
 - **All document I/O goes through the async document-I/O module**, never on the main
   thread. Only the app's own small state files may be read synchronously.
-- **All network access goes through the one image-fetch module.** Never hand a URL to
-  GIO.
+- **All network access goes through the one fetch module** (`imagefetch`). Never hand a
+  URL to GIO.
 - **All GTK access happens on the main thread.** The app starts no threads of its own;
   off-thread work goes to GLib's pool, carries only plain owned data, and has a stated
-  concurrency bound.
+  concurrency bound. One exception: an import converts on a thread its pool job starts
+  and waits for, because the pool's stacks are too small for a deeply nested page.
 - **List styling is symmetric** across bulleted, numbered and task lists at every depth.
 - **No hard-coded styling.** Colour, typography and geometry come from the active
   theme, resolving selected theme → system theme → GTK probe. A theme chooses from a
