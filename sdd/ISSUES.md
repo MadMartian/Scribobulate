@@ -71,7 +71,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 | [Q](#q-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Production | One paragraph of many differently formatted pieces renders in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s | Low |
-| [R](#r-a-paragraph-of-several-hundred-thousand-characters-draws-as-one-unwrapped-line) | Any | Upstream | A paragraph longer than about 366 000 characters is drawn as one line, unwrapped and overprinted, with the rest of the preview blank | Medium |
+| [R](#r-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it | Low |
 | [S](#s-on-windows-pasting-a-very-large-formatted-copy-freezes-the-window-for-seconds) | Windows | Upstream | Pasting a 17.7 MB formatted copy leaves the window unresponsive for about 5.5 s before the plain-text fallback lands | Low |
 
 ## Monitored issues
@@ -723,28 +723,30 @@ same text as separate paragraphs: what is left is the toolkit laying out one ver
 then apply the tags. Whether GTK offers a cheaper exact way to apply many tags along one long
 line is unknown and goes to the researcher before any attempt.
 
-## R. A paragraph of several hundred thousand characters draws as one unwrapped line
+## R. A source line of several hundred thousand characters shows as one unwrapped line in the editor
 
-**Severity**: Medium (the paragraph is unreadable in the preview; the editor and the file are
-unaffected, and nothing is lost)
+**Severity**: Low (needs one physical line of several hundred thousand characters, which a
+soft-wrapped Markdown file rarely has; the preview shows the text, and nothing is lost)
 
-**Platform**: Any. Seen on Linux (GTK 4.6.9) and macOS (GTK 4.24.1, Pango 1.58.2), in builds
-with and without the long-paragraph insertion fix, so it predates it.
+**Platform**: Any. Measured on Linux (GTK 4.6.9, GtkSourceView with word wrap); the same Pango
+limit was seen on macOS (GTK 4.24.1, Pango 1.58.2).
 
-A plain paragraph of generated lowercase words, 83 characters a line with no blank line, draws
-correctly up to 4 355 lines (about 365 800 characters) and as one line, not wrapped, with the
-glyphs overprinted and the rest of the pane blank, from 4 356 lines (bisected on macOS, both
-ways; Linux shows 4 000 lines correct and 5 000 lines broken). A different paragraph of 2.52
-million characters drew correctly on macOS, so it is not the length alone.
+Pango measures a run of text in 32-bit units of 1/1024 px, so one run wider than about 2.1
+million pixels, roughly 366 000 characters of prose, wraps round to nothing, and a wrapped
+GtkTextView draws its line as a single overprinted row. The preview cuts any line past a bound
+into chunks with an invisible tag (TECH's `renderer/` entry), so a
+long paragraph wraps there. The editor does not: a 405 000-character physical line is one 18 px
+row in it, while an 81 000-character line wraps (10 296 px). A file written as many short
+source lines, the usual shape, is unaffected in the editor.
 
-**Hypothesis, not verified**: the paragraph's unwrapped width, in Pango units (1/1024 px), passes
-2^31 at about 2.1 million pixels, which is about 366 000 characters of this text, and wraps
-round; where it lands negative the wrapping breaks. The text that drew correctly at 2.52 million
-characters would then be a width that wrapped round to a positive number. Goes to the
-researcher before any fix.
+**Fix idea**: the same tag in the editor's buffer, re-cut on the edited line after each insertion
+or deletion when that line is past the bound — about a millisecond per keystroke on such a line,
+nothing elsewhere. To settle first: whether the editor's syntax highlighting re-tagging interacts
+with it, and that applying it never enters the undo history.
 
-**Fix idea**: none chosen. Splitting a very long paragraph into several lines of the preview's
-buffer would avoid the limit but changes what copy and the source map see.
+**Not measured, same limit likely**: a table cell of several hundred thousand characters (a
+label with its own layout), one code-block line that long, and the PDF export, which lays each
+paragraph out in one layout.
 
 ## S. On Windows, pasting a very large formatted copy freezes the window for seconds
 
