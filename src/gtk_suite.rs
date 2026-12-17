@@ -108,7 +108,6 @@ mod sourcemap;
 // nothing failing (`cargo xtask lint-references` check 4).
 mod gtk_log_harness;
 mod htmlclip;
-mod htmlread;
 mod icons;
 mod imagecache;
 mod imagedecode;
@@ -123,8 +122,6 @@ mod logging;
 mod logrepeat;
 mod macwordnav;
 mod mdlanguage;
-mod mdtable;
-mod mdwrite;
 // Test-only in `lib.rs` (`#[cfg(test)]`); this root is always built `--cfg test`.
 mod memgate;
 mod notices;

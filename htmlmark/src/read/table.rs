@@ -5,7 +5,8 @@ use super::runs::Format;
 use super::style;
 use super::tree::{Element, Node, NodeId, Tree};
 use super::Stopped;
-use crate::export::{Align, Block, Inline};
+use crate::model::{Block, Inline};
+use crate::table::Align;
 
 /// The widest span a cell may claim, as HTML itself limits it.
 const MAX_COLUMN_SPAN: usize = 1000;

@@ -4,7 +4,7 @@ use super::runs::{code_chars, Format, LinkBudget, LinkTo, Runs};
 use super::style::{DrawnList, Style};
 use super::tree::{Element, Node, NodeId, Tree, ROOT};
 use super::{Dropped, Options, Page, Stopped};
-use crate::export::{Block, ImageRef, ImageSource, Inline, ListItem, TASK_DONE, TASK_OPEN};
+use crate::model::{Block, ImageRef, ImageSource, Inline, ListItem, TASK_DONE, TASK_OPEN};
 use std::rc::Rc;
 
 /// What an element becomes.
@@ -353,7 +353,7 @@ impl Reader<'_> {
     fn linked(&mut self, element: &Element, outer: &Format) -> Format {
         let mut format = outer.clone();
         if let Some(href) = element.attr("href") {
-            match crate::links::clipboard_destination(href) {
+            match crate::destination::clipboard_destination(href) {
                 Some(href) if href.len() <= self.options.limits.link_bytes => {
                     let title = self.title_of(element);
                     format.link = Some(Rc::new(LinkTo { href, title }));
@@ -376,7 +376,7 @@ impl Reader<'_> {
         let alt = one_line(element.attr("alt").unwrap_or_default());
         let source = element
             .attr("src")
-            .and_then(crate::links::clipboard_destination)
+            .and_then(crate::destination::clipboard_destination)
             .filter(|source| source.len() <= self.options.limits.link_bytes);
         let Some(source) = source else {
             self.dropped.destinations += 1;

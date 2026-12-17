@@ -21,11 +21,11 @@
 /// empty value (`open=""`) — HTML treats both as TRUE, but only [`attr`] cares which
 /// it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TagAttr {
+pub struct TagAttr {
     /// Lowercased attribute name.
-    pub(crate) name: String,
+    pub name: String,
     /// The unquoted value, or `None` for a valueless (boolean) attribute.
-    pub(crate) value: Option<String>,
+    pub value: Option<String>,
 }
 
 /// The byte index of the `>` that terminates the tag starting at `lt`, or `None` when
@@ -33,7 +33,7 @@ pub(crate) struct TagAttr {
 ///
 /// `lt` must index a `<`. Quote-aware — see the module docs for why that is the whole
 /// point of this function existing.
-pub(crate) fn tag_end(html: &str, lt: usize) -> Option<usize> {
+pub fn tag_end(html: &str, lt: usize) -> Option<usize> {
     let bytes = html.as_bytes();
     debug_assert_eq!(bytes.get(lt), Some(&b'<'), "tag_end starts at a `<`");
     let mut i = lt + 1;
@@ -64,7 +64,7 @@ pub(crate) fn tag_end(html: &str, lt: usize) -> Option<usize> {
 /// Whether `tag_lower` is a CLOSE tag, and its lowercased element name.
 ///
 /// `tag_lower` is one whole tag from `<` through `>`, already lowercased.
-pub(crate) fn tag_name(tag_lower: &str) -> (bool, &str) {
+pub fn tag_name(tag_lower: &str) -> (bool, &str) {
     let body = tag_lower.strip_prefix('<').unwrap_or(tag_lower);
     let (close, body) = match body.strip_prefix('/') {
         Some(rest) => (true, rest),
@@ -87,7 +87,7 @@ pub(crate) fn tag_name(tag_lower: &str) -> (bool, &str) {
 /// boundary rule they used to share was a substring search over the raw tag text —
 /// which reads a name out of *another attribute's quoted value* (`<details
 /// title="open">` answered `has_attr(…, "open")` with TRUE).
-pub(crate) fn attributes(tag: &str) -> Vec<TagAttr> {
+pub fn attributes(tag: &str) -> Vec<TagAttr> {
     let s = tag.strip_prefix('<').unwrap_or(tag);
     let s = s.strip_suffix('>').unwrap_or(s);
     let bytes = s.as_bytes();
@@ -168,7 +168,7 @@ fn read_value(s: &str, at: &mut usize) -> String {
 }
 
 /// The element name of a lowercased OPEN tag, or `None` for a close tag.
-pub(crate) fn element_name(tag_lower: &str) -> Option<&str> {
+pub fn element_name(tag_lower: &str) -> Option<&str> {
     match tag_name(tag_lower) {
         (false, name) => Some(name),
         (true, _) => None,
@@ -178,7 +178,7 @@ pub(crate) fn element_name(tag_lower: &str) -> Option<&str> {
 /// Extract attribute `name`'s value from one tag. `name` must be lowercase; the tag is
 /// matched case-insensitively. Returns the unquoted value, or `None` when the attribute
 /// is absent **or** carries no value.
-pub(crate) fn attr(tag: &str, name: &str) -> Option<String> {
+pub fn attr(tag: &str, name: &str) -> Option<String> {
     attributes(tag)
         .into_iter()
         .find(|a| a.name == name)
@@ -192,7 +192,7 @@ pub(crate) fn attr(tag: &str, name: &str) -> Option<String> {
 /// TRUE. That last one reads wrong and is correct: the attribute's presence is the
 /// whole signal, which is why a document cannot express "explicitly closed" and does
 /// not need to.
-pub(crate) fn has_attr(tag: &str, name: &str) -> bool {
+pub fn has_attr(tag: &str, name: &str) -> bool {
     attributes(tag).iter().any(|a| a.name == name)
 }
 

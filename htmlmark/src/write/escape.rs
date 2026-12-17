@@ -115,7 +115,7 @@ pub(super) fn heading_end(line: &str) -> String {
 /// characters and angle brackets are percent-encoded because nothing else carries them.
 pub(super) fn destination(destination: &str) -> String {
     let mut out = String::with_capacity(destination.len());
-    let balanced = crate::format::parens_balanced(destination);
+    let balanced = parens_balanced(destination);
     let mut rest = destination.chars();
     while let Some(c) = rest.next() {
         match c {
@@ -153,4 +153,26 @@ pub(super) fn title(title: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// The parentheses in `s` nest and close in order — the condition under which a bare
+/// destination may contain them.
+///
+/// **Every parenthesis counts, a backslash before one included.** `s` is a VALUE, which
+/// has no escapes; the writer then doubles a backslash before punctuation, so `x\).png`
+/// is emitted as `x\\).png`, where the `)` is bare. Treating the value's backslash as an
+/// escape here passed exactly that destination as balanced.
+pub fn parens_balanced(s: &str) -> bool {
+    let mut depth = 0usize;
+    for c in s.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => match depth.checked_sub(1) {
+                Some(d) => depth = d,
+                None => return false,
+            },
+            _ => {}
+        }
+    }
+    depth == 0
 }

@@ -1,11 +1,13 @@
 //! The contract is the round trip: what is written is read back, by the parser the
 //! preview and the export use, as the model it was written from.
 
-use super::*;
 use crate::export::{doc, html};
+use htmlmark::model::{Block, Inline, ListItem};
+use htmlmark::table::Align;
+use htmlmark::write::{self, TooLong};
 
 fn write(blocks: &[Block]) -> String {
-    super::write(blocks, usize::MAX).expect("no limit to pass")
+    write::write(blocks, usize::MAX).expect("no limit to pass")
 }
 
 /// Whether `source` holds a review annotation. Asked of the extraction itself: the model
@@ -423,7 +425,7 @@ fn writing_stops_at_its_limit() {
         blocks = vec![Block::BlockQuote(blocks)];
     }
     assert!(write(&blocks).len() > 200_000);
-    assert_eq!(super::write(&blocks, 100_000), Err(TooLong));
+    assert_eq!(write::write(&blocks, 100_000), Err(TooLong));
     // A tight item's nested lists are added up before the item is done.
     let one = Block::List {
         start: None,
@@ -436,13 +438,13 @@ fn writing_stops_at_its_limit() {
         items: vec![item(blocks)],
     }];
     let start = std::time::Instant::now();
-    assert_eq!(super::write(&list, 100_000), Err(TooLong));
+    assert_eq!(write::write(&list, 100_000), Err(TooLong));
     let took = start.elapsed();
     // Written whole first, it takes seconds and a hundred megabytes.
     assert!(took < std::time::Duration::from_secs(1), "took {took:?}");
     let short = [paragraph("abc")];
-    assert_eq!(super::write(&short, 2), Err(TooLong));
-    assert_eq!(super::write(&short, 3).as_deref(), Ok("abc"));
+    assert_eq!(write::write(&short, 2), Err(TooLong));
+    assert_eq!(write::write(&short, 3).as_deref(), Ok("abc"));
 }
 
 /// Each character shown, with the formats it is shown in.

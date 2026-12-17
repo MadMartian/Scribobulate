@@ -13,6 +13,7 @@
 //! alone once passed while every inserted path containing a space came out as literal
 //! text instead of an image.
 
+use htmlmark::write::parens_balanced;
 use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
 
 /// `[caption](url)` inline-link markup, or `[caption](url "title")` when a title is
@@ -67,28 +68,6 @@ fn markdown_destination(url: &str) -> String {
             escape_ascii_punct_after_backslash(&url, &['<', '>'])
         )
     }
-}
-
-/// The parentheses in `s` nest and close in order — the condition under which a bare
-/// destination may contain them.
-///
-/// **Every parenthesis counts, a backslash before one included.** `s` is a VALUE, which
-/// has no escapes; the writer then doubles a backslash before punctuation, so `x\).png`
-/// is emitted as `x\\).png`, where the `)` is bare. Treating the value's backslash as an
-/// escape here passed exactly that destination as balanced.
-pub(crate) fn parens_balanced(s: &str) -> bool {
-    let mut depth = 0usize;
-    for c in s.chars() {
-        match c {
-            '(' => depth += 1,
-            ')' => match depth.checked_sub(1) {
-                Some(d) => depth = d,
-                None => return false,
-            },
-            _ => {}
-        }
-    }
-    depth == 0
 }
 
 /// `s` with each char in `specials` backslash-escaped, and each backslash that

@@ -1,4 +1,5 @@
-# Two workspace members beside the app.
+# The workspace members beside the app. `richimg`, `winplace` and `htmlmark` say what they are
+# in their own manifests; the two below need explaining here.
 #
 # `gtktest/` is the registration attribute the main-thread GTK suite needs
 # (`src/gtk_suite.rs`). A proc macro has to be its own crate — it compiles for the host,
@@ -13,8 +14,8 @@
 # ordinary test cases. `gtktest` stays out because it has no tests of its own and is
 # compiled anyway, as the app's build dependency.
 [workspace]
-members = [".", "gtktest", "xtask", "richimg", "winplace"]
-default-members = [".", "xtask", "richimg", "winplace"]
+members = [".", "gtktest", "xtask", "richimg", "winplace", "htmlmark"]
+default-members = [".", "xtask", "richimg", "winplace", "htmlmark"]
 
 [package]
 name = "scribobulate"
@@ -49,6 +50,10 @@ sourceview = { package = "sourceview5", version = "0.10" }
 # the leaking loader module unreachable). `src/imagedecode` is the ONLY caller: it sniffs by content and routes
 # these three formats here instead of into the leaking gdk-pixbuf WebP path.
 richimg = { path = "richimg" }
+# HTML into the document model, and the model into Markdown: what a paste of another
+# application's HTML goes through. GTK-free. `src/export/mod.rs` re-exports its model,
+# `src/links.rs` its link gates and `src/renderer/mod.rs` its raw-HTML tokeniser.
+htmlmark = { path = "htmlmark" }
 # Each window's place on the desktop, captured into the session and restored with it
 # (size, maximized, full screen; on X11 virtual desktop, activities, monitor, position
 # and window states). `src/window/restore.rs` and `src/window/lifecycle.rs` are its only

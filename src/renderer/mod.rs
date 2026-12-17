@@ -53,7 +53,7 @@ pub(crate) mod frontmatter;
 pub(crate) mod image;
 mod normalize;
 pub(crate) mod picture;
-pub(crate) mod rawhtml;
+pub(crate) use htmlmark::rawhtml;
 mod scan;
 pub(crate) mod segments;
 pub(crate) mod start;
@@ -361,7 +361,7 @@ pub(crate) struct TableState {
     /// (`|:---|---:|:---:|`). Carried from `Tag::Table`'s payload, which the renderer
     /// used to discard — which is why the preview left-aligned every cell while the PDF
     /// and HTML exports honoured the delimiter row (Document Rendering CAM row 17).
-    pub(crate) aligns: Vec<crate::mdtable::Align>,
+    pub(crate) aligns: Vec<htmlmark::table::Align>,
     /// Index of the cell being accumulated within its row, reset at every row start.
     /// The renderer sees cells as a stream of `TableCell` events with no index of their
     /// own, so the column a cell belongs to has to be counted.

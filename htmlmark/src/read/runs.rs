@@ -5,7 +5,7 @@
 //! phrase over several elements, and nest the same emphasis two and three deep. Pieces
 //! that say the same thing merge, whatever elements said it.
 
-use crate::export::{ImageRef, Inline};
+use crate::model::{ImageRef, Inline};
 use std::cell::Cell;
 use std::rc::Rc;
 

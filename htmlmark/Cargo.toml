@@ -1,0 +1,14 @@
+# HTML in, Markdown out, through a document model both sides share. No GTK, no glib and no
+# dependency on the application, so it can be built, tested and fuzzed on its own.
+[package]
+name = "htmlmark"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "GTK-free HTML to Markdown converter: untrusted HTML into a document model, and the model into Markdown"
+
+[dependencies]
+# The version the application reads Markdown with: the writer's escaping answers to that
+# parser, and the reader decodes character references through it.
+pulldown-cmark = "0.13"

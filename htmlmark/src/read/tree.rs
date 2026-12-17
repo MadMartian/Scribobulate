@@ -6,7 +6,7 @@
 use super::entities::References;
 use super::style::{self, Style};
 use super::{Limits, Stopped};
-use crate::renderer::rawhtml::{self, RawHtml, RawItem, TagKind};
+use crate::rawhtml::{self, RawHtml, RawItem, TagKind};
 use std::borrow::Cow;
 
 /// An index into [`Tree::nodes`].

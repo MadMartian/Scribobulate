@@ -184,7 +184,7 @@ impl Renderer {
                 if let Some(ts) = &mut self.table {
                     ts.in_cell = false;
                     // What the delimiter row said about THIS cell's column.
-                    let align = crate::mdtable::column_align(&ts.aligns, ts.col);
+                    let align = htmlmark::table::column_align(&ts.aligns, ts.col);
                     // Table-cell annotation: paint CriticMarkup claim highlights into the cell label.
                     if !self.ann_highlights.is_empty() {
                         ts.cell_markup = Self::finalize_cell_markup(
