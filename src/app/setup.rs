@@ -160,6 +160,9 @@ fn on_startup(app: &Application) {
     // Win32 input method removes its message filter while it still can. Before any
     // window, so every teardown is covered.
     crate::focusrelease::install();
+    // Gives up the input grab of a menu closed while it was opening, which would otherwise
+    // swallow every click in the application. Before any window, so every menu is covered.
+    crate::grabrelease::install();
     #[cfg(windows)]
     crate::platform::win32::track_system_dark_mode();
     add_new_action(app);

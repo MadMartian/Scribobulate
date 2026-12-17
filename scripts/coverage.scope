@@ -134,6 +134,7 @@ src/format/list.rs
 src/format/mod.rs
 src/format/quote.rs
 src/format/text.rs
+src/grabrelease.rs
 src/htmlclip.rs
 src/htmlclip/cfhtml.rs
 src/icons.rs

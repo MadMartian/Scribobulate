@@ -64,6 +64,9 @@ pub(crate) mod focusrelease;
 pub(crate) mod fold;
 pub(crate) mod forensics;
 pub(crate) mod format;
+/// Gives up the input grab of a popover closed while it was opening, which would otherwise
+/// swallow every click in the application.
+pub(crate) mod grabrelease;
 /// Test-only. The GTK test harnesses' own collapsing glib log writer (TDD
 /// 21.13) — installed once for both the libtest lib harness and
 /// `gtk_suite.rs`'s main-thread runner. See the module's own rustdoc for the
