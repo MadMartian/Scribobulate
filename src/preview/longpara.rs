@@ -1,5 +1,5 @@
 //! **A long paragraph renders in time linear in its length, and gathering its pieces
-//! changes nothing a render produces** (the renderer's `pending` module).
+//! changes nothing a render produces** (TDD 6.14; the renderer's `pending` module).
 //!
 //! Test-only, and carrying `gtk-integration-tests` because a render needs a
 //! `GtkTextBuffer`. Its own module because `build.rs` is far past the file-size soft

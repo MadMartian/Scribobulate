@@ -7,7 +7,7 @@
 | 3 | Live reload (external edits) | 3.1 – 3.6 |
 | 4 | Editing & saving | 4.1 – 4.14 |
 | 5 | Reconciliation (conflict handling) | 5.1 – 5.4 |
-| 6 | Resource footprint (viability gate) | 6.1 – 6.10 |
+| 6 | Resource footprint (viability gate) | 6.1 – 6.14 |
 | 7 | Window & layout | 7.0b – 7.30 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.42 |
@@ -1041,6 +1041,13 @@
 - **And** every widget of a closed window, and its editor's buffer with the document's text, is gone once the application has dropped its references and the main loop has drained — the only survivors allowed are the toolkit's own (GTK's shared tooltip window), named in the test so the list can only shrink. A survivor is reported by type, which names the root a leaked subtree hangs from
 - **And** the cycle is the application's own: the window is built by the production path and ended by the production close
 - **Evidence, recorded here for the same reason as 6.9's**: a window kept about 0.6 MB per cycle with no plateau over 80 cycles, which 6.6–6.10 could not see because no render repeats a retention owned by a window. Three independent retentions were found by weak reference and each, reintroduced on its own, reddens the finalization half: the editor Annotate card and the find bar each had a closure, reached from widgets inside them, that owned the widget it hid, stranding the card and the bar with the editor they point at; and a tab's editor never finalized because GtkSourceView 5.4.1 keeps `view → gutter → renderer → view` alive once line numbers are shown, broken by removing the line-number renderer (disposing the view instead aborts on newer GtkSourceView). A residue of about 0.14 MB per cycle (release build, 80 cycles, linear) remained and was the menu models: GTK 4.6.9 keeps every submenu model bound to a menu bar alive after its window closes (GTK4Rs/AP-387), and a valgrind run of 20 cycles showed every still-reachable block whose count equalled the cycle count to be a `GMenu`, its items or their strings. Building the File, Edit and Help menus, and the parts of View and Format no window changes, once per application and freezing them takes that to about 3 KB per cycle (80 cycles: +0.24 MB from the tenth on, against +7.9 MB before), which is what remains of the two per-window menus, View ▸ Documents and Format's insert section, and the footprint half's bound absorbs it. Edit's Select All section became a third, small per-window section later, for Focus Here's label (9.41). The finalization half cannot see a model, so a second assertion in it holds two live windows to the same File and Help submenu and the same Edit sections apart from Select All's, and a unit test holds the shared/per-window split
+
+
+### 6.14 A long paragraph draws in time that grows with its length
+- **Given** a paragraph of many thousands of lines with no blank line between them and the same formatting throughout
+- **When** the preview draws it, on opening the document or after an edit in split view
+- **Then** the time it takes grows in proportion to the paragraph's length, not with its square: doubling the paragraph roughly doubles the time, and the window is not frozen for seconds or minutes (measured on Linux, 40 000 lines: about five minutes before, a quarter of a second after)
+- **And** the preview shows exactly what it showed when the paragraph was written piece by piece — the same text, formatting, links, anchors and copy as Markdown — whether the whole document is drawn or a folded section is opened in place
 
 ---
 
