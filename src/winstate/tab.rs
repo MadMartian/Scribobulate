@@ -85,6 +85,9 @@ pub(crate) struct TabState {
     /// the file to be the one the edits were based on (`winstate::save_is_safe`). Cleared
     /// by the next load or save, which is when the tab's baseline is the file again.
     pub(crate) recovered_basis: RefCell<Option<String>>,
+    /// What to call the document when it is first saved, where it has a better name than
+    /// "untitled": an imported one has the name of the file it came from.
+    pub(crate) suggested_name: RefCell<Option<String>>,
     /// The editor view (created once, reused across mode switches).
     pub(crate) editor: sourceview::View,
     /// The editor's buffer (source of truth for in-progress edits).
@@ -747,6 +750,7 @@ impl TabState {
             path: RefCell::new(path),
             saved_baseline: RefCell::new(text.clone()),
             recovered_basis: RefCell::new(None),
+            suggested_name: RefCell::new(None),
             source: RefCell::new(text),
             editor,
             editor_buf,

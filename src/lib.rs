@@ -73,6 +73,7 @@ pub(crate) mod format;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) mod gtk_log_harness;
 pub(crate) mod htmlclip;
+pub(crate) mod htmlimport;
 pub(crate) mod icons;
 pub(crate) mod imagecache;
 /// The application's one decode choke point: sniffs

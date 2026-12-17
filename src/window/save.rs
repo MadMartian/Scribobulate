@@ -599,6 +599,7 @@ fn save_as_tab(
         .borrow()
         .as_ref()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .or_else(|| st.suggested_name.borrow().clone())
         .unwrap_or_else(|| "untitled.md".to_string());
     chooser.set_current_name(&suggested);
     // Start in the document's own directory, or the last-visited dialog dir.

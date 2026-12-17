@@ -31,6 +31,7 @@
 | 27 | Animated images | 27.1 – 27.9 |
 | 28 | Keymaps | 28.1 – 28.6 |
 | 29 | Formatted content on the clipboard | 29.1 – 29.12 |
+| 30 | Importing a document | 30.1 – 30.6 |
 
 ---
 
@@ -5032,3 +5033,37 @@ up doing.
 - **Given** a table copied from the document and pasted into a spreadsheet
 - **When** it is copied back from the spreadsheet and pasted into the editor
 - **Then** the resulting table has the same cells as the original
+
+---
+
+## 30. Importing a document
+
+### 30.1 An HTML file becomes a new Markdown document
+- **Given** an HTML file whose content Markdown can express (headings, emphasis, links, lists, tables, quotes, code, images)
+- **When** the reader imports it with File ▸ Import ▸ HTML
+- **Then** its Markdown equivalent opens as a new document in front, and neither the HTML file nor any open document is changed
+
+### 30.2 An imported document is unsaved work
+- **Given** a document just imported
+- **When** the reader closes it, or the application stops unexpectedly, before it is saved
+- **Then** it is protected as any unsaved document is: closing asks first, and a crash does not lose it
+
+### 30.3 The first save proposes the original's name and folder
+- **Given** an imported document that was never saved
+- **When** the reader saves it
+- **Then** the dialog proposes the HTML file's name with the Markdown extension, in the HTML file's folder unless another folder was chosen in a dialog since
+
+### 30.4 Links and images are kept as written
+- **Given** an HTML file that refers to images and other files
+- **When** it is imported
+- **Then** every safe destination is kept as the page wrote it, nothing is downloaded or copied, and relative ones work once the document is saved beside the HTML file
+
+### 30.5 An import that cannot be done says why
+- **Given** a file that cannot be read, is not HTML text, is incomplete, is too large or complex, or holds nothing Markdown can show
+- **When** the reader imports it
+- **Then** a notice gives the reason, no document is opened, and the application stays responsive throughout
+
+### 30.6 Text arrives in the characters its author wrote
+- **Given** an HTML file in any encoding a browser understands, declared by the page or not
+- **When** it is imported
+- **Then** its text reads as it does in a browser

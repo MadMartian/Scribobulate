@@ -709,7 +709,17 @@ fn build_file_menu() -> Menu {
         item.set_action_and_target_value(Some("win.export"), Some(&target.target().to_variant()));
         export_menu.append_item(&item);
     }
+    // File ▸ Import ▸ { HTML }, a submenu though it has one item, because it is Export's
+    // counterpart and is where a second format would go.
+    let import_menu = Menu::new();
+    let import_html = MenuItem::new(Some(&mnem(ExportTarget::Html.label())), None);
+    import_html.set_action_and_target_value(
+        Some("win.import"),
+        Some(&crate::window::IMPORT_HTML.to_variant()),
+    );
+    import_menu.append_item(&import_html);
     let export_section = Menu::new();
+    export_section.append_submenu(Some(&mnem("Import")), &import_menu);
     export_section.append_submenu(Some(&mnem("Export")), &export_menu);
     // Before the trailing Exit section, beside Rename and Close Tab.
     file_menu.insert_section((file_menu.n_items() - 1).max(0), None, &export_section);

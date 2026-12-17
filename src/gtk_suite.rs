@@ -108,6 +108,7 @@ mod sourcemap;
 // nothing failing (`cargo xtask lint-references` check 4).
 mod gtk_log_harness;
 mod htmlclip;
+mod htmlimport;
 mod icons;
 mod imagecache;
 mod imagedecode;

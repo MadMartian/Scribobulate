@@ -134,6 +134,7 @@ src/format/quote.rs
 src/format/text.rs
 src/htmlclip.rs
 src/htmlclip/cfhtml.rs
+src/htmlimport.rs
 src/icons.rs
 src/imagecache/keys.rs
 src/imagecache/mod.rs

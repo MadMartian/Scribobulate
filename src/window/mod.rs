@@ -104,6 +104,7 @@ pub(crate) use findbar::refresh_preview_find_highlight;
 pub(crate) use foldreveal::defer_with_tab;
 pub(crate) use foldsplice::splice_disclosure_in_place;
 pub(crate) use imagerefusal::install as install_image_refusal_notice;
+pub(crate) use import::HTML as IMPORT_HTML;
 pub(crate) use lifecycle::quit_all_windows;
 pub(crate) use outline_nav::apply_scroll_spy;
 pub(crate) use outline_nav::refresh_outline;
@@ -161,6 +162,7 @@ mod export_pdf;
 mod findbar;
 pub(crate) mod focushere;
 mod imagerefusal;
+mod import;
 mod lifecycle;
 mod linknav;
 mod livepreview;
@@ -578,6 +580,7 @@ fn build_window(
     // File ▸ Export. One action for both sinks, sensitivity from one gate — the same
     // single-source-of-truth shape every other command has (POLICY; ScrAP-9).
     export::register_export_action(&window);
+    import::register_import_action(&window);
     register_annotate_action(&window);
     focushere::register(&window);
     register_annotation_step_actions(&window);

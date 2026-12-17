@@ -132,6 +132,8 @@ mostly ⌘ for Ctrl on macOS — and Help ▸ Keyboard Shortcuts lists them all.
 - **Copy and paste with formatting** — copy from a document into a chat, a mail or
   a spreadsheet and tables, lists, links and emphasis arrive formatted. Paste from
   a web page or a spreadsheet and it becomes Markdown, tables included
+- **Bring a web page in** — File ▸ Import turns a saved **HTML** file into a new
+  Markdown document, and leaves the original alone
 - **Take the document with you** — File ▸ Export writes what you are reading as
   a standalone **HTML** file to share or a paginated **PDF** to keep. Images
   travel inside the file, so it still works after you send it; your annotations

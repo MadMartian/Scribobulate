@@ -507,6 +507,25 @@ pub(crate) async fn read_document_bytes(path: PathBuf) -> std::io::Result<Vec<u8
     .await
 }
 
+/// Read the HTML file at `path` and convert it to Markdown ([`crate::htmlimport`]), both
+/// off the main thread. The error is the file's, the refusal its content's.
+///
+/// Admitted like a document, but not screened for a NUL: UTF-16 is full of them, so that
+/// is asked of the decoded text.
+pub(crate) async fn import_html(
+    path: PathBuf,
+) -> std::io::Result<Result<String, crate::htmlimport::Refusal>> {
+    off_main(move || {
+        screen_name(&path).map_err(Refusal::into_io_error)?;
+        let meta = std::fs::metadata(&path)?;
+        if let Err(refusal) = limits::is_regular_file_within_limit(&meta) {
+            return Err(Refusal::from(refusal).into_io_error());
+        }
+        crate::htmlimport::convert(std::fs::read(&path)?)
+    })
+    .await
+}
+
 /// Which directory stands at `dir` — an open document's folder — asked off the main
 /// thread (`window::rewatch`). Through the same admission gate as every document read,
 /// so a folder on a hung share holds one of this application's slots rather than a
