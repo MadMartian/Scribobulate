@@ -6,6 +6,8 @@
 //! **What is imported is untrusted.** Nothing it names is fetched and none of it is
 //! logged, nor the address it came from, which may hold a secret: its host is.
 
+mod whole;
+
 use crate::imagefetch::{FetchError, FetchedDocument};
 use crate::limits::{
     IMPORT_STACK_BYTES, MAX_CLIPBOARD_LINK_BYTES, MAX_DOCUMENT_BYTES, MAX_IMPORT_HTML_DEPTH,
@@ -48,14 +50,18 @@ pub(crate) fn convert(bytes: Vec<u8>) -> std::io::Result<Result<String, Refusal>
     on_a_deep_stack(move || markdown_of(&bytes, None, None))
 }
 
-/// What an address answered with, as Markdown: as it is if it is that, converted if HTML.
+/// What an address answered with, as Markdown: converted if it is HTML, and otherwise as it
+/// is but for its links, which [`whole`] completes.
 pub(crate) fn fetched(document: FetchedDocument) -> std::io::Result<Result<String, Refusal>> {
     let Some(kind) = kind_of(&document) else {
         return Ok(Err(Refusal::WrongKind));
     };
     let charset = document.content_type.as_deref().and_then(charset_of);
     match kind {
-        Kind::Markdown => Ok(as_it_is(&document.bytes, charset)),
+        Kind::Markdown => Ok(as_it_is(&document.bytes, charset).and_then(|text| {
+            let limit = usize::try_from(MAX_DOCUMENT_BYTES).unwrap_or(usize::MAX);
+            whole::whole_links(&text, &document.address, limit).ok_or(Refusal::TooMuch)
+        })),
         Kind::Html => {
             on_a_deep_stack(move || markdown_of(&document.bytes, charset, Some(&document.address)))
         }
@@ -490,7 +496,7 @@ mod tests {
         let markdown = "\u{feff}# A\r\n\r\n[b](c.md) <b>\u{e9}</b>";
         assert_eq!(
             import("text/markdown", markdown.as_bytes()).as_deref(),
-            Ok("# A\r\n\r\n[b](c.md) <b>\u{e9}</b>")
+            Ok("# A\r\n\r\n[b](https://a.example/docs/c.md) <b>\u{e9}</b>")
         );
         assert_eq!(import("text/plain", b" \n"), Err(Refusal::Empty));
         assert_eq!(import("text/plain", b"a\0"), Err(Refusal::NotText));

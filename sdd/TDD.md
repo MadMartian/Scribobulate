@@ -5071,12 +5071,12 @@ up doing.
 ### 30.7 A web address becomes a new Markdown document
 - **Given** the web address of a page or of a Markdown file
 - **When** the reader imports it with File ▸ Import ▸ From URL
-- **Then** it opens as a new document in front, unsaved like any imported one: a page as its Markdown equivalent, Markdown exactly as it was written
+- **Then** it opens as a new document in front, unsaved like any imported one: a page as its Markdown equivalent, Markdown as it was written but for its relative links
 
-### 30.8 A web page's links and images lead where they did
-- **Given** a web page whose links and images are relative to it
+### 30.8 What is imported from an address links where it did
+- **Given** a web page or a Markdown file whose links and images are relative to it, whether written as Markdown or as HTML
 - **When** it is imported from its address
-- **Then** each becomes a whole address, so it still leads to the same place, and a link to a place within the page still does that
+- **Then** each becomes a whole address, so it still leads to the same place, and a link to a place within the page still does that; an example in a code block is left as written
 
 ### 30.9 An address is checked as it is typed
 - **Given** the address prompt

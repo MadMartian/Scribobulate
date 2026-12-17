@@ -15,6 +15,8 @@
 //! is why an apostrophe in an unquoted value (`<a href=it's>`) is ordinary text here
 //! rather than the start of a quoted run that swallows the rest of the block.
 
+use std::ops::Range;
+
 /// One attribute read off a tag: its lowercased name, and its value when it has one.
 ///
 /// `value: None` is the boolean form (`<details open>`), which is distinct from an
@@ -88,7 +90,25 @@ pub fn tag_name(tag_lower: &str) -> (bool, &str) {
 /// which reads a name out of *another attribute's quoted value* (`<details
 /// title="open">` answered `has_attr(…, "open")` with TRUE).
 pub fn attributes(tag: &str) -> Vec<TagAttr> {
+    spans(tag)
+        .into_iter()
+        .map(|(name, value)| TagAttr {
+            name,
+            value: value.map(|at| tag[at].to_owned()),
+        })
+        .collect()
+}
+
+/// Each attribute of `tag` that has a value, and where in `tag` that is, quotes left out:
+/// for a caller that rewrites one and must leave the rest of the tag as it is.
+pub fn value_spans(tag: &str) -> Vec<(String, Range<usize>)> {
+    let spans = spans(tag).into_iter();
+    spans.filter_map(|(name, at)| Some((name, at?))).collect()
+}
+
+fn spans(tag: &str) -> Vec<(String, Option<Range<usize>>)> {
     let s = tag.strip_prefix('<').unwrap_or(tag);
+    let skipped = tag.len() - s.len();
     let s = s.strip_suffix('>').unwrap_or(s);
     let bytes = s.as_bytes();
     let mut out = Vec::new();
@@ -134,36 +154,38 @@ pub fn attributes(tag: &str) -> Vec<TagAttr> {
             while j < bytes.len() && bytes[j].is_ascii_whitespace() {
                 j += 1;
             }
-            Some(read_value(s, &mut j))
+            let at = read_value(s, &mut j);
+            Some(at.start + skipped..at.end + skipped)
         } else {
             None
         };
         i = j;
-        out.push(TagAttr { name, value });
+        out.push((name, value));
     }
     out
 }
 
 /// Read one attribute value starting at `*at`, advancing `*at` past it: a quoted run
 /// up to its closing quote, or an unquoted token up to the next whitespace.
-fn read_value(s: &str, at: &mut usize) -> String {
+fn read_value(s: &str, at: &mut usize) -> Range<usize> {
     let bytes = s.as_bytes();
     match bytes.get(*at) {
         Some(&q @ (b'"' | b'\'')) => {
-            let rest = &s[*at + 1..];
-            let value = rest.split(q as char).next().unwrap_or_default();
+            let start = *at + 1;
+            let rest = &s[start..];
+            let end = start + rest.find(q as char).unwrap_or(rest.len());
             // `+1` for the closing quote, clamped for the unterminated case.
-            *at = (*at + 1 + value.len() + 1).min(s.len());
-            value.to_owned()
+            *at = (end + 1).min(s.len());
+            start..end
         }
         Some(_) => {
             let start = *at;
             while *at < bytes.len() && !bytes[*at].is_ascii_whitespace() {
                 *at += 1;
             }
-            s[start..*at].to_owned()
+            start..*at
         }
-        None => String::new(),
+        None => s.len()..s.len(),
     }
 }
 

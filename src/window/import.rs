@@ -275,7 +275,7 @@ mod gtk_integration_tests {
             ),
             (
                 format!("{markdown}/README.md"),
-                "# A\n\n[b](b)\n".to_owned(),
+                format!("# A\n\n[b]({markdown}/b)\n"),
                 "README.md",
             ),
         ] {
