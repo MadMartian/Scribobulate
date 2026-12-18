@@ -373,6 +373,11 @@ needs the progressive `set_value`-off-`notify::upper` restore, because a one-sho
 lands at the top (ScrAP-115). **That warm/fresh choice is made once inside the choke
 point, never by the call site.**
 
+**A line is a paragraph.** One that fills many screens is a single buffer line, so the
+line alone names its first row. Where width and zoom are unchanged (a reload) the
+anchor also carries how many pixels of that line are above the top edge, and the
+progressive restore waits for the line's own height before placing that depth.
+
 **The third kind breaks the line anchor, and it fails in exactly the shape this
 matrix warns about.** A line number is only a reading position while the buffer holds
 the same lines; once a fold adds or removes some, the same number names different
@@ -389,7 +394,7 @@ see.
 |---|---|---|:-:|:-:|---|
 | 1 | Zoom in / out / reset | rebuild | ✓ | ✓ | ✓ `rerender_and_restore_scroll` |
 | 2 | Live-preview re-render (editor edit) | rebuild (in-place) | — | ✓ | partial — relies on `value` survival, no explicit restore |
-| 3 | External reload — live **and** prompted | rebuild | ✓ | ✓ | ✓ `reload.rs` |
+| 3 | External reload — live **and** prompted | rebuild | ✓ | ✓ | ✓ `reload.rs` — in the preview the line **and the pixel depth into it** (`preview::lineanchor::LineAnchor`): a paragraph that fills many screens is one line, and its start alone put a reader inside a one-paragraph document back at the top (TDD 3.2). Rows 1 and 4 still carry the line alone, so a zoom or theme change inside such a paragraph returns to its first row |
 | 4 | Runtime theme switch | rebuild | — | ✓ | ✓ (reuses the reload path) |
 | 5 | View-mode switch (edit↔split↔preview) | rebuild | ✓ | ✓ | ✓ `content_reading_position` / `apply_content_reading_position` — a `readingpos::DocPosition`, which is stronger than the line anchor this row asked for: the two panes hold different text, so a line is meaningful in one and wrong in the other, whereas a document position each pane resolves for itself crosses the boundary |
 | 6 | Tab switch / deferred materialize / session restore | host | ✓ | ✓ | ✓ (materialize path) |

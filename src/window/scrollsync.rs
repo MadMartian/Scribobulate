@@ -692,7 +692,10 @@ pub(super) fn restore_editor_place(st: &TabState, place: EditorPlace) {
         clippy::disallowed_methods,
         reason = "a reading-position restore: the editor's own place re-applied over its rebuilt buffer preserves where the reader was and must not lead (Reading-Position Preservation CAM)"
     )]
-    restore_preview_scroll_to_line_fresh(&st.split.editor_scroller(), place.top_line);
+    restore_preview_scroll_to_line_fresh(
+        &st.split.editor_scroller(),
+        crate::preview::lineanchor::LineAnchor::line_start(place.top_line),
+    );
 }
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]

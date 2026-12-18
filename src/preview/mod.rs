@@ -35,6 +35,7 @@ mod css;
 mod interactions;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod itemsplittests;
+pub(crate) mod lineanchor;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod linebreaks;
 #[cfg(all(test, feature = "gtk-integration-tests"))]

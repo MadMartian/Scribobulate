@@ -44,6 +44,8 @@ mod foldsplice;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod htmlclip_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
+mod longpara_reload_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 mod menuveil_tests;
 mod outline_nav;
 #[cfg(all(test, feature = "gtk-integration-tests"))]

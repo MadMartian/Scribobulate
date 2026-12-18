@@ -186,6 +186,7 @@ src/preview/build.rs
 src/preview/cells.rs
 src/preview/css.rs
 src/preview/interactions.rs
+src/preview/lineanchor.rs
 src/preview/qdata.rs
 src/preview/render.rs
 src/preview/scroll.rs
