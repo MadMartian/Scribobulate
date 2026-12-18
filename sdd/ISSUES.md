@@ -74,7 +74,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [R](#r-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it | Low |
 | [S](#s-on-windows-pasting-a-very-large-formatted-copy-freezes-the-window-for-seconds) | Windows | Upstream | Pasting a 17.7 MB formatted copy leaves the window unresponsive for about 5.5 s before the plain-text fallback lands | Low |
 | [T](#t-an-editor-scroll-test-intermittently-finds-the-main-loop-still-busy-on-linux-ci) | Linux | Test | `codeview::gtk_integration_tests::a_scroll_mark_orphaned_by_set_buffer_is_never_resolved` failed once in the coverage leg: the main loop still had work after the test drained it | Low |
-| [U](#u-a-live-reload-returns-a-document-that-is-one-long-paragraph-to-its-top) | Linux | Production | When a document that is one very long paragraph reloads from an outside change, the preview goes back to its top instead of keeping the reading position | Low |
 
 ## Monitored issues
 
@@ -786,21 +785,6 @@ then asserts nothing is; a source that becomes ready after the loop stops spinni
 work another test left behind) would fail it. Not reproduced locally.
 
 **Tally**: 1 failure. Record each further Linux coverage-leg run of this test.
-
-## U. A live reload returns a document that is one long paragraph to its top
-
-**Severity**: Low (the reader scrolls back; needs a paragraph long enough to fill many screens,
-which the preview could not draw before release 1.2.0)
-
-**Platform**: Linux (release 1.2.0 artefact, Xvfb). Other platforms unchecked.
-
-Open a paragraph of 5 000 source lines with no blank line between them in the preview, scroll to
-its end, and append a line from a terminal: the pane says "File reloaded" and shows the top. A
-document of many short paragraphs, scrolled and appended the same way, keeps its place, as
-TDD 3.2 asks. An expanded `<details>` holding such a paragraph also comes back collapsed.
-
-**Cause, not established**: the reading position is restored by the block it lies in, and here
-the block is the whole document.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 

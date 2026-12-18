@@ -9,7 +9,7 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 2. General engineering discipline that survives deleting every Scribobulate noun? → route it to `general-engineering-principles` and cite `GEP-N` at the site. **Nothing here** either — the `**Routed**` tombstones were retired 2026-09-24 the same way as the gtk4-rs stubs.
 3. Neither — Scribobulate internals, or a non-gtk4-rs dependency (Pango, GtkSourceView, pulldown-cmark, librsvg, syntect, serde/toml, the toolchain)? → it stays here, **in ≤ 6 lines**: Symptom · Root cause · Resolution · Lesson · Scribobulate · See. Extend an existing entry rather than minting a sibling for the same root cause. Route a Pango lesson on whose API *contract* it is about, and raise it before routing.
 
-**Numbers are frozen** (check 9): never renumbered, never reused; a retired entry keeps its `## N.` heading as a landing spot. Reserved gaps — do not fill: **176–179** (Windows port; holder gone, held pending operator resolution), **186** (`feat/spelling`, inbound), **276–289** (unmerged branches). **Next free number: 386**+ (358 is in use on an unmerged branch on the `improving` remote) — check this table and announce the range you claim; never derive it from the highest heading below. (It read 354 while 354 and 355 both had bodies, so a writer who obeyed it minted a duplicate — and the same sentence forbids the one check a reader would otherwise make. Check 9 can only see a duplicate after it exists. **Check 21 now asserts the one relation the header must satisfy whatever the reserved gaps are — strictly above the highest heading present** — so this line is no longer guarded by prose alone; move it in the same change that mints.)
+**Numbers are frozen** (check 9): never renumbered, never reused; a retired entry keeps its `## N.` heading as a landing spot. Reserved gaps — do not fill: **176–179** (Windows port; holder gone, held pending operator resolution), **186** (`feat/spelling`, inbound), **276–289** (unmerged branches). **Next free number: 387**+ (358 is in use on an unmerged branch on the `improving` remote) — check this table and announce the range you claim; never derive it from the highest heading below. (It read 354 while 354 and 355 both had bodies, so a writer who obeyed it minted a duplicate — and the same sentence forbids the one check a reader would otherwise make. Check 9 can only see a duplicate after it exists. **Check 21 now asserts the one relation the header must satisfy whatever the reserved gaps are — strictly above the highest heading present** — so this line is no longer guarded by prose alone; move it in the same change that mints.)
 
 **Growth** is gated in bytes (check 11). The ratchet only tightens; consolidate in the change that trips it.
 
@@ -113,6 +113,7 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 | [383](#383-naming-a-place-inside-a-table-by-its-preview-buffer-position--every-cell-shares-the-tables-one-anchor) | Naming a place inside a table by its preview buffer position — every cell shares the table's one anchor | C |
 | [384](#384-installing-a-quarantined-macos-app-by-copying-it-from-a-script--the-copy-runs-app-translocated) | Installing a quarantined macOS app by copying it from a script — the copy runs App-Translocated | C |
 | [385](#385-proving-the-macos-md-association-with-a-finder-open-scripted-from-the-agents-shell--it-fails-on-permission-not-on-the-association) | Proving the macOS `.md` association with a Finder open scripted from the agent's shell — it fails on permission, not on the association | C |
+| [386](#386-restoring-a-reading-position-by-its-buffer-line--a-paragraph-is-one-line-however-many-screens-it-fills) | Restoring a reading position by its buffer line — a paragraph is one line however many screens it fills | C |
 
 ---
 
@@ -722,3 +723,10 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 **Resolution**: check the association with plain `open` and the LaunchServices default handler, and have the operator double-click once for the Finder route.
 **Lesson**: a scripted Finder failure on macOS is a verdict on the script's permissions, not on the app; read the error's subject before filing it as an association defect.
 **Scribobulate**: TDD §8 file association; RELEASE.md gate 9 on macOS.
+
+## 386. Restoring a reading position by its buffer line — a paragraph is one line however many screens it fills
+**Symptom**: a live reload of a document that is one 5 000-line paragraph returned the reader to the top; below other blocks, to the paragraph's first row (v1.2.0 release testing, 2026-12-17).
+**Root cause**: the reload saved the reading position as a preview buffer line, and a soft-wrapped paragraph is one buffer line; the fresh restore also treated line 0 as "already at the top", which stops being true once one line is the whole document.
+**Resolution**: hold the line plus the pixel depth into it above the viewport's top edge, placed only once the line has a height; pixels hold because a reload keeps width and zoom. Zoom, theme change and resize still restore by line alone.
+**Lesson**: a buffer line is a paragraph, not a row; any position kept as a line is per paragraph, as ScrAP-383's is per table. Kin GTK4Rs/AP-412.
+**Scribobulate**: `src/preview/lineanchor.rs` (`LineAnchor`), `src/window/reload.rs`, `src/preview/scroll.rs`; tests in `src/window/longpara_reload_tests.rs`.
