@@ -784,7 +784,7 @@ mod gtk_integration_tests {
     /// that is the read whose timing decides whether a hand-off is honest.
     ///
     /// **This is raw geometry on purpose.** `preview_top_line` prefers
-    /// `restore_target_line`, a `Cell` the restore path writes synchronously, so it
+    /// `restore_target`, a `Cell` the restore path writes synchronously, so it
     /// answers the same number from the moment a restore is *scheduled* — before any of
     /// the validation this wait exists to outlast. Polling it observes a constant.
     fn live_top_offset(st: &std::rc::Rc<crate::winstate::TabState>) -> i32 {
@@ -835,7 +835,7 @@ mod gtk_integration_tests {
     ///
     /// **And not a poll of this value either, which is the correction.** The version
     /// that replaced the fixed sleep polled `preview_top_line` for four equal readings —
-    /// but that call prefers `restore_target_line`, which the restore path writes
+    /// but that call prefers `restore_target`, which the restore path writes
     /// SYNCHRONOUSLY, so what it polled was a constant and it reached its bar on the
     /// minimum five turns every time. MEASURED on this fixture: `polls=5 stable=4
     /// converged=true` on every call, on a healthy run AND on a deliberately starved one

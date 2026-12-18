@@ -7,7 +7,7 @@ use crate::format::{self, FormatCmd};
 use crate::outline::{build_tree, extract_headings};
 use crate::outline_view::build_outline_content;
 use crate::preview::{
-    cell_search_targets, preview_top_line, re_render, refresh_annotations_in_place, render,
+    cell_search_targets, re_render, refresh_annotations_in_place, render,
     restore_preview_scroll_to_line, restore_preview_scroll_to_line_fresh,
 };
 use crate::winstate::{

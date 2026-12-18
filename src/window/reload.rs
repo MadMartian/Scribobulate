@@ -510,16 +510,16 @@ pub(crate) fn apply_external_reload(window: &ApplicationWindow, content: &str) {
             // Preservation CAM; the resize idle itself is separately cancelled when
             // `set_preview` unrealizes the old view — GTK4Rs/AP-128).
             //
-            // With the depth into that line (`preview::lineanchor`): a paragraph is one
-            // buffer line however many screens it fills, so the line alone sent a reader
-            // deep inside one back to its first row — the top, for a one-paragraph
-            // document (TDD 3.2).
+            // With the character in that line at the top edge (`preview::lineanchor`): a
+            // paragraph is one buffer line however many screens it fills, so the line
+            // alone sent a reader deep inside one back to its first row — the top, for a
+            // one-paragraph document (TDD 3.2).
             let top_line = st
                 .split
                 .preview_scroller()
                 .and_then(|sw| sw.child())
                 .and_then(|c| c.downcast::<crate::codeview::CodePreviewView>().ok())
-                .map(|v| crate::preview::lineanchor::reading_anchor(&v))
+                .map(|v| v.reading_anchor())
                 .unwrap_or(crate::preview::lineanchor::LineAnchor::line_start(0));
             let zoom = st.chrome().zoom_level.get();
             let allow_unsafe = st.allow_unsafe_images.get();

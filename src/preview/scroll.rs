@@ -165,17 +165,29 @@ pub(crate) fn preview_heading_slugs(sw: &ScrolledWindow) -> Option<HashSet<Strin
 /// `GtkTextView`.
 pub(crate) fn preview_top_line(sw: &ScrolledWindow) -> Option<i32> {
     let child = sw.child()?;
+    if let Ok(cpv) = child.clone().downcast::<CodePreviewView>() {
+        return Some(cpv.reading_line());
+    }
+    preview_reading_anchor(sw).map(LineAnchor::line)
+}
+
+/// [`preview_top_line`] with the character at the top edge in it: what a re-render puts
+/// back (`lineanchor`). Builds the top line's display, so not from `size_allocate`.
+pub(crate) fn preview_reading_anchor(sw: &ScrolledWindow) -> Option<LineAnchor> {
+    let child = sw.child()?;
     // The preview is a CodePreviewView, which tracks a rapid-zoom-robust reading
     // anchor (its live top line, or the target of a still-settling programmatic
     // scroll) — GTK4Rs/AP-14.
     if let Ok(cpv) = child.clone().downcast::<CodePreviewView>() {
-        return Some(cpv.reading_line());
+        return Some(cpv.reading_anchor());
     }
     let view = child.downcast::<TextView>().ok()?;
     // Same seam the `CodePreviewView` arm reaches through `reading_line` — a
     // hand-rolled `vadjustment().value()` + `line_at_y` answers with the buffer's
     // LAST line on a view that has not been allocated (GTK4Rs/AP-263).
-    Some(crate::saferizer::viewport::ViewportTopIter::of(&view).line())
+    Some(LineAnchor::line_start(
+        crate::saferizer::viewport::ViewportTopIter::of(&view).line(),
+    ))
 }
 
 /// Restore a `GtkTextView` scroller to an exact buffer `line`, validation-safe
@@ -412,20 +424,21 @@ fn scroll_textview_to_line(sw: &ScrolledWindow, view: &TextView, line: i32) {
 /// not a position — but 0 is scrolled to. Note the deliberately different contract
 /// of the sibling [`restore_preview_scroll_to_line_fresh`], whose view is brand-new
 /// and therefore genuinely at the top; it is not interchangeable with this one.
-pub(crate) fn restore_preview_scroll_to_line(sw: &ScrolledWindow, line: i32) {
-    let line = line.max(0);
+///
+/// `at` is a line, or a line and the character in it at the top edge (`lineanchor`):
+/// a zoom or theme change re-wraps a paragraph that fills many screens, and its first
+/// row is not where a reader inside it was.
+pub(crate) fn restore_preview_scroll_to_line(sw: &ScrolledWindow, at: impl Into<LineAnchor>) {
+    let at: LineAnchor = at.into();
+    let line = at.line().max(0);
     let Some(child) = sw.child() else { return };
     // The preview is a CodePreviewView — reuse its proven, coalesced,
     // validation-forcing scroll (GTK4Rs/AP-22), targeting the buffer offset of `line`.
     if let Ok(cpv) = child.clone().downcast::<CodePreviewView>() {
-        // A line past the end clamps to the last line, never to the top: the text a
-        // re-render restores onto can be shorter than the one the line was read from
-        // (an undo that removes the last line, with the reader parked on it).
-        let buffer = cpv.buffer();
-        let offset = buffer
-            .iter_at_line(line)
-            .unwrap_or_else(|| buffer.end_iter())
-            .offset();
+        // A line past the end clamps to the last line's start, never to the top: the
+        // text a re-render restores onto can be shorter than the one the line was read
+        // from (an undo that removes the last line, with the reader parked on it).
+        let offset = at.offset_in(&cpv.buffer());
         #[expect(
             clippy::disallowed_methods,
             reason = "the line seam, itself banned: its navigating caller is panescroll::preview_to_line, which leads first; its restoring callers preserve a place and must not lead (Reading-Position Preservation CAM)"
@@ -459,9 +472,11 @@ pub(crate) fn restore_preview_scroll_to_line(sw: &ScrolledWindow, line: i32) {
 /// (gtktextview.c:4656-4660), and this is the normal scroll path (not a
 /// pre-allocation `scroll_to_iter`), so it never re-enters GTK4Rs/AP-22.
 ///
-/// `at` carries the depth into the line as well (`lineanchor`): a paragraph long enough
-/// to fill many screens is one line, so its start alone puts a reader deep inside it back
-/// on its first row — the top, for a document that is one paragraph (TDD 3.2).
+/// `at` carries the character in the line as well (`lineanchor`): a paragraph long
+/// enough to fill many screens is one line, so its start alone puts a reader deep inside
+/// it back on its first row — the top, for a document that is one paragraph (TDD 3.2).
+/// The line is landed first, which gives every line above it its height; the character
+/// is then a near `scroll_to_mark`.
 pub(crate) fn restore_preview_scroll_to_line_fresh(sw: &ScrolledWindow, at: LineAnchor) {
     if at.line() <= 0 && at.is_line_start() {
         return;
@@ -642,7 +657,7 @@ fn restore_textview_scroll_to_line_progressive(
     FAR_RESTORE_GENERATION.set(view, generation);
     FAR_RESTORE_IN_FLIGHT.set(view, Some(anchor));
     if let Some(cpv) = view.downcast_ref::<CodePreviewView>() {
-        cpv.adopt_programmatic_target(target);
+        cpv.adopt_programmatic_target(anchor);
     }
     let iter = buffer
         .iter_at_line(target)
@@ -700,17 +715,8 @@ fn restore_textview_scroll_to_line_progressive(
         // In ADJUSTMENT space, which is buffer y plus the view's top margin: writing the
         // line's y itself parks it a margin below the top edge, one line into the
         // section above (`ViewportTopIter::value_for_top_y`).
-        // The depth into the line waits for the line's own height: until GTK has laid it
-        // out there is no row inside it to land on. Redundant today with the landing
-        // test below, which does not find the target at the top of a line of no height
-        // either (mutation-checked: removing this wait leaves the long-paragraph reload
-        // cases green); kept because that is a reading of GTK's `line_at_y`, not a
-        // contract, and landing early here would leave the reader on the line's start.
-        let (y, h) = view.line_yrange(&iter);
-        let Some(top_y) = anchor.top_y(y, h) else {
-            return false;
-        };
-        let value = ViewportTopIter::value_for_top_y(&view, top_y);
+        let (y, _) = view.line_yrange(&iter);
+        let value = ViewportTopIter::value_for_top_y(&view, y);
         crate::saferizer::scrollpos::jump(&vadj, value.clamp(0.0, max)); // NON-animating
         let (top, _) = view.line_at_y(ViewportTopIter::top_y_for_value(&view, vadj.value()));
         let landed = top.line() == target || vadj.value() >= max;
@@ -736,6 +742,16 @@ fn restore_textview_scroll_to_line_progressive(
         let settled = step();
         if settled {
             FAR_RESTORE_IN_FLIGHT.set(&view, None);
+            // The line is at the top and every line above it has its height, so the
+            // character inside it is a near scroll now, which GTK's own `scroll_to_mark`
+            // makes exactly at any width. On its idle, not here: this runs inside
+            // `size_allocate`, where finding the character's row builds the line's
+            // display (GTK4Rs/AP-22).
+            if !anchor.is_line_start() {
+                if let Some(cpv) = view.downcast_ref::<CodePreviewView>() {
+                    cpv.scroll_to_reading_anchor(anchor);
+                }
+            }
         }
         settled
     });
@@ -1120,7 +1136,7 @@ mod gtk_integration_tests {
     /// subject would have retired a live guarantee along with a dead function.
     ///
     /// `reading_line()` is the observable: `scroll_to_buffer_offset` records the
-    /// programmatic target in `restore_target_line` SYNCHRONOUSLY (only the scroll
+    /// programmatic target in `restore_target` SYNCHRONOUSLY (only the scroll
     /// itself is deferred), and `reading_line()` returns that when set. Under the
     /// unguarded routing it stays unset and `reading_line()` falls back to reading
     /// the live viewport, so the two paths return different lines — which is the

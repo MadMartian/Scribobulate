@@ -374,9 +374,15 @@ lands at the top (ScrAP-115). **That warm/fresh choice is made once inside the c
 point, never by the call site.**
 
 **A line is a paragraph.** One that fills many screens is a single buffer line, so the
-line alone names its first row. Where width and zoom are unchanged (a reload) the
-anchor also carries how many pixels of that line are above the top edge, and the
-progressive restore waits for the line's own height before placing that depth.
+line alone names its first row. So in the preview the anchor is the line **and the
+character in it at the top edge** (`preview::lineanchor::LineAnchor`), for every row
+that captures one (1, 3, 4, 7–9): a character is the one depth that means the same text
+at every width, where pixels move with a zoom or a re-wrap. The restore puts that
+character's row at the top through `scroll_to_mark`; the progressive restore first lands
+the line, so every line above it has its height, and then does the same. A hand scroll
+records the line at once and reads the character on an idle of its own, because
+`value-changed` can fire inside `size_allocate`, where finding a character builds a
+line's display (GTK4Rs/AP-22).
 
 **The third kind breaks the line anchor, and it fails in exactly the shape this
 matrix warns about.** A line number is only a reading position while the buffer holds
@@ -392,13 +398,13 @@ see.
 
 | # | Perturbing event | Kind | Editor | Preview | Status today |
 |---|---|---|:-:|:-:|---|
-| 1 | Zoom in / out / reset | rebuild | ✓ | ✓ | ✓ `rerender_and_restore_scroll` |
+| 1 | Zoom in / out / reset | rebuild | ✓ | ✓ | ✓ `rerender_and_restore_scroll`, line and character (see above) |
 | 2 | Live-preview re-render (editor edit) | rebuild (in-place) | — | ✓ | partial — relies on `value` survival, no explicit restore |
-| 3 | External reload — live **and** prompted | rebuild | ✓ | ✓ | ✓ `reload.rs` — in the preview the line **and the pixel depth into it** (`preview::lineanchor::LineAnchor`): a paragraph that fills many screens is one line, and its start alone put a reader inside a one-paragraph document back at the top (TDD 3.2). Rows 1 and 4 still carry the line alone, so a zoom or theme change inside such a paragraph returns to its first row |
-| 4 | Runtime theme switch | rebuild | — | ✓ | ✓ (reuses the reload path) |
+| 3 | External reload — live **and** prompted | rebuild | ✓ | ✓ | ✓ `reload.rs` — in the preview the line and character (see above): its start alone put a reader inside a one-paragraph document back at the top (TDD 3.2) |
+| 4 | Runtime theme switch | rebuild | — | ✓ | ✓ the active tab through row 1's `rerender_and_restore_scroll`; a background tab is re-armed and rebuilt when shown |
 | 5 | View-mode switch (edit↔split↔preview) | rebuild | ✓ | ✓ | ✓ `content_reading_position` / `apply_content_reading_position` — a `readingpos::DocPosition`, which is stronger than the line anchor this row asked for: the two panes hold different text, so a line is meaningful in one and wrong in the other, whereas a document position each pane resolves for itself crosses the boundary |
 | 6 | Tab switch / deferred materialize / session restore | host | ✓ | ✓ | ✓ (materialize path) |
-| 7 | **Horizontal resize / window maximize-restore** | geometry | ◑ | ✓ | ✓ (preview) `size_allocate` raw-width re-anchor (GTK4Rs/AP-153); editor pane not yet covered. A re-anchor that lands while a progressive restore (a reload's rebuilt view, a disclosure toggle's refill) is still travelling JOINS that restore under a new generation instead of starting a second writer (TDD 7.15, last bullet) |
+| 7 | **Horizontal resize / window maximize-restore** | geometry | ◑ | ✓ | ✓ (preview) `size_allocate` raw-width re-anchor (GTK4Rs/AP-153) to the recorded line and character; editor pane not yet covered. A re-anchor that lands while a progressive restore (a reload's rebuilt view, a disclosure toggle's refill) is still travelling JOINS that restore under a new generation instead of starting a second writer (TDD 7.15, last bullet) |
 | 8 | **Split-pane drag** (divider move → the preview pane's width changes) | geometry | ◑ | ✓ | ✓ (preview) — same re-anchor; the width key is **cause-agnostic**, so #7's fix covers this too. Live-verify pending |
 | 9 | **Sidebar toggle** (show/hide outline / annotations → the preview pane's width changes) | geometry | ◑ | ✓ | ✓ (preview) — same cause-agnostic re-anchor as #7. Live-verify pending |
 | 10 | **Crash recovery applies a snapshot** (buffer replaced with recovered content) | rebuild | n/a | n/a | n/a **by position in the lifecycle, not by exemption** — see below |

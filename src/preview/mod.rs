@@ -73,7 +73,7 @@ pub(crate) use render::{re_render, refresh_annotations_in_place, render};
 pub(crate) use scroll::restore_generation;
 pub(crate) use scroll::{
     editor_restore_in_flight, far_restore_in_flight, preview_heading_line, preview_heading_slugs,
-    preview_top_line, rejoin_far_restore, restore_preview_scroll_to_line,
+    preview_reading_anchor, preview_top_line, rejoin_far_restore, restore_preview_scroll_to_line,
     restore_preview_scroll_to_line_fresh, restore_refilled_preview_to_line,
     scroll_preview_to_fragment, scroll_preview_to_heading,
 };
