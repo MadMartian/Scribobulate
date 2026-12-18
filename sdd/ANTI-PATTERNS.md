@@ -725,8 +725,8 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 **Scribobulate**: TDD §8 file association; RELEASE.md gate 9 on macOS.
 
 ## 386. Restoring a reading position by its buffer line — a paragraph is one line however many screens it fills
-**Symptom**: a live reload of a document that is one 5 000-line paragraph returned the reader to the top; below other blocks, to the paragraph's first row (v1.2.0 release testing, 2026-12-17).
+**Symptom**: a live reload of a document that is one 5 000-line paragraph returned the reader to the top; below other blocks, to the paragraph's first row (v1.2.0 release testing, 2026-12-17); a zoom, theme change or resize did the same.
 **Root cause**: the reload saved the reading position as a preview buffer line, and a soft-wrapped paragraph is one buffer line; the fresh restore also treated line 0 as "already at the top", which stops being true once one line is the whole document.
-**Resolution**: hold the line plus the pixel depth into it above the viewport's top edge, placed only once the line has a height; pixels hold because a reload keeps width and zoom. Zoom, theme change and resize still restore by line alone.
+**Resolution**: hold the line plus the character in it at the viewport's top edge (`LineAnchor`), which names the same text at every width; reload, zoom, theme change and resize all capture and restore that one anchor through `scroll_to_mark`, the far restore landing the line first. A hand scroll reads the character on its own idle, never inside `size_allocate` (GTK4Rs/AP-22). A pixel depth was tried first and holds only while the width does.
 **Lesson**: a buffer line is a paragraph, not a row; any position kept as a line is per paragraph, as ScrAP-383's is per table. Kin GTK4Rs/AP-412.
-**Scribobulate**: `src/preview/lineanchor.rs` (`LineAnchor`), `src/window/reload.rs`, `src/preview/scroll.rs`; tests in `src/window/longpara_reload_tests.rs`.
+**Scribobulate**: `src/preview/lineanchor.rs`, `CodePreviewView::reading_anchor`/`scroll_to_reading_anchor`, `src/window/{reload,zoom}.rs`, `src/preview/scroll.rs`; tests in `src/window/longpara_reload_tests.rs`.
