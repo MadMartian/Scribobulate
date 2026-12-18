@@ -198,6 +198,10 @@ A paste also reads UTF-16 where a byte-order mark says so.
 | `☐ ` or `☑ ` | The start of a task item. A control would be dropped by most readers. |
 | `<br style="mso-data-placement:same-cell">` | A line break within a table cell. Without the style a spreadsheet starts a new row there. |
 
+Cell text is written as the document has it. A cell beginning `=`, `+`, `-` or `@` is not
+neutralised: whether a spreadsheet evaluates it as a formula is the receiving application's
+concern, not this flavour's.
+
 ## Crash-recovery swap file (`*.swap`)
 
 A **swap file** is a periodic full-content snapshot of a dirty buffer, written to
