@@ -470,6 +470,23 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 49949817513 (`master`, macOS attempt 2): pass
 - run 49955344407 (`feature/import-html`): pass
 - run 49967578479 (`merge/imports-and-menu-grab`, macOS attempt 2): pass
+- run 49977183162 (`master`): pass
+- run 50109534336 (`release/1.2.0`): pass
+- run 50131351816 (`bug/long-paragraph`): pass (the run failed on Linux)
+- run 50144697806 (`bug/long-paragraph`): pass
+- run 50161533065 (`bug/long-paragraph`, attempt 3): pass
+- run 50173553174 (`release/1.2.0`, packaging, attempt 3): pass
+- run 50176849840 (`master`): pass
+- run 50177005185 (`docs/tdd-6.15`): pass
+- run 50183080817 (`docs/tdd-6.15`): pass
+- run 50194905832 (`docs/tdd-6.15`): pass
+- run 50215308466 (`bug/reload-long-paragraph`): pass
+- run 50220516469 (`release/1.2.0`, packaging, macOS attempt 2): pass
+- run 50284773519 (`docs/retire-html-clipboard`): pass
+- run 50291246606 (`v1.2.0`, packaging): pass
+- run 50297970788 (`master`): pass
+- run 50298125132 (`chore/bump-1.2.1`, macOS attempt 4): pass
+- run 50328014586 (`master`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -547,7 +564,7 @@ full-screen window, a visible cost for a log line; it has not been tried.
 
 **Severity**: Medium (test-only in practice; each sighting costs a re-run of the gate).
 
-**Symptom**: six sightings, 2026-11-11 to 2026-12-16 (five macOS GTK 4.24.x, one Linux GTK
+**Symptom**: seven sightings, 2026-11-11 to 2026-12-18 (six macOS GTK 4.24.x, one Linux GTK
 4.6.9 coverage pass), each in an unrelated test: `GLib-GObject-CRITICAL object_ref: assertion
 '!object_already_finalized' failed`, then the child dies (signal 11, or 6 on Linux); green on
 re-run; never reproduced locally in about 2.5 hours of looping.
@@ -571,7 +588,8 @@ resource path to its own value after every case, which clears the cache and rele
 on the main thread. Probe on GTK 4.6.9, 40 simulated cases of 60 icon keys: worker-thread
 finalizes fell from 40 to 1. After 16 clean runs it recurred (run 49967578479, macOS GTK
 4.24.2, `a_window_maximized_then_unmaximized_is_saved_plain_beside_a_full_screen_sibling`),
-and the crash report holds the same two stacks as above. That case builds more than one
+and the crash report holds the same two stacks as above. It recurred again in the same case on
+2026-12-18 (run 50220516469, macOS GTK 4.24.2, packaging attempt 1). That case builds more than one
 window, so a likely reading, not measured, is that one case can overflow the LRU by itself
 where a clear between cases cannot help. The clearing stays: it narrows the window.
 
