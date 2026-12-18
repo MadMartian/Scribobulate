@@ -138,7 +138,12 @@ fn rerender_and_restore_scroll(
     // number name a DIFFERENT place in the new buffer, and the reader is thrown
     // somewhere they did not ask to be. Such a re-render goes through
     // [`RenderShape::Changed`] instead, which anchors on the source.
-    let top_line = preview_top_line(preview_sw).unwrap_or(0);
+    //
+    // The line AND the character in it at the top edge (`preview::lineanchor`): a zoom
+    // re-wraps, so a paragraph that fills many screens puts its first row — one line —
+    // nowhere near where a reader inside it was (TDD 13.7).
+    let top_line = crate::preview::preview_reading_anchor(preview_sw)
+        .unwrap_or(crate::preview::lineanchor::LineAnchor::line_start(0));
     re_render_preview(tab, preview_sw, mode, zoom, allow_unsafe);
     // Restore to the captured line — validation-safe and input-wedge-proof. The
     // sole validation force is `scroll_to_mark`'s internal `flush_scroll` inside

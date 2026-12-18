@@ -73,6 +73,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [Q](#q-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Production | One paragraph of many differently formatted pieces renders in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s | Low |
 | [R](#r-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it | Low |
 | [S](#s-on-windows-pasting-a-very-large-formatted-copy-freezes-the-window-for-seconds) | Windows | Upstream | Pasting a 17.7 MB formatted copy leaves the window unresponsive for about 5.5 s before the plain-text fallback lands | Low |
+| [T](#t-an-editor-scroll-test-intermittently-finds-the-main-loop-still-busy-on-linux-ci) | Linux | Test | `codeview::gtk_integration_tests::a_scroll_mark_orphaned_by_set_buffer_is_never_resolved` failed once in the coverage leg: the main loop still had work after the test drained it | Low |
 
 ## Monitored issues
 
@@ -715,9 +716,11 @@ holding `**bold**` and a code span:
 | 5 000 | 17.5 s |
 
 The window is unresponsive meanwhile, on opening such a file in the preview and in split view
-after each edit. A plain paragraph of 40 000 lines opens in about 7 s on Windows and 3 s on
-macOS, and in split view each keystroke still takes about 6 s there, against 0.7 s for the
-same text as separate paragraphs: what is left is the toolkit laying out one very long line.
+after each edit. A plain paragraph of 40 000 lines opens in about 8 s on Windows and 3 s on
+macOS; on Windows (GTK 4.24.1, measured by when the window's pixels settle) switching to split
+view takes about 8 s and each keystroke in split view about 7 s, against about 1.3 s and 1.7 s
+for the same text as separate paragraphs. What is left is the toolkit laying out one very long
+line.
 
 **Fix idea**: build the paragraph's text and tag ranges off the buffer, insert the text once,
 then apply the tags. Whether GTK offers a cheaper exact way to apply many tags along one long
@@ -762,6 +765,26 @@ with no HTML blocks for about 0.2 s, so the stall belongs to the HTML flavour.
 
 **Cause, inferred and not probed**: GDK-Win32 reads the whole clipboard HTML on the main thread
 before the application's capped read can refuse it.
+
+**Not reproduced since**: two runs on the release candidate the next morning, the same payload,
+answered window messages throughout (one miss at 0.17 s, as the text-only control). Whether the
+first sighting was the machine or the build is not known; a third sighting decides.
+
+## T. An editor scroll test intermittently finds the main loop still busy on Linux CI
+
+**Severity**: Low (test-only; one sighting cost a re-run of the job).
+
+**Symptom**: one sighting, 2026-12-17, the release 1.2.0 packaging dry run's Linux coverage leg
+(Ubuntu 26.04 runner, GTK 4.22.4): the test asserted "the idle queue
+must have drained within 12 iterations, or the guarded idle may still be unrun" and failed;
+3 588 other tests passed. The editor module was unchanged since the release branch was cut, and
+the same commit passed the push pipeline, so it is not the change under test.
+
+**Cause**: not established. The test spins the default main context while anything is pending,
+then asserts nothing is; a source that becomes ready after the loop stops spinning (a timer, or
+work another test left behind) would fail it. Not reproduced locally.
+
+**Tally**: 1 failure. Record each further Linux coverage-leg run of this test.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 

@@ -361,7 +361,7 @@ impl CodePreviewView {
         // target as the cached anchor and stop tracking value-changed, so this
         // scroll's own animation cannot overwrite the anchor mid-burst (GTK4Rs/AP-14).
         self.imp().user_scrolling.set(false);
-        self.imp().restore_target_line.set(Some(it.line()));
+        self.set_reading_target(crate::preview::lineanchor::LineAnchor::at(&it));
         let mark = move_or_create_mark(&buffer, OUTLINE_TARGET_MARK, &it);
         // Pair the persisted mark with its owning buffer so the deferred idle can
         // gate resolution on membership (GTK4Rs/AP-89) via the one safe path.
@@ -420,24 +420,37 @@ impl CodePreviewView {
                 return;
             }
         }
-        let line = self.reading_line();
-        if line <= 0 {
+        // The character, not only the line: the re-wrap moves a long paragraph's rows,
+        // so the line's start is somewhere else entirely for a reader inside it.
+        let at = self.recorded_reading_anchor();
+        if at.line() <= 0 && at.is_line_start() {
             return;
         }
-        let Some(it) = self.buffer().iter_at_line(line) else {
-            return;
-        };
-        self.coalesced_scroll_to_offset(it.offset());
+        self.scroll_to_reading_anchor(at);
+    }
+
+    /// Put the character `at` names at the top of the viewport, through the coalesced,
+    /// deferred `scroll_to_mark` every restore of this view uses. A reading position, not
+    /// a navigation: it leads nothing (Reading-Position Preservation CAM).
+    pub(crate) fn scroll_to_reading_anchor(&self, at: crate::preview::lineanchor::LineAnchor) {
+        self.coalesced_scroll_to_offset(at.offset_in(&self.buffer()));
     }
 
     /// Record `line` as where the reader is programmatically going, exactly as
     /// [`scroll_to_buffer_offset`](Self::scroll_to_buffer_offset) does synchronously
     /// before its deferred scroll: the cached reading line becomes the target and the
     /// view's own value-changed bookkeeping stops overwriting it mid-travel.
-    pub(crate) fn adopt_programmatic_target(&self, line: i32) {
+    pub(crate) fn adopt_programmatic_target(&self, at: crate::preview::lineanchor::LineAnchor) {
         use gtk::subclass::prelude::*;
         self.imp().user_scrolling.set(false);
-        self.imp().restore_target_line.set(Some(line));
+        self.set_reading_target(at);
+    }
+
+    /// Record `at` as where the reader is, character included.
+    pub(crate) fn set_reading_target(&self, at: crate::preview::lineanchor::LineAnchor) {
+        use gtk::subclass::prelude::*;
+        self.imp().restore_target.set(Some(at));
+        self.imp().restore_target_char_unread.set(false);
     }
 
     /// The cells of the table on buffer `line` whose row holds the scroll position, in
@@ -529,7 +542,7 @@ impl CodePreviewView {
         // Step 1: mirror scroll_to_buffer_offset's coalesced, validation-safe
         // scroll_to_mark (GTK4Rs/AP-22/GTK4Rs/AP-14/GTK4Rs/AP-89), then refine to the exact cell row.
         self.imp().user_scrolling.set(false);
-        self.imp().restore_target_line.set(Some(it.line()));
+        self.set_reading_target(crate::preview::lineanchor::LineAnchor::at(&it));
         let mark = move_or_create_mark(&buffer, OUTLINE_TARGET_MARK, &it);
         // Pair with the owning buffer for the membership-gated resolve (GTK4Rs/AP-89).
         let bmark = crate::saferizer::buffer_mark::BufferMark::new(mark, &buffer);

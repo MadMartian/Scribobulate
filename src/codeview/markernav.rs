@@ -360,9 +360,9 @@ impl CodePreviewView {
         // A programmatic scroll takes over from any hand-scrolling, and caches the target
         // as the re-anchor line (GTK4Rs/AP-14 bookkeeping, matching `scroll_to_buffer_offset`).
         self.imp().user_scrolling.set(false);
-        self.imp()
-            .restore_target_line
-            .set(Some(self.buffer().iter_at_offset(offset).line()));
+        self.set_reading_target(crate::preview::lineanchor::LineAnchor::at(
+            &self.buffer().iter_at_offset(offset),
+        ));
 
         // `add_tick_callback` takes an `Fn`, not an `FnMut`, so the convergence state
         // needs interior mutability (Cell — GTK main thread only). The callback's first

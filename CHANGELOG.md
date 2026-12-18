@@ -5,7 +5,7 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
-## v1.2.0 — 2026-12-17
+## v1.2.0 — 2026-12-18
 
 A feature release: the clipboard carries formatting both ways, and a web page, an HTML
 file or a Markdown file at a web address opens as a new document. Shortcuts are given
@@ -39,10 +39,14 @@ in their Linux and Windows form; on macOS, Ctrl becomes Cmd.
 
 - **Long paragraphs appear at once.** A paragraph of many thousands of lines with no
   blank line between them used to freeze the window for minutes (40 000 lines: about
-  five minutes); it now draws in under a second.
+  five minutes); it now opens in a few seconds.
 - **Very long paragraphs wrap.** A paragraph of several hundred thousand characters used
   to be drawn as one overprinted line with the rest of the preview blank; it now wraps
   like any other.
+- **The reading position holds inside a long paragraph.** Reloading, zooming, changing
+  the theme or resizing the window while reading deep inside a paragraph that fills many
+  screens used to jump back to the paragraph's start; it now keeps the same text at the
+  top.
 - **Linux:** a menu that closed while it was still opening, or whose window was closed
   beneath it, could leave every window unable to take a click until the app was
   restarted.

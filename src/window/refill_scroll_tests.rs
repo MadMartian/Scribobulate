@@ -182,7 +182,7 @@ fn a_refilled_restore_takes_over_the_outline_jumps_parked_scroll() {
         "the restore left the parked jump's mark where the delete dragged it"
     );
     assert_eq!(
-        crate::preview::far_restore_in_flight(&view),
+        crate::preview::far_restore_in_flight(&view).map(|a| a.line()),
         Some(reader_line),
         "the restore did not start its progressive driver"
     );

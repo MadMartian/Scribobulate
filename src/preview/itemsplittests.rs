@@ -1,4 +1,4 @@
-//! **A paragraph too long for one Pango item still wraps** (the renderer's `itemsplit`
+//! **A paragraph too long for one Pango item still wraps** (TDD 6.15; the renderer's `itemsplit`
 //! module).
 //!
 //! Test-only, and carrying `gtk-integration-tests` because the observable is a laid-out

@@ -1,0 +1,146 @@
+//! Where inside a buffer line the reader is — the reading position every rebuild or
+//! re-wrap of the preview puts back (Reading-Position Preservation CAM): a reload, a
+//! zoom, a theme change and a resize alike.
+//!
+//! A buffer line is a paragraph, and one that fills many screens is still one line, so a
+//! position held as a line alone names the paragraph's first row: a reader deep inside a
+//! one-paragraph document went back to the top (TDD 3.2, 13.7). A [`LineAnchor`] adds
+//! the CHARACTER at the viewport's top edge, as an offset into that line.
+//!
+//! **A character, not pixels or a fraction**, because it is the one depth that means the
+//! same thing at every width: zoom and resize re-wrap the line, so a pixel depth names
+//! other text, and a fraction of the line's height drifts by up to a row on every reload
+//! that appends to the paragraph, accumulating while a log grows. A restore puts the
+//! character's display row at the top, through GTK's own `scroll_to_mark`, so it is exact
+//! to a row whatever the width.
+
+use gtk::prelude::*;
+
+/// A buffer line, and how many characters into it the viewport's top edge sits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LineAnchor {
+    line: i32,
+    offset: i32,
+}
+
+impl LineAnchor {
+    /// The first character of `line`: the whole reading position for a caller that only
+    /// knows a line (a navigation to it, the editor's own place).
+    pub(crate) fn line_start(line: i32) -> Self {
+        Self { line, offset: 0 }
+    }
+
+    /// The position of `iter`.
+    pub(crate) fn at(iter: &gtk::TextIter) -> Self {
+        Self {
+            line: iter.line(),
+            offset: iter.line_offset(),
+        }
+    }
+
+    /// The buffer offset this names in `buffer`, clamped as [`Self::iter_in`] says.
+    pub(crate) fn offset_in(self, buffer: &gtk::TextBuffer) -> i32 {
+        self.iter_in(buffer).offset()
+    }
+
+    pub(crate) fn line(self) -> i32 {
+        self.line
+    }
+
+    /// Whether this names a line's first character, which a restore to the line alone
+    /// already reaches.
+    pub(crate) fn is_line_start(self) -> bool {
+        self.offset == 0
+    }
+
+    /// The `(line, offset)` this names in a buffer of `line_count` lines whose line
+    /// `line` (once clamped) is `line_len` characters long, not counting its line end.
+    /// A line past the end is the last line's start, since a depth into the line that
+    /// was there means nothing on another; an offset past the line's end is its end.
+    fn clamped(self, line_count: i32, line_len: impl Fn(i32) -> i32) -> (i32, i32) {
+        let last = (line_count - 1).max(0);
+        if self.line > last {
+            return (last, 0);
+        }
+        let line = self.line.max(0);
+        (line, self.offset.clamp(0, line_len(line).max(0)))
+    }
+
+    /// The iter this names in `buffer`, clamped as [`Self::clamped`] says.
+    pub(crate) fn iter_in(self, buffer: &gtk::TextBuffer) -> gtk::TextIter {
+        let line_len = |line: i32| {
+            buffer.iter_at_line(line).map_or(0, |start| {
+                let mut end = start;
+                if !end.ends_line() {
+                    end.forward_to_line_end();
+                }
+                end.line_offset()
+            })
+        };
+        let (line, offset) = self.clamped(buffer.line_count(), line_len);
+        buffer
+            .iter_at_line_offset(line, offset)
+            .unwrap_or_else(|| buffer.end_iter())
+    }
+}
+
+/// A bare line is its first character, so a seam can take either.
+impl From<i32> for LineAnchor {
+    fn from(line: i32) -> Self {
+        Self::line_start(line)
+    }
+}
+
+/// The character at the top edge of `view`'s viewport, read now. The start of the buffer
+/// when the view has no viewport yet (GTK4Rs/AP-263).
+///
+/// Builds the top line's display, so call it from a turn of its own or a user action —
+/// never from inside `size_allocate` or a snapshot (GTK4Rs/AP-22).
+pub(crate) fn viewport_anchor(view: &impl IsA<gtk::TextView>) -> LineAnchor {
+    let view: &gtk::TextView = view.as_ref();
+    if !crate::saferizer::viewport::has_viewport(view) {
+        return LineAnchor::line_start(0);
+    }
+    let top_y = view.visible_rect().y();
+    let (line_start, _) = view.line_at_y(top_y);
+    // The x of the line's first character: every row of a paragraph starts at the
+    // paragraph's margin, so this hits the first character of the row at the edge. A
+    // miss (the edge in the space above the first row) keeps the line's start.
+    let x = view.iter_location(&line_start).x();
+    match view.iter_at_location(x, top_y) {
+        Some(iter) if iter.line() == line_start.line() => LineAnchor::at(&iter),
+        _ => LineAnchor::at(&line_start),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn anchor(line: i32, offset: i32) -> LineAnchor {
+        LineAnchor { line, offset }
+    }
+
+    #[test]
+    fn a_position_inside_the_buffer_is_kept() {
+        assert_eq!(anchor(3, 4_400).clamped(10, |_| 90_000), (3, 4_400));
+    }
+
+    #[test]
+    fn an_offset_past_the_lines_end_is_its_end() {
+        assert_eq!(anchor(2, 500).clamped(10, |_| 40), (2, 40));
+    }
+
+    #[test]
+    fn a_line_past_the_end_is_the_last_lines_start() {
+        assert_eq!(anchor(12, 30).clamped(10, |_| 40), (9, 0));
+        assert_eq!(anchor(0, 30).clamped(0, |_| 0), (0, 0));
+    }
+
+    #[test]
+    fn only_the_first_character_is_the_line_start() {
+        assert!(LineAnchor::line_start(7).is_line_start());
+        assert!(!anchor(7, 1).is_line_start());
+        assert_eq!(LineAnchor::line_start(7).line(), 7);
+    }
+}

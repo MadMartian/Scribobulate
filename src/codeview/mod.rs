@@ -195,10 +195,21 @@ mod imp {
         /// GTK4Rs/AP-14). Tracks the user's settled top line while `user_scrolling`, and a
         /// programmatic scroll's target otherwise; `None` only before any scroll,
         /// where the live top line (line 0) is trustworthy.
-        pub(crate) restore_target_line: Cell<Option<i32>>,
+        ///
+        /// A line AND the character in it at the top edge (`preview::lineanchor`):
+        /// a paragraph that fills many screens is one line.
+        pub(crate) restore_target: Cell<Option<crate::preview::lineanchor::LineAnchor>>,
+        /// Set when a hand scroll recorded `restore_target`'s LINE but not yet the
+        /// character in it. `value-changed` can fire inside `size_allocate` (the
+        /// truncated write-back, GTK4Rs/AP-360), where finding a character builds the
+        /// line's display (GTK4Rs/AP-22), so the character is read when the anchor is
+        /// next asked for ([`CodePreviewView::reading_anchor`]) instead.
+        pub(crate) restore_target_char_unread: Cell<bool>,
+        /// Whether a read of that character is already queued.
+        pub(crate) reading_char_read_queued: Cell<bool>,
         /// True once the user has scrolled this view by hand (wheel/touchpad) and
         /// until the next programmatic scroll takes over. While set, `value-changed`
-        /// records the settled top line into `restore_target_line`, so a following
+        /// records the settled top line into `restore_target`, so a following
         /// zoom re-anchors to where the user actually left off rather than a live,
         /// mid-scroll-animation value (GTK4Rs/AP-14).
         pub(crate) user_scrolling: Cell<bool>,
@@ -420,7 +431,9 @@ mod imp {
                 #[cfg(all(test, feature = "gtk-integration-tests"))]
                 measures: Cell::new(0),
                 last_alloc_width: Cell::new(-1),
-                restore_target_line: Cell::new(None),
+                restore_target: Cell::new(None),
+                restore_target_char_unread: Cell::new(false),
+                reading_char_read_queued: Cell::new(false),
                 user_scrolling: Cell::new(false),
                 markers: RefCell::new(Vec::new()),
                 list_markers: RefCell::new(Vec::new()),
@@ -969,7 +982,7 @@ impl CodePreviewView {
     }
 
     /// Connect the vadjustment `value-changed` that records the user's settled top
-    /// line into `restore_target_line` while `user_scrolling`, and mark
+    /// line into `restore_target` while `user_scrolling`, and mark
     /// `user_scrolling` from EVERY hand-scroll input source — not just the wheel.
     /// Called once the view is inside its ScrolledWindow — from `preview::render`.
     ///
@@ -977,7 +990,7 @@ impl CodePreviewView {
     /// the SCROLLBAR thumb (or clicking its trough) and KEYBOARD scrolling
     /// (PageUp/Down, arrows, Home/End) move the vadjustment WITHOUT emitting a
     /// scroll event, so `user_scrolling` stayed false, `value-changed` ignored the
-    /// move, and `restore_target_line` kept a stale (near-top) line — a later zoom
+    /// move, and `restore_target` kept a stale (near-top) line — a later zoom
     /// re-render or reload then re-anchored there instead of where the user left off
     /// (GTK4Rs/AP-14; MANUAL-TEST 13.7 / 3.2). So hook the scrollbar and the
     /// scroll keys too. Setting `user_scrolling` liberally is safe for the
@@ -999,7 +1012,11 @@ impl CodePreviewView {
                         adj.value(),
                     );
                     let (it, _) = o.line_at_y(top_y);
-                    o.imp().restore_target_line.set(Some(it.line()));
+                    o.imp().restore_target.set(Some(
+                        crate::preview::lineanchor::LineAnchor::line_start(it.line()),
+                    ));
+                    o.imp().restore_target_char_unread.set(true);
+                    o.read_reading_char_soon();
                 }
                 // The document moved under the pointer; the hover state is derived from
                 // where the pointer is relative to the CONTENT, so it has to be re-derived
@@ -1045,8 +1062,8 @@ impl CodePreviewView {
     /// zooms hold position (GTK4Rs/AP-14).
     pub(crate) fn reading_line(&self) -> i32 {
         use gtk::subclass::prelude::*;
-        if let Some(l) = self.imp().restore_target_line.get() {
-            return l;
+        if let Some(at) = self.imp().restore_target.get() {
+            return at.line();
         }
         // Through the seam, not a hand-rolled `vadjustment().value()` +
         // `line_at_y`: that pair is answerable only once the view has been
@@ -1056,6 +1073,63 @@ impl CodePreviewView {
         // fragment-link arrival stamps a Back/Forward departure from it — so the
         // unallocated case is reached in production, not just in tests.
         crate::saferizer::viewport::ViewportTopIter::of(self).line()
+    }
+
+    /// [`Self::reading_line`] with the character in it at the top edge: the place a
+    /// rebuild or a re-wrap of the preview puts back (`preview::lineanchor`).
+    ///
+    /// The line decides, as there. The character comes from the target when a
+    /// programmatic scroll set it, and otherwise from the live viewport, read now, if it
+    /// still shows that line — a resize's transient clamp shows another, and then the
+    /// line's start is kept. Builds a line's display, so never call it from
+    /// `size_allocate` or a snapshot; [`Self::recorded_reading_anchor`] is for there.
+    pub(crate) fn reading_anchor(&self) -> crate::preview::lineanchor::LineAnchor {
+        use crate::preview::lineanchor::viewport_anchor;
+        use gtk::subclass::prelude::*;
+        let imp = self.imp();
+        match imp.restore_target.get() {
+            Some(at) if !imp.restore_target_char_unread.get() => at,
+            Some(at) => {
+                let live = viewport_anchor(self);
+                if live.line() != at.line() {
+                    return at;
+                }
+                imp.restore_target.set(Some(live));
+                imp.restore_target_char_unread.set(false);
+                live
+            }
+            None => viewport_anchor(self),
+        }
+    }
+
+    /// Read the character a hand scroll left unread, on an idle of its own: outside
+    /// `size_allocate`, and before a later resize needs it recorded. Coalesced: a burst
+    /// of scroll events queues one read.
+    fn read_reading_char_soon(&self) {
+        use gtk::subclass::prelude::*;
+        if self.imp().reading_char_read_queued.replace(true) {
+            return;
+        }
+        glib::idle_add_local_once(glib::clone!(
+            #[weak(rename_to = view)]
+            self,
+            move || {
+                view.imp().reading_char_read_queued.set(false);
+                if view.is_realized() && view.imp().restore_target_char_unread.get() {
+                    view.reading_anchor();
+                }
+            }
+        ));
+    }
+
+    /// The reading anchor as last RECORDED, reading nothing live: for the resize
+    /// re-anchor, which runs inside `size_allocate` against a viewport the re-wrap has
+    /// already moved. A hand scroll whose character was never read keeps its line's start.
+    pub(crate) fn recorded_reading_anchor(&self) -> crate::preview::lineanchor::LineAnchor {
+        use gtk::subclass::prelude::*;
+        self.imp().restore_target.get().unwrap_or_else(|| {
+            crate::preview::lineanchor::LineAnchor::line_start(self.reading_line())
+        })
     }
 
     /// Register this render's width-bounded anchored children — fixed-HEIGHT widgets

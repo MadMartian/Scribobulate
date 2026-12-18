@@ -212,7 +212,7 @@ part of row 1 is about *showing* the markup, not editing it.
 | 2 | Correct at top level **and** inside every container markup — table cells, block quotes, ordered/unordered list items, nested lists. **A container is not one context if it renders through more than one widget shape**: a feature built for one shape leaves the other silently inert while looking finished — enumerate the shapes and cover each, and give them one seam rather than one implementation apiece. A table cell is one shape today (a `GtkLabel`, a link-only cell included); it was two while a link-only cell was a `GtkLinkButton`, which is how find went blind to link captions. **A disclosure body is a container with two write paths**: a full render, and the fold splice's region render (`preview::splice`), which is a walk and nothing after it — so anything a full render applies AFTER its walk must also be applied over the spliced region, or it is present on arrival and gone after the first fold. The annotation highlight was such a decoration (TDD 2.26c) | GTK4Rs/AP-239; ScrAP-250 |
 | 3 | Composes with inline formatting in the same span without splitting a delimiter — **in BOTH tokenisers**: the pulldown-cmark constructs (bold/italic/inline-code/links/images) *and* the tight ones this crate scans itself (`==highlight==`, `~~strikethrough~~`, `^sup^`, `~sub~`), which reach any pulldown-driven decision as plain `Text` and are invisible to it. Applies on the **preview** path *and* the **editor** path — they balance through different code. The companion obligation is **extent**: the claim highlight must cover exactly the annotated characters even where the rendered text is shorter than its source (stripped construct markers) — body and table cell go through **one** shared mapper, so a fix cannot land on half of it | `sourcemap::wrap_span` (preview) + `sourcemap::balance_source_span` (editor); `annotate::map_cleaned_highlight_to_local` (extent, both paths); `renderer::scan_script_spans`; ScrAP-195/ScrAP-196 |
 | 4 | Fully, atomically undoable/redoable — one edit is one undo step, consistent in every mode | TDD 9.16 |
-| 5 | Copy/clipboard fidelity — selection→source mapping yields correct source text; preview copy excludes rendering artifacts. A copy offers **two** flavours, so a new construct must also have a form in the plain HTML one (`export::html`'s plain presentation), and a construct HTML can state must survive a paste: read by `htmlread`, written by `mdwrite`, and escaped there where ordinary text could be mistaken for it | `sourcemap`; GTK4Rs/AP-5; `mdwrite`'s round-trip tests; TDD §29 |
+| 5 | Copy/clipboard fidelity — selection→source mapping yields correct source text; preview copy excludes rendering artifacts. A copy offers **two** flavours, so a new construct must also have a form in the plain HTML one (`export::html`'s plain presentation), and a construct HTML can state must survive a paste: read by `htmlmark::read`, written by `htmlmark::write`, and escaped there where ordinary text could be mistaken for it | `sourcemap`; GTK4Rs/AP-5; `htmlclip`'s round-trip tests; TDD §29 |
 | 6 | Round-trips through save→reload **and** live external reload with stable on-disk syntax | TDD §3 / §5 |
 | 7 | Does not break edit↔preview scroll-sync or selection mapping | `preview::waypoints` |
 | 8 | Find/search still matches the underlying document text through the markup — **in every container context of row 2, and whatever WIDGET the feature chose to render it with.** A rendering choice decides what find can reach: text the feature puts in the buffer is found by `forward_search`, text it puts in a widget is found only by a cell walk that recognises that widget's shape, and text one level deeper (a caption inside a button) is found by neither. So a feature that renders differently in a container owes a check that its text is still findable *there* — the body case passing says nothing about it (ScrAP-250). **And** the match highlights survive every preview-rebuild boundary — theme switch, view-mode switch (edit↔split↔preview), external reload, and tab switch — because each swaps in a fresh preview buffer that carries none of the overlay, so it must be re-applied (not left bare until the next match cycle), the same re-sync `refresh_outline`/`refresh_annotations` already get | `preview::cells::cell_search_targets`; `window::refresh_preview_find_highlight`; GTK4Rs/AP-47/ScrAP-250 |
@@ -373,6 +373,17 @@ needs the progressive `set_value`-off-`notify::upper` restore, because a one-sho
 lands at the top (ScrAP-115). **That warm/fresh choice is made once inside the choke
 point, never by the call site.**
 
+**A line is a paragraph.** One that fills many screens is a single buffer line, so the
+line alone names its first row. So in the preview the anchor is the line **and the
+character in it at the top edge** (`preview::lineanchor::LineAnchor`), for every row
+that captures one (1, 3, 4, 7–9): a character is the one depth that means the same text
+at every width, where pixels move with a zoom or a re-wrap. The restore puts that
+character's row at the top through `scroll_to_mark`; the progressive restore first lands
+the line, so every line above it has its height, and then does the same. A hand scroll
+records the line at once and reads the character on an idle of its own, because
+`value-changed` can fire inside `size_allocate`, where finding a character builds a
+line's display (GTK4Rs/AP-22).
+
 **The third kind breaks the line anchor, and it fails in exactly the shape this
 matrix warns about.** A line number is only a reading position while the buffer holds
 the same lines; once a fold adds or removes some, the same number names different
@@ -387,13 +398,13 @@ see.
 
 | # | Perturbing event | Kind | Editor | Preview | Status today |
 |---|---|---|:-:|:-:|---|
-| 1 | Zoom in / out / reset | rebuild | ✓ | ✓ | ✓ `rerender_and_restore_scroll` |
+| 1 | Zoom in / out / reset | rebuild | ✓ | ✓ | ✓ `rerender_and_restore_scroll`, line and character (see above) |
 | 2 | Live-preview re-render (editor edit) | rebuild (in-place) | — | ✓ | partial — relies on `value` survival, no explicit restore |
-| 3 | External reload — live **and** prompted | rebuild | ✓ | ✓ | ✓ `reload.rs` |
-| 4 | Runtime theme switch | rebuild | — | ✓ | ✓ (reuses the reload path) |
+| 3 | External reload — live **and** prompted | rebuild | ✓ | ✓ | ✓ `reload.rs` — in the preview the line and character (see above): its start alone put a reader inside a one-paragraph document back at the top (TDD 3.2) |
+| 4 | Runtime theme switch | rebuild | — | ✓ | ✓ the active tab through row 1's `rerender_and_restore_scroll`; a background tab is re-armed and rebuilt when shown |
 | 5 | View-mode switch (edit↔split↔preview) | rebuild | ✓ | ✓ | ✓ `content_reading_position` / `apply_content_reading_position` — a `readingpos::DocPosition`, which is stronger than the line anchor this row asked for: the two panes hold different text, so a line is meaningful in one and wrong in the other, whereas a document position each pane resolves for itself crosses the boundary |
 | 6 | Tab switch / deferred materialize / session restore | host | ✓ | ✓ | ✓ (materialize path) |
-| 7 | **Horizontal resize / window maximize-restore** | geometry | ◑ | ✓ | ✓ (preview) `size_allocate` raw-width re-anchor (GTK4Rs/AP-153); editor pane not yet covered. A re-anchor that lands while a progressive restore (a reload's rebuilt view, a disclosure toggle's refill) is still travelling JOINS that restore under a new generation instead of starting a second writer (TDD 7.15, last bullet) |
+| 7 | **Horizontal resize / window maximize-restore** | geometry | ◑ | ✓ | ✓ (preview) `size_allocate` raw-width re-anchor (GTK4Rs/AP-153) to the recorded line and character; editor pane not yet covered. A re-anchor that lands while a progressive restore (a reload's rebuilt view, a disclosure toggle's refill) is still travelling JOINS that restore under a new generation instead of starting a second writer (TDD 7.15, last bullet) |
 | 8 | **Split-pane drag** (divider move → the preview pane's width changes) | geometry | ◑ | ✓ | ✓ (preview) — same re-anchor; the width key is **cause-agnostic**, so #7's fix covers this too. Live-verify pending |
 | 9 | **Sidebar toggle** (show/hide outline / annotations → the preview pane's width changes) | geometry | ◑ | ✓ | ✓ (preview) — same cause-agnostic re-anchor as #7. Live-verify pending |
 | 10 | **Crash recovery applies a snapshot** (buffer replaced with recovered content) | rebuild | n/a | n/a | n/a **by position in the lifecycle, not by exemption** — see below |
