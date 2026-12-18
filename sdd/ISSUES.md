@@ -716,9 +716,11 @@ holding `**bold**` and a code span:
 | 5 000 | 17.5 s |
 
 The window is unresponsive meanwhile, on opening such a file in the preview and in split view
-after each edit. A plain paragraph of 40 000 lines opens in about 7 s on Windows and 3 s on
-macOS, and in split view each keystroke still takes about 6 s there, against 0.7 s for the
-same text as separate paragraphs: what is left is the toolkit laying out one very long line.
+after each edit. A plain paragraph of 40 000 lines opens in about 8 s on Windows and 3 s on
+macOS; on Windows (GTK 4.24.1, measured by when the window's pixels settle) switching to split
+view takes about 8 s and each keystroke in split view about 7 s, against about 1.3 s and 1.7 s
+for the same text as separate paragraphs. What is left is the toolkit laying out one very long
+line.
 
 **Fix idea**: build the paragraph's text and tag ranges off the buffer, insert the text once,
 then apply the tags. Whether GTK offers a cheaper exact way to apply many tags along one long
@@ -763,6 +765,10 @@ with no HTML blocks for about 0.2 s, so the stall belongs to the HTML flavour.
 
 **Cause, inferred and not probed**: GDK-Win32 reads the whole clipboard HTML on the main thread
 before the application's capped read can refuse it.
+
+**Not reproduced since**: two runs on the release candidate the next morning, the same payload,
+answered window messages throughout (one miss at 0.17 s, as the text-only control). Whether the
+first sighting was the machine or the build is not known; a third sighting decides.
 
 ## T. An editor scroll test intermittently finds the main loop still busy on Linux CI
 
