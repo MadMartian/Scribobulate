@@ -32,3 +32,7 @@ ignore-transitive-dependencies = false
 
 # The crate's own workspace members are not third parties.
 private = { ignore = true }
+
+# See deny.toml's exception for the same crate.
+[spellbook]
+accepted = ["MPL-2.0"]

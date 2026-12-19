@@ -98,10 +98,10 @@ Name:           $PKG
 Version:        $VERSION
 Release:        1
 Summary:        Native Markdown viewer and editor that renders on the CPU
-# Every licence family the binary carries: the project's, the grammars' and the
-# statically linked crates'. scripts/licences.sh (pipeline step 8b) fails when the crate
-# notices carry a family this line does not name.
-License:        Apache-2.0 AND MIT AND MIT-0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND Unicode-3.0 AND CDLA-Permissive-2.0
+# Every licence family the package carries: the project's, the grammars', the statically
+# linked crates' and the spelling dictionaries' (HPND-sell-variant). scripts/licences.sh
+# (pipeline step 8b) fails when the crate notices carry a family this line does not name.
+License:        Apache-2.0 AND MIT AND MIT-0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND Unicode-3.0 AND CDLA-Permissive-2.0 AND MPL-2.0 AND Zlib AND HPND-sell-variant
 BuildArch:      $ARCH
 
 Requires:       gtk4 >= 4.6

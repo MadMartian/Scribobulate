@@ -71,7 +71,7 @@ pub(crate) use value::{
     SceneAnchor,
 };
 
-use gtk::glib;
+use crate::datapaths::SearchBases;
 use std::collections::BTreeMap;
 
 /// The shipped theme data, compiled in. This is the SAME file `packaging/linux/payload.sh`
@@ -344,68 +344,13 @@ fn assemble(found: Option<(String, std::path::PathBuf)>) -> Themes {
     themes
 }
 
-/// The directories the search path is derived from, snapshotted once.
-///
-/// **A data seam, not a trait.** `find_themes_file` used to read
-/// `config::user_config_dir()`, `glib::user_data_dir()` and `glib::system_data_dirs()`
-/// inline and take no parameters, so every rule SCHEMA states about the search path —
-/// row ordering, `$XDG_DATA_DIRS` being *iterated* rather than hard-coded to
-/// `/usr/share`, first-match-wins, the returned directory being the found file's own
-/// parent (which is the sprite origin) — was untestable. The only way to reach it was
-/// to mutate `std::env`, which is process-global and breaks `cargo test`'s
-/// parallelism: a hazard, not a test. SCHEMA records that this is not hypothetical —
-/// the ordering once made user theme overrides unreachable on Windows outright.
-///
-/// A trait object for one call site would be over-abstraction; the split that buys the
-/// tests is between *"where would I look?"* (pure, over this struct) and *"read the
-/// first one that exists"* (thin I/O).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct SearchBases {
-    /// The user's configuration directory — row 1, the override.
-    pub config: Option<std::path::PathBuf>,
-    /// The per-user data directory — row 2.
-    pub data_home: std::path::PathBuf,
-    /// The system data directories, **in order** — row 3, one candidate each.
-    pub system_dirs: Vec<std::path::PathBuf>,
-}
-
-impl SearchBases {
-    /// The bases this host actually offers.
-    ///
-    /// ⚠️ **`XDG_CONFIG_HOME` is snapshotted, never read through GLib** — see
-    /// [`load`]'s note. `XDG_DATA_HOME`/`XDG_DATA_DIRS` are untouched by that
-    /// redirect, so the GLib helpers are correct and order-independent for those.
-    fn from_env() -> SearchBases {
-        SearchBases {
-            config: crate::config::user_config_dir(),
-            data_home: glib::user_data_dir(),
-            system_dirs: glib::system_data_dirs(),
-        }
-    }
-
-    /// Every candidate path, **in search order**. Pure.
-    ///
-    /// The order is SCHEMA's three-row table: the user override first, then the
-    /// per-user install, then each system install directory in the order the platform
-    /// gave them. `system_dirs` is *iterated* and never hard-coded to `/usr/share` —
-    /// on a KDE box its first entry is `/usr/share/plasma`, so a hard-coded path works
-    /// on GNOME and fails there.
-    pub(crate) fn candidates(&self) -> Vec<std::path::PathBuf> {
-        let leaf = |dir: &std::path::Path| dir.join("scribobulate").join("themes.toml");
-        let mut paths = Vec::with_capacity(2 + self.system_dirs.len());
-        if let Some(dir) = &self.config {
-            paths.push(leaf(dir));
-        }
-        paths.push(leaf(&self.data_home));
-        paths.extend(self.system_dirs.iter().map(|d| leaf(d)));
-        paths
-    }
-}
+/// The themes file's name in each [`SearchBases`] candidate directory.
+const THEMES_FILE: &str = "themes.toml";
 
 /// Returns the file's text and the directory it was read from — sprite references
 /// resolve against that directory, never against the current working directory.
 fn find_themes_file() -> Option<(String, std::path::PathBuf)> {
-    read_first_existing(&SearchBases::from_env().candidates())
+    read_first_existing(&SearchBases::from_env().candidates(THEMES_FILE))
 }
 
 /// The thin I/O half: read the **first** candidate that exists, and report the

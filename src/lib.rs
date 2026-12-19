@@ -52,6 +52,7 @@ pub(crate) mod codeview;
 pub(crate) mod colorscheme;
 pub(crate) mod config;
 pub(crate) mod cssfrag;
+pub(crate) mod datapaths;
 pub(crate) mod decorplan;
 pub(crate) mod docimport;
 pub(crate) mod docio;
@@ -151,6 +152,7 @@ pub(crate) mod saferizer;
 pub(crate) mod session;
 pub(crate) mod sidebarfilter;
 pub(crate) mod span;
+pub(crate) mod spell;
 /// Sprite decoration: a theme naming an image file.
 pub(crate) mod sprite;
 pub(crate) mod strbound;

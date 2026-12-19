@@ -54,6 +54,7 @@
 "win.find-replace"  = ["Cmd+Option+F"]           # Find & Replace — Cmd+H hides the application. An Option chord, but on the menu bar, where AppKit matches it
 "win.find-next"     = ["Cmd+G"]                  # Find Next
 "win.find-previous" = ["Cmd+Shift+G"]            # Find Previous
+"app.spell-check"     = []                         # Check Spelling
 
 # Navigate
 "win.go-to-line"  = ["Ctrl+G"]                 # Go To Line — Control, not Command

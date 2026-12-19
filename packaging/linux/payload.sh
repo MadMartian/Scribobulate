@@ -132,6 +132,11 @@ stage_payload() {
     # route, so the three Linux routes cannot answer those three cases differently.
     find "data/sprites" -type f -exec install -Dm644 -t "$base/share/$PKG/sprites" {} +
 
+    # The spelling dictionaries (TDD 31.19): separate files on the same search path as the
+    # themes, never compiled in, so only the one in use is ever in memory. Their licence
+    # is in THIRD-PARTY-LICENSES.md (notices/40-dictionaries.md).
+    find "data/dictionaries" -type f -exec install -Dm644 -t "$base/share/$PKG/dictionaries" {} +
+
     # Third-party attribution, and it is an OBLIGATION rather than a courtesy: the
     # syntect syntax grammars reach the binary through the `two-face` crate and are
     # STATICALLY LINKED into it, under MIT/Apache-2.0/BSD-2-Clause/BSD-3-Clause — all of
@@ -179,7 +184,7 @@ stage_payload() {
         # Same intent, bounded to what this function created: the four directories it
         # owns, never their ancestors and never their unrelated siblings.
         for d in "bin" "share/applications" "share/icons/hicolor/scalable/apps" \
-                 "share/$PKG" "share/$PKG/sprites" "share/doc/$PKG" \
+                 "share/$PKG" "share/$PKG/sprites" "share/$PKG/dictionaries" "share/doc/$PKG" \
                  "share/man/man1" "share/man/man5"; do
             [ -d "$base/$d" ] && chmod 755 "$base/$d"
         done

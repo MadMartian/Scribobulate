@@ -416,6 +416,9 @@ pub fn bare_ap_citations(tree: &Tree) -> bool {
 ///
 /// `sdd/PLAN.*.md` is NOT excluded: a plan is read at the start of the work it describes,
 /// so a dead hash there is read by the one person least able to resolve it.
+///
+/// `data/dictionaries/` is excluded: third-party files delivered unmodified, whose headers
+/// name a commit of THEIR project.
 pub fn commit_hashes_cited(tree: &Tree) -> bool {
     header(
         "20",
@@ -423,7 +426,9 @@ pub fn commit_hashes_cited(tree: &Tree) -> bool {
     );
     let findings = grep(
         tree,
-        |path| path != CORPUS_FILE && path != PATTERNS_FILE,
+        |path| {
+            path != CORPUS_FILE && path != PATTERNS_FILE && !path.starts_with("data/dictionaries/")
+        },
         |line| !rx::commit_hash_citations(line).is_empty(),
     );
     if findings.is_empty() {

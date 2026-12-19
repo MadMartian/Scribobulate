@@ -34,6 +34,8 @@ member. For a stateful action the work is driven by `change-state`, not
 | `app.open` | — | — | Present the file chooser and open the chosen file. |
 | `app.quit` | — | — | Quit the application, prompting for unsaved documents. |
 | `app.play-animations` | — | `b` | Whether animated images play (TDD 27.5). |
+| `app.spell-check` | — | `b` | Whether spell checking is on (TDD §31). Never disabled: with no dictionary to use, the Language menu says why nothing is marked. |
+| `app.spell-language` | `s` | `s` | The language checked, a dictionary's tag (`en_GB`), or `""` for the system's. Radio group backing Spell Checker ▸ Language. |
 | `app.about` | — | — | Show the About dialog. |
 | `app.markdown-help` | — | — | Show the bundled Markdown reference. |
 | `app.preview-theme` | `s` | `s` | The active reading theme, identified by theme id. Radio group backing the theme menu. |
@@ -68,6 +70,9 @@ member. For a stateful action the work is driven by `change-state`, not
 | `win.focus-in-preview` | — | — | Select the editor selection's text in the preview, scroll to it and focus it, switching Edit to Preview (TDD 9.41). Enabled while the editor is on screen and holds a selection. |
 | `win.focus-here` | — | — | Ctrl+J; Edit ▸ Focus Here (relabelled "in Editor" / "in Preview" for where it leads) and the Edit toolbar's Focus Here button: runs whichever of the two above is enabled; when both are, the one leading away from the pane that last held focus (TDD 9.41). |
 | `win.change-case` | `s` | — | Recase the editor selection. Targets below. |
+| `win.spell-ignore-global` | — | — | Ignore the underlined word in every instance: the one a context menu was opened on, else the one the selection covers or the caret is in or touching. Enabled only while there is one. |
+| `win.spell-ignore-instance` | — | — | The same, in this instance only. |
+| `win.spell-ignore-available` | — | — | No effect. Enabled exactly when the two above are, so the Ignore Word submenu row greys with them. |
 | `win.insert-emoji` | — | — | Open the platform emoji chooser at the caret. |
 | `win.go-to-line` | — | — | Prompt for a line number and move the caret there. |
 | `win.format` | `s` | — | Apply a Markdown formatting command. Targets below. |
@@ -271,6 +276,59 @@ NUL (TDD 1.4a): the file is kept, not recovered and not deleted.
 
 A future version bump is readable-by-refusal: a file whose version this build does not
 understand is left untouched for the build that does.
+
+## Spelling dictionaries
+
+A dictionary is a Hunspell pair, `<tag>.aff` and `<tag>.dic`, in one folder. `<tag>` is a
+two- or three-letter language code, with a region after `_` or `-` where there is one:
+`cy`, `en_GB`, `pt-BR`. A `.dic` with no `.aff` beside it is not a dictionary. Both files
+are read in the encoding the `.aff` names on its `SET` line, Windows-1252 where it names
+none. Refused: a file many times the size of any real dictionary, a `.dic` that lists
+one word more than a thousand times, and an `.aff` with a conversion (`ICONV`, `OCONV`)
+or a `BREAK` list longer than in any published dictionary, or the same `BREAK` row twice.
+A dictionary that takes seconds over a word is not used again until checking is next turned
+on.
+
+Every folder below is read. Where two hold the same language, the earlier one supplies it.
+
+| Order | Folder |
+|-------|--------|
+| 1 | `${XDG_CONFIG_HOME:-~/.config}/scribobulate/dictionaries/`; on Windows `%APPDATA%\scribobulate\dictionaries\` (the reader's own) |
+| 2 | `${XDG_DATA_HOME:-~/.local/share}/scribobulate/dictionaries/` |
+| 3 | each `$XDG_DATA_DIRS` entry → `…/scribobulate/dictionaries/` (those delivered) |
+| 4 | Linux only: `/usr/share/hunspell/`, `/usr/share/myspell/dicts/` |
+
+They are looked for at startup, and again whenever spell checking is turned on or off or
+the language is changed.
+
+**Automatic** (`app.spell-language` = `""`) takes the first name GLib gives for the system's
+language and uses the dictionary with that tag; else its language alone (`fr` for `fr_CA`);
+else the language's own country (`de_DE` for `de_AT`); else none. Another region's
+dictionary is never substituted: with only `en_GB` present, `en_ZA` gets none.
+
+## Ignored words (`ignored-words.toml`)
+
+| Scope | File | Read by |
+|-------|------|---------|
+| Globally | `${XDG_CONFIG_HOME:-~/.config}/scribobulate/ignored-words.toml` (`%APPDATA%` on Windows) | every instance |
+| This instance | `ignored-words.toml` in the instance's state directory, beside its `session.toml` | that instance |
+
+A TOML table: each key is a dictionary's tag, each value a list of words ignored while
+checking with it.
+
+```toml
+en_GB = ["Scribobulate", "pango"]
+```
+
+- A word matches as written. One written wholly in small letters also matches the word
+  with a capital first letter and in capitals (`pango`, `Pango`, `PANGO`).
+- Words are stored with a straight apostrophe, each accented letter as one character, and
+  no soft hyphens. They match however the document writes them.
+- Both files are read when spell checking is turned on or its language changes. The global
+  one is read again when a window comes to the front and the file has changed since, so a
+  word another running instance ignored takes effect as the reader returns to this one.
+- A word is added to what the file holds at that moment. A file that does not parse is
+  left as it is: the word is then ignored until the application quits, and a notice says so.
 
 ## Window place in the session file (`[windows.place]`)
 

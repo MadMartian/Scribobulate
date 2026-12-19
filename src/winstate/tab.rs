@@ -31,6 +31,8 @@ pub(crate) struct TabState {
     /// Crash-recovery snapshot bookkeeping: the debounce timer, the latency cap, and the
     /// in-flight gate.
     pub(crate) swap: crate::winstate::SwapState,
+    /// Its spell checking: the underlines, and what is waiting to be checked.
+    pub(crate) spelling: crate::window::spelling::TabSpelling,
     /// `Some(ctx)` while this tab is reporting that its crash-recovery snapshots are
     /// failing — the handle for the persistent status-bar notice, and simultaneously the
     /// "am I already in the failed state?" flag.
@@ -748,6 +750,7 @@ impl TabState {
             // with the persisted one (see the field's doc for why that is safe).
             doc_id: RefCell::new(crate::swapfile::DocId::generate()),
             swap: crate::winstate::SwapState::default(),
+            spelling: Default::default(),
             swap_fail_status: Cell::new(None),
             recovered_at: Cell::new(None),
             path: RefCell::new(path),

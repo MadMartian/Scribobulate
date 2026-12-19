@@ -456,6 +456,7 @@ pub(super) fn register_editor_actions(window: &ApplicationWindow, heading_btn: &
     // Registered from its own module (`window::copylink`), which also owns the
     // one place its enabled state is computed.
     register_copy_link_action(window);
+    super::spelling::register_actions(window);
 
     let copy_document_action = SimpleAction::new("copy-document", None);
     copy_document_action.connect_activate(glib::clone!(

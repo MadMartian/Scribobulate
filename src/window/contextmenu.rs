@@ -26,7 +26,7 @@ use std::time::Instant;
 /// The document context menu's Annotate ▸ page.
 const ANNOTATE_PAGE: &str = "annotate";
 
-fn dismiss_context_popover(po: &gtk::Popover) {
+pub(super) fn dismiss_context_popover(po: &gtk::Popover) {
     let po = po.clone();
     gtk::glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
         po.popdown();
@@ -377,6 +377,141 @@ fn install_menu_body(popover: &gtk::Popover, body: &impl IsA<gtk::Widget>) {
     popover.set_child(Some(&scroller));
 }
 
+/// A context-menu row, `[label]  [dim accel hint]`, returned with its name label for the
+/// caller to fill. Text only, as the menu bar is (icons ignored, GTK4Rs/AP-11).
+pub(super) fn text_row(accel: &str) -> (gtk::Button, Label) {
+    let name_lbl = Label::new(None);
+    name_lbl.set_halign(gtk::Align::Start);
+    name_lbl.set_hexpand(true);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row.set_hexpand(true);
+    row.append(&name_lbl);
+    if !accel.is_empty() {
+        let hint = Label::new(Some(accel));
+        hint.set_halign(gtk::Align::End);
+        hint.add_css_class("dim-label");
+        hint.set_margin_start(24);
+        row.append(&hint);
+    }
+    let btn = gtk::Button::new();
+    btn.set_child(Some(&row));
+    btn.add_css_class("flat");
+    btn.set_halign(gtk::Align::Fill);
+    (btn, name_lbl)
+}
+
+/// The page Back and the Left arrow lead to from `page`: a page named `a/b` was opened
+/// from `a`, and any other from the main one.
+fn parent_page(page: &str) -> &str {
+    page.rsplit_once('/').map_or("main", |(parent, _)| parent)
+}
+
+/// A [`ContextMenu`] with submenus: a `GtkStack` holding a page for each, on the menu's
+/// one surface, rather than nested popovers (GTK4Rs/AP-69). Its bare-letter access keys
+/// are live per page, so `u` is Undo on "main" yet UPPER CASE on "change-case"
+/// (GTK4Rs/T-1).
+pub(super) struct MenuPages {
+    menu: ContextMenu,
+    stack: gtk::Stack,
+}
+
+impl MenuPages {
+    fn new(menu: ContextMenu) -> Self {
+        let stack = gtk::Stack::new();
+        stack.set_vhomogeneous(false);
+        stack.set_interpolate_size(true);
+        stack.set_transition_type(gtk::StackTransitionType::SlideLeftRight);
+        // Left is the keyboard's Back.
+        let sw = stack.downgrade();
+        let back = gtk::CallbackAction::new(move |_, _| {
+            let Some(stack) = sw.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            match stack.visible_child_name() {
+                Some(page) if page != "main" => {
+                    stack.set_visible_child_name(parent_page(&page));
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        if let Some(left) = gtk::gdk::Key::from_name("Left") {
+            let trigger = gtk::KeyvalTrigger::new(left, gtk::gdk::ModifierType::empty());
+            menu.add_shortcut(gtk::Shortcut::new(Some(trigger), Some(back)));
+        }
+        Self { menu, stack }
+    }
+
+    pub(super) fn popover(&self) -> gtk::Popover {
+        self.menu.popover.clone()
+    }
+
+    /// [`ContextMenu::add_access_key`], live only while `page` shows. The gate holds the
+    /// stack weakly: the stack owns the row, which owns the shortcut's gate.
+    pub(super) fn add_access_key(
+        &self,
+        row: &impl IsA<gtk::Widget>,
+        marked: &str,
+        page: &str,
+    ) -> String {
+        let sw = self.stack.downgrade();
+        let page = page.to_owned();
+        self.menu.add_access_key(row, marked, move || {
+            sw.upgrade()
+                .is_some_and(|s| s.visible_child_name().is_some_and(|v| v == page))
+        })
+    }
+
+    /// A row on `page`, with its access key.
+    fn keyed_row(&self, marked: &str, accel: &str, page: &str) -> gtk::Button {
+        let (btn, name_lbl) = text_row(accel);
+        name_lbl.set_markup(&self.add_access_key(&btn, marked, page));
+        btn
+    }
+
+    /// A row on `page` that opens `child`. It never dismisses the menu.
+    pub(super) fn submenu_row(&self, marked: &str, page: &str, child: &str) -> gtk::Button {
+        let row = self.keyed_row(&format!("{marked} \u{25b8}"), "", page);
+        let child = child.to_owned();
+        // Weak: the stack owns this row, so a strong clone is a cycle that keeps the whole
+        // menu body alive after every right-click (GTK4Rs/AP-63).
+        row.connect_clicked(glib::clone!(
+            #[weak(rename_to = stack)]
+            self.stack,
+            move |_| stack.set_visible_child_name(&child)
+        ));
+        row
+    }
+
+    /// Add the submenu page `page`, starting with its Back row. Back has no access key:
+    /// the Left arrow is its keyboard route.
+    pub(super) fn add_page(&self, page: &str) -> gtk::Box {
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let (back, name) = text_row("");
+        name.set_text("\u{25c0} Back");
+        let parent = parent_page(page).to_owned();
+        back.connect_clicked(glib::clone!(
+            #[weak(rename_to = stack)]
+            self.stack,
+            move |_| stack.set_visible_child_name(&parent)
+        ));
+        body.append(&back);
+        body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        self.stack.add_named(&body, Some(page));
+        body
+    }
+
+    fn open(
+        self,
+        parent: &impl IsA<gtk::Widget>,
+        at: (f64, f64),
+        on_closed: impl Fn(&gtk::Popover) + 'static,
+    ) -> gtk::Popover {
+        let Self { menu, stack } = self;
+        menu.open(parent, at, &stack, on_closed)
+    }
+}
+
 /// Attach the right-click context menu to any text view (preview GtkTextView or
 /// editor GtkSourceView).  Finds the inner GtkTextView if `container` is a
 /// GtkScrolledWindow.  Table-cell label data is read from qdata at click time so
@@ -448,35 +583,6 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
             found
         };
 
-        // Each context-menu row: [label]  [dim accel hint], returned with its name
-        // label for the caller to fill — a row with an access key gets its markup from
-        // `ContextMenu::add_access_key`, which underlines the key itself because a plain
-        // popover never gets mnemonics-visible (GTK4Rs/T-1).  Text-only matches the
-        // menu bar (icons ignored — GTK4Rs/AP-11); GtkPopoverMenu has a spurious
-        // scrollbar on 4.6, so this stays plain GtkPopover + GtkButton (ScrAP-9), and
-        // Change Case is a GtkStack page rather than a nested popover surface
-        // (GTK4Rs/AP-69).
-        let make_text_btn = |accel: &str| -> (gtk::Button, Label) {
-            let name_lbl = Label::new(None);
-            name_lbl.set_halign(gtk::Align::Start);
-            name_lbl.set_hexpand(true);
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            row.set_hexpand(true);
-            row.append(&name_lbl);
-            if !accel.is_empty() {
-                let hint = Label::new(Some(accel));
-                hint.set_halign(gtk::Align::End);
-                hint.add_css_class("dim-label");
-                hint.set_margin_start(24);
-                row.append(&hint);
-            }
-            let btn = gtk::Button::new();
-            btn.set_child(Some(&row));
-            btn.add_css_class("flat");
-            btn.set_halign(gtk::Align::Fill);
-            (btn, name_lbl)
-        };
-
         // Parented to the window's CONTENT, not the window: the release is deferred out of
         // `closed`, so on a window close it runs after the window is gone, and a
         // `GtkWindow` does not unparent children it was handed by `set_parent` — the
@@ -494,27 +600,11 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
         let menu = ContextMenu::new();
         let popover = menu.popover.clone();
 
-        // Single-surface two-page GtkStack (flat menu + Change Case submenu) and the
-        // menu's Capture/Local ShortcutController delivering bare-letter access keys —
-        // the researcher-confirmed public recipe for a non-model popover
-        // (GTK4Rs/T-1/GTK4Rs/AP-69).
-        let stack = gtk::Stack::new();
-        stack.set_vhomogeneous(false);
-        stack.set_interpolate_size(true);
-        stack.set_transition_type(gtk::StackTransitionType::SlideLeftRight);
-        // A row whose bare-letter access key is live only while `page` shows (so `u` is
-        // Undo on "main" yet UPPER CASE on "change-case"). The gate holds the stack
-        // weakly: the stack owns the row, which owns the shortcut's gate.
-        let keyed_btn = |marked: &str, accel: &str, page: &'static str| -> gtk::Button {
-            let (btn, name_lbl) = make_text_btn(accel);
-            let sw = stack.downgrade();
-            let gate = move || {
-                sw.upgrade()
-                    .is_some_and(|s| s.visible_child_name().as_deref() == Some(page))
-            };
-            name_lbl.set_markup(&menu.add_access_key(&btn, marked, gate));
-            btn
-        };
+        // One surface holding a page per submenu (`MenuPages`).
+        let pages = MenuPages::new(menu);
+        let stack = pages.stack.clone();
+        let keyed_btn =
+            |marked: &str, accel: &str, page: &str| pages.keyed_row(marked, accel, page);
 
         // Window for action-state lookups; sensitivity then mirrors the menu bar
         // automatically when actions are enabled/disabled (ScrAP-9).
@@ -530,6 +620,14 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
         if let Some(w) = win_ref.as_ref() {
             set_context_link(w, link_at_pointer(&view, x, y));
         }
+        // Likewise Ignore Word with the misspelled word under the pointer, if this pane is
+        // an editor: spelling is marked nowhere else (TDD 31.3).
+        let spell_tab = win_ref.as_ref().and_then(state).filter(|tab| {
+            tab.editor.upcast_ref::<gtk::Widget>() == view.upcast_ref::<gtk::Widget>()
+        });
+        let misspelled = spell_tab
+            .as_ref()
+            .and_then(|tab| super::spelling::menu_opening(tab, x, y));
 
         // Build buttons from EDIT_CMDS; accel hints derived at runtime via
         // accelerator_get_label so they are always platform-correct.
@@ -608,6 +706,8 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
         // ── "main" page: EDIT_CMDS rows with section separators, then the editor
         //    section (Insert Emoji + the Change Case submenu row). ──
         let main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // Added before every submenu's page: the stack slides by the order of its pages.
+        stack.add_named(&main_box, Some("main"));
         // Focus Here, beneath Select All (TDD 9.41): only the command that starts from
         // THIS pane's selection — the preview offers the editor, the editor the preview.
         let on_preview = view.is::<crate::codeview::CodePreviewView>();
@@ -650,25 +750,10 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
         // greys with them; activating the twin does nothing and `clicked` slides to the
         // page. Each item binds its action by NAME (and target), so GTK drives activation
         // AND sensitivity from the single action (POLICY SSOT / ScrAP-9).
-        let annotate_marked = format!("{} \u{25b8}", crate::app::mnem("Annotate"));
-        let annotate_btn = keyed_btn(&annotate_marked, "", "main");
+        let annotate_btn = pages.submenu_row(&crate::app::mnem("Annotate"), "main", ANNOTATE_PAGE);
         annotate_btn.set_action_name(Some(&format!("win.{}", crate::window::ANNOTATE_AVAILABLE)));
-        annotate_btn.connect_clicked(glib::clone!(
-            #[weak]
-            stack,
-            move |_| stack.set_visible_child_name(ANNOTATE_PAGE)
-        ));
         main_box.append(&annotate_btn);
-        let annotate_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let (back_btn, back_lbl) = make_text_btn("");
-        back_lbl.set_text("\u{25c0} Back");
-        back_btn.connect_clicked(glib::clone!(
-            #[weak]
-            stack,
-            move |_| stack.set_visible_child_name("main")
-        ));
-        annotate_box.append(&back_btn);
-        annotate_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let annotate_box = pages.add_page(ANNOTATE_PAGE);
         for item in crate::app::ANNOTATE_SUBMENU {
             let crate::app::AnnotateItem {
                 label,
@@ -711,35 +796,24 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
         // Change Case is a real submenu (a second stack page) so its four variants
         // keep the SAME access keys as the menu bar's Change Case submenu (U/l/T/c) —
         // GTK4Rs/AP-69. This row slides to that page (it never dismisses).
-        let change_case_marked = format!("{} ▸", crate::app::mnem("Change Case"));
-        let change_case_btn = keyed_btn(&change_case_marked, "", "main");
+        let change_case_btn =
+            pages.submenu_row(&crate::app::mnem("Change Case"), "main", "change-case");
         // Bound by name, like every other row, so it greys with its four variants and
         // follows the action live: the row opens a page and has no action of its own, so
         // it was left enabled over variants gated on `win.change-case`. Activating the
         // twin does nothing (it has no handler); `clicked` slides to the page.
         change_case_btn.set_action_name(Some("win.change-case-available"));
-        // Weak, as every other capture of the stack here: the stack owns this row, so a
-        // strong clone is the cycle `stack → page → row → closure → stack`, and the whole
-        // menu body outlived every right-click (GTK4Rs/AP-63).
-        change_case_btn.connect_clicked(glib::clone!(
-            #[weak]
-            stack,
-            move |_| stack.set_visible_child_name("change-case")
-        ));
         main_box.append(&change_case_btn);
 
+        if let (Some(tab), Some(window)) = (spell_tab.as_ref(), win_ref.as_ref()) {
+            if let Some(word) = misspelled {
+                super::spellmenu::prepend_corrections(&main_box, &popover, tab, word);
+            }
+            super::spellmenu::append_submenu(&main_box, &pages, window);
+        }
+
         // ── "change-case" page: a Back row + the four case variants. ──
-        let case_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        // No access key: the Left arrow is Back's keyboard route.
-        let (back_btn, back_lbl) = make_text_btn("");
-        back_lbl.set_text("◀ Back");
-        back_btn.connect_clicked(glib::clone!(
-            #[weak]
-            stack,
-            move |_| stack.set_visible_child_name("main")
-        ));
-        case_box.append(&back_btn);
-        case_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let case_box = pages.add_page("change-case");
 
         // All four variants gate on the same change-case action (disabled together
         // when there is no selection or the editor is not visible).
@@ -769,27 +843,6 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
             case_box.append(&btn);
         }
 
-        // Left arrow returns from either submenu to the main page (Back's keyboard peer).
-        {
-            let sw = stack.downgrade();
-            let action = gtk::CallbackAction::new(move |_, _| {
-                if let Some(s) = sw.upgrade() {
-                    if s.visible_child_name().as_deref() != Some("main") {
-                        s.set_visible_child_name("main");
-                        return gtk::glib::Propagation::Stop;
-                    }
-                }
-                gtk::glib::Propagation::Proceed
-            });
-            if let Some(left) = gtk::gdk::Key::from_name("Left") {
-                let trigger = gtk::KeyvalTrigger::new(left, gtk::gdk::ModifierType::empty());
-                menu.add_shortcut(gtk::Shortcut::new(Some(trigger), Some(action)));
-            }
-        }
-
-        stack.add_named(&main_box, Some("main"));
-        stack.add_named(&case_box, Some("change-case"));
-        stack.add_named(&annotate_box, Some(ANNOTATE_PAGE));
         stack.set_visible_child_name("main");
 
         let at = view.translate_coordinates(&host, x, y).unwrap_or((x, y));
@@ -797,7 +850,11 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
         // lives in the window's widget tree — a strong capture would be the
         // uncollectable cycle GTK4Rs/AP-63 is about.
         let win_weak = win_ref.as_ref().map(|w| w.downgrade());
-        menu.open(&host, at, &stack, move |menu| {
+        let tab = spell_tab.as_ref().map(Rc::downgrade);
+        pages.open(&host, at, move |menu| {
+            if let Some(tab) = tab.as_ref().and_then(std::rc::Weak::upgrade) {
+                super::spelling::menu_closed(&tab);
+            }
             // Disarm the right-clicked link with the popover it belongs to, so the
             // pointer target cannot outlive the menu and leave the menu-bar and
             // toolbar surfaces enabled for a link nobody is pointing at.

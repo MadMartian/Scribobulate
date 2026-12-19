@@ -58,6 +58,11 @@ rm -fv "$DATA_DIR/$PKG/themes.toml"
 # the `rmdir` sweep below instead. Left behind, these made an uninstall that printed
 # success while a later install silently reused stale theme data.
 rm -rfv "$DATA_DIR/$PKG/sprites"
+# BY NAME, unlike the sprites: the application also reads a reader's own dictionaries from
+# this folder (SCHEMA § Spelling dictionaries), and those are theirs to keep.
+for language in en_AU en_CA en_GB en_US; do
+    rm -fv "$DATA_DIR/$PKG/dictionaries/$language.aff" "$DATA_DIR/$PKG/dictionaries/$language.dic"
+done
 rm -fv "$DATA_DIR/doc/$PKG/THIRD-PARTY-LICENSES.md"
 rm -fv "$DATA_DIR/man/man1/$PKG.1.gz"
 rm -fv "$DATA_DIR/man/man5/$PKG.5.gz"
@@ -65,7 +70,7 @@ rm -fv "$DATA_DIR/man/man5/$PKG.5.gz"
 # Only the directories this install created, and only when empty — `rmdir` without -p
 # refuses a non-empty directory, which is the guard we want: a user who put something of
 # their own in ~/.local/share/scribobulate keeps it, and nothing walks a tree deleting.
-for d in "$DATA_DIR/$PKG" "$DATA_DIR/doc/$PKG"; do
+for d in "$DATA_DIR/$PKG/dictionaries" "$DATA_DIR/$PKG" "$DATA_DIR/doc/$PKG"; do
     [ -d "$d" ] && rmdir "$d" 2>/dev/null || true
 done
 

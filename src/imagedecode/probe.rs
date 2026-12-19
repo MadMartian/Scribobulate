@@ -278,7 +278,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/sdd/system-overview.svg"
         ));
-        assert_eq!(probe_vector_dimensions(bytes), Some((1000, 1266)));
+        assert_eq!(probe_vector_dimensions(bytes), Some((1000, 1332)));
     }
 
     /// Finding 1: a richimg-owned format is never scalable, decided WITHOUT ever

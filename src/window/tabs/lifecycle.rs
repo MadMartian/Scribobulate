@@ -138,6 +138,9 @@ pub(crate) fn wire_tab_buffer_signals(content_box: &gtk::Box, buffer: &sourcevie
                 // Copy Link Location tracks the caret the same way the Ln/Col
                 // indicator does — mark-set is the caret-move boundary.
                 update_copy_link_action_state(&w);
+                // So does Ignore Word, which acts on the word at the caret (TDD 31.18).
+                // A tag lookup at one position, and nothing at all while spelling is off.
+                spelling::update_ignore_action_state(&w);
                 // Same events drive the outline highlight in edit/split mode,
                 // where the caret (not the viewport) is the reading position
                 // `apply_scroll_spy` dispatches by mode, so it is a

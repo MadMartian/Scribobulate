@@ -218,6 +218,7 @@ fn register_view_mode_action(window: &ApplicationWindow) {
             // The annotations list reads the same source, and its edit-vs-preview
             // navigation branch differs by mode, so rebuild it too (TDD 20.11).
             refresh_annotations(&window);
+            spelling::refresh(&window);
             // The mode switch built a FRESH preview buffer (render_and_wire_preview
             // above), which carries none of the find-match highlights the old buffer
             // had — re-apply them for the active tab if the find bar is open, the same

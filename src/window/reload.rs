@@ -592,6 +592,7 @@ pub(crate) fn apply_external_reload(window: &ApplicationWindow, content: &str) {
     // The document changed under the user — keep the outline and annotations in sync.
     refresh_outline(window);
     refresh_annotations(window);
+    super::spelling::refresh(window);
     // A reload also rebuilt the preview buffer (Preview) / swapped it (Split), dropping
     // the find-match highlights — re-apply them for the active tab if the find bar is
     // open, the same derived-state re-sync outline/annotations get here (GTK4Rs/AP-47/GTK4Rs/AP-47). The

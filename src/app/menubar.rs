@@ -603,6 +603,7 @@ fn build_edit_menu() -> Menu {
     let change_case_row = MenuItem::new_submenu(Some(&mnem("Change Case")), &change_case);
     change_case_row.set_attribute_value("action", Some(&"win.change-case-available".to_variant()));
     editor_section.append_item(&change_case_row);
+    editor_section.append_submenu(Some(&mnem("Spell Checker")), &super::spellmenu::build());
     edit_menu.append_section(None, &editor_section);
     edit_menu
 }

@@ -3158,3 +3158,15 @@ on either platform; do not infer one from these cells.
 - [ ] **30.1** *(run on all three platforms)* **Import a page** (TDD 30.1–30.4). File ▸ Import is above Export. Choose HTML → the chooser lists `.html`, `.htm` and `.xhtml` files only, and the File menu closes behind it. Open `import.html` → a new tab in front marked unsaved, with the heading, accented words, list, table and link as Markdown. Save → the chooser is in the page's folder and proposes `import.md`. Save it there → the image now shows.
 - [ ] **30.5** **A file that cannot be imported** (TDD 30.5). Import an empty `.html` file → "Import failed —" with the reason, and no new tab.
 - [ ] **30.7** **Import from a web address** (TDD 30.7–30.10). File ▸ Import ▸ From URL… → the Import button is off until the address could be one. Type a public page's address without `https://` → a new unsaved tab with its text, whose links open the right pages. Repeat with the address of a raw `.md` file that shows pictures from its own folder → its source, unchanged but for its links, and its pictures appear under View ▸ Show Unsafe Images. Repeat with an address on that site that does not exist, and again with the network off → "Import failed —" with the reason, and no new tab.
+
+### §31 Spell checking
+
+> Needs a dictionary for the system's language: install the package, or on Linux have a
+> Hunspell one. What is underlined, kept up to date, corrected and undone is covered by
+> `window::spelling_tests`; what is here needs eyes or a pointer.
+
+- [ ] **31.1** *(run on all three platforms)* **The underline is drawn** (TDD 31.1–31.3). Edit ▸ Spell Checker ▸ Enabled, then Side by Side on a document with misspelled words in prose, in code and in a link's address → a wavy underline in the editor under the prose words only, readable in a light and a dark desktop theme, and none in the preview.
+- [ ] **31.12** *(run on all three platforms)* **Right-click** (TDD 31.12–31.15). On a misspelled word's first and last letters → corrections at the top; choose one → only that word changes, and one Undo brings it back. On a correct word, past the end of a line and in the line-number gutter → no corrections.
+- [ ] **31.16** **Ignore Word from the menu bar** (TDD 31.16–31.18). Caret in a misspelled word, Edit ▸ Spell Checker ▸ Ignore Word ▸ Globally → its underlines go, in every window. Caret elsewhere → Ignore Word is grey. Relaunch → still ignored. With a second instance running (`-n`) and checking on there too → the word is ignored there once its window is clicked.
+- [ ] **31.19** **Language** (TDD 31.19–31.21). Automatic names the system's language; on macOS check this with the application opened from Finder, which gives it no `LANG`. Put another language's `.aff` and `.dic` in the `dictionaries` folder beside `config.toml`, turn checking off and on → it is listed; choose it → the document is checked in it at once. On macOS the system menu bar shows the same list and ticks.
+- [ ] **31.24** **A large document** (TDD 31.24). Turn checking on in a document of several megabytes → scrolling and typing stay smooth while underlines fill in.

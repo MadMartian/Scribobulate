@@ -132,6 +132,8 @@ impl From<LegacySession> for Session {
             // A legacy file predates Play Animations entirely too, so it restores
             // the same default a genuine first launch gets (TDD 27.6).
             play_animations: crate::animation::policy::DEFAULT_CHOICE,
+            spell_check: false,
+            spell_language: None,
             // v1 described one window with one tab, so its flat arrangement IS the
             // app's — no "which window's?" question to answer.
             split_swap: l.split_swap,

@@ -401,6 +401,8 @@ mod tests {
                 split_swap: full.split_swap,
                 split_vertical: full.split_vertical,
                 show_toolbar: full.show_toolbar,
+                spell_check: full.spell_check,
+                spell_language: full.spell_language.clone(),
                 last_dialog_dir: full.last_dialog_dir.clone(),
                 toolbar_sections: full.toolbar_sections,
                 windows: vec![full.windows[0].clone()],

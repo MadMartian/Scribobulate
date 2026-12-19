@@ -381,6 +381,12 @@ if [ -d /opt/homebrew/share/glib-2.0/schemas ]; then
         || glib-compile-schemas "$SHARE/glib-2.0/schemas"
 fi
 
+# The spelling dictionaries (TDD 31.19). bundle.rs puts this directory on XDG_DATA_DIRS,
+# which is where the application looks for them; macOS offers none of its own in this
+# format. Their licence is in THIRD-PARTY-LICENSES.md, staged below.
+mkdir -p "$SHARE/scribobulate"
+cp -R "$REPO_ROOT/data/dictionaries" "$SHARE/scribobulate/"
+
 # The icon theme. `-L` because Homebrew's share/icons entries are symlinks into the
 # Cellar, and copying the links would produce a bundle whose icons resolve only on a
 # machine that has the Cellar -- i.e. exactly the bundle this work exists to stop

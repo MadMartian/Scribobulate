@@ -437,6 +437,7 @@ async fn apply_recovered_content(
     if winstate::state(window).is_some_and(|active| active.id == tab.id) {
         refresh_outline(window);
         refresh_annotations(window);
+        super::spelling::refresh(window);
     }
 
     // Whether anything unsaved actually came back. A snapshot can normalise to the disk

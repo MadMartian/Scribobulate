@@ -11,6 +11,7 @@ pub(crate) mod frontmost;
 pub(crate) mod fullscreen;
 pub(crate) mod fullscreenmenu;
 pub(crate) mod fullscreenreveal;
+pub(crate) mod language;
 pub(crate) mod menubar;
 pub(crate) mod pasteboard;
 pub(crate) mod pointercrossing;

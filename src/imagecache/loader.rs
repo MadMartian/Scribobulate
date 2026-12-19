@@ -535,7 +535,7 @@ mod tests {
         let path =
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sdd/system-overview.svg");
         // This fixture's declared viewBox/width/height (sdd/system-overview.svg).
-        let natural = Extent { w: 1000, h: 1266 };
+        let natural = Extent { w: 1000, h: 1332 };
         let loaded = load_texture(&ImageResolution::Local(path), 2.0).expect("SVG decode");
         let expected = cap_raster(zoomed_extent(natural.w, natural.h, 2.0));
         assert_eq!(

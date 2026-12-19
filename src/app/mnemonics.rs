@@ -56,6 +56,10 @@ const MENU_MNEMONICS: &[(&str, &str)] = &[
     ("Previous Annotation", "Pre_vious Annotation"),
     ("UPPER CASE", "_UPPER CASE"), ("lower case", "_lower case"),
     ("Title Case", "_Title Case"), ("tOGGLE cASE", "tOGGLE _cASE"),
+    // Spell Checker and its submenus. The instance row and the Language rows are dynamic
+    // text, marked where they are built (`app::spellmenu`).
+    ("Spell Checker", "Spell C_hecker"), ("Enabled", "_Enabled"),
+    ("Ignore Word", "_Ignore Word"), ("Language", "_Language"), ("Globally", "_Globally"),
     // Format
     ("Bold", "_Bold"), ("Italic", "_Italic"), ("Heading", "_Heading"),
     ("Strikethrough", "_Strikethrough"), ("Highlight", "Hi_ghlight"),
@@ -142,23 +146,29 @@ pub(crate) fn mnem(label: &str) -> String {
 /// WITHOUT the mnemonics-visible/Alt gating a real `use-underline` label depends on
 /// (researcher-confirmed: a plain popover never sets mnemonics-visible on its own).
 /// The rest of the text is Pango-escaped (labels like "Find & Replace" contain `&`).
-/// No `_` ⇒ `(None, escaped_label)`.
+/// No `_` ⇒ `(None, escaped_label)`. A doubled `__` is a literal underscore, as
+/// [`escape_mnemonic`] writes it.
 pub(crate) fn access_markup(marked: &str) -> (Option<char>, String) {
-    if let Some(us) = marked.find('_') {
-        let rest = &marked[us + 1..];
-        if let Some(ch) = rest.chars().next() {
-            let before = &marked[..us];
-            let after = &rest[ch.len_utf8()..];
-            let markup = format!(
-                "{}<u>{}</u>{}",
-                gtk::glib::markup_escape_text(before),
-                gtk::glib::markup_escape_text(&ch.to_string()),
-                gtk::glib::markup_escape_text(after),
-            );
-            return (Some(ch.to_ascii_lowercase()), markup);
+    let mut key = None;
+    let mut markup = String::new();
+    let mut chars = marked.chars();
+    while let Some(c) = chars.next() {
+        let (shown, marks) = match c {
+            '_' => match chars.next() {
+                Some('_') | None => ('_', false),
+                Some(next) => (next, key.is_none()),
+            },
+            c => (c, false),
+        };
+        let text = gtk::glib::markup_escape_text(shown.encode_utf8(&mut [0; 4])).to_string();
+        if marks {
+            key = Some(shown.to_ascii_lowercase());
+            markup.push_str(&format!("<u>{text}</u>"));
+        } else {
+            markup.push_str(&text);
         }
     }
-    (None, gtk::glib::markup_escape_text(marked).to_string())
+    (key, markup)
 }
 
 /// Build a bare-letter access-key `GtkShortcut` for a context-popover row (a button, or

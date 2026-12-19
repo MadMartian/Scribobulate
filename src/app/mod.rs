@@ -19,6 +19,7 @@ pub(crate) use openbatch::BATCHES_BUILT;
 mod openselection;
 mod setup;
 mod shortcuts;
+pub(crate) mod spellmenu;
 #[cfg(test)]
 pub(crate) use commands::command_names;
 

@@ -102,6 +102,8 @@ pub(super) fn wire_live_preview(content_box: &gtk::Box, buffer: &sourceview::Buf
             // The annotations list follows it too — a comment typed/edited/deleted in
             // the editor gains/updates/drops its row after this debounce (TDD 20.15).
             refresh_annotations(&window);
+            // Spelling checks what the reader typed once they pause (TDD 31.8).
+            spelling::refresh(&window);
             // After the rebuild, restore the spy's viewport-based selection
             // (refresh_outline re-selects the last user-activated heading, which
             // may differ from the section currently at the top of the viewport).

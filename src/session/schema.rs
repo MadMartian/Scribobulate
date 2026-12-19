@@ -440,6 +440,12 @@ pub(crate) struct Session {
     /// [`ChromeSession`] for why the two could not be split across scopes. A v3/v4/v5
     /// file carries it per window instead; [`migrate_pre_v6_toolbar`] recovers it.
     pub show_toolbar: bool,
+    /// Whether spell checking is on (`app.spell-check`), and the language chosen for it, a
+    /// dictionary's tag; `None` follows the system's language (`app.spell-language`).
+    /// App-wide, and off until the reader turns it on (TDD 31.6). Additive, so no version
+    /// bump.
+    pub spell_check: bool,
+    pub spell_language: Option<String>,
     /// The folder of the last file picked in a file dialog (TDD 1.12), so Open, Save
     /// As and Export start there after a restart too. App-wide: one memory for every
     /// window, as in a running session. Absent in an older file, or never set, means
@@ -465,6 +471,8 @@ impl Default for Session {
             split_swap: false,
             split_vertical: false,
             show_toolbar: true,
+            spell_check: false,
+            spell_language: None,
             last_dialog_dir: None,
             toolbar_sections: ToolbarSections::default(),
             windows: Vec::new(),
@@ -486,6 +494,8 @@ pub(super) fn sample_session() -> Session {
         split_vertical: true,
         // App-wide too, and both non-default for the same reason.
         show_toolbar: false,
+        spell_check: true,
+        spell_language: Some("en_GB".to_string()),
         // Non-default, so a writer that drops it fails the round trip.
         last_dialog_dir: Some(std::path::PathBuf::from("/notes/elsewhere")),
         toolbar_sections: ToolbarSections {

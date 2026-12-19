@@ -251,6 +251,11 @@ Copy-Item "$RepoRoot\data\themes.toml" "$OutDir\share\scribobulate\"
 # $ErrorActionPreference = 'Stop'.
 Copy-Item "$RepoRoot\data\sprites" "$OutDir\share\scribobulate\" -Recurse -Force
 
+# The spelling dictionaries (TDD 31.19), found on the same search path as the themes.
+# Windows has no system dictionaries an application can read, so without these the spell
+# checker has nothing to check with. Their licence is in THIRD-PARTY-LICENSES.md.
+Copy-Item "$RepoRoot\data\dictionaries" "$OutDir\share\scribobulate\" -Recurse -Force
+
 # ---------------------------------------------------------------------------
 # The licence texts the product is obliged to carry. No scribobulate.iss change
 # is needed for any of them: line 76 already takes {#StageDir}\* with

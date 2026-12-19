@@ -129,6 +129,9 @@ mostly ⌘ for Ctrl on macOS — and Help ▸ Keyboard Shortcuts lists them all.
   - Lists and quotes continue as you type; fenced code blocks close themselves
   - Insert a link to a file, or to any heading in the document, picked from the
     same outline you navigate by
+  - Spell checking (Edit ▸ Spell Checker), off until you turn it on — right-click an
+    underlined word for corrections. English comes with it; add a Hunspell
+    dictionary for any other language. Nothing you write leaves your machine
 - **Copy and paste with formatting** — copy from a document into a chat, a mail or
   a spreadsheet and tables, lists, links and emphasis arrive formatted. Paste from
   a web page or a spreadsheet and it becomes Markdown, tables included
@@ -326,6 +329,12 @@ reuse each other; the copy without a name is unaffected:
 scribobulate --instance work notes.md
 packaging/linux/install.sh --instance work   # Linux: a launcher for it in the app menu
 ```
+
+To check spelling in another language, put its Hunspell dictionary (`cy.aff` and
+`cy.dic`, say) in `~/.config/scribobulate/dictionaries/`, or
+`%APPDATA%\scribobulate\dictionaries\` on Windows, then turn Edit ▸ Spell Checker ▸
+Enabled off and on. On Linux, dictionaries installed by your distribution are found
+without this.
 
 Logging uses `RUST_LOG` (app and GTK/GLib share one sink):
 

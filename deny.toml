@@ -56,6 +56,11 @@ allow = [
 ]
 confidence-threshold = 0.8
 exceptions = [
+    # Weak, per-file copyleft: used unmodified, it asks for its notice and a pointer to its
+    # source, both in THIRD-PARTY-LICENSES.md, and leaves this application's own licence
+    # alone. An exception for the one crate rather than an entry in `allow`, so the next
+    # MPL crate is a decision too.
+    { allow = ["MPL-2.0"], crate = "spellbook" },
 ]
 
 # `sourceview5` declares no `license` field. cargo-deny reads the crate's LICENSE file

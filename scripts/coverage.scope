@@ -83,9 +83,11 @@ src/app/mnemonics.rs
 src/app/mod.rs
 src/app/openselection.rs
 src/app/shortcuts.rs
+src/app/spellmenu.rs
 src/atomic_io.rs
 src/config.rs
 src/cssfrag.rs
+src/datapaths.rs
 src/decorplan.rs
 src/docimport.rs
 src/docimport/whole.rs
@@ -115,6 +117,7 @@ src/farscroll/retire.rs
 src/farscroll/settle.rs
 src/focusrelease.rs
 src/fold.rs
+src/forensics/contain.rs
 src/forensics/identity.rs
 src/forensics/mod.rs
 src/forensics/rawbuf.rs
@@ -231,6 +234,14 @@ src/session/statedir.rs
 src/sidebarfilter.rs
 src/sourcemap.rs
 src/span.rs
+src/spell/check.rs
+src/spell/dictionary.rs
+src/spell/ignore.rs
+src/spell/langname.rs
+src/spell/mod.rs
+src/spell/ranges.rs
+src/spell/skip.rs
+src/spell/suggest.rs
 src/sprite.rs
 src/strbound.rs
 src/swapfile/codec.rs

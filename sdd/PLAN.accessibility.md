@@ -232,6 +232,26 @@ independently of accessibility; it should not be the reason the floor moves.
   that one was, by choosing a different `WrapMode`) rather than as a defect in the new
   accessibility code.
 
+## On hold: telling a reader that a word is misspelled
+
+**No ruling yet (operator, 2026-12-06).** The operator will rule after learning which
+disabled readers use this editor, the challenges they face, and the techniques they use to
+work productively with it.
+
+**What is missing.** A misspelled word is marked by a wavy underline in the editor and by
+nothing else (TDD §31). The application tells assistive technology nothing about it, and no
+command goes to the next misspelled word, so a reader who cannot see the underline has no way
+to find one. Whether a screen reader reports GTK's own underline attribute has not been tried.
+
+**What already works without sight.** Edit ▸ Spell Checker is an ordinary menu, reachable by
+keyboard, and Ignore Word acts on the word at the caret. Corrections are offered only on the
+word under the pointer, so they need a mouse.
+
+**To settle before building:** whether the reader should be told while typing, while reading
+back, or only on asking. The smallest addition that would serve a keyboard or screen-reader
+user is a pair of commands that go to the next and previous misspelled word, with corrections
+offered at the caret. That is approach 2 above applied to the underline.
+
 ## Deferred: the system reduce-motion preference on macOS
 
 **Deferred 2026-09-12 (operator), not rejected.** The Windows half of this shipped; the

@@ -207,6 +207,7 @@ fn refresh_tab_surfaces(window: &ApplicationWindow) {
     resync_format_edit_surfaces(window);
     refresh_outline(window);
     refresh_annotations(window);
+    spelling::refresh(window);
     wire_scroll_spy(window);
     refresh_dirty_status(window);
     // The toolbar's open-documents combo box shows the ACTIVE document's name, so a

@@ -93,7 +93,7 @@ pub(crate) fn quit_all_windows(app: &gtk::Application) {
 /// a toggle made in any OTHER window: hide the toolbar in one window, then close
 /// a different window whose toolbar was showing, and the session recorded
 /// "showing" for everyone.
-fn persist_all_windows_session(closing: &ApplicationWindow) {
+pub(crate) fn persist_all_windows_session(closing: &ApplicationWindow) {
     let Some(app) = closing.application() else {
         return;
     };
@@ -152,6 +152,7 @@ fn persist_all_windows_session(closing: &ApplicationWindow) {
         shown: toolbar_shown,
         sections: toolbar_sections,
     } = crate::window::toolbarchrome::current(&app);
+    let (spell_check, spell_language) = crate::app::spellmenu::choices(&app);
     crate::session::save(&crate::session::Session {
         split_swap: swapped,
         split_vertical: vertical,
@@ -169,6 +170,8 @@ fn persist_all_windows_session(closing: &ApplicationWindow) {
         // window shares, so — like `preview_theme` above — there is exactly one
         // value and no "which window's?" question to answer.
         play_animations: crate::animation::policy::reader_choice(&app),
+        spell_check,
+        spell_language,
         // App-wide, like the theme: one memory for every window (TDD 1.12).
         last_dialog_dir: crate::app::last_dialog_dir(),
         windows,

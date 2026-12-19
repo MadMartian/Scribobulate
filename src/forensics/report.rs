@@ -290,7 +290,8 @@ pub(crate) fn write_report(
 /// [`richimg::contained_panic_in_progress`] is true for the duration of such a call,
 /// including while the panic is unwinding through it — i.e. exactly when this hook
 /// runs — so it is checked first and the panic is logged instead (`richimg`
-/// contains every decoder panic and reports it as an ordinary error).
+/// contains every decoder panic and reports it as an ordinary error). The same holds for
+/// a panic [`super::contain::contained`] will catch.
 pub(crate) fn install_panic_hook(
     report_path: Option<PathBuf>,
     header: String,
@@ -303,8 +304,8 @@ pub(crate) fn install_panic_hook(
             .location()
             .map(ToString::to_string)
             .unwrap_or_else(|| "(unknown)".to_owned());
-        if richimg::contained_panic_in_progress() {
-            log::error!("contained decoder panic: {message} at {location}");
+        if richimg::contained_panic_in_progress() || super::contain::in_progress() {
+            log::error!("contained panic: {message} at {location}");
         } else if let Some(path) = report_path.as_deref() {
             let fault = format!("panic: {message}\nlocation: {location}");
             // A panic *inside* the hook would abort the process and destroy the
@@ -975,8 +976,11 @@ mod tests {
         ));
         let limits = richimg::Limits::default();
         let result = richimg::first_frame(bytes, &limits);
+        let ours = crate::forensics::contain::contained(|| -> u8 { panic!("a dictionary's") });
 
         restore();
+
+        assert_eq!(ours, None);
 
         assert_eq!(
             result,
@@ -986,11 +990,12 @@ mod tests {
         );
         assert!(
             !path.exists(),
-            "a contained decoder panic must write NO crash report: {}",
+            "a contained panic must write NO crash report: {}",
             path.display()
         );
         assert!(
-            cap.logged(log::Level::Error, "contained decoder panic"),
+            cap.logged(log::Level::Error, "contained panic: range end")
+                && cap.logged(log::Level::Error, "contained panic: a dictionary's"),
             "the contained panic must still be logged, or the failure is silent: {:?}",
             cap.records()
         );

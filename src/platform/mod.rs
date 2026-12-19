@@ -55,6 +55,27 @@ fn platform_surface_to_screen(surface: &gtk::gdk::Surface, x: i32, y: i32) -> Op
     None
 }
 
+// ── the system's language ───────────────────────────────────────────────────────────
+
+/// The language the system is set to, where GLib cannot say: `None` means ask GLib.
+///
+/// Only macOS answers. GLib reads the environment everywhere and the system's own setting
+/// on Windows; an application opened from Finder is given no such environment
+/// ([`mac::language`]).
+pub(crate) fn system_language() -> Option<String> {
+    platform_system_language()
+}
+
+#[cfg(target_os = "macos")]
+fn platform_system_language() -> Option<String> {
+    mac::language::preferred_language()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn platform_system_language() -> Option<String> {
+    None
+}
+
 // ── a face for the scripts a requested stack cannot draw ────────────────────────────
 
 /// The family to lay a run out in after the faces it asked for, so a character none of

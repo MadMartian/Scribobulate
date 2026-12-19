@@ -10,7 +10,8 @@
 //! The seam is a **data** one (`SearchBases`), so these are ordinary display-free unit
 //! tests over real temp directories, safe to run in parallel with everything else.
 
-use super::super::{read_first_existing, SearchBases};
+use super::super::{read_first_existing, THEMES_FILE};
+use crate::datapaths::SearchBases;
 use std::path::{Path, PathBuf};
 
 /// A `SearchBases` over three distinct temp directories, so a candidate's ROW is
@@ -40,7 +41,7 @@ fn the_candidate_order_is_the_three_rows_the_schema_states() {
     let d = PathBuf::from("/d");
     let s1 = PathBuf::from("/s1");
     let s2 = PathBuf::from("/s2");
-    let got = bases(&c, &d, &[&s1, &s2]).candidates();
+    let got = bases(&c, &d, &[&s1, &s2]).candidates(THEMES_FILE);
     assert_eq!(
         got,
         vec![
@@ -64,7 +65,7 @@ fn every_system_data_dir_becomes_a_candidate_in_its_own_order() {
         data_home: PathBuf::from("/home/u/.local/share"),
         system_dirs: refs.clone(),
     };
-    let got = bases.candidates();
+    let got = bases.candidates(THEMES_FILE);
     assert_eq!(got.len(), 1 + dirs.len(), "one candidate per row, in order");
     for (i, dir) in refs.iter().enumerate() {
         assert_eq!(got[i + 1], dir.join("scribobulate").join("themes.toml"));
@@ -79,7 +80,7 @@ fn an_absent_config_directory_drops_row_one_and_nothing_else() {
         data_home: PathBuf::from("/d"),
         system_dirs: vec![PathBuf::from("/s")],
     };
-    let got = bases.candidates();
+    let got = bases.candidates(THEMES_FILE);
     assert_eq!(got.len(), 2);
     assert!(got[0].starts_with("/d"));
 }
@@ -99,7 +100,7 @@ fn the_first_existing_candidate_wins_whole_and_later_ones_are_not_merged() {
     plant(sys.path(), "# row 3\n[themes.c]\nname = \"Three\"\n");
 
     let (text, _dir) =
-        read_first_existing(&bases(cfg.path(), data.path(), &[sys.path()]).candidates())
+        read_first_existing(&bases(cfg.path(), data.path(), &[sys.path()]).candidates(THEMES_FILE))
             .expect("row 1 exists");
     assert!(text.contains("row 1"));
     assert!(
@@ -117,7 +118,7 @@ fn each_row_answers_when_the_rows_above_it_are_absent() {
     let row1 = plant(cfg.path(), "# row 1\n");
     let row2 = plant(data.path(), "# row 2\n");
     plant(sys.path(), "# row 3\n");
-    let all = bases(cfg.path(), data.path(), &[sys.path()]).candidates();
+    let all = bases(cfg.path(), data.path(), &[sys.path()]).candidates(THEMES_FILE);
 
     assert!(read_first_existing(&all).unwrap().0.contains("row 1"));
     std::fs::remove_file(&row1).unwrap();
@@ -135,7 +136,8 @@ fn the_directory_reported_is_the_found_files_own_parent() {
     let data = tempfile::tempdir().unwrap();
     plant(data.path(), "# row 2\n");
     let (_text, dir) =
-        read_first_existing(&bases(cfg.path(), data.path(), &[]).candidates()).expect("row 2");
+        read_first_existing(&bases(cfg.path(), data.path(), &[]).candidates(THEMES_FILE))
+            .expect("row 2");
     assert_eq!(dir, data.path().join("scribobulate"));
     assert_ne!(
         dir,
@@ -155,7 +157,7 @@ fn no_candidate_anywhere_answers_none() {
             &empty.path().join("nope-b"),
             &[&empty.path().join("nope-c")],
         )
-        .candidates(),
+        .candidates(THEMES_FILE),
     );
     assert!(got.is_none());
 }

@@ -61,6 +61,7 @@
 //! shared unchanged. What Windows cannot catch at all — `__fastfail`, which is how Rust's
 //! own `abort` ends a process — is listed in that seam's header.
 
+pub(crate) mod contain;
 #[cfg(windows)]
 pub(crate) mod exception;
 pub(crate) mod identity;

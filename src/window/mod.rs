@@ -107,6 +107,8 @@ pub(crate) use foldreveal::defer_with_tab;
 pub(crate) use foldsplice::splice_disclosure_in_place;
 pub(crate) use imagerefusal::install as install_image_refusal_notice;
 pub(crate) use import::{ADDRESS as IMPORT_ADDRESS, HTML as IMPORT_HTML};
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) use lifecycle::persist_all_windows_session as persist_for_test;
 pub(crate) use lifecycle::quit_all_windows;
 pub(crate) use outline_nav::apply_scroll_spy;
 pub(crate) use outline_nav::refresh_outline;
@@ -174,6 +176,10 @@ mod restore;
 mod rewatch;
 mod sidebar;
 mod sidebarfilter;
+pub(crate) mod spelling;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod spelling_tests;
+mod spellmenu;
 mod statusbar;
 pub(crate) use statusbar::{
     clear_hover_target, defer_until_export_stops, note_buffer_changed, note_selection_changed,
@@ -732,6 +738,7 @@ fn build_window(
     refresh_outline(&window);
     // Build the initial annotations list alongside it (same source-by-mode rule).
     refresh_annotations(&window);
+    spelling::refresh(&window);
     wire_scroll_spy(&window);
 
     wire_close_request(&window);
@@ -876,6 +883,7 @@ fn wire_format_surface_updates(window: &ApplicationWindow) {
         ),
     );
     actions::connect_selection_states_on_activation(window);
+    spelling::follow_other_instances(window);
 }
 
 /// Register all of the window's teardown handlers in one place, in the order

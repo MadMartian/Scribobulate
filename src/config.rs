@@ -106,6 +106,7 @@ pub(crate) struct Config {
     pub code: CodeConfig,
     pub outline: OutlineConfig,
     pub images: ImagesConfig,
+    pub spell_check: SpellCheckConfig,
 }
 
 // NOTE: there is deliberately no `[colors]` section. It was exactly "override
@@ -227,6 +228,34 @@ impl ImagesConfig {
     }
 }
 
+/// The spell checker's `[spell_check]` section.
+#[derive(serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct SpellCheckConfig {
+    /// The longest word offered corrections, in characters. Clamped to 0..=100; 0 offers
+    /// none. Finding them takes time that grows steeply with the word's length, and the
+    /// context menu waits for it.
+    pub suggest_max_chars: usize,
+}
+
+impl Default for SpellCheckConfig {
+    fn default() -> Self {
+        Self {
+            suggest_max_chars: 20,
+        }
+    }
+}
+
+impl SpellCheckConfig {
+    fn clamped(self) -> Self {
+        Self {
+            suggest_max_chars: self
+                .suggest_max_chars
+                .min(crate::spell::check::MAX_WORD_CHARS),
+        }
+    }
+}
+
 /// A first-launch window wide enough for the toolbar's default sections (File, Edit,
 /// View) to sit on one row with an untitled document (TDD 9.38). Their natural width
 /// depends on the fonts installed: MEASURED on the Linux default theme it was 1374 px on
@@ -334,6 +363,7 @@ impl Config {
     /// section's own range only has to be added here once.
     fn clamped(mut self) -> Self {
         self.images = self.images.clamped();
+        self.spell_check = self.spell_check.clamped();
         self
     }
 }

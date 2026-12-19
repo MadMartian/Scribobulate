@@ -19,6 +19,9 @@
 # `-text` disables all normalisation, so the CRLFs survive the rule above.
 tests/fixtures/crlf-doc.md -text
 
+# The spelling dictionaries, stored and checked out exactly as published.
+data/dictionaries/** -text
+
 # Windows batch files must check out with CRLF wherever they are cloned: cmd.exe
 # reads a .bat by byte offset as it executes, so an LF-only file can mis-seek on
 # `goto`/`call` and run the wrong branch. Nothing warns; it simply does the wrong

@@ -32,6 +32,7 @@
 | 28 | Keymaps | 28.1 – 28.6 |
 | 29 | Formatted content on the clipboard | 29.1 – 29.12 |
 | 30 | Importing a document | 30.1 – 30.10 |
+| 31 | Spell checking | 31.1 – 31.24 |
 
 ---
 
@@ -5120,3 +5121,161 @@ up doing.
 - **Given** an import from a web address
 - **When** it runs
 - **Then** nothing is contacted but that address and wherever its site forwards it, within a limited time and size, and the page's images are subject to the same consent as any document's
+
+## 31. Spell checking
+
+**Spelling underline**:
+the error underline the checker draws under a word it does not recognise.
+**Ignore scope**: *Globally* (every instance) or *this instance* (the running
+one; the default instance is a scope of its own). **Checker settings**: whether
+spell checking is on, the language in use, and the words ignored in scope.
+
+### 31.1 A misspelled word in prose is underlined
+- **Given** spell checking is on and a dictionary is in use
+- **When** the editor shows prose containing a word the dictionary does not recognise
+- **Then** that word carries a spelling underline, and correctly spelled words do not
+- **And** a contraction or a hyphenated compound is judged as one word (e.g. `don't`, `well-known`), never as its fragments
+
+### 31.2 Code, addresses and markup are never checked
+- **Given** spell checking is on
+- **When** a word sits in inline code, a code block, a link or image destination, a bare web address, or an HTML attribute value
+- **Then** it never carries a spelling underline, whatever it spells
+- **And** a link's visible text is prose and is checked
+- **And** a word that holds a digit, is too long to be a real word, or is in a script written without spaces between words (Chinese, Japanese, Thai) is never underlined either, whatever dictionary is in use
+
+### 31.3 Only the editor is checked
+- **Given** spell checking is on
+- **When** a document is shown in the preview, alone or beside the editor
+- **Then** the preview never shows a spelling underline
+- **And** spelling is marked only where it can be corrected
+
+### 31.4 Changing the checker settings refreshes what is on screen at once
+- **Given** one or more windows with documents open, in any view mode
+- **When** the reader turns spell checking on or off, chooses a language, or ignores a word
+- **Then** the editor on screen in each window reflects the new settings at once: turned on or a new language, it is checked afresh; turned off, every spelling underline disappears; a word ignored, its underlines disappear
+- **And** none of these waits for the reader to type, switch tabs or reload
+- **And** every window's menus show the same state
+
+### 31.5 A tab not on screen catches up when it is shown
+- **Given** a tab that was not on screen when the checker settings changed
+- **When** the reader brings it on screen, by clicking its tab or by any other route
+- **Then** before it is shown it is brought in line with the current settings: checked afresh, cleared, or its ignored words un-underlined
+- **And** a tab whose settings are already current is not checked again
+
+### 31.6 Enabled is remembered per instance and starts off
+- **Given** a first launch, or the reader's last choice in this instance
+- **When** the application starts
+- **Then** spell checking is off on a first launch, and otherwise is whatever the reader last chose in this instance
+- **And** another instance keeps its own choice
+
+### 31.7 Spelling underlines always match the text on screen
+- **Given** spell checking is on
+- **When** the editor's text changes or a document comes on screen by any route — typing, a formatting command, undo or redo, a task checkbox, a reload from disk, opening a file, switching tabs, moving a tab to another window, restoring a session
+- **Then** once typing pauses, the on-screen editor's underlines match its current text
+- **And** none is stale, and none waits for a toggle or a tab switch to correct itself
+
+### 31.8 Checking waits for a pause in typing, then includes every changed word
+- **Given** spell checking is on
+- **When** the reader pauses typing
+- **Then** every word the edit touched is checked, including the one the caret is in
+- **And** no word is underlined or cleared while the reader is still typing
+
+### 31.9 Only what changed is checked again
+- **Given** spell checking is on and the document has been checked
+- **When** the reader edits it
+- **Then** only the words the edit touched are checked again, plus any text whose kind the edit changed (e.g. prose that an opened code fence turned into code)
+- **And** text that did not change keeps its underlines without being checked again
+
+### 31.10 An edit inside a word or a block re-checks what it produced
+- **Given** spell checking is on
+- **When** text is inserted, pasted, cut or deleted in the middle of a word or a block, including by undo or redo
+- **Then** the whole word that results on each side of the edit is checked, e.g. a cut that joins two fragments into one word, or a paste that splits one word into two
+- **And** a deletion is treated as a change at the point where it happened, so the word left around that point is checked
+- **And** pasted text that changes what kind of text follows it (e.g. opening a code fence, or closing one) re-classifies that text
+
+### 31.11 Checking never touches the document or the view
+- **Given** a document open in the editor
+- **When** spell checking marks or clears underlines anywhere in it
+- **Then** the document is not marked changed
+- **And** no undo step is added
+- **And** the editor's scroll position does not move, including while a restored session is still settling the window's reading position
+
+### 31.12 Right-clicking a misspelled word offers corrections
+- **Given** spell checking is on and a word carries a spelling underline
+- **When** the reader right-clicks that word
+- **Then** the context menu opens with up to five suggested corrections at its top, separated from the rest
+- **And** a word longer than the configured suggestion limit gets no corrections, but can still be ignored
+
+### 31.13 A correction replaces exactly the clicked word, as one undo step
+- **Given** a context menu opened on a misspelled word
+- **When** the reader chooses a correction
+- **Then** that word, the one under the pointer, is replaced, whether or not the caret was in it
+- **And** nothing else in the document changes, and an existing selection elsewhere is kept
+- **And** a single undo restores the original word and nothing more
+
+### 31.14 A correction never lands on changed text
+- **Given** a context menu opened on a misspelled word
+- **When** the document changes under the open menu so that the word is no longer where it was, or no longer the same word
+- **Then** choosing a correction does not alter the document
+
+### 31.15 Nowhere to correct, nothing offered
+- **Given** spell checking is on
+- **When** the reader right-clicks somewhere that is not a misspelled word — a correctly spelled word, whitespace, past the end of a line, the line-number gutter, code
+- **Then** the context menu shows no corrections section at all
+
+### 31.16 Ignoring a word, globally
+- **Given** a misspelled word
+- **When** the reader chooses Spell Checker ▸ Ignore Word ▸ Globally
+- **Then** that word stops being underlined, in this and every other instance (one already running shows it when one of its windows next comes to the front)
+- **And** it stays ignored after a restart
+
+### 31.17 Ignoring a word, in this instance only
+- **Given** a misspelled word
+- **When** the reader chooses Spell Checker ▸ Ignore Word ▸ *this instance* (named after the running instance, or Default instance)
+- **Then** that word stops being underlined in this instance
+- **And** it stays ignored after a restart
+- **And** any other instance still underlines it
+
+### 31.18 Ignore Word acts on a word that is actually flagged
+- **Given** spell checking is on
+- **When** the reader opens Edit ▸ Spell Checker
+- **Then** Ignore Word is available only while the selection covers exactly one underlined word, or, with nothing selected, the caret is in or touching one, and it acts on that word
+- **And** from the context menu it acts on the right-clicked word, and is available only on an underlined one
+
+### 31.19 The language follows the system, unless the reader picks one
+- **Given** the dictionaries available to the application
+- **When** the reader opens Spell Checker ▸ Language
+- **Then** it lists every available language plus Automatic, which names the language it resolved from the system
+- **And** the reader's choice is used for checking and is remembered per instance
+
+### 31.20 No dictionary means no checking, never the wrong language
+- **Given** Language is Automatic and no available dictionary matches the system language
+- **When** spell checking is on
+- **Then** nothing is underlined, and the menu says why
+- **And** choosing a language from the list makes checking work
+- **And** a document is never graded with another language's dictionary
+
+### 31.21 A reader can add a language themselves
+- **Given** a Hunspell dictionary for any language, whatever its licence
+- **When** the reader places it in the documented dictionaries folder
+- **Then** its language appears in Spell Checker ▸ Language and checks like a delivered one
+- **And** a dictionary that cannot be read is left out and named in the log, and every other language is unaffected
+
+### 31.22 Spell checking lives on the Edit menu and the context menu only
+- **Given** any window
+- **When** the reader looks for the spell checker's commands
+- **Then** Edit ▸ Spell Checker and the editor's context menu offer the same items, in the same order and state
+- **And** none is on the toolbar
+- **And** every item has an access letter, while letters last in a long list of languages
+- **And** none has a keyboard shortcut by default, though the reader can bind one to Enabled
+
+### 31.23 Spell checking costs nothing while off
+- **Given** spell checking is off
+- **When** the application runs
+- **Then** no dictionary is held in memory and no spell-checking work runs
+- **And** turning it off releases the dictionary in use and stops any check in progress
+
+### 31.24 Checking a large document never stalls the window
+- **Given** a large document
+- **When** the reader turns spell checking on, or edits it
+- **Then** the window stays responsive while the check completes

@@ -180,6 +180,7 @@ fn on_startup(app: &Application) {
     // differently off this action's initial state (the action owns only the control
     // and the policy the paintables subscribe to — no picture exists yet that reads it).
     add_play_animations_action(app);
+    super::spellmenu::add_actions(app);
     install_keymap(app);
     register_accelerators(app);
 

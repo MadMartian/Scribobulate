@@ -52,6 +52,7 @@
 "win.find-replace"  = ["Ctrl+H"]                 # Find & Replace
 "win.find-next"     = ["F3"]                     # Find Next
 "win.find-previous" = ["Shift+F3"]               # Find Previous
+"app.spell-check"     = []                         # Check Spelling
 
 # Navigate
 "win.go-to-line"  = ["Ctrl+G"]                 # Go To Line

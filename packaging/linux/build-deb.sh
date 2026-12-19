@@ -58,11 +58,13 @@ Files: usr/bin/$PKG
 Copyright: $(date +%Y) extollIT Enterprises <sales@extollit.com>
  and the copyright holders of the bundled syntax-highlighting grammars and of
  the Rust crates statically linked into the binary
-License: Apache-2.0 and MIT and MIT-0 and BSD-2-Clause and BSD-3-Clause and ISC and Unicode-3.0 and CDLA-Permissive-2.0
+License: Apache-2.0 and MIT and MIT-0 and BSD-2-Clause and BSD-3-Clause and ISC and Unicode-3.0 and CDLA-Permissive-2.0 and MPL-2.0 and Zlib
  The binary statically links syntax-highlighting grammar definitions obtained
  through the two-face crate (the syntect assets used by bat) and the Rust
- crates it is built from. Those carry their own permissive upstream licences,
- all of which require their notices to accompany a binary distribution. The
+ crates it is built from. Those carry their own upstream licences, all of which
+ require their notices to accompany a binary distribution. One crate, spellbook,
+ is under the Mozilla Public License 2.0 and is used unmodified; its source is at
+ https://crates.io/crates/spellbook. The
  verbatim notices are shipped in /usr/share/doc/$PKG/THIRD-PARTY-LICENSES.md.
  The licence list above is checked by scripts/licences.sh (pipeline step 8b)
  against the crate notices, so a crate under a new licence fails the pipeline
@@ -70,6 +72,14 @@ License: Apache-2.0 and MIT and MIT-0 and BSD-2-Clause and BSD-3-Clause and ISC 
  .
  On Debian systems the full text of the Apache License version 2.0 can be
  found in /usr/share/common-licenses/Apache-2.0
+
+Files: usr/share/$PKG/dictionaries/*
+Copyright: 2000-2026 Kevin Atkinson
+ 2016 Benjamin Titze
+ 1993 Geoff Kuenning
+License: HPND-sell-variant and BSD-3-Clause
+ Word lists derived from SCOWL. Their verbatim terms are in
+ /usr/share/doc/$PKG/THIRD-PARTY-LICENSES.md.
 EOF
 
 # Mandatory for a native package. `-9n` keeps the artefact reproducible.

@@ -716,6 +716,13 @@ pub(crate) const INLINE_ACCEL_CMDS: &[InlineCmd] = &[
         group: "Edit",
         label: "Find Previous",
     },
+    // A granted exception (CAM.md), with no shortcut until the reader binds one: Edit menu
+    // and the editor's context menu only (TDD 31.22).
+    InlineCmd {
+        action: "app.spell-check",
+        group: "Edit",
+        label: "Check Spelling",
+    },
     // Back / Forward through the window's document-visit history (TDD §23). The mouse
     // thumb buttons drive the same actions as gestures in `window/navhistory.rs`;
     // the Keyboard Shortcuts window describes keys, so they are not listed (TDD 23.6).

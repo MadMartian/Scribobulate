@@ -43,7 +43,7 @@ out-of-range value is clamped to its stated range rather than rejected. The
 worst outcome of a bad theme is a decoration that is absent.
 .SH CONFIGURATION FILE
 .I config.toml
-has five sections, all optional, and every key within them is optional. An
+has six sections, all optional, and every key within them is optional. An
 omitted key takes the default shown.
 .SS [window]
 .TP
@@ -101,6 +101,12 @@ this size is refused before it is read, the same way an oversized document is.
 .BR short_frame_delay_ms " (integer, default " 50 )
 An animated image (WebP, GIF, APNG) frame whose declared delay is under 20 ms
 is shown for this long instead. Clamped to 20\-1000.
+.SS [spell_check]
+.TP
+.BR suggest_max_chars " (integer, default " 20 )
+The longest word, in characters, the context menu offers corrections for. Clamped
+to 0\-100; 0 offers none. Longer words take noticeably longer to correct, and the
+menu waits.
 .SS Example
 .PP
 .RS 4
@@ -699,6 +705,30 @@ list_step = 36
 blockquote_bar_width = 5
 .fi
 .RE
+.SH SPELLING DICTIONARIES
+To check spelling in another language, put its Hunspell dictionary, a pair of files
+such as
+.I cy.aff
+and
+.IR cy.dic ,
+in
+.IR ~/.config/scribobulate/dictionaries/ .
+Dictionaries for most languages are packaged with LibreOffice and Firefox, and by
+Linux distributions as
+.IR hunspell\-* ,
+whose own folder is also searched. The files are named for the language, with its
+region where there is one:
+.IR pt_BR .
+Turn Edit > Spell Checker > Enabled off and on, and the language is listed under
+Language. A dictionary there replaces an installed one for the same language.
+One that cannot be used is left out of the list and named in the log; published
+dictionaries for a few languages, Danish and Turkish among them, cannot be read yet.
+.PP
+Words ignored globally are kept in
+.IR ~/.config/scribobulate/ignored\-words.toml ,
+a list per language; remove a word from it to have it checked again. Words ignored
+in one instance only are in a file of the same name beside that instance's
+.IR session.toml .
 .SH FILES
 .TP
 .I ~/.config/scribobulate/config.toml
@@ -706,6 +736,12 @@ Application settings.
 .TP
 .I ~/.config/scribobulate/themes.toml
 User reading-theme overrides.
+.TP
+.I ~/.config/scribobulate/dictionaries/
+Spelling dictionaries of your own.
+.TP
+.I ~/.config/scribobulate/ignored\-words.toml
+Words the spell checker ignores in every instance.
 .TP
 .I /usr/share/scribobulate/themes.toml
 The installed reading themes. Useful as a worked reference; edit the user file

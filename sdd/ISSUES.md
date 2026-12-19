@@ -63,13 +63,17 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [A](#a-no-screen-reader-on-windows-or-macos-can-read-the-apps-accessible-names) | Windows, Mac | Production | No screen reader on Windows or macOS can read the app's accessible names: our GTK builds leave GTK's AccessKit accessibility backend off, so neither platform gets a tree to carry them. Linux/AT-SPI reads them | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
 | [C](#c-the-annotate-bubble-covers-the-line-above-a-selection-and-takes-a-click-meant-for-it) | Any | Production | The preview's Annotate bubble sits over the line above a selection, so a click there lands on the bubble: the first click of a double- or triple-click opens the comment card, the next press closes it, and the reader gets a single click | Low |
+| [D](#d-right-clicking-within-about-a-second-of-closing-a-context-menu-sometimes-opens-no-menu) | Linux | Production | Escape out of the document's context menu and right-click again at once, and about half the time no menu opens; a moment later it always does | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect still open upstream | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which predates the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | High |
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
+| [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286); clearing the cache between cases was not enough | Medium |
+| [L](#l-typing-in-a-document-of-several-megabytes-is-slow-and-slower-with-spell-checking-on) | Linux, Windows | Production | Every key press copies the whole document several times, and each spelling underline makes those copies slower: at 4 MB on Windows a key takes about 60 ms, or 200 ms with checking on. Small documents show nothing | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
+| [P](#p-on-windows-a-menu-bar-command-leaves-the-keyboard-off-the-editor) | Windows | Production | After any menu-bar command the editor has lost the keyboard: typing goes nowhere, and Space pasted the clipboard into the document. Shortcuts are fine. Not settled on Linux | Medium |
 | [Q](#q-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Production | One paragraph of many differently formatted pieces renders in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s | Low |
 | [R](#r-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it | Low |
 | [S](#s-on-windows-pasting-a-very-large-formatted-copy-freezes-the-window-for-seconds) | Windows | Upstream | Pasting a 17.7 MB formatted copy leaves the window unresponsive for about 5.5 s before the plain-text fallback lands | Low |
@@ -318,6 +322,22 @@ Windows have not been driven.
 the bubble by clicking elsewhere first. Not taken: placing the bubble clear of text (in the
 margin or below the selection), which changes a placement other features and tests rely on.
 
+## D. Right-clicking within about a second of closing a context menu sometimes opens no menu
+
+**Platform**: Linux (X11; Windows, macOS and Wayland not tried). **Scope**: Production.
+**Severity**: Low (a second right-click works)
+
+**Observed** (2026-12-19, release builds, Xvfb with openbox): close the editor's context menu
+with Escape, right-click elsewhere in the editor 0.7 s later. No menu opened in 4 of 8 tries,
+and the caret did not move. With 1.4 s between them, 8 of 8 opened. A build from before the
+spell checker misses the same way (3 of 8, and 0 of 8 at 1.4 s), so it is not from that work.
+The cause is not known. Not tried on a desktop's own window manager, so the test rig is not
+ruled out.
+
+**Next step**: reproduce it by hand on a real desktop; if it shows, log whether the press
+reaches the editor's click gesture, which separates a lost press from a menu that closed
+while opening.
+
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
 **Severity**: Low (the slider alone, occasionally, and the next scroll brings it back).
@@ -562,6 +582,33 @@ the operator to file.
 (leaving full screen before closing) would add AppKit's exit animation to every close of a
 full-screen window, a visible cost for a log line; it has not been tried.
 
+## J. A dictionary made to be slow can still hang the app while it checks a word
+
+**Platform**: Any. **Scope**: Upstream (`spellbook` 0.4.2). **Severity**: Low (the reader must
+install the hostile file; at the 40 characters the application checks, none of the 83
+published dictionaries that load takes over 300 ms).
+
+**Observed** (2026-12-19, release build, QA harness calling `spellbook` outside the
+application): with compound parts that can be cut many ways, `Dictionary::check` takes time
+exponential in the word's length. `COMPOUNDFLAG A`, `COMPOUNDMIN 1` with the words `a`, `aa`
+and `aaa` takes 0.57 s on 26 `a`s and a `q`, and over 40 s at the 40 characters the
+application checks. `SIMPLIFIEDTRIPLE`, `COMPOUNDMIN 2` with `aa` and `baa` takes 10 s, and
+so do 16 different `BREAK` rows (`^a`, `^aa`, …). `suggest` is slow in the same ways: over
+60 s on a word of 8 characters. Published Norwegian and Hungarian dictionaries take 11 s on
+words of about 100 characters, which is why the application stops at 40.
+
+**In place**: `spell/dictionary.rs` refuses the other shapes found (a repeated `BREAK`
+row, long conversions, one word repeated), and stops asking a dictionary that took more than
+two seconds to check a word or ten to correct one; only the log says so. That ends the
+freeze after the first such word, not during it. The rest cannot be refused: Hungarian uses
+`COMPOUNDMIN 1`, and Brazilian Portuguese has 64 `BREAK` rows.
+
+**Upstream**: [spellbook #22](https://github.com/helix-editor/spellbook/issues/22), filed by us on 2026-12-19 and open then: "Some `.aff` rules make `check` and `suggest` overflow the stack, run exponentially or panic".
+It also carries the crashes `spell/dictionary.rs` works around, and offers a pull request.
+
+**Next step**: watch the ticket; once a release limits the work one check may do, take it and
+remove the cut-offs and rewriting here that it makes needless.
+
 ## K. The GTK suite on CI intermittently dies on a finalized-object ref
 
 **Severity**: Medium (test-only in practice; each sighting costs a re-run of the gate).
@@ -650,6 +697,24 @@ effects still work. Read the grab holder with a debugger before killing the proc
 **Tally**:
 - none yet; the fix is not in a build the operator runs
 
+## L. Typing in a document of several megabytes is slow, and slower with spell checking on
+
+**Platform**: Linux, Windows (macOS not measured). **Scope**: Production. **Severity**: Low.
+
+**Observed** (2026-12-19, release builds, 4.1 MB of prose, keys 100 ms apart): on Windows a
+key holds the window for a median 52-62 ms with checking off and 201-228 ms with it on, after
+the first check has finished. A 30-line document takes about 0 ms either way. On Linux 40 keys
+cost 0.99 s of processor time off and 2.81 s on.
+
+**Cause**: the editor buffer's `changed` and `mark-set` handlers (`window/tabs/lifecycle.rs`)
+copy the whole text through `BufferText`, for `TabState::is_dirty` among others. A Linux profile
+puts the added time inside GTK's text-buffer code and the string it builds, not in the checker;
+that GTK copies piece by piece, and every underline splits the text into more pieces, is
+inferred from that. The copying was there before the checker.
+
+**Next step**: take one copy per change and share it between those handlers, dropped at the
+next change, then measure again with checking on.
+
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
 **Severity**: Medium (the setting can still be toggled by clicking the box; the label, the
@@ -713,6 +778,22 @@ reading line it is read from, appears stale after a scrollbar drag once history 
 macOS and Windows have not been driven.
 
 **Decision** (operator, 2026-12-05): deferred past v1.1.0.
+
+## P. On Windows a menu-bar command leaves the keyboard off the editor
+
+**Platform**: Windows. Linux is not settled (the test rig could not activate a menu item), and
+macOS uses the system menu bar. **Scope**: Production. **Severity**: Medium (Space can change
+the document).
+
+**Observed** (2026-12-19, GTK 4.24.1, Windows 10): with the caret in the editor, View ▸ Status
+Bar, Edit ▸ Select All or Edit ▸ Spell Checker ▸ Enabled leaves the editor without the
+keyboard, by mouse and by access key alike. The next letter goes nowhere; a Space pasted the
+clipboard at the start of the line, twice, presumably by pressing a focused toolbar button. A
+click in the editor puts it right. A build without the spell checker does the same. Ctrl+A
+keeps the focus, and Edit ▸ Annotate ▸ Comment correctly moves it to the comment card.
+
+**Next step**: log which widget has the focus before the menu opens and after it closes; then
+try the same by hand on Linux.
 
 ## Q. A long paragraph whose lines each carry their own formatting takes seconds to draw
 

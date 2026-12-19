@@ -125,6 +125,11 @@ ureq = { version = "3.4.0", default-features = false, features = [
 # Decodes an imported HTML file, whose encoding is whatever its author used: the labels
 # and tables browsers use, and no failure case. GLib's iconv has neither.
 encoding_rs = "0.8"
+# Checks spelling against Hunspell dictionaries (`src/spell/`). Pure Rust, so the ports
+# have nothing to build or bundle; libspelling needs GTK 4.8 and a C library beside it.
+# MPL-2.0, taken unmodified: its own files stay under that licence and the application's
+# are unaffected (`deny.toml`, `notices/`).
+spellbook = "0.4"
 # Both are TEST-ONLY and optional, pulled in by `gtk-integration-tests` alone, so a
 # default build and a release build link neither. They exist for `src/gtk_suite.rs`:
 # `gtktest` is the registration attribute, `inventory` the registry it submits into,
