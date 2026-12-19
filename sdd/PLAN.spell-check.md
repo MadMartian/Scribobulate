@@ -1,11 +1,10 @@
 # Plan: Spell Checking
 
-**Status: set aside (operator, 2026-12-07); rubrics and architecture await operator review.** See
-[Proposed TDD Rubrics](#proposed-tdd-rubrics). The mechanism is chosen and the facts it
-rests on were measured on this machine's real GTK 4.6.9 / GtkSourceView 5.4.1,
-not inferred (see [Measured findings](#measured-findings)). Per the SDD
-plan-kickoff rule, propose TDD rubrics to the operator and get a response
-**before** writing implementation code.
+**Status: ready to implement; not started.** The operator ratified the
+[architecture](#architecture) and the [rubrics](#proposed-tdd-rubrics) on
+2026-12-19, so both are binding. The facts the design rests on were measured on
+GTK 4.6.9 / GtkSourceView 5.4.1, not inferred (see
+[Measured findings](#measured-findings)).
 
 ## Problem
 
@@ -435,11 +434,11 @@ change**, in the shape of the existing `re_render_all_windows` fan-out.
 
 Two layers, because P2 and P3 each rule out doing it with one:
 
-1. **Skip-regions — derived by `pulldown-cmark` on the worker** (code spans,
+1. **Skip-regions — derived by `pulldown-cmark`** (code spans,
    code blocks, link and image destinations, HTML, bare URLs). GtkSourceView's
    `no-spell-check` class was the first choice, but the
    [spike](#spike-where-the-time-goes-measured-2026-12-06) measured that reading
-   it for a whole document forces main-thread highlighting (113 ms per MB).
+   it for a whole document forces GtkSourceView to highlight all of it (113 ms per MB).
    Link text stays checked.
 2. **Tokenization — ours, not GTK's.** P3 rules out `GtkTextIter`'s word API.
    Treat `'` and `-` as word-internal; unit-test the boundary table directly
@@ -464,64 +463,74 @@ truth.
 
 Release builds, this machine, `spellbook` 0.4 with `en_US` and GTK 4.6.9 /
 GtkSourceView 5.4.1. The corpus is every `sdd/*.md` file joined together
-(1.3 MB, 197k words), plus the same text ×4 (5.1 MB).
+(1.3 MB, about 200k words), plus the same text ×4 (5.1 MB). Suggestions were
+re-measured on 2026-12-19 over the corpus's own flagged words.
 
-| Step | Thread | 1.3 MB | 5.1 MB |
+| Step | When | 1.3 MB | 5.1 MB |
 |---|---|---|---|
-| Load dictionary | worker | 10 ms, +4.4 MiB resident | — |
-| Copy the editor's text out (`buffer.text()`) | **main** | 0.9 ms | 9 ms |
-| Tokenize | worker | 11 ms | 64 ms |
-| Check every word | worker | 20 ms (0.10 µs/word) | 110 ms |
-| Force-highlight the whole buffer (needed before `no-spell-check` can be read) | **main** | **113 ms** | **430 ms** |
-| Walk the `no-spell-check` regions once highlighted | main | 3 ms | 8 ms |
-| Apply underlines, 1 per 26 words | **main** | 21 ms (7.7k) | 61 ms (31k) |
-| Remove every underline | main | 6 ms | 41 ms |
-| Suggestions, one typical typo | worker | **10–40 ms** | — |
-| Suggestions, one very long token (100+ chars) | worker | up to **750 ms** | — |
+| Load dictionary | turning on | 10 ms, +4.4 MiB resident | — |
+| Copy the editor's text out (`buffer.text()`) | every typing pause | 0.9 ms | 9 ms |
+| Parse skip-regions (`pulldown-cmark`) | every typing pause | 6–9 ms (0.5 ms at 100 KB) | about 36 ms (estimated) |
+| Tokenize and check every word | first check only | 31–39 ms (4 ms at 100 KB) | 174 ms |
+| Apply underlines, 1 per 26 words | first check only | 21 ms (7.7k) | 61 ms (31k) |
+| Remove every underline | turning off | 6 ms | 41 ms |
+| Force-highlight the whole buffer, to read `no-spell-check` | never (rejected) | 113 ms | 430 ms |
+
+| Suggestions, by word length | Median | Slowest |
+|---|---|---|
+| up to 12 characters | 15–33 ms | 75 ms |
+| 13–20 characters | 48–60 ms | 102 ms |
+| 21–40 characters | 73–138 ms | 158 ms |
+| 100+ characters | — | 750 ms |
 
 What this shows:
 
-1. **Checking is cheap. The two costs that matter are main-thread GTK work, and
-   suggestions.**
-2. **Reading `no-spell-check` from GtkSourceView is the largest main-thread cost.**
-   GtkSourceView only tags the regions it has highlighted, so a whole-document
-   read forces highlighting on the main thread. This reverses the
-   [What counts as a word](#what-counts-as-a-word) decision: skip-regions come
-   from `pulldown-cmark` on the worker instead (already a dependency). That also
-   closes P2's two gaps (bare URLs, HTML) and makes the result independent of
-   each platform's `markdown.lang`.
-3. **Suggestions must not run on the main thread**, and very long tokens need a
-   length cap.
-4. **Tag application should be a diff** against the underlines already applied,
-   so the main thread's cost tracks what changed, not the document's size.
+1. **A routine re-check is cheap**: one copy and one parse, under 1 ms for a
+   100 KB document. The same pause already parses the whole document on the main
+   thread for the outline. Only the first full check of a very large document is
+   long enough to notice.
+2. **Reading `no-spell-check` from GtkSourceView is the largest cost.** It only
+   tags the regions it has highlighted, so a whole-document read forces
+   highlighting. Skip-regions therefore come from `pulldown-cmark` (already a
+   dependency), which also closes P2's two gaps (bare URLs, HTML) and makes the
+   result independent of each platform's `markdown.lang`.
+3. **Suggestions need a length cap**, because their cost grows with the word.
 
 ### ✅ Design rules (operator, 2026-12-06)
 
-- **Off means no work.** No dictionary, no job, no tags, no timer, no signal
+- **Off means no work.** No dictionary, no check, no tags, no timer, no signal
   handler of its own. The one remaining cost is an "is it on?" check inside the
   existing debounce callback, which runs anyway for the outline. Off is the
   default.
 - **On powers everything up.** It loads the dictionary and ignore lists and
-  checks every open editor. Off cancels any job in flight, removes every
+  checks every open editor. Off stops any check in progress, removes every
   underline and drops the dictionary.
-- **Checking runs off the main thread on a copy of the text**, so no locks are
-  needed. Any edit bumps the tab's generation and cancels the running job; a
-  result whose generation is stale is discarded.
-- **Only what changed is checked** (operator). While on, the editor's
-  `insert-text` / `delete-range` record the changed ranges; the handlers are
-  connected on enable and disconnected on disable. At the typing pause the job
-  gets the whole text (copying costs about 1 ms per MB), the changed ranges and
-  the previous skip map. It re-parses skip-regions for the whole document
-  (`pulldown-cmark`, measured at about 7 ms per MB, so an opened code fence
-  reclassifies the text after it correctly). It then checks only the words in
-  the changed ranges plus any text whose skip status changed. Each changed
-  range is widened to whole words on both sides in the new text, so a mid-word
-  cut or paste checks the word it produced. A deletion is recorded as an empty
-  range at its point. Pending ranges shift with every later edit until the job
-  is sent. GtkTextTags move
-  with the text, so unchanged text keeps its underlines untouched. A job
-  cancelled by a newer edit hands its ranges on to the next one, so none is
-  lost.
+- **Checking runs on the main thread** (operator, 2026-12-19). See
+  [No threading](#-no-threading-operator-2026-12-19).
+- **A long check is done in slices.** The ranges waiting to be checked are the
+  work list. Each idle callback takes a few milliseconds' worth from it, checks
+  those words and underlines them. A full check is simply the whole document on
+  the list, and a large paste needs no special case. An edit pauses the slices;
+  they resume after the typing pause with whatever is still on the list. Nothing
+  is cancelled or discarded, because each slice finishes before another edit
+  can arrive.
+- **Only what changed is checked, never the whole document again** (operator).
+  Typing, cut, paste, delete, undo and redo all say exactly which text they
+  changed. While on, the editor's `insert-text` / `delete-range` add those ranges
+  to the work list; the handlers are connected on enable and disconnected on
+  disable. The whole document is checked only when there is nothing valid to
+  build on: turning on, a new language, or a document newly loaded or replaced.
+  - **Widening:** each range is widened to whole words on both sides in the new
+    text, so a mid-word cut or paste checks the word it produced. A deletion is
+    an empty range at its point.
+  - **Positions:** waiting ranges and the previous skip map shift with every
+    later edit.
+  - **Reclassified text:** the one whole-document step at a typing pause is
+    re-parsing skip-regions, because an opened code fence can change what all
+    the text after it is. That reads structure only. Words are checked only in
+    the changed ranges and in text whose skip status changed.
+  - **Unchanged text** keeps its underlines untouched, since GtkTextTags move
+    with the text.
 - **Only the tab on screen is refreshed in every window; other tabs catch up when shown**
   (operator). A settings change (on/off, language, ignore list) bumps an
   instance-wide settings epoch. Each tab records the epoch it was last brought
@@ -531,6 +540,28 @@ What this shows:
   enough.
 - **The editor-only view has the debounce.** The 300 ms debounce in
   `window/livepreview.rs` runs in Edit and Split modes alike.
+
+### ✅ No threading (operator, 2026-12-19)
+
+Checking and suggestions both run on the main thread. Checking only what changed
+leaves too little work for a thread to save, and slicing covers the first full
+check. This supersedes the 2026-12-06 rulings to check off the main thread and to
+share the word count's pool slot. POLICY's "the app starts no threads of its
+own" rule stands, with no exception for spelling.
+
+- ❌ **A job on GLib's pool, sharing the word count's slot.** It needs a shared
+  job queue extracted from the status bar, cancellation, stale-result checks and
+  hand-over of unfinished ranges, to save a few milliseconds per pause.
+- ❌ **A dedicated thread pool for spelling.** All of the above, plus a POLICY
+  change for one feature. It is no longer the fallback.
+
+### ✅ Suggestion length cap: 20 characters (operator, 2026-12-19)
+
+Suggestions are computed when the context menu opens, so their cost delays the
+menu. At 20 characters the slowest measured was 102 ms, against 158 ms at 40, and
+typical typos take 15–50 ms. Flagged words longer than that are mostly code
+identifiers. A word over the cap is still underlined and can still be ignored; it
+just gets no suggestions. The cap is configurable.
 
 ### ✅ The Spell Checker submenu
 
@@ -560,7 +591,7 @@ pointer**, captured at click time like the corrections.
 **It replaces both "Add to Dictionary" and "Ignore All".** Its two scopes are
 the real distinction the reader needs ([Ignore lists](#ignore-lists--global-and-per-instance)).
 
-**💡 No caret-word exclusion (proposed).** The earlier plan never underlined the
+**✅ No caret-word exclusion.** The earlier plan never underlined the
 word the caret was in, to avoid flagging half-typed words. The operator's review
 found that this defeats Ignore Word from the caret or a selection. With the
 check running only after the 300 ms typing pause, the pause itself is the guard,
@@ -741,8 +772,8 @@ Worth settling now, because it changes how the code is factored:
 - [ ] One `refresh_spelling` choke point called by **every** event class A–D —
       not only by the toggle.
 - [ ] Pure tokenizer owning `'` and `-`, unit-tested against a boundary table.
-- [ ] Skip-regions: `no-spell-check` context class **plus** the bare-URL and
-      HTML-attribute supplement.
+- [ ] Skip-regions from `pulldown-cmark`: code, link and image destinations,
+      HTML, bare URLs.
 - [ ] Dictionary resolved from the **UI locale** (exact tag → base language →
       feature unavailable, toggle insensitive), **unless a configured language
       override names one**. Never grade one language with another's dictionary.
@@ -765,11 +796,12 @@ Worth settling now, because it changes how the code is factored:
 - [ ] `refresh_spelling` hangs off the **existing** 300 ms live-preview debounce
       (same trigger, same gates) — no second timer; inherit its `content_box`
       resolution and its in-timeout mode re-check.
-- [ ] Incremental checking: changed ranges plus reclassified text only, on the
-      shared `TextAnalysis` slot, cancelled by generation on any edit with its
-      ranges carried forward; results applied to the checked ranges only.
+- [ ] Incremental checking on the main thread: changed ranges plus reclassified
+      text only, never the whole document for an edit; long work lists sliced
+      across idles and paused by an edit; underlines touched only in the checked
+      ranges.
 - [ ] Settings epoch: on-screen tabs refresh at once, others catch up when shown.
-- [ ] Zero work while off: no dictionary, job, tags, timers or own handlers.
+- [ ] Zero work while off: no dictionary, check, tags, timers or own handlers.
 - [ ] Empty `begin/end_user_action` barrier before applying a correction
       (GTK4Rs/AP-28); the replacement is exactly one undo step.
 - [ ] Dictionary lifetime **bound to the toggle**: enable ⇒ load, disable ⇒ unload
@@ -795,7 +827,7 @@ Worth settling now, because it changes how the code is factored:
 - [ ] Accessibility: on hold pending the operator's research ruling.
 - [ ] A Derived-view CAM row naming the choke point. **No** Reading-Position row —
       P4 measured it out.
-- [ ] TDD rubrics proposed to the operator **before** implementation (SDD
+- [x] TDD rubrics proposed to the operator **before** implementation (SDD
       plan-kickoff rule), including one for requirement 2 that asserts the
       *refresh*, not merely the flag flip.
 - [ ] `tests/MANUAL-TEST.md` checks derived from each applicable CAM cell.
@@ -806,36 +838,12 @@ Worth settling now, because it changes how the code is factored:
 
 The component map for this plan. **Edit it in place**: once you finish the
 plan, it is binding, and anything built outside it is a departure to report.
-It is grounded in TECH.md's module map and in the existing code. Four existing
-pieces are reused rather than copied, and two of them must first be extracted
-from where they live now.
-
-### ✅ Spelling shares the word count's pool slot (operator, 2026-12-06)
-
-GIO's shared I/O pool is fully budgeted, and `docio/budget.rs` asserts the
-budget at compile time: Document 4, AnimationDecode 2, WordCount 1, plus the
-crash-snapshot reserve of 3, is 10 of 10. The `WordCount` consumer becomes
-**`TextAnalysis`** (cap 1), and word counts and spelling jobs run through one
-single-slot gate. A spelling job is cancellable, so it never holds the slot long
-(about 30 ms per MB measured). The word count can wait that long behind one.
-
-Rejected options:
-- ❌ **Lowering `Document` from 4 to 3.** That cap was measured, not guessed.
-- ❌ **A dedicated GLib thread pool for spelling.** It would isolate spelling
-  from document I/O, but it means changing POLICY's "the app starts no threads
-  of its own" rule and building result delivery and panic capture by hand, which
-  `gio::spawn_blocking` gives for free. **This is the fallback** (operator): if
-  sharing the slot makes the status bar or the underlines feel slow, switch to
-  it.
+It is grounded in TECH.md's module map and in the existing code. Three existing
+pieces are reused rather than copied, and one of them must first be extracted
+from where it lives now.
 
 ### Changed
 
-- **`src/docio/budget.rs`**: the `WordCount` consumer becomes `TextAnalysis`.
-  No new cap.
-- **`src/window/statusbar.rs`**: its single-slot job gate (`Counter`,
-  `RunningLatch`, `submit`/`run`) is **extracted** into `src/textjob.rs`, and
-  the word count becomes one client of it. The behaviour is unchanged. Its
-  responsibility shrinks.
 - **`src/words.rs`**: unchanged rule. It becomes the spelling tokenizer's word
   rule too, so spelling, the word count and double-click selection agree on
   what a word is. Its header gains spelling as a consumer.
@@ -847,7 +855,7 @@ Rejected options:
   unchanged: editor-visible modes only, and suppressed while loading.
 - **`src/window/contextmenu.rs`**: **its responsibility grows.** It captures
   the word under the pointer at right-click time. It renders suggestion rows at
-  the top, filled when the suggestion job returns, and the Spell Checker
+  the top, computed as the menu opens, and the Spell Checker
   submenu from `SPELL_SUBMENU`, with Ignore Word acting on the captured word.
 - **`src/app/menubar.rs`**: gains the `SPELL_SUBMENU` table beside
   `ANNOTATE_SUBMENU`, and Edit ▸ Spell Checker built from it. Language ▸ is a
@@ -862,7 +870,7 @@ Rejected options:
 - **`src/session/schema.rs`** (+ SCHEMA.md): `spell_check` (default false) and
   `spell_language` (absent = Automatic).
 - **`src/config.rs`** (+ SCHEMA.md): `spell_check.suggest_max_chars` (default
-  40, operator 2026-12-06: configurable).
+  20, configurable).
 - **`data/keymaps/*.toml`**, **`src/keymap/`**: an unbound `spell-check`
   command.
 - **The choke-point callers**: open, reload, tab switch (the catch-up check), cross-window move,
@@ -876,41 +884,32 @@ Rejected options:
 - **CAM.md**: two Granted exceptions (correction rows; no toolbar), the Action
   CAM "Atomically undoable" row, and a Derived-view row naming
   `window::spelling::refresh`.
-- **TECH.md**, **`sdd/system-overview.svg`**: the new modules, the Concurrency
-  model's third pool consumer re-described as text analysis, and the
+- **TECH.md**, **`sdd/system-overview.svg`**: the new modules and the
   `spellbook` crate.
 
 ### New
 
-- **`src/textjob.rs`**: the single-slot, latest-wins gate onto the
-  `TextAnalysis` pool consumer. **Interface:** submit an owned job with its tab
-  and generation; the result comes back on the main context; a newer
-  submission for the same tab and kind supersedes a queued one and sets the
-  running one's cancel flag. No GTK types.
 - **`src/datapaths.rs`**: `SearchBases`, as extracted. **Interface:** the
   candidate directories for a given leaf, in search order. Pure.
 - **`src/spell/`**: display-free; unit-tested without a display.
   - `skip.rs`: the regions never checked (code, link and image destinations,
     HTML, bare URLs), from `pulldown-cmark`. Text in, ranges out.
-  - `check.rs`: the job body. It takes the text, the ranges to check (or the
-    whole document), the previous skip map, a dictionary handle, the ignore
-    lists and a cancel flag. It returns the ranges it checked, the misspelled
-    ranges within them (character offsets) and the new skip map. It uses
-    `words.rs` and `skip.rs`.
+  - `check.rs`: checks one slice. It takes the text, the ranges to check, the
+    skip map, the dictionary and the ignore lists, and returns the misspelled
+    ranges (character offsets). It also compares two skip maps and returns the
+    text whose status changed. It uses `words.rs` and `skip.rs`.
   - `dictionary.rs`: discovery over `datapaths` candidates plus, on Linux, the
     system Hunspell folders; locale resolution (`glib::language_names()`, then
     the override, then base language, then none); loading. It holds the one
-    loaded dictionary as an `Arc` in a droppable slot, never a `OnceCell`.
+    loaded dictionary in a droppable slot, never a `OnceCell`.
   - `ignore.rs`: the global and instance lists. They are read at enable time,
-    written with `atomic_io`, and shared with jobs as immutable `Arc`
-    snapshots.
+    and written with `atomic_io`.
   - `suggest.rs`: suggestions for one word, under the configured length cap.
 - **`src/window/spelling.rs`**: the GTK edge, and the only spelling code that
   touches GTK. It owns `refresh(tab)` (the choke point), the per-tab
-  generation, changed-range accumulator, skip map and settings epoch, the
-  instance-wide settings epoch, the underline tag, applying a result
-  (clearing and re-tagging only the checked ranges, chunked across idles when
-  large), enable and disable (power up / power down, including connecting and
+  work list, skip map and settings epoch, the instance-wide settings epoch, the
+  underline tag, the idle slices (each clearing and re-tagging only the ranges
+  it checked), enable and disable (power up / power down, including connecting and
   disconnecting the edit handlers), and applying a correction (a stale-offset
   check, then one undo step behind an empty user-action barrier).
 
@@ -918,7 +917,7 @@ Rejected options:
 
 - Nothing is deleted. Earlier designs in this plan are superseded and never
   built: GtkSourceView `no-spell-check` reading, the whole-document check per
-  typing pause, and the caret-move trigger.
+  typing pause, the caret-move trigger, and checking off the main thread.
 
 ### How they connect
 
@@ -926,21 +925,20 @@ Rejected options:
 livepreview debounce ─┐
 choke-point callers ──┴─▶ window::spelling::refresh(tab)
                             │  off? → return              (the only cost while off)
-                            │  copy text, generation += 1
+                            │  spell::skip re-parses; reclassified text joins the work list
                             ▼
-                         textjob ──(TextAnalysis slot)──▶ spell::check
-                            ▲                              ├ words.rs
-                            │  ranges + generation         ├ spell::skip
-                            └──────────────────────────────┘ dictionary / ignore (Arc snapshots)
-window::spelling: generation current? → diff → apply tags
+                         idle slice ◀─ repeats until the work list is empty
+                            │  spell::check (words.rs, dictionary, ignore)
+                            └▶ re-tag the ranges just checked
 
-contextmenu ─▶ textjob ─▶ spell::suggest ─▶ rows filled in
+insert-text / delete-range ─▶ work list (pauses the slices)
+contextmenu ─▶ spell::suggest ─▶ rows
 app.spell-check  ─▶ window::spelling enable/disable on every window
 app.spell-language / ignore actions ─▶ spell::{dictionary,ignore} ─▶ refresh every editor
 ```
 
-Only owned data crosses the pool boundary: a `String` in, `Vec<Range>` out,
-plus `Arc`s to immutable data. No GTK object leaves the main thread.
+Everything here runs on the main thread. `src/spell/` takes plain text and ranges
+and returns ranges, so it stays testable without a display.
 
 ## Proposed TDD Rubrics
 
@@ -1023,6 +1021,7 @@ spell checking is on, the language in use, and the words ignored in scope.
 - **Given** spell checking is on and a word carries a spelling underline
 - **When** the reader right-clicks that word
 - **Then** the context menu opens with up to five suggested corrections at its top, separated from the rest
+- **And** a word longer than the configured suggestion limit gets no corrections, but can still be ignored
 
 ### 29.13 A correction replaces exactly the clicked word, as one undo step
 - **Given** a context menu opened on a misspelled word
@@ -1153,7 +1152,7 @@ useful part.
 ## Open questions
 
 1. **~~Suggestion count~~** — **decided: up to 5.**
-5. **💡 Caret-word exclusion** — proposed: **none**; the typing pause is the guard
+5. **~~Caret-word exclusion~~** — **decided: none** (rubric 29.8); the typing pause is the guard
    (see [the submenu section](#-the-spell-checker-submenu)).
 6. **~~Language override~~** — **decided:** detect from the locale, overridable
    from Edit ▸ Spell Checker ▸ Language, a radio list of the available
