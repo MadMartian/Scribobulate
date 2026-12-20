@@ -63,12 +63,12 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [A](#a-no-screen-reader-on-windows-or-macos-can-read-the-apps-accessible-names) | Windows, Mac | Production | No screen reader on Windows or macOS can read the app's accessible names: our GTK builds leave GTK's AccessKit accessibility backend off, so neither platform gets a tree to carry them. Linux/AT-SPI reads them | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
 | [C](#c-the-annotate-bubble-covers-the-line-above-a-selection-and-takes-a-click-meant-for-it) | Any | Production | The preview's Annotate bubble sits over the line above a selection, so a click there lands on the bubble: the first click of a double- or triple-click opens the comment card, the next press closes it, and the reader gets a single click | Low |
+| [D](#d-showing-a-window-can-crash-the-app-while-gtk-is-dropping-an-unused-icon) | Any | Upstream | A window shown at the moment GTK's icon cache drops an icon it needs can crash the app; never reported from use, only from the test suite | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect still open upstream | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which predates the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | High |
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
-| [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286); clearing the cache between cases was not enough | Medium |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 | [Q](#q-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Production | One paragraph of many differently formatted pieces renders in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s | Low |
@@ -83,6 +83,7 @@ and record each qualifying observation in its tally.
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
 | [G](#g-split-mode-live-reload-tests-sometimes-find-the-editor-short-of-where-they-parked-it-on-windows-ci) | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
+| [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286) | Medium |
 | [N](#n-a-menu-that-goes-away-can-leave-every-window-deaf-to-clicks-on-linux) | Linux | Upstream | A menu that closes while it is still opening, or whose window is closed under it, leaves every window of the process ignoring clicks while hover effects still work. GTK before 4.10.3 (GNOME/gtk#5730, closed); worked around. What closed the menu in the reported freeze is unknown | High |
 
 ## Closed issues
@@ -317,6 +318,26 @@ Windows have not been driven.
 **Decision** (operator, 2026-10-24): accepted, no remedy scheduled. The reader can dismiss
 the bubble by clicking elsewhere first. Not taken: placing the bubble clear of text (in the
 margin or below the selection), which changes a placement other features and tests rely on.
+
+## D. Showing a window can crash the app while GTK is dropping an unused icon
+
+**Severity**: Low (a crash, but never reported from use; unsaved edits are in the
+crash-recovery snapshot).
+
+GTK keeps icons in a weak cache and a ring of 100 slots that each hold a reference. A loader
+thread that takes a slot drops the reference the slot held, and where that was the last one
+the icon finalizes there. A main-thread lookup of the same icon in that moment refs an object
+whose count is 0 and then reads NULL in `real_choose_icon`.
+
+**Evidence**: the GTK suite has died this way on macOS GTK 4.24 and Linux GTK 4.6.9, the macOS
+crash reports holding both threads' stacks; reproduced on Linux GTK 4.6.9 by holding a loader
+thread at `gtk_icon_paintable_finalize` in a debugger. In the app it takes a session that
+opens a window after the ring has turned over. Not seen on Windows, whose GTK has the same code.
+
+**Upstream**: [GNOME/gtk#8286](https://gitlab.gnome.org/GNOME/gtk/-/issues/8286), "NULL deref
+in icon cache", open (checked 2026-12-20); linked by the stacks above. The suite avoids it by
+holding a reference to every icon for the length of a case, which an app running for days
+cannot do without growing.
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -620,23 +641,30 @@ a loader thread held at `gtk_icon_paintable_finalize` (reached from
 `icon_cache_mark_used_if_cached`), then a main-thread lookup of that key gives the same
 critical and the same SIGSEGV in `icon_cache_lookup`.
 
-**A fix that failed** (test side, 2026-12-07): the suite's child re-sets the icon theme's
-resource path to its own value after every case, which clears the cache and releases the LRU
-on the main thread. Probe on GTK 4.6.9, 40 simulated cases of 60 icon keys: worker-thread
-finalizes fell from 40 to 1. After 16 clean runs it recurred (run 49967578479, macOS GTK
-4.24.2, `a_window_maximized_then_unmaximized_is_saved_plain_beside_a_full_screen_sibling`),
-and the crash report holds the same two stacks as above. It recurred again in the same case on
-2026-12-18 (run 50220516469, macOS GTK 4.24.2, packaging attempt 1), and twice in one run on
-2026-12-20 (run 50592052684, macOS), in that case and in
-`window::spelling_tests::a_tab_moved_to_another_window_stays_checked`, both crash reports
-holding the same two stacks. All four cases since the clearing build more than one window, so
-a likely reading, not measured, is that one case can overflow the LRU by itself where a clear
-between cases cannot help. **Next step** on the test side: clear the cache before each further
-window a case builds, and measure with the probe above. The clearing stays: it narrows the window.
+**A fix that failed** (test side, 2026-12-07): clearing the cache between cases. It recurred
+in four cases over three runs, the last 50592052684, with the same two stacks. All four build
+more than one window, and one window's lookups and loads already fill the ring.
 
-**What is left**: the app keeps the race too, as a long session that caches more than 100
-icons and rebuilds a window can hit it. Only the upstream fix closes it; until then a run
-that dies this way is re-run.
+**Candidate fix** (test side, 2026-12-20): `held_icons` in `src/gtk_suite.rs` holds a reference
+to every icon GTK makes until its case ends, so a loader thread never drops the last one.
+Clearing the cache before each further window, the step planned earlier, was dropped on a
+reading of GTK's source: the ring can turn over within one window's life. A count of icons
+finalized off the main thread was too low to compare the two (one in 11 cases without it,
+none with it). The app's own exposure is a separate entry.
+
+**Trigger**: any pipeline run on CI completes.
+
+**Counts**: runs on a commit carrying the fix whose macOS `execute` job ran the GTK suite to
+completion.
+
+**Fixed when**: 40 consecutive qualifying passes (it hit about one run in 14 before).
+**Review by**: 2027-02-28.
+
+**Falsified when**: a GTK suite child dies on `object_already_finalized`, or a crash report
+shows `gtk_icon_paintable_finalize` on a loader thread during a case.
+
+**Tally**:
+- none yet
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
