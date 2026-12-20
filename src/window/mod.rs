@@ -170,6 +170,7 @@ mod import;
 mod lifecycle;
 mod linknav;
 mod livepreview;
+mod menufocus;
 mod navhistory;
 pub(crate) mod pointergrab;
 mod restore;

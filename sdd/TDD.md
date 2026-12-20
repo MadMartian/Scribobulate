@@ -1849,6 +1849,14 @@
 - **When** the reader clicks, however soon, whether or not the mouse has moved
 - **Then** the click acts on what is visibly under the mouse
 
+### 9.44 A menu-bar command gives the keyboard back
+- **Given** the keyboard is in the editor, or anywhere else outside the menu bar, on a platform whose menu bar is in the window
+- **When** the user chooses a menu-bar command, by mouse or by access key, that does not itself move the keyboard
+- **Then** the keyboard is back where it was once the menu has closed: the next letter types there, and Space presses no menu-bar or toolbar control
+- **And** where the command hid that place (View ▸ Preview, another tab), the document now on screen has the keyboard
+- **And** a command that moves the keyboard (Find, Annotate ▸ Comment) leaves it where the command put it
+- **And** F10, which moves the keyboard to the menu bar without opening a menu, leaves it there
+
 ## 10. Markdown formatting commands
 
 > The Format menu, its toolbar section, and the caret overlay all drive one

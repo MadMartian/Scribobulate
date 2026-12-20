@@ -786,6 +786,8 @@ pub(super) fn build_chrome(
     let outer_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     if let Some(bar) = &menubar.bar {
         outer_box.append(bar);
+        // GTK leaves the keyboard on the bar when one of its menus closes.
+        super::menufocus::install(window, bar);
     }
     outer_box.append(toolbar);
     outer_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));

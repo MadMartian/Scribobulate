@@ -72,7 +72,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286); clearing the cache between cases was not enough | Medium |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
-| [P](#p-on-windows-a-menu-bar-command-leaves-the-keyboard-off-the-editor) | Windows | Production | After any menu-bar command the editor has lost the keyboard: typing goes nowhere, and Space pasted the clipboard into the document. Shortcuts are fine. Not settled on Linux | Medium |
 | [Q](#q-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Production | One paragraph of many differently formatted pieces renders in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s | Low |
 | [R](#r-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it | Low |
 | [T](#t-an-editor-scroll-test-intermittently-finds-the-main-loop-still-busy-on-linux-ci) | Linux | Test | `codeview::gtk_integration_tests::a_scroll_mark_orphaned_by_set_buffer_is_never_resolved` failed once in the coverage leg: the main loop still had work after the test drained it | Low |
@@ -761,22 +760,6 @@ reading line it is read from, appears stale after a scrollbar drag once history 
 macOS and Windows have not been driven.
 
 **Decision** (operator, 2026-12-05): deferred past v1.1.0.
-
-## P. On Windows a menu-bar command leaves the keyboard off the editor
-
-**Platform**: Windows. Linux is not settled (the test rig could not activate a menu item), and
-macOS uses the system menu bar. **Scope**: Production. **Severity**: Medium (Space can change
-the document).
-
-**Observed** (2026-12-19, GTK 4.24.1, Windows 10): with the caret in the editor, View ▸ Status
-Bar, Edit ▸ Select All or Edit ▸ Spell Checker ▸ Enabled leaves the editor without the
-keyboard, by mouse and by access key alike. The next letter goes nowhere; a Space pasted the
-clipboard at the start of the line, twice, presumably by pressing a focused toolbar button. A
-click in the editor puts it right. A build without the spell checker does the same. Ctrl+A
-keeps the focus, and Edit ▸ Annotate ▸ Comment correctly moves it to the comment card.
-
-**Next step**: log which widget has the focus before the menu opens and after it closes; then
-try the same by hand on Linux.
 
 ## Q. A long paragraph whose lines each carry their own formatting takes seconds to draw
 
