@@ -110,6 +110,7 @@ mod sourcemap;
 // nothing failing (`cargo xtask lint-references` check 4).
 mod grabrelease;
 mod gtk_log_harness;
+mod hiddenmotion;
 mod htmlclip;
 mod icons;
 mod imagecache;
@@ -475,6 +476,7 @@ fn run_child(cases: &[&Case], names: &[&str], report: Option<&str>) -> ! {
     // What the app installs at startup, so a case tears its windows down as the app does.
     focusrelease::install();
     grabrelease::install();
+    hiddenmotion::install();
 
     let mut all_passed = true;
     for case in resolved {

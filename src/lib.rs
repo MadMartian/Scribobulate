@@ -77,6 +77,9 @@ pub(crate) mod grabrelease;
 /// exist only under that feature.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) mod gtk_log_harness;
+/// Drops the pointer motion GTK delivers to a popover that has already closed, which would
+/// otherwise make that popover take the next click.
+pub(crate) mod hiddenmotion;
 pub(crate) mod htmlclip;
 pub(crate) mod icons;
 pub(crate) mod imagecache;

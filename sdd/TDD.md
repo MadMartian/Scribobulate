@@ -10,7 +10,7 @@
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.30 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.42 |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.43 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
 | 11 | Find & replace | 11.1 – 11.24 |
 | 12 | Document outline | 12.1 – 12.29 |
@@ -1842,6 +1842,11 @@
 - **Then** the keyboard is back in the pane, or the table cell, the menu was opened on, so the next key goes there and the editor's formatting pop-up stays up over a selection that is still there
 - **And** a partial selection in the pane, including in a table cell, is kept as it was
 - **But** a command that takes the keyboard somewhere else (Focus Here, Annotate's card, the emoji chooser) keeps it there
+
+### 9.43 A click right after a menu closes is not lost
+- **Given** a menu or pop-up has just closed
+- **When** the reader clicks, however soon, whether or not the mouse has moved
+- **Then** the click acts on what is visibly under the mouse
 
 ## 10. Markdown formatting commands
 

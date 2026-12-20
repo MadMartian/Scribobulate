@@ -163,6 +163,9 @@ fn on_startup(app: &Application) {
     // Gives up the input grab of a menu closed while it was opening, which would otherwise
     // swallow every click in the application. Before any window, so every menu is covered.
     crate::grabrelease::install();
+    // Keeps a closed menu from taking the next click, as GTK otherwise lets it. Before any
+    // window, so every menu is covered.
+    crate::hiddenmotion::install();
     #[cfg(windows)]
     crate::platform::win32::track_system_dark_mode();
     add_new_action(app);

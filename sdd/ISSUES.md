@@ -509,6 +509,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 50328014586 (`master`): pass
 - run 50566251332 (`feature/find-show-me`): pass
 - run 50573729361 (`feature/find-show-me`): pass
+- run 50580592419 (`master`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
