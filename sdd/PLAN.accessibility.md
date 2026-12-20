@@ -252,6 +252,38 @@ back, or only on asking. The smallest addition that would serve a keyboard or sc
 user is a pair of commands that go to the next and previous misspelled word, with corrections
 offered at the caret. That is approach 2 above applied to the underline.
 
+## Deferred: screen readers on Windows and macOS
+
+**Deferred 2026-12-20 (operator).** No screen reader on either platform reaches any control
+in the window. The accessible names are set (`src/a11y.rs`) and AT-SPI reads them on Linux;
+on these two platforms nothing carries them, so nothing else in this plan reaches a reader
+there until this is done.
+
+**Cause.** Our GTK builds leave out GTK's AccessKit backend, which publishes UI Automation
+on Windows and NSAccessibility on macOS. It arrived in GTK 4.18
+([gtk#6394](https://gitlab.gnome.org/GNOME/gtk/-/issues/6394),
+[!8036](https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/8036)) as the build option
+`accesskit`, `disabled` by default at 4.22.4. Neither Homebrew's `gtk4` formula nor
+gvsbuild's `gtk.py` enables it (read from those files, 2026-10-23).
+
+**Measured with the backend off** (2026-09-15, GTK 4.22.4 on both). Windows: UI Automation
+returns the toplevel with no descendants, where Notepad returns two. macOS: the window exposes
+4 chrome elements and its "entire contents" is empty, while the native menu bar enumerates.
+
+**What it needs.** GTK built with `-Daccesskit=enabled`: a gvsbuild override on Windows, and
+on macOS a GTK built by us in place of Homebrew's bottle. Then repeat the two reads above;
+the backend has not been tried here. Costs to weigh first:
+
+- The backend needs the Rust `accesskit-c` library when GTK is built, on both platforms.
+- Crash reports with the backend on, both open when last read (2026-10-23):
+  [gtk#7653](https://gitlab.gnome.org/GNOME/gtk/-/issues/7653) (Windows) and
+  [gtk#8281](https://gitlab.gnome.org/GNOME/gtk/-/issues/8281) (macOS, reopening a window).
+  Check that the app hits neither before delivering such a build.
+
+**Until then** the screen-reader rubrics (TDD 16.5, 16.7, 16.17) cannot be run on Windows or
+macOS. Record them there as not runnable; "not observed" is this gap, not a defect in the
+code under test.
+
 ## Deferred: the system reduce-motion preference on macOS
 
 **Deferred 2026-09-12 (operator), not rejected.** The Windows half of this shipped; the

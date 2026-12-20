@@ -134,9 +134,13 @@ that entity while libxml2 is still expanding it.
   2026.10.0 ("Move the Windows runtime to gvsbuild 2026.10.0 (GTK 4.24.1) …", 2026-10-31), which
   also moved Windows to GTK 4.24.1 (see ScrSEC-3).
 - **Ubuntu (Linux packaging) — pre-existing**: https://ubuntu.com/security/CVE-2026-96889, which
-  marks jammy (22.04, librsvg 2.52.5) **Not affected** (read by the operator 2026-10-28). That is
-  Ubuntu's assessment, not our measurement, and it covers one distribution release; other
-  distributions and releases the app runs on are unassessed here.
+  marks jammy (22.04, librsvg 2.52.5) **Not affected** (read by the operator 2026-10-28) and fixed by
+  backport in noble (24.04, 2.58.0+dfsg-1ubuntu0.1) and resolute (26.04, 2.61.3+dfsg-3ubuntu0.1)
+  (read 2026-12-20). These are Ubuntu's assessments, not our measurement.
+- **Debian (Linux packaging) — pre-existing**: https://security-tracker.debian.org/tracker/CVE-2026-96889
+  (read 2026-12-20) marks it fixed by backport in bookworm (2.54.7+dfsg-1~deb12u2, DLA-4936-1) and
+  trixie (2.60.0+dfsg-1+deb13u1, DSA-6555-1), and fixed in forky and sid (2.63.4 and later). Not
+  measured by us.
 - The leaks in our own screen (below) have no upstream. The leaky code itself was public (it was
   pushed before review found each leak); each leak was described in pushed text only in the commit
   that fixed it, and QA's findings live in an unpublished review file.
@@ -174,7 +178,7 @@ built gdk-pixbuf. The row below is the library that route loads.
 | macOS, from the `.app` | 2.63.2, staged from Homebrew by the bundle build, which fails below 2.63.2 | Yes |
 | macOS, binary run outside a bundle | Homebrew's, whatever is installed | Not guaranteed — screened as Linux |
 | Windows | 2.63.2, from the gvsbuild 2026.10.0 GTK zip pinned in CI; the installer build refuses a staged librsvg below `packaging/librsvg-floor` | Yes |
-| Linux | the distribution's `librsvg-2.so.2`, loaded directly (Ubuntu 22.04: 2.52.5+dfsg-3ubuntu0.2; Ubuntu 26.04: 2.61.3+dfsg-3ubuntu0.1) | Ubuntu 22.04: not affected, per Ubuntu's tracker (vendor assessment, not measured by us); Ubuntu 26.04 and other distributions unassessed |
+| Linux | the distribution's `librsvg-2.so.2`, loaded directly (Ubuntu 22.04: 2.52.5+dfsg-3ubuntu0.2; Ubuntu 26.04: 2.61.3+dfsg-3ubuntu0.1) | Ubuntu 22.04: not affected; Ubuntu 24.04 and 26.04, Debian 12 and 13: fixed by backport, below the floor's version number, so the screen stays up. All per the vendors' trackers (2026-12-20), not measured by us |
 
 **Workaround**: the XInclude screen, `src/imagedecode/xinclude.rs` (TDD 2.23c), runs ahead of every
 hand-off of encoded image bytes to the loader chain, and a refusal is final. It refuses content
