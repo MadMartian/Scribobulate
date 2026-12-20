@@ -12,7 +12,7 @@
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.42 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
-| 11 | Find & replace | 11.1 – 11.22 |
+| 11 | Find & replace | 11.1 – 11.24 |
 | 12 | Document outline | 12.1 – 12.29 |
 | 13 | Preview zoom | 13.1 – 13.12 |
 | 14 | Show Unsafe Images | 14.1 – 14.10 |
@@ -1887,8 +1887,8 @@
 - **Then** the Format commands are disabled; they enable only while the editor has focus
 - **And when** the user clicks a Format toolbar button or opens the heading menu
 - **Then** doing so does not itself disable the commands (focus is not stolen from the editor)
-- **And when** in edit/split the user opens the find bar and navigates to a match (which selects it in the editor while keyboard focus is in the find field)
-- **Then** the Format commands — and the caret overlay that appears over the match — stay **enabled**: the find bar is a sticky transient surface, like the Format toolbar, so it does not disable the focus-gated commands
+- **And when** in edit/split the user opens the find bar and navigates to a match while keyboard focus is in the find field
+- **Then** the Format commands — and the caret overlay, when the reader has a selection — stay **enabled**: the find bar is a sticky transient surface, like the Format toolbar, so it does not disable the focus-gated commands
 - **And when** the user switches to preview via the **View menu** (keyboard focus stays in the menubar the whole time)
 - **Then** the Format commands still disable — disabling in preview is gated on the view mode, not only on focus, so the menu-driven switch greys every Format surface together (menu, toolbar, overlay, heading control), consistent with the toolbar
 - **And when** a menu-bar command (View ▸ Swap Panes, say) has left the keyboard focus on the menu bar, and the user then switches to another tab and back to one in Split or Edit mode
@@ -2111,10 +2111,10 @@
 ### 11.3 Navigating matches wraps around
 - **Given** a search term with multiple matches in the active view (editor or preview)
 - **When** the user presses Enter or clicks Next (or Shift+Enter / Prev)
-- **Then** the selection advances to the next (or previous) match and scrolls it into view, wrapping past the last match to the first (and before the first to the last) — find-**next** must genuinely advance, not re-select the current match
+- **Then** the next (or previous) match becomes the current one, highlighted differently from the rest, and scrolls into view, wrapping past the last match to the first (and before the first to the last) — find-**next** must genuinely advance, not land on the current match again
 - **And given** a document large enough that the editor is still counting when the first Next is pressed (the counter shows "…" rather than a number)
 - **When** the user steps through several matches without waiting for that count to settle
-- **Then** the position reported for each step is the match actually landed on — or, where it genuinely cannot yet be known, none at all — never a "1" standing in for "not known yet"; so when the count does settle, the counter names the match the selection is sitting on rather than the first one
+- **Then** the position reported for each step is the match actually landed on — or, where it genuinely cannot yet be known, none at all — never a "1" standing in for "not known yet"; so when the count does settle, the counter names the match that is highlighted as current rather than the first one
 
 ### 11.6 Find works on the preview pane
 - **Given** pure-preview mode (the editor is not visible)
@@ -2136,7 +2136,7 @@
 - **And** the preview find-match highlights **survive every boundary that rebuilds the preview buffer** — view-mode switch, runtime theme switch, and external reload — re-applied for the active tab rather than left bare until the next match is cycled (Document Rendering CAM row 8; GTK4Rs/AP-47)
 - **And** a match position is never carried from one pane's occurrence list into the other's: the editor's list and the preview's unified body+cell list are numbered independently, so after a mode switch the counter and the next Next/Prev either resume in the list the visible pane actually owns or start from the top — never at a number that was a position in the *other* list
 - **And when** the user presses Escape or the close button
-- **Then** the bar hides, match highlighting clears (both body text and inside table cells) in every pane, and focus returns to the pane that was being searched — the editor, or in split mode the preview when that was the pane searched
+- **Then** the bar hides, match highlighting clears (both body text and inside table cells) in every pane, and focus returns to the pane that was being searched, the editor or the preview, and never to a toolbar button that the next Enter would press
 - **And Escape does this from ANYWHERE in the window, not only while the focus is inside the bar.** The usual way to be holding the bar open is to have typed a query and pressed Enter, which puts the caret back in the document — so the case where the reader most wants Escape is the case where the bar does not have focus. It is honoured on the way back UP from whatever is focused, never on the way down: every other Escape in the application — a popover or menu, the annotation card, the emoji overlay, the prompt dialog, the annotations sidebar — answers first and keeps it. Closing the find bar instead of the popover the reader is looking at is a worse defect than the one this clause exists to close, and it would present as the popover refusing to close
 - **And** with the bar shut this costs Escape nothing: the handler declines unless the bar is actually revealed
 - **And given** pure-preview mode scrolled to an arbitrary reading position (including within a tall table)
@@ -2144,7 +2144,7 @@
 - **Then** the reading position does not move at all — closing find never reloads or re-scrolls the preview
 
 ### 11.12 Find Next resumes in the list it is counting
-- **Given** an active preview search with a match selected
+- **Given** an active preview search with a current match
 - **When** the hit list is rebuilt beneath it — the live-preview re-render or a fold splice, both of which change the render generation the list is keyed on
 - **Then** Find Next advances to the match **after the one the reader is looking at**, and the "N of M" readout describes the list actually in force
 - **And given** the match the reader was on has been edited away entirely
@@ -2226,10 +2226,10 @@
 - **Rationale** `GtkSourceSearchContext` has no bounded region: `occurrences-count` counts the whole buffer, `replace_all` replaces in it, and its `highlight` property lights it, so this cannot be a property and has to be a bound the application enforces on stepping, counting, replacing **and painting** alike — the editor turns the engine's highlight off while a passage is in force and paints the enumerated in-scope matches itself, in the engine's own `search-match` colour so the reader sees the same matches rather than a different kind of match. A confined count beside an unconfined highlight is worse than either being wrong alone: the two contradict, and the number is the half that reads as broken. The two panes hold the bound differently because they index different spaces (CAM § Document-Reference rows 15–16)
 
 ### 11.17 Replace acts on the match the reader is looking at
-- **Given** a match selected and highlighted as the current match
+- **Given** a match highlighted as the current match
 - **When** the reader invokes Replace
-- **Then** *that* match is replaced and the selection advances to the next one — never the next match after the caret, which is the same match only while the caret happens to sit on it (ScrAP-27)
-- **And given** the caret is not on a match at all
+- **Then** *that* match is replaced and the next one becomes current — never the next match after the caret, which is the same match only while the caret happens to sit on it (ScrAP-27)
+- **And given** there is no current match, and the reader's own selection is not exactly a match either
 - **When** the reader invokes Replace
 - **Then** nothing is replaced and the search steps to a match instead, so the reader is shown what will change before it changes
 - **And** with the regular-expression option enabled, a backreference in the replacement expands against the match it replaced
@@ -2276,6 +2276,26 @@
 - **Given** the replace row in use on the editor, with a search that matches nothing — including straight after a Replace All that replaced every match
 - **When** the reader invokes Replace All
 - **Then** the document is unchanged, the application keeps running, and the footer reports "0 replacements made", the same notice 11.17 uses for any count, so the reader learns there was nothing to replace rather than seeing nothing happen
+
+### 11.23 Show me points out the current match
+- **Given** a search whose count names a current match ("3 of 9"), in either the Find or the Find & Replace bar
+- **When** the reader presses **Show me**, beneath the Previous and Next buttons
+- **Then** the pane being searched (11.19) scrolls to that match, wherever the reader has since scrolled or clicked, and plays the same brief glow around it that Focus Here does (9.41); a match in a table cell glows around its cell
+- **And** the search stays on the same match, and no Back/Forward entry is added: the reader is being shown where they already are
+- **And when** there is no current match (nothing typed, nothing found, a pattern that does not compile, or matches counted but none stepped to yet)
+- **Then** the button is unavailable
+- **Rationale** a highlight is hard to find by eye in a full page of text
+
+### 11.24 Find never touches the reader's selection
+- **Given** the find bar, in the editor or the preview
+- **When** the reader opens or closes it, types a search, changes a match option, steps to a match, presses Show me, or replaces text outside the selection
+- **Then** whatever they had selected in the document stays selected, nothing becomes selected that they did not select, and the caret does not move; a selection inside a preview table cell is the exception, lost when the find field takes the keyboard
+- **And** *Search in selection* is therefore available exactly while the reader has a selection, or has already confined the search to one
+- **And** the current match is shown by a highlight of its own, which stays visible inside the selection: the selection is drawn see-through while the bar is open
+- **And** that highlight is the reading theme's colour in both panes, and the selected text stays readable while the selection is see-through, in dark themes too
+- **And when** the reader edits the text while a match is current
+- **Then** the highlight follows that match, or goes if it no longer matches, and the count names its new position
+- **Rationale** the selection says what the reader wants to act on. Marking matches with it replaced the passage they meant to search, and turned *Search in selection* on and off as they stepped
 
 ## 12. Document outline
 
@@ -3439,8 +3459,8 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 
 ### 17.81 The Annotate pop-up opens only for a selection the reader makes
 - **Given** Preview, with the find bar open on a query that matches
-- **When** Find, Enter or Find Next selects a match in the preview
-- **Then** the Annotate pop-up does not open over the match, and one already open over an earlier selection closes
+- **When** Find, Enter or Find Next moves to a match in the preview
+- **Then** the Annotate pop-up does not open over the match, and one already open over the reader's selection stays, as the selection does (11.24)
 - **And** a selection the reader then makes still raises the pop-up as in 17.79
 
 ### 17.82 A pop-up over the document is not drawn under an open menu

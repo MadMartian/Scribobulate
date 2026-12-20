@@ -487,6 +487,8 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 50297970788 (`master`): pass
 - run 50298125132 (`chore/bump-1.2.1`, macOS attempt 4): pass
 - run 50328014586 (`master`): pass
+- run 50566251332 (`feature/find-show-me`): pass
+- run 50573729361 (`feature/find-show-me`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 

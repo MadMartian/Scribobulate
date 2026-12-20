@@ -1,5 +1,6 @@
-//! `Spotlight` — the one-shot golden glow Focus Here plays around the span it has just
-//! selected and scrolled to, so the reader's eye finds it (TDD 9.41).
+//! `Spotlight` — the one-shot golden glow played around a span the reader has just been
+//! taken to, so the eye finds it: by Focus Here (TDD 9.41) and by the find bar's
+//! *Show me* (TDD 11.23).
 //!
 //! # The pattern
 //!
@@ -373,7 +374,7 @@ pub(crate) fn play_widget(
 }
 
 fn begin(overlay: &gtk::Overlay, view: &gtk::TextView, aim: impl FnOnce(&Spotlight)) {
-    // At most one per pane: a second Focus Here moves the spotlight, it does not add one.
+    // At most one per pane: a second play moves the spotlight, it does not add one.
     let mut child = overlay.first_child();
     while let Some(c) = child {
         child = c.next_sibling();

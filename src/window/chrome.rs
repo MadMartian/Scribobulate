@@ -689,10 +689,25 @@ pub(super) fn build_chrome(
     // well under `MIN_WINDOW_WIDTH` even at its widest, and
     // `no_chrome_sets_the_windows_width_floor_above_the_backstop` is what says whether
     // that is still true.
-    let find_nav_group = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-    find_nav_group.append(&find_prev_btn);
-    find_nav_group.append(&find_next_btn);
-    find_nav_group.append(&match_count_label);
+    let find_step_line = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    find_step_line.append(&find_prev_btn);
+    find_step_line.append(&find_next_btn);
+    find_step_line.append(&match_count_label);
+    // *Show me* sits under the pair and the readout, because it acts on the match they
+    // name (operator, 2026-12-19). The option grid beside it is three rows tall, so the
+    // second line uses height the bar already has. `Start`, so its width does not follow
+    // the readout's.
+    let show_match_btn = gtk::Button::with_label("Show me");
+    show_match_btn.set_action_name(Some(super::find::show::DETAILED));
+    crate::a11y::name_with_tooltip(
+        &show_match_btn,
+        "Show me the current match",
+        "Scroll to the current match and flash it",
+    );
+    show_match_btn.set_halign(gtk::Align::Start);
+    let find_nav_group = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    find_nav_group.append(&find_step_line);
+    find_nav_group.append(&show_match_btn);
     find_nav_group.set_valign(gtk::Align::Start);
     find_row.append(&find_nav_group);
 

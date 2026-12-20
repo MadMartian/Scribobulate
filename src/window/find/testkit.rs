@@ -8,6 +8,19 @@ use crate::winstate::state;
 use gtk::prelude::*;
 use gtk::ApplicationWindow;
 
+/// Where Find shows its current match in `buf`, either pane's, as buffer char offsets.
+pub(super) fn current_match(buf: &impl IsA<gtk::TextBuffer>) -> Option<(i32, i32)> {
+    assert_eq!(super::PREVIEW_CURRENT_TAG, super::editorhit::TAG);
+    let tag = buf.tag_table().lookup(super::PREVIEW_CURRENT_TAG)?;
+    let mut it = buf.start_iter();
+    if !it.starts_tag(Some(&tag)) && !it.forward_to_tag_toggle(Some(&tag)) {
+        return None;
+    }
+    let start = it.offset();
+    it.forward_to_tag_toggle(Some(&tag));
+    Some((start, it.offset()))
+}
+
 /// Open the find bar and put `query` in it, for the pane the window is currently
 /// showing, and return once the search it asks for has actually run.
 ///

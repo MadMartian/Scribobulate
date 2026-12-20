@@ -21,6 +21,8 @@ mod bartests;
 /// subject is offset arithmetic across two coordinate systems, which is exactly the
 /// kind of decision that is cheap to unit-test and expensive to debug on screen.
 mod bodytext;
+/// The editor's current match, marked without touching the selection (TDD 11.24).
+pub(super) mod editorhit;
 /// Find Next keeps its place across a fold splice (TDD 11.12).
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod foldtests;
@@ -53,6 +55,16 @@ mod replacetests;
 /// **Search in selection** — the shape of the captured bound and the arithmetic over
 /// it. Pure; the marks and the buffer reads are here in the parent.
 mod scope;
+pub(crate) use editorhit::EditorHit;
+/// Opening the bar must not cost the document its selection (TDD 11.24).
+pub(super) mod keepselection;
+/// The selection is the reader's: no find control moves it (TDD 11.24).
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod selectiontests;
+/// *Show me*: bring the current match on screen and flash it (TDD 11.23).
+pub(super) mod show;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod showtests;
 /// Find in side-by-side mode follows the pane the reader is in (TDD 11.19).
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod splittests;
@@ -295,8 +307,8 @@ impl FindScope {
 pub(super) const PREVIEW_HL_TAG: &str = "scrib-search-hl";
 
 /// The reusable "highlight every match" tag on a preview buffer — the active
-/// theme's `find_hl_all`, distinct from the selection that marks the *current*
-/// match. Created once per buffer, then looked up.
+/// theme's `find_hl_all`, distinct from the tag that marks the *current* match
+/// ([`PREVIEW_CURRENT_TAG`]). Created once per buffer, then looked up.
 ///
 /// The colour must be theme-sourced rather than a fixed yellow: a warm reading page
 /// makes the system yellow barely readable, so a hardcoded highlight doesn't merely
@@ -312,13 +324,31 @@ fn preview_hl_tag(buf: &gtk::TextBuffer) -> gtk::TextTag {
     tag
 }
 
-// Cell-match highlight colors. Body matches use the buffer tag (all) + the buffer
-// selection (current). Table cells are GtkLabel children NOT in the buffer, so
-// neither a buffer tag nor the buffer selection can reach them; we mark them with
+/// Name of the preview's current-match `GtkTextTag`, painted over the all-matches one.
+/// A tag of Find's own, never the selection, which is the reader's (TDD 11.24).
+pub(super) const PREVIEW_CURRENT_TAG: &str = "scrib-search-current";
+
+/// The current-match tag on a preview buffer, in the theme's `find_hl_current`. Above
+/// every other tag, because the all-matches tag covers the same characters.
+fn preview_current_tag(buf: &gtk::TextBuffer) -> gtk::TextTag {
+    let table = buf.tag_table();
+    let tag = table.lookup(PREVIEW_CURRENT_TAG).unwrap_or_else(|| {
+        let tag = gtk::TextTag::new(Some(PREVIEW_CURRENT_TAG));
+        let fill = crate::theme::active().find_hl_current_color.rgba();
+        tag.set_background_rgba(Some(&fill));
+        // Stated, or a dark page's pale ink would sit on it.
+        tag.set_foreground_rgba(Some(&crate::palette::ink_on(fill)));
+        table.add(&tag);
+        tag
+    });
+    tag.set_priority(table.size() - 1);
+    tag
+}
+
+// Cell-match highlight colors. Body matches use buffer tags. Table cells are GtkLabel
+// children NOT in the buffer, so no buffer tag can reach them; we mark them with
 // Pango background attributes overlaid on the cell's existing markup instead
-// (`gtk_label_set_attributes` composes with markup — ScrAP-36). `find_hl_all` mirrors
-// the all-matches tag; `find_hl_current` stands in for the current-match selection,
-// which a cell label cannot use.
+// (`gtk_label_set_attributes` composes with markup — ScrAP-36).
 //
 // Both come from the SAME theme keys the body path reads — the representations
 // differ (a tag's RGBA vs. a Pango u16 triple), the source does not. They were two
@@ -675,8 +705,8 @@ impl PreviewFindCache {
 }
 
 /// Apply the yellow "all matches" highlight, marking the 1-based `current` hit
-/// distinctly (blue buffer selection for a body hit; orange Pango attr for a cell
-/// hit). `current == 0` ⇒ no current marker (used on search-changed). Does NOT
+/// distinctly, in the theme's current-match colour (a tag for a body hit, a Pango attr
+/// for a cell hit). The selection is never read or moved (TDD 11.24). `current == 0` ⇒ no current marker (used on search-changed). Does NOT
 /// scroll — the caller scrolls after. Clears every prior mark first so it is fully
 /// idempotent (safe to call on every step).
 ///
@@ -693,8 +723,7 @@ fn apply_preview_highlights(
     current: usize,
 ) {
     // **The decision first, the mutation second.** Everything that could be WRONG about
-    // this — which body ranges are washed, which one also takes the caret selection,
-    // whether a stale selection must be dropped, which colour each cell span gets — is
+    // this — which body ranges are washed, which one is the current match, which colour each cell span gets — is
     // `plan::plan`, a pure function this file cannot reach into. What is left below is
     // GTK: apply a tag, set an attribute list, force a repaint (F-HIGHLIGHT-001).
     //
@@ -746,14 +775,16 @@ fn apply_preview_highlights(
         for &(start, end) in &painted.tagged {
             buf.apply_tag(tag, &buf.iter_at_offset(start), &buf.iter_at_offset(end));
         }
-        if let Some((start, end)) = painted.selected {
-            // The app's selection, not the reader's: no Annotate pop-up over it.
-            view.select_for_app(start, end);
-        }
     }
-    if painted.drop_selection {
-        let caret = buf.iter_at_offset(buf.property::<i32>("cursor-position"));
-        buf.place_cursor(&caret);
+    if let Some(tag) = buf.tag_table().lookup(PREVIEW_CURRENT_TAG) {
+        buf.remove_tag(&tag, &buf.start_iter(), &buf.end_iter());
+    }
+    if let Some((start, end)) = painted.current {
+        buf.apply_tag(
+            &preview_current_tag(&buf),
+            &buf.iter_at_offset(start),
+            &buf.iter_at_offset(end),
+        );
     }
 
     // Cells: paint a background on the MATCH RANGE ONLY — no full-coverage base. An
@@ -943,8 +974,8 @@ pub(super) fn clear_preview_highlight(window: &ApplicationWindow) {
 
 /// Remove every find decoration from a preview view, in place (no `set_buffer`).
 ///
-/// Body highlights are a `GtkTextBuffer` tag: removing it auto-repaints (the view
-/// listens) — we also collapse any blue current-match selection back to a caret.
+/// Body highlights are `GtkTextBuffer` tags: removing one auto-repaints (the view
+/// listens).
 /// Cell highlights are a Pango `set_attributes` overlay on the anchored `GtkLabel`
 /// children; `set_attributes(None)` drops the data but on its own won't repaint the
 /// child (GTK4Rs/AP-45 / GTK4Rs/AP-45: removing a cell background leaves the old ink un-invalidated).
@@ -960,7 +991,7 @@ pub(super) fn clear_preview_highlight(window: &ApplicationWindow) {
 ///
 /// Expressed as **an application of the empty hit list**, not as a second implementation:
 /// clearing is exactly "apply no matches", and writing it out separately meant two copies
-/// of the body-tag removal, the caret collapse, and the per-cell overlay-drop-plus-forced-
+/// of the body-tag removal and the per-cell overlay-drop-plus-forced-
 /// repaint — each free to drift from the other, with no test comparing them. See
 /// [`apply_preview_highlights`].
 fn clear_preview_view_highlights(view: &CodePreviewView) {
@@ -1114,7 +1145,8 @@ fn apply_editor_scope_highlight(st: &Rc<TabState>, scoped: Option<&[(i32, i32)]>
     }
 }
 
-/// Drop the scoped highlight from `st`'s editor without touching the engine or the
+/// Drop the highlights this application paints in `st`'s editor — the scoped one and the
+/// current match — without touching the engine or the
 /// count.
 ///
 /// For the two lifecycle boundaries that end a tab's visible search without going
@@ -1123,7 +1155,8 @@ fn apply_editor_scope_highlight(st: &Rc<TabState>, scoped: Option<&[(i32, i32)]>
 /// with one shows a stale, permanent highlight the next time it is looked at, which is
 /// the defect `search_context.set_highlight(false)` is already spelled out beside both
 /// of those sites to prevent.
-pub(super) fn clear_editor_scope_highlight(st: &Rc<TabState>) {
+pub(super) fn clear_editor_highlights(st: &Rc<TabState>) {
+    editorhit::unpaint(st);
     let buf: gtk::TextBuffer = st.editor_buf.clone().upcast();
     if let Some(tag) = buf.tag_table().lookup(EDITOR_SCOPE_HL_TAG) {
         buf.remove_tag(&tag, &buf.start_iter(), &buf.end_iter());
@@ -1483,12 +1516,7 @@ pub(super) fn carry_preview_cursor(
         scope,
         |targets, hits| {
             let cur = resume_ordinal(hits, ordinal, resolved);
-            let same = cur
-                .checked_sub(1)
-                .and_then(|i| hits.get(i as usize))
-                .filter(|h| !matches!(h, PreviewHit::Hidden { .. }))
-                .filter(|h| preview_hit_position(h) == resolved);
-            match same {
+            match drawn_hit_at(hits, cur, resolved) {
                 Some(hit) => {
                     apply_preview_highlights(view, targets, hits, cur as usize);
                     set_match_label(&st.chrome().match_count_label, cur, hits.len() as i32);
@@ -1513,8 +1541,7 @@ pub(super) fn carry_preview_cursor(
 /// match that was current before the press. Called by the traversal after it has
 /// positioned the pane, for a [`NavSpot::Match`](crate::winstate::NavSpot) entry only.
 ///
-/// The match is marked exactly as a step marks it — selection or highlight, cursor and
-/// readout — but nothing scrolls, because the traversal already did, and nothing is
+/// The match is marked exactly as a step marks it — highlight, cursor and readout — but nothing scrolls, because the traversal already did, and nothing is
 /// recorded, because a traversal is not history (TDD 23.3).
 ///
 /// Only the pane Find is aimed at is touched: that is the one the next step will search,
@@ -1538,13 +1565,16 @@ pub(super) fn adopt_traversed_match(
     }
 }
 
-/// [`adopt_traversed_match`] in the editor: select the match starting at `at`, from the
-/// captured passage's list when one is captured, else from the engine. The selection is
-/// what [`do_find_next`] steps from, so selecting it is what makes the next step
-/// continue from here.
+/// [`adopt_traversed_match`] in the editor.
 fn adopt_editor_match(st: &Rc<TabState>, at: crate::readingpos::DocPosition) {
+    adopt_editor_match_at(st, crate::readingpos::to_editor_char(&st.editor_text(), at));
+}
+
+/// Make the match starting at buffer char `start` the current one, from the captured
+/// passage's list when one is captured, else from the engine. Nothing changes when no
+/// match starts there.
+pub(super) fn adopt_editor_match_at(st: &Rc<TabState>, start: i32) {
     let buf = &st.editor_buf;
-    let start = crate::readingpos::to_editor_char(&st.editor_text(), at);
     let found = match scoped_editor_matches(st) {
         Some(matches) => matches
             .iter()
@@ -1552,7 +1582,7 @@ fn adopt_editor_match(st: &Rc<TabState>, at: crate::readingpos::DocPosition) {
             .find(|((s, _), _)| *s == start)
             .map(|((_, end), ordinal)| (*end, FindCursor::Editor(ordinal))),
         // The engine's `forward` finds a match that begins AT the iter it is given (the
-        // reason `do_find_next` steps from the selection's end), so this asks exactly
+        // reason `do_find_next` steps from the current match's end), so this asks exactly
         // "does a match start here?".
         None => st
             .search_context
@@ -1564,7 +1594,7 @@ fn adopt_editor_match(st: &Rc<TabState>, at: crate::readingpos::DocPosition) {
             }),
     };
     let Some((end, cursor)) = found else { return };
-    buf.select_range(&buf.iter_at_offset(start), &buf.iter_at_offset(end));
+    editorhit::set(st, start, end);
     st.find_cursor.set(cursor);
     update_editor_readout(st, cursor.editor_index());
 }
@@ -1671,6 +1701,16 @@ fn resume_ordinal(hits: &[PreviewHit], ordinal: i32, at: i32) -> i32 {
     } else {
         before
     }
+}
+
+/// The hit the 1-based ordinal `cur` names ([`resume_ordinal`]'s answer), if it still
+/// sits at `at` and is drawn. `None` when the hit the cursor was on is gone, or is inside
+/// a block collapsed since.
+fn drawn_hit_at(hits: &[PreviewHit], cur: i32, at: i32) -> Option<&PreviewHit> {
+    cur.checked_sub(1)
+        .and_then(|i| hits.get(i as usize))
+        .filter(|h| !matches!(h, PreviewHit::Hidden { .. }))
+        .filter(|h| preview_hit_position(h) == at)
 }
 
 /// The buffer characters a hit occupies, for asking whether it lies INSIDE a passage:
@@ -1840,20 +1880,11 @@ pub(super) fn do_find_next(
         }
     }
     let buf = &st.editor_buf;
-    // Step from the correct end of the current selection: forward from its END (to
-    // move past the current match), backward from its START. `select_range` leaves
-    // the cursor at the match START, so searching forward from the cursor re-finds
-    // the SAME match every time — find-next never advances (the down-chevron button
-    // appears to do nothing). Searching from the selection end fixes that.
-    let (sel_start, sel_end) = match buf.selection_bounds() {
-        Some(bounds) => bounds,
-        None => {
-            let c = buf.iter_at_offset(buf.property::<i32>("cursor-position"));
-            (c, c)
-        }
-    };
+    // Forward from the END of where the step leaves from, backward from its START: a
+    // search from a match's start re-finds that same match, so Next would never advance.
+    let (start, end) = editor_step_origin(&st);
     let backward = dir == SearchDir::Backward;
-    let from = if backward { sel_start } else { sel_end };
+    let from = buf.iter_at_offset(if backward { start } else { end });
 
     let result = if backward {
         sc.backward(&from)
@@ -1862,16 +1893,12 @@ pub(super) fn do_find_next(
     };
 
     if let Some((ms, me, _wrapped)) = result {
-        buf.select_range(&ms, &me);
-        // Scroll via the buffer's insert mark + `scroll_to_mark`, NOT `scroll_to_iter`:
-        // the immediate, pre-validation `scroll_to_iter` scrolls against whatever line
-        // heights happen to be computed and intermittently blanks the view to gray
-        // (GTK4Rs/AP-22). `scroll_to_mark` defers to line validation. `select_range(&ms, &me)`
-        // just placed the insert mark at `ms` (the match start), so the insert mark is
-        // exactly the target iter — same mark-based route the preview path and the
-        // sibling `outline_nav::scroll_editor_to_offset` already take. The alignment
-        // args are preserved verbatim (within_margin 0.1, use_align false, yalign 0.5).
-        super::panescroll::editor_to_mark(&st, &buf.get_insert(), FIND_PLACEMENT);
+        editorhit::set(&st, ms.offset(), me.offset());
+        // Via a mark, NOT `scroll_to_iter`: the immediate, pre-validation
+        // `scroll_to_iter` scrolls against whatever line heights happen to be computed
+        // and intermittently blanks the view to gray (GTK4Rs/AP-22). `scroll_to_mark`
+        // defers to line validation.
+        editorhit::scroll_to(&st);
         // Ask the engine WHICH occurrence this is, rather than re-deriving it by
         // re-searching the whole document on every press (`occurrence_index`).
         let cursor = editor_cursor_for(occurrence_index(sc, &ms, &me));
@@ -1881,6 +1908,22 @@ pub(super) fn do_find_next(
         // scroll above has only been asked for.
         super::record_find_match_in_editor(window, &st, departure, ms.offset());
     }
+}
+
+/// Where an editor step leaves from, as buffer chars: the current match, wherever edits
+/// have moved it, or with none — a search just begun — the reader's own selection or
+/// caret, so the first step goes to the match after the place they are in.
+fn editor_step_origin(st: &TabState) -> (i32, i32) {
+    editorhit::range(st).unwrap_or_else(|| {
+        let buf = &st.editor_buf;
+        buf.selection_bounds().map_or_else(
+            || {
+                let caret = buf.property::<i32>("cursor-position");
+                (caret, caret)
+            },
+            |(start, end)| (start.offset(), end.offset()),
+        )
+    })
 }
 
 /// What [`scoped_editor_step`] did.
@@ -1896,36 +1939,29 @@ enum ScopedStep {
 /// Step within the captured passage. [`ScopedStep::Unscoped`] when there is no passage,
 /// which is the caller's signal to take the engine's own path.
 ///
-/// Everything here that could be WRONG — which entry is current, which one "next"
-/// means, how it wraps — is `scope`'s, decided from three integers and tested without a
-/// display. What is left is the selection, the scroll and the readout, which must move
+/// Everything here that could be WRONG — which entry "next" means, how it wraps — is
+/// `scope`'s, decided from plain integers and tested without a display. What is left is
+/// the mark, the scroll and the readout, which must move
 /// TOGETHER or the bar reports a position that is not the one highlighted.
 fn scoped_editor_step(st: &Rc<TabState>, dir: SearchDir) -> ScopedStep {
     let Some(matches) = scoped_editor_matches(st) else {
         return ScopedStep::Unscoped;
     };
     let label = &st.chrome().match_count_label;
-    let buf = &st.editor_buf;
     // Where the reader is, by POSITION rather than by the ordinal they were last given
     // — the list is re-enumerated on every press and an edit inside the passage moves
     // every match after it (rubric 11.12's rule, over the editor's list).
-    let at = buf.selection_bounds().map_or_else(
-        || buf.property::<i32>("cursor-position"),
-        |(s, _)| s.offset(),
-    );
     let total = matches.len() as i32;
-    let Some(next) = scope::step(
-        scope::ordinal_at(&matches, at),
-        total,
-        dir == SearchDir::Backward,
-    ) else {
+    let Some(next) = scope::step(&matches, editor_step_origin(st), dir == SearchDir::Backward)
+    else {
+        editorhit::clear(st);
         st.find_cursor.set(FindCursor::None);
         set_match_label(label, 0, 0);
         return ScopedStep::Nothing;
     };
     let (start, end) = matches[(next - 1) as usize];
-    buf.select_range(&buf.iter_at_offset(start), &buf.iter_at_offset(end));
-    super::panescroll::editor_to_mark(st, &buf.get_insert(), FIND_PLACEMENT);
+    editorhit::set(st, start, end);
+    editorhit::scroll_to(st);
     st.find_cursor.set(FindCursor::Editor(next));
     set_match_label(label, next, total);
     ScopedStep::Landed(start)
@@ -1952,6 +1988,9 @@ pub(super) fn update_editor_readout(st: &Rc<TabState>, current: i32) {
     // closing the bar took the scoped tag off on purpose.
     if find_bar_open(st) {
         apply_editor_scope_highlight(st, scoped.as_deref());
+        // After it, so the current match is over the rest; and here, so a bar that is
+        // reopened shows the match its readout still names.
+        editorhit::paint(st);
     }
     match scoped {
         Some(matches) => {
@@ -1965,11 +2004,60 @@ pub(super) fn update_editor_readout(st: &Rc<TabState>, current: i32) {
     }
 }
 
+/// Whether buffer chars `[start, end)` are exactly a match, asked of the engine.
+///
+/// Inside the passage too, when there is one: a match outside the bound the reader asked
+/// for is not one of this search's, and replacing it would edit text they excluded.
+fn is_editor_match(st: &Rc<TabState>, start: i32, end: i32) -> bool {
+    st.search_context
+        .forward(&st.editor_buf.iter_at_offset(start))
+        .is_some_and(|(ms, me, _)| ms.offset() == start && me.offset() == end)
+        && editor_scope_bounds(st)
+            .is_none_or(|(lo, hi)| scope::editor_match_is_inside(start, end, lo, hi))
+}
+
+/// The match Replace acts on: the current one, or — before any step has made one current
+/// — the reader's own selection when it is exactly a match, as it is when Find & Replace
+/// was opened over the word to replace (TDD 11.20).
+fn match_to_replace(st: &Rc<TabState>) -> Option<(i32, i32)> {
+    editorhit::matching(st).or_else(|| {
+        let (start, end) = st.editor_buf.selection_bounds()?;
+        let (start, end) = (start.offset(), end.offset());
+        is_editor_match(st, start, end).then_some((start, end))
+    })
+}
+
+/// The engine's count has settled after an edit: say which match the current one now is.
+/// Edits move it and add or remove others before it, so the number it was given goes
+/// stale; and a match landed on mid-scan had no number to be given (TDD 11.3).
+pub(super) fn renumber_editor_match(st: &Rc<TabState>) {
+    // Still scanning: the number is not known, and the next notification asks again.
+    if occurrence_total(&st.search_context).is_some() {
+        if let Some((start, end)) = editorhit::range(st) {
+            let ordinal = match scoped_editor_matches(st) {
+                Some(matches) => matches
+                    .iter()
+                    .position(|&m| m == (start, end))
+                    .map(|i| i as i32 + 1),
+                None => {
+                    let buf = &st.editor_buf;
+                    occurrence_index(
+                        &st.search_context,
+                        &buf.iter_at_offset(start),
+                        &buf.iter_at_offset(end),
+                    )
+                }
+            };
+            st.find_cursor.set(editor_cursor_for(ordinal));
+        }
+    }
+    update_editor_readout(st, st.find_cursor.get().editor_index());
+}
+
 /// Replace **the match the reader is looking at**, then advance to the next one.
 ///
-/// The current match is the SELECTION, tested against the engine rather than assumed:
-/// `sc.forward` from the selection's start must return that exact range. The
-/// alternative — re-finding forward from the caret, which is what this used to do — is
+/// Which one that is, is [`match_to_replace`]'s, tested against the engine rather than
+/// assumed. The alternative — re-finding forward from the caret, which is what this used to do — is
 /// right only while the caret happens to sit on the highlighted match, and wrong in
 /// every case where it does not: the reader sees one match washed and a different one
 /// change (ScrAP-27's shape, on the replace side rather than the step side).
@@ -1984,24 +2072,14 @@ pub(super) fn replace_current_match(
 ) {
     let sc = &st.search_context;
     let buf = &st.editor_buf;
-    let Some((sel_start, sel_end)) = buf.selection_bounds() else {
+    let Some((start, end)) = match_to_replace(st) else {
         do_find_next(window, sc, SearchDir::Forward);
         return;
     };
-    let on_a_match = sc.forward(&sel_start).is_some_and(|(ms, me, _)| {
-        ms.offset() == sel_start.offset() && me.offset() == sel_end.offset()
-    });
-    // Inside the passage too, when there is one: a selection left over from before the
-    // reader confined the search is still a match, and replacing it would edit text
-    // outside the bound they asked for.
-    let in_scope = editor_scope_bounds(st).is_none_or(|(lo, hi)| {
-        scope::editor_match_is_inside(sel_start.offset(), sel_end.offset(), lo, hi)
-    });
-    if !on_a_match || !in_scope {
-        do_find_next(window, sc, SearchDir::Forward);
-        return;
-    }
-    let (mut ms, mut me) = (sel_start, sel_end);
+    // Held by the marks across the edit, so the step below leaves from the far side of
+    // the replacement and cannot find the term inside it.
+    editorhit::set(st, start, end);
+    let (mut ms, mut me) = (buf.iter_at_offset(start), buf.iter_at_offset(end));
     // `Ok(false)` — the engine no longer reads the selection as a match — changes
     // nothing, and the step below shows the reader the next one, as for a caret on no
     // match at all.
@@ -2100,6 +2178,7 @@ pub(super) fn replace_all_matches(
         }
     };
     st.find_cursor.set(FindCursor::None);
+    editorhit::clear(st);
     // **A timed status notice, NOT the find bar's readout.**
     //
     // This began in the readout, on the reasoning that it needed no retraction because
@@ -2159,6 +2238,7 @@ pub(super) fn set_match_label(label: &gtk::Label, current: i32, total: i32) {
     // A readout arriving here is answering with a real count, so any description left by
     // a previous malformed pattern is explaining a question nobody is asking any more.
     crate::a11y::describe(label, None);
+    show::set_available(label, current > 0 && total > 0);
     if total == 0 {
         label.set_text("No matches");
     } else if current > 0 {
@@ -2180,6 +2260,7 @@ pub(super) fn set_match_label(label: &gtk::Label, current: i32, total: i32) {
 /// string.
 fn set_invalid_pattern_label(label: &gtk::Label, error: &impl std::fmt::Display) {
     label.set_text(INVALID_PATTERN_LABEL);
+    show::set_available(label, false);
     // A DESCRIPTION, not a bare tooltip: the diagnostic has to reach a screen reader
     // too, and "Invalid pattern" alone is the same missing answer on that surface as
     // "No matches" is on this one.
@@ -2204,7 +2285,11 @@ pub(super) fn update_match_count_label(
     // `occurrence_total` has already turned the scanning sentinel into a state, so
     // nothing negative can reach `set_match_label` from here.
     match occurrence_total(sc) {
-        None => label.set_text(SCANNING_LABEL),
+        None => {
+            label.set_text(SCANNING_LABEL);
+            // A step lands on a match, and knows which, before the count settles.
+            show::set_available(label, current > 0);
+        }
         Some(total) => set_match_label(label, current, total),
     }
 }
@@ -2985,6 +3070,7 @@ mod gtk_integration_tests {
         );
 
         st.find_cursor.set(super::FindCursor::None);
+        super::editorhit::clear(&st);
         st.editor_buf.place_cursor(&st.editor_buf.start_iter());
         for expected in 1..=total {
             super::do_find_next(&window, sc, super::SearchDir::Forward);

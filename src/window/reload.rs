@@ -124,6 +124,8 @@ pub(crate) fn adopt_disk_text(window: &ApplicationWindow, st: &Rc<TabState>, con
 /// this, for the reason `adopt_disk_text` gives.
 pub(crate) fn write_loaded_text(window: &ApplicationWindow, st: &Rc<TabState>, content: &str) {
     findbar::release_find_scope(window, st);
+    // The marks would collapse onto the start of the new text.
+    super::find::editorhit::clear(st);
     st.set_source(content);
     st.loading.set(true);
     load_into_editor(&st.editor_buf, content);
