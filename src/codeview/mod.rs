@@ -1002,12 +1002,9 @@ impl CodePreviewView {
             }
         ));
         // The scrollbar: a thumb drag, a trough click and the wheel over the bar. Its
-        // `GtkRange` emits `change-value` for each of them before it writes the
-        // adjustment, and never for a programmatic write. A click gesture on the bar was
-        // here before and never fired: the range claims the press first (4.6.9
-        // `gtk_range_click_gesture_pressed`, `gtk_range_drag_gesture_begin`), which
-        // denies it to every gesture above, so the reading line kept the last
-        // programmatic target through a drag (TDD 23.16).
+        // `GtkRange` emits `change-value` for each, and never for a programmatic write.
+        // Not a click gesture on the bar, which never fires (GTK4Rs/AP-424): the reading
+        // line then keeps the last programmatic target through a drag (TDD 23.16).
         match scroller
             .vscrollbar()
             .first_child()
