@@ -69,6 +69,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
+| [L](#l-a-pdf-drawing-test-once-found-a-stray-dark-pixel-on-linux) | Linux | Test | `export::pdf::measure::tests::a_translucent_panel_colour_composites_onto_the_page_rather_than_covering_it` failed once in a local coverage leg: one pixel of the page matched the colour of an opaque panel | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 | [Q](#q-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Production | One paragraph of many differently formatted pieces renders in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s | Low |
@@ -518,6 +519,9 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 50594268229 (`fix/click-after-menu-close`): pass
 - run 50596137639 (`fix/menu-bar-focus`): pass
 - run 50597225707 (`fix/click-after-menu-close`): pass
+- run 50600457684 (`master`): pass
+- run 50600990120 (`fix/menu-bar-focus`): pass
+- run 50603901797 (`fix/icon-cache-crash`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -664,7 +668,7 @@ completion.
 shows `gtk_icon_paintable_finalize` on a loader thread during a case.
 
 **Tally**:
-- none yet
+- run 50603901797 (`fix/icon-cache-crash`): pass
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -716,6 +720,25 @@ effects still work. Read the grab holder with a debugger before killing the proc
 
 **Tally**:
 - none yet; the fix is not in a build the operator runs
+
+## L. A PDF drawing test once found a stray dark pixel on Linux
+
+**Severity**: Low (test-only; one sighting cost a re-run of the pipeline).
+
+**Symptom**: one sighting, 2026-12-20, the unit coverage leg of a local Linux pipeline run:
+`a_translucent_panel_colour_composites_onto_the_page_rather_than_covering_it` expects no pixel
+of the opaque panel's colour and found one column of it (`left: Some((161, 161))`). The panel is
+far wider than that, so this is not the discarded alpha its message names. The change under test
+is not compiled into that binary, and the next full run of the same commit passed.
+
+**Cause**: not established. The colour it matched (red and green under 8, blue 121 to 139) is what
+a glyph edge drawn with subpixel antialiasing over the panel could give. That is a guess:
+forcing subpixel rendering through fontconfig did not fail it.
+
+**Not reproduced**: 100 runs of the test alone, 12 of the `export::pdf` module on 16 threads.
+
+**Next step if it recurs**: have the test report the pixel's colour and row, and require more
+than one column to match before it calls the panel opaque.
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
