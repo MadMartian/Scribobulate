@@ -64,15 +64,11 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [D](#d-showing-a-window-can-crash-the-app-while-gtk-is-dropping-an-unused-icon) | Any | Upstream | A window shown at the moment GTK's icon cache drops an icon it needs can crash the app; never reported from use, only from the test suite | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
-| [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
-| [L](#l-a-pdf-drawing-test-once-found-a-stray-dark-pixel-on-linux) | Linux | Test | `export::pdf::measure::tests::a_translucent_panel_colour_composites_onto_the_page_rather_than_covering_it` failed once in a local coverage leg: one pixel of the page matched the colour of an opaque panel | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 | [Q](#q-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Production | One paragraph of many differently formatted pieces renders in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s | Low |
 | [R](#r-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it | Low |
-| [T](#t-an-editor-scroll-test-intermittently-finds-the-main-loop-still-busy-on-linux-ci) | Linux | Test | `codeview::gtk_integration_tests::a_scroll_mark_orphaned_by_set_buffer_is_never_resolved` failed once in the coverage leg: the main loop still had work after the test drained it | Low |
 
 ## Monitored issues
 
@@ -453,38 +449,6 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 50600990120 (`fix/menu-bar-focus`): pass
 - run 50603901797 (`fix/icon-cache-crash`): pass
 
-## H. A window restored squeezed keeps the squeezed sidebar split if grown late
-
-**Severity**: Low (a layout preference is lost; no document content is affected).
-
-**Observed** (2026-11-26, Linux, operator's X11/KDE session, GTK 4.6.9, v1.0.1 release
-pass, MANUAL-TEST 20.21b): set a window's sidebar divider (outline over annotations), shrink
-the window until a section stops shrinking, quit, relaunch. The window restores at its
-squeezed size. Grown again within about 2 s, the divider returns to the chosen ratio. Left
-about 15 s before growing, it keeps the squeezed position (divider at y 588 of 900 instead
-of 707), and the next quit writes that fraction (`sidebar_split = 0.633`) over the chosen
-one (0.785), so the choice is lost. 3 of 3 runs with the long wait, 0 of 3 with the short
-one. The same shrink-and-grow inside one session, with no restart, restores correctly.
-Reproduced on Windows (2026-11-26, GTK 4.24.1, twice: squeezed to 0.67, quit saved 0.78,
-relaunched and grown to 900 px → divider stayed 0.67 and the next quit saved 0.6708) and on
-macOS (same day: quit kept 0.6416, grown after relaunch → about 0.55, saved 0.5495). On both,
-the same shrink-and-grow inside one session restores correctly, as on Linux.
-
-**Suspected mechanism** (not measured): only a divider move the reader makes is stored, and
-a move that arrives with a sidebar height change is taken for GTK's clamp. After a restore
-at the squeezed size, something late — a deferred allocation or the session's own restore
-pass settling — moves the divider without a height change in the same turn, so it reads as
-the reader's and is stored.
-
-**Mitigation options**:
-- Find the late move (log every stored write with its cause on a restored, squeezed window)
-  and exclude it the way the clamp is excluded.
-- Store the reader's fraction only from the divider's own drag gesture, never from a
-  position notify.
-- Accept: the case needs a restart at a squeezed size and a wait before growing.
-
-**Related sighting** (2026-12-05, macOS, during TDD 15.10f, which uses maximized and full-screen windows): after a cancelled File ▸ Open the panel lingered, the first ⌘Q did nothing, and a second ⌘Q quit with a GDK frame-clock assertion. Not reproduced (2026-12-07, `mac` seat, GTK 4.24.1: 5 tries with a plain window, 3 in full screen; the panel left and the first ⌘Q quit every time). Read as this entry's assertion until it recurs.
-
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
 **Severity**: Low (one critical per window closed; nothing visible, the session saves
@@ -520,6 +484,8 @@ ticket or merge request matches; the nearest,
 [gtk!8493](https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/8493) ("macos: fix crash when
 unfullscreening windows", merged), guards only the toolbar update. A ticket is drafted for
 the operator to file.
+
+**Related sighting** (2026-12-05, macOS, during TDD 15.10f, which uses maximized and full-screen windows): after a cancelled File ▸ Open the panel lingered, the first ⌘Q did nothing, and a second ⌘Q quit with a GDK frame-clock assertion. Not reproduced (2026-12-07, `mac` seat, GTK 4.24.1: 5 tries with a plain window, 3 in full screen; the panel left and the first ⌘Q quit every time). Read as this entry's assertion until it recurs.
 
 **Fix**: upstream, a destroyed-surface guard in `windowDidResize:`. An app-side workaround
 (leaving full screen before closing) would add AppKit's exit animation to every close of a
@@ -655,25 +621,6 @@ effects still work. Read the grab holder with a debugger before killing the proc
   and could not; nothing logged. Not recorded which running copy was tried: a 1.1.1 without the
   fix was open beside it.
 
-## L. A PDF drawing test once found a stray dark pixel on Linux
-
-**Severity**: Low (test-only; one sighting cost a re-run of the pipeline).
-
-**Symptom**: one sighting, 2026-12-20, the unit coverage leg of a local Linux pipeline run:
-`a_translucent_panel_colour_composites_onto_the_page_rather_than_covering_it` expects no pixel
-of the opaque panel's colour and found one column of it (`left: Some((161, 161))`). The panel is
-far wider than that, so this is not the discarded alpha its message names. The change under test
-is not compiled into that binary, and the next full run of the same commit passed.
-
-**Cause**: not established. The colour it matched (red and green under 8, blue 121 to 139) is what
-a glyph edge drawn with subpixel antialiasing over the panel could give. That is a guess:
-forcing subpixel rendering through fontconfig did not fail it.
-
-**Not reproduced**: 100 runs of the test alone, 12 of the `export::pdf` module on 16 threads.
-
-**Next step if it recurs**: have the test report the pixel's colour and row, and require more
-than one column to match before it calls the panel opaque.
-
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
 **Severity**: Medium (the setting can still be toggled by clicking the box; the label, the
@@ -718,25 +665,6 @@ outside presses ourselves (more code, loses the popover's grab).
 **Not yet checked**: Linux and Windows.
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
-
-## O. Back from a search returns to a table's top after a scrollbar drag, with history already recorded
-
-**Severity**: Low (the reader lands somewhere other than where they left off; nothing is lost).
-
-**Observed** (2026-12-05, Linux, private Xvfb, GTK 4.6.9, a v1.1.0 release candidate):
-on a copy of `sdd/TDD.md` in Preview where earlier search-and-Back rounds had already
-recorded history, drag the scrollbar thumb about 30 px down from the contents table's top
-so §2.4 is at the top. Ctrl+F `navigation`, Enter, Find Next, Back, Back: the view goes to
-the contents table's top, not §2.4. 3 of 3 attempts, one with a 25 s wait before searching.
-Not reproduced from a fresh document (the same drag returned to §2.4, 1 of 1), nor after
-far wheel scrolls (150 and 40 clicks). Found during gate 8 re-tests; TDD 23.16 itself
-passes on all three platforms.
-
-**Mechanism**: not isolated. The departure position recorded for the search, or the
-reading line it is read from, appears stale after a scrollbar drag once history exists.
-macOS and Windows have not been driven.
-
-**Decision** (operator, 2026-12-05): deferred past v1.1.0.
 
 ## Q. A long paragraph whose lines each carry their own formatting takes seconds to draw
 
@@ -794,22 +722,6 @@ with it, and that applying it never enters the undo history.
 **Not measured, same limit likely**: a table cell of several hundred thousand characters (a
 label with its own layout), one code-block line that long, and the PDF export, which lays each
 paragraph out in one layout.
-
-## T. An editor scroll test intermittently finds the main loop still busy on Linux CI
-
-**Severity**: Low (test-only; one sighting cost a re-run of the job).
-
-**Symptom**: one sighting, 2026-12-17, the release 1.2.0 packaging dry run's Linux coverage leg
-(Ubuntu 26.04 runner, GTK 4.22.4): the test asserted "the idle queue
-must have drained within 12 iterations, or the guarded idle may still be unrun" and failed;
-3 588 other tests passed. The editor module was unchanged since the release branch was cut, and
-the same commit passed the push pipeline, so it is not the change under test.
-
-**Cause**: not established. The test spins the default main context while anything is pending,
-then asserts nothing is; a source that becomes ready after the loop stops spinning (a timer, or
-work another test left behind) would fail it. Not reproduced locally.
-
-**Tally**: 1 failure. Record each further Linux coverage-leg run of this test.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
