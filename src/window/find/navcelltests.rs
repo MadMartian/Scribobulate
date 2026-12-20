@@ -433,6 +433,65 @@ fn back_returns_to_a_position_reached_with_page_down() {
     );
 }
 
+/// Move `view`'s scrollbar to `to` the way a thumb drag does: the bar's `GtkRange`
+/// emits `change-value` for each motion and its class handler writes the adjustment. A
+/// trough click and the wheel over the bar go through the same signal.
+fn drag_the_scrollbar(win: &ApplicationWindow, to: f64) {
+    let range = active(win)
+        .split
+        .preview_scroller()
+        .expect("a preview pane")
+        .vscrollbar()
+        .first_child()
+        .and_downcast::<gtk::Range>()
+        .expect("a scrollbar draws itself with a range");
+    let _: bool = range.emit_by_name("change-value", &[&gtk::ScrollType::Jump, &to]);
+}
+
+/// TDD 23.16's "however they got there — … the scrollbar", for a reader who already has
+/// a search behind them. The preview's reading line is then a recorded target (the
+/// place Back last landed), and the drag has to replace it: before the fix it did not,
+/// because the click gesture meant to tell the view a hand was on the scrollbar never
+/// fired (the range claims the press), so the second search stamped the target as where the reader stood and Back
+/// returned there.
+#[gtktest::test]
+fn back_returns_to_a_position_reached_with_the_scrollbar() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let win = preview_window("scrollbar", &long_table_fixture(&[90, 100]));
+    let view = view_of(&win);
+
+    search(&win, QUERY);
+    act(&win, "find-next");
+    until_readout(&win, "1 of 2", "the first search to reach its match");
+    act(&win, "nav-back");
+    let before = settled(&view);
+
+    let target = view
+        .buffer()
+        .iter_at_line(before.0 + 60)
+        .expect("a line well below");
+    let (y, _) = view.line_yrange(&target);
+    drag_the_scrollbar(&win, f64::from(y));
+    let dragged = live_top(&view);
+    assert!(
+        dragged > before.0 + 40,
+        "precondition: the drag moved the preview ({before:?} to line {dragged})"
+    );
+    assert_eq!(
+        view.reading_line(),
+        dragged,
+        "the preview's reading line follows a scrollbar drag"
+    );
+
+    act(&win, "find-next");
+    act(&win, "nav-back");
+    assert_eq!(
+        settled_top(&view),
+        dragged,
+        "Back returns to where the drag left the reader"
+    );
+}
+
 /// A split window over `md` with both panes laid out to a real scroll range and the
 /// open-time restores run.
 fn split_window(suffix: &str, md: &str) -> ApplicationWindow {

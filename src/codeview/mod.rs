@@ -207,7 +207,7 @@ mod imp {
         pub(crate) restore_target_char_unread: Cell<bool>,
         /// Whether a read of that character is already queued.
         pub(crate) reading_char_read_queued: Cell<bool>,
-        /// True once the user has scrolled this view by hand (wheel/touchpad) and
+        /// True once the user has scrolled this view by hand (any input) and
         /// until the next programmatic scroll takes over. While set, `value-changed`
         /// records the settled top line into `restore_target`, so a following
         /// zoom re-anchors to where the user actually left off rather than a live,
@@ -1001,19 +1001,35 @@ impl CodePreviewView {
                 o.refresh_hover_after_paint();
             }
         ));
-        // Scrollbar thumb-drag / trough-click: a press on the vertical scrollbar
-        // means the user is driving. (BOTH buttons via button 0.)
-        let bar = scroller.vscrollbar();
-        let press = gtk::GestureClick::new();
-        press.set_button(0);
-        press.connect_pressed(glib::clone!(
-            #[weak(rename_to = o)]
-            self,
-            move |_, _, _, _| {
-                o.imp().user_scrolling.set(true);
+        // The scrollbar: a thumb drag, a trough click and the wheel over the bar. Its
+        // `GtkRange` emits `change-value` for each of them before it writes the
+        // adjustment, and never for a programmatic write. A click gesture on the bar was
+        // here before and never fired: the range claims the press first (4.6.9
+        // `gtk_range_click_gesture_pressed`, `gtk_range_drag_gesture_begin`), which
+        // denies it to every gesture above, so the reading line kept the last
+        // programmatic target through a drag (TDD 23.16).
+        match scroller
+            .vscrollbar()
+            .first_child()
+            .and_downcast::<gtk::Range>()
+        {
+            Some(range) => {
+                range.connect_change_value(glib::clone!(
+                    #[weak(rename_to = o)]
+                    self,
+                    #[upgrade_or]
+                    glib::Propagation::Proceed,
+                    move |_, _, _| {
+                        o.imp().user_scrolling.set(true);
+                        glib::Propagation::Proceed
+                    }
+                ));
             }
-        ));
-        bar.add_controller(press);
+            None => log::warn!(
+                "preview: the scrollbar holds no GtkRange; a scrollbar drag will not update \
+                 the reading position"
+            ),
+        }
         // Keyboard scrolling of the (read-only) preview: PageUp/Down, arrows,
         // Home/End all move the vadjustment with no scroll event. They are
         // `GtkTextView` class key bindings, and those act by emitting `move-cursor`, so
