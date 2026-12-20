@@ -63,7 +63,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [A](#a-no-screen-reader-on-windows-or-macos-can-read-the-apps-accessible-names) | Windows, Mac | Production | No screen reader on Windows or macOS can read the app's accessible names: our GTK builds leave GTK's AccessKit accessibility backend off, so neither platform gets a tree to carry them. Linux/AT-SPI reads them | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
 | [C](#c-the-annotate-bubble-covers-the-line-above-a-selection-and-takes-a-click-meant-for-it) | Any | Production | The preview's Annotate bubble sits over the line above a selection, so a click there lands on the bubble: the first click of a double- or triple-click opens the comment card, the next press closes it, and the reader gets a single click | Low |
-| [D](#d-right-clicking-within-about-a-second-of-closing-a-context-menu-sometimes-opens-no-menu) | Linux | Production | Escape out of the document's context menu and right-click again at once, and about half the time no menu opens; a moment later it always does | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect still open upstream | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which predates the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | High |
 | [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
@@ -319,22 +318,6 @@ Windows have not been driven.
 the bubble by clicking elsewhere first. Not taken: placing the bubble clear of text (in the
 margin or below the selection), which changes a placement other features and tests rely on.
 
-## D. Right-clicking within about a second of closing a context menu sometimes opens no menu
-
-**Platform**: Linux (X11; Windows, macOS and Wayland not tried). **Scope**: Production.
-**Severity**: Low (a second right-click works)
-
-**Observed** (2026-12-19, release builds, Xvfb with openbox): close the editor's context menu
-with Escape, right-click elsewhere in the editor 0.7 s later. No menu opened in 4 of 8 tries,
-and the caret did not move. With 1.4 s between them, 8 of 8 opened. A build from before the
-spell checker misses the same way (3 of 8, and 0 of 8 at 1.4 s), so it is not from that work.
-The cause is not known. Not tried on a desktop's own window manager, so the test rig is not
-ruled out.
-
-**Next step**: reproduce it by hand on a real desktop; if it shows, log whether the press
-reaches the editor's click gesture, which separates a lost press from a menu that closed
-while opening.
-
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
 **Severity**: Low (the slider alone, occasionally, and the next scroll brings it back).
@@ -509,6 +492,11 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 50573729361 (`feature/find-show-me`): pass
 - run 50580592419 (`master`): pass
 - run 50586021243 (`feature/spell-check`): pass
+- run 50589915529 (`master`): pass
+- run 50592052684 (`perf/unsaved-check`): pass
+- run 50594268229 (`fix/click-after-menu-close`): pass
+- run 50596137639 (`fix/menu-bar-focus`): pass
+- run 50597225707 (`fix/click-after-menu-close`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -613,7 +601,7 @@ remove the cut-offs and rewriting here that it makes needless.
 
 **Severity**: Medium (test-only in practice; each sighting costs a re-run of the gate).
 
-**Symptom**: seven sightings, 2026-11-11 to 2026-12-18 (six macOS GTK 4.24.x, one Linux GTK
+**Symptom**: nine sightings, 2026-11-11 to 2026-12-20 (eight macOS GTK 4.24.x, one Linux GTK
 4.6.9 coverage pass), each in an unrelated test: `GLib-GObject-CRITICAL object_ref: assertion
 '!object_already_finalized' failed`, then the child dies (signal 11, or 6 on Linux); green on
 re-run; never reproduced locally in about 2.5 hours of looping.
@@ -638,9 +626,13 @@ on the main thread. Probe on GTK 4.6.9, 40 simulated cases of 60 icon keys: work
 finalizes fell from 40 to 1. After 16 clean runs it recurred (run 49967578479, macOS GTK
 4.24.2, `a_window_maximized_then_unmaximized_is_saved_plain_beside_a_full_screen_sibling`),
 and the crash report holds the same two stacks as above. It recurred again in the same case on
-2026-12-18 (run 50220516469, macOS GTK 4.24.2, packaging attempt 1). That case builds more than one
-window, so a likely reading, not measured, is that one case can overflow the LRU by itself
-where a clear between cases cannot help. The clearing stays: it narrows the window.
+2026-12-18 (run 50220516469, macOS GTK 4.24.2, packaging attempt 1), and twice in one run on
+2026-12-20 (run 50592052684, macOS), in that case and in
+`window::spelling_tests::a_tab_moved_to_another_window_stays_checked`, both crash reports
+holding the same two stacks. All four cases since the clearing build more than one window, so
+a likely reading, not measured, is that one case can overflow the LRU by itself where a clear
+between cases cannot help. **Next step** on the test side: clear the cache before each further
+window a case builds, and measure with the probe above. The clearing stays: it narrows the window.
 
 **What is left**: the app keeps the race too, as a long session that caches more than 100
 icons and rebuilds a window can hit it. Only the upstream fix closes it; until then a run
