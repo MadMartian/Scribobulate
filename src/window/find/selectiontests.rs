@@ -255,3 +255,45 @@ fn the_current_match_takes_the_themes_colour() {
         assert_eq!(tag.background_rgba(), Some(want), "{mode}");
     }
 }
+
+/// TDD 11.5: closing the bar in the preview puts the keyboard back on the page, with the
+/// selection and the reading position as they were.
+///
+/// Mutation check: leaving the preview out of `close_find_bar`'s focus return fails the
+/// wait; GTK puts the focus on the first toolbar button.
+#[gtktest::test]
+fn closing_the_bar_returns_the_keyboard_to_the_preview() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let app = test_app("com.extollit.scribobulate.integrationtest.findselfocus");
+    // Text below the last match too: at the document's end a taller page must scroll back.
+    let filler = "filler text\n\n".repeat(200);
+    let long = format!("{DOC}\n{filler}last alpha\n\n{filler}");
+    let win = crate::window::new_window(&app, "IT-findselfocus", &long, None);
+    crate::window::change_action_state(&win, "view-mode", &"preview".to_variant());
+    win.set_default_size(900, 600);
+    win.present();
+    let view = crate::window::zoom::get_preview_view(&win).expect("a preview");
+    let buf = view.buffer();
+    buf.select_range(&buf.iter_at_offset(4), &buf.iter_at_offset(24));
+    search(&win, "alpha");
+    until_readout(&win, "5 matches", "the count");
+    act(&win, "find-previous");
+    until_readout(&win, "5 of 5", "the last match");
+    let adj = view.vadjustment().expect("a scrolled preview");
+    until(Clock::Frame, "the step to scroll the page", || {
+        adj.value() > 100.0
+    });
+    crate::testpump::drain_for(Clock::Frame, std::time::Duration::from_millis(400));
+    let at = adj.value();
+    state(&win)
+        .expect("a tab")
+        .chrome()
+        .find_entry
+        .emit_by_name::<()>("stop-search", &[]);
+    until(Clock::Frame, "the keyboard to return to the page", || {
+        gtk::prelude::GtkWindowExt::focus(&win).as_ref() == Some(view.upcast_ref())
+    });
+    crate::testpump::drain_for(Clock::Frame, std::time::Duration::from_millis(400));
+    assert_eq!(adj.value(), at, "the page did not move");
+    assert_eq!(selection(&buf), Some((4, 24)));
+}

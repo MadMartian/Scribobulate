@@ -47,9 +47,7 @@ symbol_windows = "💻"
 # Colours that are literals in the source today.
 annotation_hl_color = "#FFD133_61"   # translucent amber wash behind an annotated claim
 find_hl_all_color = "#f6d32d"      # every find match
-find_hl_current_color = "#ff7800"      # the current find match, inside a table cell only
-                                 # (in body text the current match uses the real
-                                 # buffer selection; a cell label cannot, ScrAP-36)
+find_hl_current_color = "#ff7800"      # the current find match, in both panes
 mark_bg         = "#fff59d_88"   # ==highlight== (mark) — a neutral pale-yellow highlighter
                                  # wash (matches the engine's last-resort floor)
 addition_fg     = "#1a7f37"      # what a suggested edit would add — green, walked to the
@@ -246,7 +244,7 @@ syntect_theme = "base16-eighties.dark"   # a literal 80s palette for fenced code
 # OPAQUE bright highlight would bury the light body text. Washes keep text legible.
 annotation_hl_color = "#ff3caf_4d"   # translucent magenta wash (~30%)
 find_hl_all_color = "#ff3caf_66"   # magenta wash (~40%) — distinct from the gold headings and cyan links
-find_hl_current_color = "#ff2f92"      # hot pink — the current match inside a table cell
+find_hl_current_color = "#ff2f92"      # hot pink — the current match
 addition_fg     = "#72f1b8"      # suggested edit, added text — mint
 deletion_fg     = "#fe4450"      # suggested edit, removed text — neon red — the Synthwave '84 pair; its usual green is the ==highlight==
 mark_bg         = "#39ff14_4d"   # RADIOACTIVE toxic-green wash (~30%) — the ==highlight== marker.
@@ -705,7 +703,7 @@ blockquote_bar_color = "#6c9fff"  # light-blue quote bar
 # ANSI-on-black highlights — washes, so the light-gray body text stays readable on them:
 annotation_hl_color = "#ff55ff_40"   # ANSI 13 bright-magenta wash
 find_hl_all_color = "#5555ff_59"   # ANSI 12 bright-blue wash
-find_hl_current_color = "#55ffff"      # ANSI 14 bright cyan — current match in a cell
+find_hl_current_color = "#55ffff"      # ANSI 14 bright cyan — current match
 addition_fg     = "#55ff55"      # suggested edit, added text — ANSI 10 bright green
 deletion_fg     = "#ff5555"      # suggested edit, removed text — ANSI 9 bright red
 mark_bg         = "#ffb000_4d"   # amber-phosphor wash — the ==highlight== marker; the OTHER classic
@@ -800,8 +798,10 @@ code_inline_bg = "#3F3F3F"   # lifted above it (ink 5.8:1)
 # 4.5:1 on it, and the page itself is already L 0.0319. So all four live in a narrow
 # value band and are told apart by HUE, not by lightness.
 annotation_hl_color = "#4F4420"   # olive-amber — the annotated-claim overlay (ink 5.3:1)
-find_hl_all_color = "#2B3F55"   # steel blue — the one COOL hue on the page, so a find match can
-                              # never be mistaken for an annotation (ink 6.0:1)
+find_hl_all_color = "#30506F"   # steel blue — the one COOL hue on the page, so a find match can
+                              # never be mistaken for an annotation (ink 4.6:1). As bright as
+                              # the ceiling allows: it must also show through the selection
+                              # band, which is see-through while finding (TDD 11.24)
 find_hl_current_color = "#E0A040"   # bright amber, undiluted: the current match is a transient pointer,
                               # and every shipped theme treats it as one (5.7:1 on the page)
 addition_fg     = "#b8b46a"      # suggested edit, added text — khaki

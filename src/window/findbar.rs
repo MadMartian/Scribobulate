@@ -214,19 +214,23 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
                 crate::window::find::clear_editor_highlights(&st);
             }
             clear_preview_highlight(&w);
-            // Return focus to the pane the search was acting on: the editor, or in split
-            // mode the preview when that is the pane the reader was in (TDD 11.19). Pure
-            // preview leaves the focus where it is.
+            // Return focus to the pane the search was acting on (TDD 11.19). Left to
+            // itself GTK moves it to the first toolbar button, where Enter presses it.
+            // Focus already inside the preview, in a table cell, stays where it is.
             match find_target(&w) {
                 FindTarget::Editor => {
                     if let Some(st) = state(&w) {
                         st.editor.grab_focus();
                     }
                 }
-                FindTarget::Preview(view) if current_mode(&w) == ViewMode::Split => {
-                    view.grab_focus();
+                FindTarget::Preview(view) => {
+                    let inside =
+                        gtk::prelude::GtkWindowExt::focus(&w).is_some_and(|f| f.is_ancestor(&view));
+                    if !inside {
+                        view.grab_focus();
+                    }
                 }
-                FindTarget::Preview(_) | FindTarget::PreviewUnresolved => {}
+                FindTarget::PreviewUnresolved => {}
             }
         }
     });
