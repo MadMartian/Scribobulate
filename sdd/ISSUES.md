@@ -60,21 +60,15 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
-| [A](#a-no-screen-reader-on-windows-or-macos-can-read-the-apps-accessible-names) | Windows, Mac | Production | No screen reader on Windows or macOS can read the app's accessible names: our GTK builds leave GTK's AccessKit accessibility backend off, so neither platform gets a tree to carry them. Linux/AT-SPI reads them | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
-| [C](#c-the-annotate-bubble-covers-the-line-above-a-selection-and-takes-a-click-meant-for-it) | Any | Production | The preview's Annotate bubble sits over the line above a selection, so a click there lands on the bubble: the first click of a double- or triple-click opens the comment card, the next press closes it, and the reader gets a single click | Low |
 | [D](#d-showing-a-window-can-crash-the-app-while-gtk-is-dropping-an-unused-icon) | Any | Upstream | A window shown at the moment GTK's icon cache drops an icon it needs can crash the app; never reported from use, only from the test suite | Low |
-| [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect still open upstream | Low |
-| [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which predates the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | High |
-| [H](#h-a-window-restored-squeezed-keeps-the-squeezed-sidebar-split-if-grown-late) | Any | Production | A window restored squeezed below its sidebar sections' minimum and left a while before being grown keeps the squeezed sidebar split, and quitting then saves it over the one the reader chose | Low |
+| [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
+| [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
-| [L](#l-a-pdf-drawing-test-once-found-a-stray-dark-pixel-on-linux) | Linux | Test | `export::pdf::measure::tests::a_translucent_panel_colour_composites_onto_the_page_rather_than_covering_it` failed once in a local coverage leg: one pixel of the page matched the colour of an opaque panel | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 | [Q](#q-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Production | One paragraph of many differently formatted pieces renders in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s | Low |
 | [R](#r-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it | Low |
-| [T](#t-an-editor-scroll-test-intermittently-finds-the-main-loop-still-busy-on-linux-ci) | Linux | Test | `codeview::gtk_integration_tests::a_scroll_mark_orphaned_by_set_buffer_is_never_resolved` failed once in the coverage leg: the main loop still had work after the test drained it | Low |
 
 ## Monitored issues
 
@@ -206,50 +200,6 @@ free today, as the probe's control demonstrates — to un-break a minor limitati
 nobody has asked for. It would be a deliberate project chosen on product grounds, not an
 increment, and it should not be started from this entry.
 
-## A. No screen reader on Windows or macOS can read the app's accessible names
-
-**Severity**: Medium (no screen reader on either platform reaches any control; the names
-themselves are set correctly, and Linux/AT-SPI reads them).
-
-Reopened 2026-10-24 by the operator from CLSD-03, a number now retired. That entry was
-closed as inherent to GTK's Windows and Quartz backends, and the premise was wrong.
-
-**Cause**: our GTK builds leave GTK's AccessKit backend off. AccessKit publishes UI
-Automation on Windows and NSAccessibility on macOS:
-[gtk#6394](https://gitlab.gnome.org/GNOME/gtk/-/issues/6394) (closed 2024-12-20), added by
-[!8036](https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/8036), first released in GTK
-4.18. At 4.22.4 it is the `accesskit` build option, **default `disabled`** (`meson.options`).
-Neither of our GTK sources enables it: Homebrew's `gtk4` formula and gvsbuild's `gtk.py` pass
-no `-Daccesskit`. Checked 2026-10-23 by reading those three files; not yet measured with the
-option on.
-
-⚠ The `Platform` cell reads `Windows, Mac` rather than one of the four single values the
-header defines: the consequence is identical on both and the causes are backend-specific,
-so filing it twice would be the header's own "one defect filed twice" trap, and `Any` would
-be false — Linux/AT-SPI reads these names correctly.
-
-MEASURED on both seats while ratifying the status bar (2026-09-15), with AccessKit off.
-**Windows** (GTK 4.22.4 gvsbuild, Win10 19045): UI Automation returns the toplevel (class
-`gdkSurfaceToplevel`) with **zero descendants**, against a positive control of Notepad
-returning two. **macOS** (GTK 4.22.4/Quartz): the window exposes 4 chrome elements and its
-"entire contents" is **empty**, with the reader validated in the same run (the native menu
-bar enumerates, and Save/Save As report their real enabled states).
-
-The consequence for verification: the accessibility rubrics (TDD 16.5, 16.7, 16.17) are
-**unrunnable** on Windows and macOS rather than failing. Their names ARE set — `a11y.rs` is
-the single choke point and `clippy.toml` bans the bare tooltip setter — and AT-SPI reads them
-on Linux, so a run that reports these checks as "not observed" is reporting this gap, not a
-defect in the code under test.
-
-**Fix**: build GTK with `-Daccesskit=enabled` on both platforms — a gvsbuild override on
-Windows and a GTK built by us instead of Homebrew's bottle on macOS — then rerun the
-2026-09-15 reads. Costs to weigh first:
-- The backend needs the Rust `accesskit-c` library at GTK build time on both platforms.
-- Open crash reports with the backend on:
-  [gtk#7653](https://gitlab.gnome.org/GNOME/gtk/-/issues/7653) (Windows) and
-  [gtk#8281](https://gitlab.gnome.org/GNOME/gtk/-/issues/8281) (macOS, reopening a window).
-  Each needs a check that the app does not hit it before the build delivers.
-
 ## B. Every native file chooser invocation grows RSS on macOS
 
 **Severity**: Medium. Monotonic within everything measured at the per-invocation scale, but the
@@ -294,32 +244,6 @@ evidence must outlive it. Do not restate its figures here; several carry caveats
 survive summarising, and the transferable lessons already have permanent homes in
 `sdd/ANTI-PATTERNS.md`.
 
-## C. The Annotate bubble covers the line above a selection and takes a click meant for it
-
-**Severity**: Low (a click lands on the bubble instead of the text beneath it; nothing is lost).
-
-**Observed** (2026-09-30, Linux, bare Xvfb, GTK 4.6.9): select text in a table cell, so the
-preview's **Annotate** bubble appears above the selection. The bubble covers the
-text of the cell above. Double-click and drag in that cell, and only one press reaches
-it: the double-click becomes a
-single click and a drag that should extend by words selects characters. The same drive with
-the bubble dismissed first behaves correctly. Probably what spoiled a triple-click the
-operator reported. In body text the bubble covers the line above in the same way; not
-separately driven there.
-
-**Mechanism** (2026-10-23, Linux, private Xvfb, GTK 4.6.9, debug build with a backtrace
-on the bubble's hide): the first click of the double-click is a complete click on the
-bubble's **Annotate** button. It opens the comment card (`show_entry` in
-`preview/annotate/overlay.rs`) and hides the bubble; the second press then lands on the
-cell, takes focus out of the card, and the card's focus-leave closes it. The cell sees one
-press, so it acts as a single click. The earlier report that the first press reached the
-cell was wrong. Filed `Any` because the bubble's placement is shared code; macOS and
-Windows have not been driven.
-
-**Decision** (operator, 2026-10-24): accepted, no remedy scheduled. The reader can dismiss
-the bubble by clicking elsewhere first. Not taken: placing the bubble clear of text (in the
-margin or below the selection), which changes a placement other features and tests rely on.
-
 ## D. Showing a window can crash the app while GTK is dropping an unused icon
 
 **Severity**: Low (a crash, but never reported from use; unsaved edits are in the
@@ -352,22 +276,19 @@ place, 7 of 40 without it; 0 of 40 with no edit. Scrolling brings it back, as do
 repair, and macOS logs it too with the scrollbar still drawn, so the warning does not
 discriminate.
 
-**Cause**: GTK, still open upstream — GtkTextView changes its scroll range from inside
-paint, which leaves the scrollbar a frame behind.
+**Cause**: GTK, fixed upstream in a development release only — GtkTextView changes its scroll
+range from inside paint, which leaves the scrollbar a frame behind.
 - Upstream bug: [GNOME/gtk#6057](https://gitlab.gnome.org/GNOME/gtk/-/issues/6057),
-  "GtkTextView causes queue_allocate during snapshot", open since 2023-08-24 (state checked
-  2026-10-23). Its reproducer is a bare `GtkTextView` in a `GtkScrolledWindow`: typing
-  lines makes the scrollbars glitch and logs `Trying to snapshot GtkGizmo … without a
-  current allocation`, the warning this editor logs, traced to
-  `gtk_range_adjustment_changed` calling `gtk_widget_set_alloc_needed` during snapshot.
-  The link is by symptom and code path: our Windows case has not been traced to that call
-  in a debugger, and the warning alone does not discriminate (see Observed).
-- Proposed fixes, all unmerged on 2026-10-23:
-  [!5222](https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/5222) (range: handle
-  `GtkAdjustment::changed` at the next frame),
-  [!5547](https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/5547) (textview: don't
-  validate during snapshot),
-  [!6334](https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/6334) (draft).
+  "GtkTextView causes queue_allocate during snapshot", closed 2026-11-19 (checked 2026-12-20).
+  Its reproducer is a bare `GtkTextView` in a `GtkScrolledWindow`: typing lines makes the
+  scrollbars glitch and logs `Trying to snapshot GtkGizmo … without a current allocation`, the
+  warning this editor logs, traced to `gtk_range_adjustment_changed` calling
+  `gtk_widget_set_alloc_needed` during snapshot. The link is by symptom and code path: our
+  Windows case has not been traced to that call in a debugger, and the warning alone does not
+  discriminate (see Observed).
+- Fix: [!6334](https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/6334), "Fix GtkTextView
+  causing queue_allocate during snapshot", listed in the NEWS of GTK **4.25.1**, a development
+  release. The newest stable, 4.24.2, does not list it, and Windows delivers 4.24.1.
 
 Linux on GTK 4.6 had a worse, separate defect (the scrollbar stayed undrawn until a resize,
 24 of 25 Enters), fixed upstream in GTK 4.10 by
@@ -382,7 +303,8 @@ scrollbar now fades 1–2 s after each edit (Windows, 13 of 20) where it used to
 Any pointer motion brings it back. Judged negligible by the operator.
 
 **Mitigation options**:
-- Accept it until GTK fixes gtk#6057.
+- Accept it until a stable GTK carries the fix for gtk#6057, then take that GTK on Windows and
+  measure again, with and without the hide/show repair.
 - Not an option: non-overlay scrollbars for the editor, as the preview has. Tried 2026-10-23 and
   rejected: the hide/show repair above leaves a classic scrollbar drawn but unclickable
   (no thumb drag, no trough click; Linux and Windows), and without the repair GTK 4.6
@@ -393,17 +315,21 @@ on 2026-12-20 (GTK 4.24.1), the second with a check that the detector can see a 
 
 ## F. Every SVG is decoded by librsvg, which has a published use-after-free
 
-**Severity**: High (a crafted SVG can corrupt memory on Linux wherever the interim screen
-misses a route; a crash is the realistic worst case, code execution is not
-ruled out).
+**Severity**: Medium (lowered from High by the operator, 2026-12-20: current Ubuntu and Debian
+releases are patched or not affected, per their vendors, so it takes an unpatched librsvg and an
+SVG the interim screen misses. The harm is unchanged: memory corruption, a crash the realistic
+worst case, code execution not ruled out).
 
 **Report**: GHSA-wq5f-xc86-pv6w / CVE-2026-96889, fixed in librsvg **2.63.2**. Windows loads
 2.63.2 (gvsbuild 2026.10.0) and the screen stands down there. Linux loads the distribution's: Ubuntu 22.04's 2.52.5 is "Not affected" per
-Ubuntu's tracker (a vendor assessment we have not measured); other distributions are unassessed.
+Ubuntu's tracker (a vendor assessment we have not measured). Per their vendors' trackers
+(2026-12-20) Ubuntu 24.04 and 26.04 and Debian 12 and 13 have fixed it by backport, under version
+numbers still below 2.63.2; the package versions are in ScrSEC-1.
 macOS from its bundle loads 2.63.2.
 
-**Open because**: the librsvg Linux distributions ship is older than 2.63.2 (Ubuntu 26.04:
-2.61.3). The interim
+**Open because**: the screen decides by version number, which cannot show a backport, so it stays
+up on those patched releases and refuses the few honest SVGs it cannot tell from hostile ones; and
+a Linux without its distribution's update is still exposed wherever the screen misses a route. The interim
 workaround — the XInclude screen ahead of every decode — is recorded, with every leak found in it
 and what upstream must deliver to retire it, in [CVE.md](CVE.md) as **ScrSEC-1**. Read that entry
 before changing the screen. The screen stands down by itself on a Linux whose librsvg reaches the floor; this entry
@@ -523,38 +449,6 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 50600990120 (`fix/menu-bar-focus`): pass
 - run 50603901797 (`fix/icon-cache-crash`): pass
 
-## H. A window restored squeezed keeps the squeezed sidebar split if grown late
-
-**Severity**: Low (a layout preference is lost; no document content is affected).
-
-**Observed** (2026-11-26, Linux, operator's X11/KDE session, GTK 4.6.9, v1.0.1 release
-pass, MANUAL-TEST 20.21b): set a window's sidebar divider (outline over annotations), shrink
-the window until a section stops shrinking, quit, relaunch. The window restores at its
-squeezed size. Grown again within about 2 s, the divider returns to the chosen ratio. Left
-about 15 s before growing, it keeps the squeezed position (divider at y 588 of 900 instead
-of 707), and the next quit writes that fraction (`sidebar_split = 0.633`) over the chosen
-one (0.785), so the choice is lost. 3 of 3 runs with the long wait, 0 of 3 with the short
-one. The same shrink-and-grow inside one session, with no restart, restores correctly.
-Reproduced on Windows (2026-11-26, GTK 4.24.1, twice: squeezed to 0.67, quit saved 0.78,
-relaunched and grown to 900 px → divider stayed 0.67 and the next quit saved 0.6708) and on
-macOS (same day: quit kept 0.6416, grown after relaunch → about 0.55, saved 0.5495). On both,
-the same shrink-and-grow inside one session restores correctly, as on Linux.
-
-**Suspected mechanism** (not measured): only a divider move the reader makes is stored, and
-a move that arrives with a sidebar height change is taken for GTK's clamp. After a restore
-at the squeezed size, something late — a deferred allocation or the session's own restore
-pass settling — moves the divider without a height change in the same turn, so it reads as
-the reader's and is stored.
-
-**Mitigation options**:
-- Find the late move (log every stored write with its cause on a restored, squeezed window)
-  and exclude it the way the clamp is excluded.
-- Store the reader's fraction only from the divider's own drag gesture, never from a
-  position notify.
-- Accept: the case needs a restart at a squeezed size and a wait before growing.
-
-**Related sighting** (2026-12-05, macOS, during TDD 15.10f, which uses maximized and full-screen windows): after a cancelled File ▸ Open the panel lingered, the first ⌘Q did nothing, and a second ⌘Q quit with a GDK frame-clock assertion. Not reproduced (2026-12-07, `mac` seat, GTK 4.24.1: 5 tries with a plain window, 3 in full screen; the panel left and the first ⌘Q quit every time). Read as this entry's assertion until it recurs.
-
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
 **Severity**: Low (one critical per window closed; nothing visible, the session saves
@@ -583,13 +477,15 @@ app the surface outlived the callback in every sample (10 ⌘W cycles under
 `MallocScribble=1`, one machine: 0 crashes), so no production crash has been seen, but it
 is not ruled out.
 
-**Upstream evidence** (checked 2026-11-23, GNOME GitLab API, by reading the source): GTK
+**Upstream evidence** (checked 2026-12-20, GNOME GitLab API, by reading the source): GTK
 main's `-[GdkMacosWindow windowDidResize:]` (`gdk/macos/GdkMacosWindow.c`) still checks only
 `GDK_IS_MACOS_TOPLEVEL_SURFACE`, and `windowDidMove:` has no destroyed check either. No
 ticket or merge request matches; the nearest,
 [gtk!8493](https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/8493) ("macos: fix crash when
 unfullscreening windows", merged), guards only the toolbar update. A ticket is drafted for
 the operator to file.
+
+**Related sighting** (2026-12-05, macOS, during TDD 15.10f, which uses maximized and full-screen windows): after a cancelled File ▸ Open the panel lingered, the first ⌘Q did nothing, and a second ⌘Q quit with a GDK frame-clock assertion. Not reproduced (2026-12-07, `mac` seat, GTK 4.24.1: 5 tries with a plain window, 3 in full screen; the panel left and the first ⌘Q quit every time). Read as this entry's assertion until it recurs.
 
 **Fix**: upstream, a destroyed-surface guard in `windowDidResize:`. An app-side workaround
 (leaving full screen before closing) would add AppKit's exit animation to every close of a
@@ -620,7 +516,8 @@ freeze after the first such word, not during it. The rest cannot be refused: Hun
 It also carries the crashes `spell/dictionary.rs` works around, and offers a pull request.
 
 **Next step**: watch the ticket; once a release limits the work one check may do, take it and
-remove the cut-offs and rewriting here that it makes needless.
+remove the cut-offs and rewriting here that it makes needless. Checked 2026-12-20: no reply yet, and 0.4.2 is still the
+newest release.
 
 ## K. The GTK suite on CI intermittently dies on a finalized-object ref
 
@@ -719,26 +616,10 @@ occurrences after each of which the windows went on taking clicks.
 effects still work. Read the grab holder with a debugger before killing the process.
 
 **Tally**:
-- none yet; the fix is not in a build the operator runs
-
-## L. A PDF drawing test once found a stray dark pixel on Linux
-
-**Severity**: Low (test-only; one sighting cost a re-run of the pipeline).
-
-**Symptom**: one sighting, 2026-12-20, the unit coverage leg of a local Linux pipeline run:
-`a_translucent_panel_colour_composites_onto_the_page_rather_than_covering_it` expects no pixel
-of the opaque panel's colour and found one column of it (`left: Some((161, 161))`). The panel is
-far wider than that, so this is not the discarded alpha its message names. The change under test
-is not compiled into that binary, and the next full run of the same commit passed.
-
-**Cause**: not established. The colour it matched (red and green under 8, blue 121 to 139) is what
-a glyph edge drawn with subpixel antialiasing over the panel could give. That is a guess:
-forcing subpixel rendering through fontconfig did not fail it.
-
-**Not reproduced**: 100 runs of the test alone, 12 of the `export::pdf` module on 16 threads.
-
-**Next step if it recurs**: have the test report the pixel's colour and row, and require more
-than one column to match before it calls the panel opaque.
+- no full week yet. 1.2.1, which carries the fix, has been in use on the operator's machine (GTK
+  4.6.9) since 2026-12-18. On 2026-12-20 the operator tried several times to bring the freeze on
+  and could not; nothing logged. Not recorded which running copy was tried: a 1.1.1 without the
+  fix was open beside it.
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
@@ -784,25 +665,6 @@ outside presses ourselves (more code, loses the popover's grab).
 **Not yet checked**: Linux and Windows.
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
-
-## O. Back from a search returns to a table's top after a scrollbar drag, with history already recorded
-
-**Severity**: Low (the reader lands somewhere other than where they left off; nothing is lost).
-
-**Observed** (2026-12-05, Linux, private Xvfb, GTK 4.6.9, a v1.1.0 release candidate):
-on a copy of `sdd/TDD.md` in Preview where earlier search-and-Back rounds had already
-recorded history, drag the scrollbar thumb about 30 px down from the contents table's top
-so §2.4 is at the top. Ctrl+F `navigation`, Enter, Find Next, Back, Back: the view goes to
-the contents table's top, not §2.4. 3 of 3 attempts, one with a 25 s wait before searching.
-Not reproduced from a fresh document (the same drag returned to §2.4, 1 of 1), nor after
-far wheel scrolls (150 and 40 clicks). Found during gate 8 re-tests; TDD 23.16 itself
-passes on all three platforms.
-
-**Mechanism**: not isolated. The departure position recorded for the search, or the
-reading line it is read from, appears stale after a scrollbar drag once history exists.
-macOS and Windows have not been driven.
-
-**Decision** (operator, 2026-12-05): deferred past v1.1.0.
 
 ## Q. A long paragraph whose lines each carry their own formatting takes seconds to draw
 
@@ -860,22 +722,6 @@ with it, and that applying it never enters the undo history.
 **Not measured, same limit likely**: a table cell of several hundred thousand characters (a
 label with its own layout), one code-block line that long, and the PDF export, which lays each
 paragraph out in one layout.
-
-## T. An editor scroll test intermittently finds the main loop still busy on Linux CI
-
-**Severity**: Low (test-only; one sighting cost a re-run of the job).
-
-**Symptom**: one sighting, 2026-12-17, the release 1.2.0 packaging dry run's Linux coverage leg
-(Ubuntu 26.04 runner, GTK 4.22.4): the test asserted "the idle queue
-must have drained within 12 iterations, or the guarded idle may still be unrun" and failed;
-3 588 other tests passed. The editor module was unchanged since the release branch was cut, and
-the same commit passed the push pipeline, so it is not the change under test.
-
-**Cause**: not established. The test spins the default main context while anything is pending,
-then asserts nothing is; a source that becomes ready after the loop stops spinning (a timer, or
-work another test left behind) would fail it. Not reproduced locally.
-
-**Tally**: 1 failure. Record each further Linux coverage-leg run of this test.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 

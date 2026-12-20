@@ -96,10 +96,13 @@ added since the tag under a patch number is a version bump owed, not a patch rel
 
 A **feature release** runs every gate below in full, gate 8 at the tier gate 8 names.
 
-A **patch release** runs every gate, but four of them smaller, because what a patch
+A **patch release** runs every gate, but five of them smaller, because what a patch
 can change is bounded by what its fixes touched — and each gate says what "touched"
 means so the reduction is read off the diff, not argued:
 
+- **Gate 3b (documentation, written)**: the README, the man pages and the installation
+  instructions are read against the patch's own change list, not whole; the install
+  examples carry the new version; the status banner and AI-DILIGENCE figures stand.
 - **Gate 7 (footprint)**: skipped unless the diff since the last tag touches a
   rendering dependency, a rendering path, the process model or how the renderer is
   selected (POLICY § Footprint verification's own trigger list); the record cites the
@@ -110,8 +113,8 @@ means so the reduction is read off the diff, not argued:
   still the proof.
 - **Gate 9 (install, launch, uninstall)**: by gate 9's own rule — full when the diff
   touches what that rule lists, lite otherwise.
-- **Gate 10 (documentation)**: `cargo xtask lint-references` and the README's install
-  examples carry the new version; the status banner and AI-DILIGENCE figures stand.
+- **Gate 10 (documentation, confirmed)**: `cargo xtask lint-references`, and any correction
+  gates 8 and 9 raised.
 
 
 ## Decisions
@@ -264,6 +267,28 @@ decision the operator records, not one an agent makes.
 - **Proof:** the list of deferred letters with their justifications, in the release
   record.
 
+### 3b. Documentation, written before the gates that test it
+
+Done here so that what gates 8 and 9 find wrong in these documents is corrected in text
+already brought up to date, and so that the writing does not move the target.
+
+- **`README.md`**: read it whole against the change list since the last tag. Every feature
+  a user would look for is there, and nothing describes behaviour the release does not have.
+  On the first release after a pre-release, the "pre-release" status banner is rewritten.
+- **The man pages** (`packaging/man/scribobulate.1` and `.5`): read both against the same
+  change list, and the options in `scribobulate.1` against the output of `--help` from a build
+  of the branch. `cargo xtask lint-references` compares setting and theme-key *names* only: a
+  changed default, range or meaning passes it.
+- **The installation instructions**: `README.md`'s install section points at the release
+  assets rather than at building from source first, its examples carry the release version,
+  and each platform's steps match what its packaging does now.
+- `AI-DILIGENCE.md`'s figures (commit counts, trailer counts) are recomputed; they are
+  stated as facts and go stale.
+- **Corrections from later gates** go into the same documents, in the batch the release
+  branch's rule sets (The release branch, above), and are recorded against this gate.
+- **Proof:** for each document, what was corrected or "read, nothing to correct", and the
+  commit it was read at.
+
 ### 4. The pipeline on the target commit
 
 - The target is the release branch's head. The GitHub pipeline is green on that commit
@@ -384,6 +409,9 @@ On each platform, from the gate-5 artefact, by the platform procedure in MANUAL-
 
 - Install on a machine (or account) with no Rust toolchain and no GTK development
   packages — the artefact's whole purpose (`scripts/pipeline.steps` step 9's intent).
+  Follow `README.md`'s instructions for that platform exactly as written, taking only the
+  file from gate 5 instead of the release page. A step that is wrong, missing or unclear is
+  a finding against the README (gate 3b), not something to work around.
 - Launch; open a document; About shows the release version and the licence notices
   resolve.
 - The file association opens a `.md` from the file manager.
@@ -392,6 +420,8 @@ On each platform, from the gate-5 artefact, by the platform procedure in MANUAL-
   nothing a user cannot pass. Read it against those documents, not against the code:
   the code's own test only proves the help matches the code. (v1.0.1 found `--help`
   answered by GLib with none of the app's switches, unnoticed through v1.0.0.)
+- Where the artefact installs the man pages, `man scribobulate` and `man 5 scribobulate`
+  open, and the first lists the same switches as `--help`.
 - Uninstall leaves nothing behind that the installer put there.
 - The steps above run in full once per release campaign; after that, each target move
   takes the full run or the lite run by the rule below.
@@ -425,19 +455,18 @@ it is the commit found in the installed binary and the previous one absent. On m
 the lite run strips quarantine from its scratch copy, so it costs the operator no
 Gatekeeper click — the full run already proved what Gatekeeper shows.
 
-### 10. Documentation
+### 10. Documentation, confirmed
 
-- `README.md`'s status banner ("pre-release") is rewritten for a released product, and
-  its install section points at the release assets rather than at building from source
-  first.
-- `AI-DILIGENCE.md`'s figures (commit counts, trailer counts) are recomputed; they are
-  stated as facts and go stale.
+The writing is gate 3b's; this gate confirms it still holds once gates 4 to 9 are done.
+
+- Every correction gates 8 and 9 raised against the README, the man pages or the
+  installation instructions is on the target commit.
 - `cargo xtask lint-references` is clean on the target commit.
 - No TDD rubric or MANUAL-TEST item describes behaviour the release does not have — the
   per-change rule (POLICY § Build pipeline) is supposed to guarantee this; the manual
   pass in gate 8 is where it is caught if it did not.
-- **Proof:** these land *before* the target commit is chosen; a documentation fix after
-  gate 4 moves the target.
+- **Proof:** the list of those corrections, each with its commit, or "none raised". A
+  correction made after gate 4 moves the target.
 
 ### 11. Change log and release notes
 

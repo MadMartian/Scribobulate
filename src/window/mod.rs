@@ -176,6 +176,8 @@ pub(crate) mod pointergrab;
 mod restore;
 mod rewatch;
 mod sidebar;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod sidebar_split_tests;
 mod sidebarfilter;
 pub(crate) mod spelling;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -563,7 +565,6 @@ fn build_window(
         doc_dir,
         zoom_level,
         init.show_unsafe_images,
-        init.chrome.sidebar_split,
     );
 
     // Bind the open-documents combo box to THIS window's `documents_menu` — the
@@ -1617,7 +1618,7 @@ pub(crate) mod gtk_integration_tests {
     /// across process lifecycles", each of which is silently useless without the other.
     ///
     /// The restore half needs a REAL allocation to be meaningful: a fraction has nothing
-    /// to multiply until the sidebar has a height, which is why `restore_sidebar_split`
+    /// to multiply until the sidebar has a height, which is why `track_sidebar_split`
     /// hangs off `notify::max-position` rather than build time or `map`. So this test
     /// presents the window and pumps the frame clock rather than asserting on a freshly
     /// built tree, where the position would be a clamped zero for either implementation
