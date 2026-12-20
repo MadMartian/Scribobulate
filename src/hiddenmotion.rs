@@ -1,7 +1,7 @@
 //! Dropping the pointer motion GTK delivers to a menu that has already closed, so the next
 //! click reaches what is under the pointer instead of a menu nobody can see.
 //!
-//! **The GTK defect** (GTK 4.6.9, and the same code in 4.24.1). GTK asks GDK for a made-up
+//! **The GTK defect** (GTK 4.6.9). GTK asks GDK for a made-up
 //! motion event whenever the layout changes under the pointer, and GDK delivers it on the
 //! next frame (`gdksurface.c` `gdk_surface_request_motion`, `gdk_surface_ensure_motion`).
 //! Nothing cancels the request when the surface is hidden, and nothing checks for it on
@@ -17,6 +17,13 @@
 //! document's context menu was lost in close to half the attempts. Every lost press arrived
 //! at the closed popover, which was marked as hovered; no press that worked did. Context
 //! menus are unparented `TOOLTIP_HOVER_DRAIN` after they close, which is what ended it.
+//!
+//! **Not seen on newer GTK**, and why is not known: the suite's control does not reproduce it
+//! on Linux with 4.22.4 or on Windows with 4.24.1, where the same clicks were also driven
+//! in the running app and none was lost, yet the code named above still reads
+//! the same at 4.24.1. So the hook is installed everywhere: no widget has a use for motion on
+//! a surface that is not on screen. Retire this module when the oldest supported GTK no
+//! longer needs it.
 //!
 //! **What it does.** An emission hook on `GdkSurface::event` runs before GTK's own handler.
 //! For a motion event on a popup surface that is not mapped, it blocks that handler for the
@@ -242,10 +249,10 @@ mod tests {
         window.destroy();
     }
 
-    /// Report that the case proved nothing. On Linux the suite's own display makes both
-    /// preconditions reachable, so there it is a failure.
-    fn unproven(why: &str) {
-        if cfg!(target_os = "linux") {
+    /// Report that the case proved nothing, or fail if it `must` have: where the suite's own
+    /// display and GTK are known to make the precondition reachable.
+    fn unproven(must: bool, why: &str) {
+        if must {
             panic!("precondition: {why}");
         }
         crate::testsymlink::skipped("9.43: a closed popover takes the next click", why);
@@ -280,13 +287,16 @@ mod tests {
     }
 
     /// **A closed popover does not stay under the pointer**, where it would take the next
-    /// click (TDD 9.43). The control is the same popover with the hook off, which must end up there, or
-    /// this case proves nothing.
+    /// click (TDD 9.43). The control is the same popover with the hook off, which must end up
+    /// there, or this case proves nothing.
     #[gtktest::test]
     fn a_closed_popover_is_not_what_the_pointer_is_on() {
         install();
         let Some((window, popover)) = popover_under_the_pointer() else {
-            unproven("the popover opens under the pointer");
+            unproven(
+                cfg!(target_os = "linux"),
+                "the popover opens under the pointer",
+            );
             return;
         };
         let control = {
@@ -302,7 +312,10 @@ mod tests {
 
         close(&window, &popover);
         if !control {
-            unproven("with the hook off, the closed popover keeps the pointer");
+            unproven(
+                cfg!(target_os = "linux") && gtk::minor_version() == 6,
+                "with the hook off, the closed popover keeps the pointer",
+            );
             return;
         }
         assert!(
