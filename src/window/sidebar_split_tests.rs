@@ -6,18 +6,22 @@
 //! file is past the size limit.
 
 use super::*;
-use crate::testpump::{drain_for, until, Clock};
+use crate::testpump::{drain_for, until, until_or_for, Clock};
 use std::time::Duration;
 
-/// Outline-heavy, so the annotations section's minimum is what a short window hits.
-const CHOSEN: f64 = 0.785;
+/// Outline-heavy, so the annotations section's minimum is what a short window hits, and
+/// not so heavy that it only just fits again at [`TALL`]. The room either way is measured
+/// on GTK 4.6.9 and macOS 4.24.1: 0.785 needed a window about 730 px tall on macOS, which
+/// a small CI screen does not give.
+const CHOSEN: f64 = 0.7;
 /// Leaves each section room to grow without the window having to.
 const EVEN: f64 = 0.5;
 const WIDTH: i32 = 800;
-const TALL: i32 = 800;
+/// No taller than the sibling tests in `window/mod.rs` open, so a small CI screen holds it.
+const TALL: i32 = 720;
 /// Too short for [`CHOSEN`] to leave the annotations section its minimum, yet tall enough
 /// that the two minimums leave the divider some travel for the keyboard test to use.
-const SQUEEZED: i32 = 500;
+const SQUEEZED: i32 = 460;
 
 fn settle() {
     drain_for(Clock::Frame, Duration::from_millis(300));
@@ -114,9 +118,18 @@ fn a_window_restored_squeezed_keeps_the_readers_split() {
     );
 
     crate::window::testkit::resize_mapped_window(&window, WIDTH, TALL);
-    until(Clock::Frame, "the chosen split fits again", || {
+    let fits = until_or_for(Clock::Frame, Duration::from_secs(10), || {
         wanted(&sidebar, CHOSEN) < sidebar.max_position()
     });
+    assert!(
+        fits,
+        "precondition: the chosen split fits once the window has grown (window {}px, sidebar \
+         {}px, was {height}px; divider wanted at {}, travel ends at {})",
+        window.height(),
+        sidebar.height(),
+        wanted(&sidebar, CHOSEN),
+        sidebar.max_position()
+    );
     settle();
     assert_eq!(
         sidebar.position(),
