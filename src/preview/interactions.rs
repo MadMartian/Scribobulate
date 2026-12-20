@@ -26,37 +26,48 @@ use std::rc::Rc;
 /// image and table, and a table touches its cells only when its answer changes.
 pub(super) fn connect_selection_marks(buf: &TextBuffer, render_data: &Rc<RefCell<RenderData>>) {
     let rd = Rc::clone(render_data);
-    buf.connect_mark_set(move |buf, _iter, _mark| {
-        let sel = buf.selection_bounds();
-        // A DELETED anchor is skipped, never resolved: a disclosure splice deletes its
-        // region, then renders into the same buffer — creating a mark, which lands here —
-        // before `install_outcome` prunes the dead anchors from `RenderData`. GTK
-        // answers a deleted anchor with a critical and an unfilled iter, and reading
-        // that iter's offset killed the installed app with SIGSEGV.
-        let selected = |anchor: &gtk::TextChildAnchor| {
-            !anchor.is_deleted()
-                && sel.as_ref().is_some_and(|(s, e)| {
-                    let off = buf.iter_at_child_anchor(anchor).offset();
-                    off >= s.offset() && off < e.offset()
-                })
+    buf.connect_mark_set(move |buf, _iter, _mark| mark_selected_children(buf, &rd));
+}
+
+/// Re-ink what the selection covers after the way it is DRAWN changed, not its extent: the
+/// ink is read from the selection's style ([`connect_selection_marks`]).
+pub(crate) fn refresh_selection_marks(view: &CodePreviewView) {
+    if let Some(rd) = super::scrib_render_data(view) {
+        mark_selected_children(&view.buffer(), &rd);
+    }
+    crate::widgets::table::refresh_cell_selection_ink(view);
+}
+
+fn mark_selected_children(buf: &TextBuffer, rd: &Rc<RefCell<RenderData>>) {
+    let sel = buf.selection_bounds();
+    // A DELETED anchor is skipped, never resolved: a disclosure splice deletes its
+    // region, then renders into the same buffer — creating a mark, which lands here —
+    // before `install_outcome` prunes the dead anchors from `RenderData`. GTK
+    // answers a deleted anchor with a critical and an unfilled iter, and reading
+    // that iter's offset killed the installed app with SIGSEGV.
+    let selected = |anchor: &gtk::TextChildAnchor| {
+        !anchor.is_deleted()
+            && sel.as_ref().is_some_and(|(s, e)| {
+                let off = buf.iter_at_child_anchor(anchor).offset();
+                off >= s.offset() && off < e.offset()
+            })
+    };
+    let rd = rd.borrow();
+    for (anchor, tint) in &rd.image_tints {
+        tint.set_visible(selected(anchor));
+    }
+    // The body's selection ink is read once, by the first table the selection spans,
+    // and handed to every table — a Select All over hundreds of tables would
+    // otherwise read it once per cell.
+    let mut ink = None;
+    for (anchor, table) in &rd.table_anchors {
+        let cell_ink = if selected(anchor) {
+            *ink.get_or_insert_with(|| crate::widgets::table::body_selection_ink(table))
+        } else {
+            None
         };
-        let rd = rd.borrow();
-        for (anchor, tint) in &rd.image_tints {
-            tint.set_visible(selected(anchor));
-        }
-        // The body's selection ink is read once, by the first table the selection spans,
-        // and handed to every table — a Select All over hundreds of tables would
-        // otherwise read it once per cell.
-        let mut ink = None;
-        for (anchor, table) in &rd.table_anchors {
-            let cell_ink = if selected(anchor) {
-                *ink.get_or_insert_with(|| crate::widgets::table::body_selection_ink(table))
-            } else {
-                None
-            };
-            table.set_in_body_selection(cell_ink);
-        }
-    });
+        table.set_in_body_selection(cell_ink);
+    }
 }
 
 /// Primary-click on a table grid: clear the buffer selection (GtkTextView's own

@@ -33,11 +33,9 @@ fn offset_of(view: &crate::codeview::CodePreviewView, needle: &str) -> i32 {
         .offset()
 }
 
-/// Where the current body match's selection starts, if there is one.
+/// Where the current body match starts, if there is one.
 fn selected_at(view: &crate::codeview::CodePreviewView) -> Option<i32> {
-    view.buffer()
-        .selection_bounds()
-        .map(|(start, _)| start.offset())
+    super::testkit::current_match(&view.buffer()).map(|(start, _)| start)
 }
 
 fn step(win: &ApplicationWindow, dir: SearchDir) {

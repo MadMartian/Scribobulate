@@ -99,8 +99,8 @@ pub(crate) use rename::update_rename_action_state;
 // window-internal; only the shapes the per-tab state has to *hold* are named crate-wide.
 pub(crate) use backingloss::{clear_backing_loss, mark_backing_lost};
 pub(crate) use find::{
-    row_label, FindCursor, FindHistory, FindOptions, FindScope, PreviewFindCache, PreviewScope,
-    RenderKey,
+    row_label, EditorHit, FindCursor, FindHistory, FindOptions, FindScope, PreviewFindCache,
+    PreviewScope, RenderKey,
 };
 pub(crate) use findbar::refresh_preview_find_highlight;
 pub(crate) use foldreveal::defer_with_tab;

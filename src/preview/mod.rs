@@ -61,7 +61,7 @@ pub(crate) use cells::{cell_search_targets, cell_sourcemap};
 #[cfg(test)]
 pub(crate) use css::DISCLOSURE_MARKER_SELECTORS;
 pub(crate) use css::{css, theme_css};
-pub(crate) use interactions::{activate_link_url, link_url_at};
+pub(crate) use interactions::{activate_link_url, link_url_at, refresh_selection_marks};
 pub(crate) use qdata::{scrib_labels, scrib_render_data};
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use render::view_of;

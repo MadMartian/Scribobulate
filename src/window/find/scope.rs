@@ -89,45 +89,33 @@ pub(crate) fn editor_match_is_inside(match_start: i32, match_end: i32, lo: i32, 
     match_start >= lo && match_end <= hi
 }
 
-/// Which entry of a scoped match list the reader steps to, 1-based over `total`.
+/// Which entry of an ascending match list a step lands on, 1-based; `None` when the list
+/// is empty.
 ///
-/// Separated from the stepping code because wrapping is where find bars get it wrong
-/// and because it is decidable from three integers. `current` is 0 when there is no
-/// current match, which is the state after the query changes; a `total` of 0 has no
-/// answer and yields `None`.
-pub(crate) fn step(current: i32, total: i32, backward: bool) -> Option<i32> {
-    if total <= 0 {
+/// `from` is where the step leaves from: the current match, or the reader's place when
+/// there is none. Forward is the first match at or past its END and backward the last one
+/// wholly before its START, each wrapping — what `GtkSourceSearchContext` does unbounded.
+/// By position, so a match edited away leaves the reader where it was (TDD 11.12).
+pub(crate) fn step(matches: &[(i32, i32)], from: (i32, i32), backward: bool) -> Option<i32> {
+    let total = matches.len() as i32;
+    if total == 0 {
         return None;
     }
-    let current = current.clamp(0, total);
+    let before = |at: i32| matches.iter().filter(|(_, end)| *end <= at).count() as i32;
     Some(if backward {
-        if current <= 1 {
-            total
-        } else {
-            current - 1
+        match before(from.0) {
+            0 => total,
+            n => n,
         }
     } else {
-        current % total + 1
+        let passed = matches.iter().filter(|(start, _)| *start < from.1).count() as i32;
+        passed % total + 1
     })
-}
-
-/// Where in a scoped match list the reader currently is, 1-based, or 0 for "nowhere".
-///
-/// `matches` is ascending and `at` is the START offset of the match the reader is
-/// looking at. A match that is no longer in the list answers the count of matches
-/// before where it was — so "next" is the first one at or after it, which is what the
-/// preview's own `resume_ordinal` means by the same words, expressed over a different
-/// collection.
-pub(crate) fn ordinal_at(matches: &[(i32, i32)], at: i32) -> i32 {
-    match matches.iter().position(|(start, _)| *start == at) {
-        Some(i) => i as i32 + 1,
-        None => matches.iter().filter(|(start, _)| *start < at).count() as i32,
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{editor_match_is_inside, ordinal_at, step, PreviewScope, RenderKey};
+    use super::{editor_match_is_inside, step, PreviewScope, RenderKey};
 
     fn scope(start: i32, end: i32) -> PreviewScope {
         PreviewScope {
@@ -215,47 +203,41 @@ mod tests {
         assert!(!editor_match_is_inside(30, 34, 10, 20), "wholly after");
     }
 
-    /// Stepping wraps within the scope, in both directions, from every starting point
-    /// including "nowhere".
+    /// Stepping wraps within the scope, in both directions, from a match and from between
+    /// matches.
     #[test]
     fn stepping_wraps_within_the_scope() {
+        let matches = [(10, 14), (40, 44), (90, 94)];
+        assert_eq!(step(&matches, (10, 14), false), Some(2));
+        assert_eq!(step(&matches, (90, 94), false), Some(1), "past the last");
+        assert_eq!(step(&matches, (40, 44), true), Some(1));
+        assert_eq!(step(&matches, (10, 14), true), Some(3), "before the first");
+        assert_eq!(step(&matches, (5, 5), false), Some(1), "a caret before all");
+        assert_eq!(step(&matches, (50, 50), true), Some(2), "a caret between");
         assert_eq!(
-            step(0, 3, false),
-            Some(1),
-            "from nowhere, forward is the first"
+            step(&matches, (40, 40), false),
+            Some(2),
+            "a caret on a match"
         );
-        assert_eq!(step(1, 3, false), Some(2));
-        assert_eq!(step(3, 3, false), Some(1), "forward past the last wraps");
-        assert_eq!(step(0, 3, true), Some(3), "from nowhere, back is the last");
-        assert_eq!(step(1, 3, true), Some(3), "back past the first wraps");
-        assert_eq!(step(2, 3, true), Some(1));
-        assert_eq!(step(1, 1, false), Some(1), "one match steps to itself");
-        assert_eq!(step(0, 0, false), None, "no matches, no answer");
-        assert_eq!(
-            step(5, 3, false),
-            Some(1),
-            "an out-of-range current is clamped"
-        );
+        assert_eq!(step(&[(1, 5)], (1, 5), false), Some(1), "one, to itself");
+        assert_eq!(step(&[], (1, 5), false), None, "no matches, no answer");
     }
 
-    /// The reader resumes where they WERE, not where an ordinal points — the same rule
-    /// the preview's hit list already follows, over the editor's list.
+    /// The passage itself is the selection when no match is current yet: forward starts
+    /// at its first match, even one flush with its start, and backward at its last.
     #[test]
-    fn the_ordinal_is_found_by_position_not_remembered() {
-        let matches = [(10, 14), (40, 44), (90, 94)];
-        assert_eq!(ordinal_at(&matches, 40), 2);
-        assert_eq!(ordinal_at(&matches, 10), 1);
-        // The match that was at 40 is gone: "next" must be the first one after it.
-        let after_edit = [(10, 14), (90, 94)];
-        assert_eq!(
-            ordinal_at(&after_edit, 40),
-            1,
-            "stepping forward from 1 lands on 90, the first match past where it was"
-        );
-        // Gone, and it was the last.
-        assert_eq!(ordinal_at(&[(10, 14)], 40), 1);
-        // Nowhere at all.
-        assert_eq!(ordinal_at(&[], 40), 0);
-        assert_eq!(ordinal_at(&matches, 5), 0, "before every match");
+    fn a_first_step_from_the_passage_reaches_its_ends() {
+        let matches = [(10, 14), (40, 44)];
+        assert_eq!(step(&matches, (10, 60), false), Some(1));
+        assert_eq!(step(&matches, (10, 60), true), Some(2));
+    }
+
+    /// The reader resumes where they WERE, not where an ordinal points; and a replacement
+    /// that contains the term is stepped past, not into.
+    #[test]
+    fn a_step_resumes_by_position() {
+        assert_eq!(step(&[(10, 14), (90, 94)], (40, 40), false), Some(2));
+        assert_eq!(step(&[(10, 14), (90, 94)], (40, 40), true), Some(1));
+        assert_eq!(step(&[(21, 25), (90, 94)], (20, 25), false), Some(2));
     }
 }

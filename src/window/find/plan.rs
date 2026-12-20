@@ -5,8 +5,7 @@
 //! invisible to the test suite and to the ratchet at once (F-HIGHLIGHT-001). It is a
 //! pure function of `(hits, current)` and nothing else, and it is where every rule that
 //! could be *wrong* lives: which body ranges take the all-matches tag, which single range
-//! also takes the caret selection, whether the caret selection must be dropped because
-//! the current hit is in a cell, and which colour each cell span gets.
+//! is the current match, and which colour each cell span gets.
 //!
 //! GTK-free by construction: a cell is identified by an OPAQUE KEY rather than by a
 //! `GtkLabel`, so this module can be exercised at every shape the applier can be handed
@@ -94,16 +93,12 @@ pub(super) struct CellSpan {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Plan {
     /// Body character ranges that take the all-matches tag. **Every** body hit is here,
-    /// including the current one — the current hit is marked by an additional selection
-    /// rather than by a different tag, so the yellow wash never has a gap in it.
+    /// including the current one — the current hit is marked by a second tag over
+    /// this one, so the yellow wash never has a gap in it.
     pub(super) tagged: Vec<(i32, i32)>,
-    /// The body range that also carries the caret selection, when the current hit is a
+    /// The body range that also takes the current-match tag, when the current hit is a
     /// body one.
-    pub(super) selected: Option<(i32, i32)>,
-    /// `true` when a stale caret selection must be DROPPED — the current hit is in a
-    /// cell, or there is no current hit at all, and leaving the blue selection standing
-    /// would show two "current" markers at once.
-    pub(super) drop_selection: bool,
+    pub(super) current: Option<(i32, i32)>,
     /// Per cell, the spans to paint. A cell absent from this map is cleared.
     pub(super) cells: HashMap<CellKey, Vec<CellSpan>>,
 }
@@ -116,18 +111,7 @@ pub(super) struct Plan {
 /// here would be one more thing to get wrong at the boundary.
 pub(super) fn plan(hits: &[Hit], current: usize) -> Plan {
     let current_index = current.checked_sub(1);
-    let current_is_body = current_index
-        .and_then(|i| hits.get(i))
-        .is_some_and(|h| matches!(h, Hit::Body { .. }));
-
-    let mut out = Plan {
-        // The caret selection is dropped whenever the current hit is NOT a body match —
-        // which includes "there is no current hit". Without this a Find-Next that moves
-        // from a body match to a cell match leaves the blue body selection standing
-        // beside the cell's orange marker, and the reader sees two current occurrences.
-        drop_selection: !current_is_body,
-        ..Plan::default()
-    };
+    let mut out = Plan::default();
 
     for (idx, hit) in hits.iter().enumerate() {
         let is_current = current_index == Some(idx);
@@ -135,7 +119,7 @@ pub(super) fn plan(hits: &[Hit], current: usize) -> Plan {
             Hit::Body { start, end } => {
                 out.tagged.push((start, end));
                 if is_current {
-                    out.selected = Some((start, end));
+                    out.current = Some((start, end));
                 }
             }
             Hit::Cell {
@@ -174,45 +158,32 @@ mod tests {
         }
     }
 
-    /// The all-matches wash covers EVERY body hit, the current one included.
-    ///
-    /// Marking the current hit by omitting it from the yellow tag would leave a gap in
-    /// the wash the moment the blue selection is cleared by anything else — the current
-    /// occurrence is marked by an ADDITIONAL selection, not by a different tag.
+    /// The all-matches wash covers EVERY body hit, the current one included: the current
+    /// one takes a second tag, so the wash has no gap when that tag is taken off.
     #[test]
-    fn every_body_hit_is_tagged_and_only_the_current_one_is_selected() {
+    fn every_body_hit_is_tagged_and_only_one_is_current() {
         let hits = [body(0, 4), body(10, 14), body(20, 24)];
         let p = plan(&hits, 2);
         assert_eq!(p.tagged, vec![(0, 4), (10, 14), (20, 24)]);
-        assert_eq!(p.selected, Some((10, 14)));
-        assert!(!p.drop_selection);
+        assert_eq!(p.current, Some((10, 14)));
     }
 
-    /// `current == 0` is the search-changed path: everything washed, nothing current,
-    /// and any stale selection dropped.
+    /// `current == 0` is the search-changed path: everything washed, nothing current.
     #[test]
-    fn no_current_hit_still_washes_every_match_and_drops_the_selection() {
+    fn no_current_hit_still_washes_every_match() {
         let p = plan(&[body(0, 4), body(10, 14)], 0);
         assert_eq!(p.tagged, vec![(0, 4), (10, 14)]);
-        assert_eq!(p.selected, None);
-        assert!(
-            p.drop_selection,
-            "a stale blue selection left standing shows a current occurrence that is \
-             no longer current"
-        );
+        assert_eq!(p.current, None);
     }
 
-    /// **A current hit inside a CELL drops the body selection.** This is the rule that
-    /// stops two "current" markers showing at once, and it is invisible from either half
-    /// on its own — the body loop would leave the old selection, and the cell loop would
-    /// paint its own marker beside it.
+    /// A current hit inside a CELL marks no body range, or the reader would see two
+    /// current occurrences.
     #[test]
-    fn a_current_cell_hit_drops_the_body_selection_and_takes_the_current_wash() {
+    fn a_current_cell_hit_takes_the_current_wash_and_no_body_range_does() {
         let hits = [body(0, 4), cell(7, 2, 6)];
         let p = plan(&hits, 2);
         assert_eq!(p.tagged, vec![(0, 4)], "the body match is still washed");
-        assert_eq!(p.selected, None);
-        assert!(p.drop_selection);
+        assert_eq!(p.current, None);
         assert_eq!(
             p.cells[&7],
             vec![CellSpan {
@@ -258,7 +229,7 @@ mod tests {
     #[test]
     fn an_empty_hit_list_is_the_clear_path() {
         let p = plan(&[], 0);
-        assert_eq!(p, Plan::default_cleared());
+        assert_eq!(p, Plan::default());
     }
 
     /// A `current` past the end of the hit list — reachable when a hit list shrinks
@@ -266,20 +237,8 @@ mod tests {
     #[test]
     fn a_current_index_past_the_end_marks_nothing_current() {
         let p = plan(&[body(0, 4), cell(1, 0, 3)], 99);
-        assert_eq!(p.selected, None);
-        assert!(p.drop_selection);
+        assert_eq!(p.current, None);
         assert_eq!(p.cells[&1][0].wash, Wash::All);
-    }
-
-    impl Plan {
-        /// The plan an empty hit list produces: nothing painted, and the caret
-        /// selection dropped.
-        fn default_cleared() -> Plan {
-            Plan {
-                drop_selection: true,
-                ..Plan::default()
-            }
-        }
     }
 
     /// `hidden_match_count`'s edges. It decides whether find REPORTS a match the reader
@@ -352,33 +311,19 @@ mod tests {
             "the two body hits are washed and the hidden one contributes no span"
         );
         assert_eq!(
-            p.selected, None,
-            "and nothing is selected: there is no range on the page to select"
+            p.current, None,
+            "and nothing is marked current: there is no range on the page to mark"
         );
         assert!(p.cells.is_empty(), "and no cell is marked");
 
         // The index it occupies is the point: the third hit is still the third.
         let p = plan(&[body(0, 4), Hit::Hidden, body(10, 14)], 3);
         assert_eq!(
-            p.selected,
+            p.current,
             Some((10, 14)),
             "hit 3 is the SECOND body match — a hidden hit that vanished from the list \
              would make 3 name something else"
         );
-    }
-
-    /// Landing on a hidden hit drops the caret selection, like every non-body hit.
-    ///
-    /// Otherwise the blue body selection from the previous match stays standing while
-    /// the reader is told they are somewhere else — two current occurrences on screen,
-    /// which is the exact confusion `drop_selection` exists to prevent.
-    #[test]
-    fn landing_on_a_hidden_hit_drops_the_body_selection() {
-        let p = plan(&[body(0, 4), Hit::Hidden, body(10, 14)], 2);
-        assert!(p.drop_selection);
-        // Contrast, so this is not satisfied by a build that always drops.
-        let p = plan(&[body(0, 4), Hit::Hidden, body(10, 14)], 1);
-        assert!(!p.drop_selection, "a body hit keeps its selection");
     }
 
     /// The hidden path counts by the **same** rule as every other preview text, which

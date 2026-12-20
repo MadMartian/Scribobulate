@@ -167,6 +167,28 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
             window.add_action(&action);
         }
     }
+    crate::window::find::show::register(window);
+    crate::window::find::keepselection::guard(window, find_entry);
+    crate::window::find::keepselection::guard(window, replace_entry);
+
+    // ── The selection, while the bar is open ─────────────────────────────────
+    // GTK draws no highlight under a selection's solid fill, and Find leaves the reader's
+    // selection alone, so matches inside it would be invisible — all of them, when the
+    // search is confined to it. The class makes the fill see-through (`preview::css`).
+    find_bar_revealer.connect_reveal_child_notify(glib::clone!(
+        #[weak]
+        window,
+        move |bar| {
+            if bar.reveals_child() {
+                window.add_css_class(FINDING_CLASS);
+            } else {
+                window.remove_css_class(FINDING_CLASS);
+            }
+            if let Some(view) = crate::window::zoom::get_preview_view(&window) {
+                crate::preview::refresh_selection_marks(&view);
+            }
+        }
+    ));
 
     // ── Close find bar (button, ancestor Escape, and GtkSearchEntry's own
     //    Escape keybinding all funnel through this one closure — single
@@ -187,9 +209,9 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
             let Some(w) = win.upgrade() else { return };
             if let Some(st) = state(&w) {
                 st.search_context.set_highlight(false);
-                // The engine's highlight is a property; the scoped one is a tag on the
-                // BUFFER, which outlives the bar unless it is taken off here.
-                crate::window::find::clear_editor_scope_highlight(&st);
+                // The engine's highlight is a property; this application's are tags on the
+                // BUFFER, which outlive the bar unless taken off here.
+                crate::window::find::clear_editor_highlights(&st);
             }
             clear_preview_highlight(&w);
             // Return focus to the pane the search was acting on: the editor, or in split
@@ -476,6 +498,9 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
     ));
 }
 
+/// On the window while the find bar is open; see where it is set.
+pub(crate) const FINDING_CLASS: &str = "scrib-finding";
+
 /// The `win.` action a history row activates, carrying the chosen text as its target.
 ///
 /// One action for both drop-downs rather than one each: a row's payload is the text,
@@ -753,6 +778,7 @@ pub(super) fn refresh_find(window: &ApplicationWindow, st: &Rc<TabState>) {
     // The step cursor indexes a list that has just been replaced, whichever pane owns
     // it, so the next Next/Prev starts from the top.
     st.find_cursor.set(FindCursor::None);
+    crate::window::find::editorhit::clear(st);
     // Pure-preview mode: highlight the preview buffer (the editor engine can't, and the
     // editor isn't visible). Otherwise the source context's occurrences-count
     // notification refreshes the label.
@@ -913,7 +939,7 @@ pub(super) fn wire_occurrences_count(
         // the scan settles — so writing it here directly is a scoped search's count
         // being overwritten by the unscoped one a moment later, which is the failure
         // that is invisible in any assertion taken before the engine finishes.
-        update_editor_readout(&st, st.find_cursor.get().editor_index());
+        crate::window::find::renumber_editor_match(&st);
     });
 }
 
@@ -1002,10 +1028,19 @@ pub(crate) fn refresh_preview_find_highlight(window: &ApplicationWindow) {
     // dropped "28 of 37" to "37 matches" and the next Find Next went to the top (TDD
     // 11.12). The cursor is taken before and put back after, re-found in the new list.
     let held = st.find_cursor.get();
+    let held_in_editor = crate::window::find::editorhit::range(&st);
     refresh_find(window, &st);
-    if let FindTarget::Preview(view) = find_target(window) {
-        let query = chrome.find_entry.text();
-        crate::window::find::carry_preview_cursor(window, &st, &view, query.as_str(), held);
+    match find_target(window) {
+        FindTarget::Preview(view) => {
+            let query = chrome.find_entry.text();
+            crate::window::find::carry_preview_cursor(window, &st, &view, query.as_str(), held);
+        }
+        FindTarget::Editor => {
+            if let Some((start, _)) = held_in_editor {
+                crate::window::find::adopt_editor_match_at(&st, start);
+            }
+        }
+        FindTarget::PreviewUnresolved => {}
     }
 }
 

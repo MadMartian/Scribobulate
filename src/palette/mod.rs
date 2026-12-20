@@ -41,6 +41,15 @@ pub(crate) fn contrast(a: gdk::RGBA, b: gdk::RGBA) -> f64 {
     }
 }
 
+/// Black or white, whichever reads better on `fill`.
+pub(crate) fn ink_on(fill: gdk::RGBA) -> gdk::RGBA {
+    if contrast(gdk::RGBA::BLACK, fill) >= contrast(gdk::RGBA::WHITE, fill) {
+        gdk::RGBA::BLACK
+    } else {
+        gdk::RGBA::WHITE
+    }
+}
+
 pub(crate) fn mix_rgba(a: gdk::RGBA, b: gdk::RGBA, t: f64) -> gdk::RGBA {
     gdk::RGBA::new(
         (a.red() as f64 * (1.0 - t) + b.red() as f64 * t) as f32,

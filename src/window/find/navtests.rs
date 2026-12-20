@@ -228,14 +228,14 @@ fn find_steps_in_the_editor_only_view_walk_back_and_forward() {
         held,
         "the editor to settle where the reader parked it",
     );
-    let [m1, m2, m3] = MATCHED.map(source_line);
+    let m1 = source_line(MATCHED[0]);
 
     search(&win, QUERY);
     act(&win, "find-next");
     act(&win, "find-next");
     assert_eq!(
-        caret(&st),
-        (m2, MATCH_COL),
+        editor_current(&st),
+        Some(editor_match(&st, MATCHED[1])),
         "precondition: two steps reached the second match"
     );
     assert!(
@@ -261,8 +261,8 @@ fn find_steps_in_the_editor_only_view_walk_back_and_forward() {
     // and discards the forward trail as any new navigation does (TDD 23.4).
     act(&win, "find-previous");
     assert_eq!(
-        caret(&st),
-        (m3, MATCH_COL),
+        editor_current(&st),
+        Some(editor_match(&st, MATCHED[2])),
         "precondition: Find Previous wrapped"
     );
     assert!(
@@ -304,8 +304,8 @@ fn find_steps_side_by_side_walk_back_and_forward_in_the_preview() {
     act(&win, "find-next");
     act(&win, "find-next");
     assert_eq!(
-        caret(&st).0,
-        source_line(MATCHED[1]),
+        editor_current(&st),
+        Some(editor_match(&st, MATCHED[1])),
         "precondition: two steps"
     );
 
@@ -400,9 +400,9 @@ fn typing_and_replace_all_record_nothing() {
 /// returns to the match just replaced, then to where the reader was.
 ///
 /// The text Back lands on is no longer a match, so it is not made Find's current match:
-/// the caret goes to it with nothing selected. MUTATION-CHECKED: making
-/// `adopt_editor_match` take the engine's next match without checking it starts there
-/// fails it (a selection runs from the replaced text to the next match).
+/// the caret goes to it and Find carries on from where it was. Mutation check: making
+/// `adopt_editor_match_at` take the engine's next match without checking it starts there
+/// fails the last assertion.
 #[gtktest::test]
 fn a_replace_that_moves_on_records_the_next_match() {
     let _teardown = crate::window::testkit::Teardown::new();
@@ -417,22 +417,28 @@ fn a_replace_that_moves_on_records_the_next_match() {
     act(&win, "find-next");
     super::replace_current_match(&win, &st, "omega");
     assert_eq!(
-        caret(&st),
-        (m2, MATCH_COL),
+        editor_current(&st).map(|(start, _)| st.editor_buf.iter_at_offset(start).line()),
+        Some(m2),
         "precondition: Replace moved on"
     );
 
     act(&win, "nav-back");
     until_editor_at(&st, m1, (m1, MATCH_COL), "Back to the match just replaced");
     assert_eq!(
-        editor_selection(&st),
-        None,
-        "replaced text is not a match, so nothing is made current"
+        editor_current(&st).map(|(start, _)| st.editor_buf.iter_at_offset(start).line()),
+        Some(m2),
+        "replaced text is not a match, so Find carries on from where it was"
     );
     assert!(
         enabled(&win, "nav-back"),
         "and the search's start is behind it"
     );
+
+    act(&win, "find-next");
+    let last = Some(editor_match(&st, MATCHED[2]));
+    assert_eq!(editor_current(&st), last, "precondition: on the last match");
+    super::adopt_editor_match_at(&st, editor_match(&st, MATCHED[0]).0);
+    assert_eq!(editor_current(&st), last, "no match starts there");
 }
 
 /// Give the preview the keyboard focus as a click would, and return once the window
@@ -448,11 +454,9 @@ fn focus_preview(win: &ApplicationWindow, view: &crate::codeview::CodePreviewVie
     );
 }
 
-/// The editor's selection, as buffer char offsets.
-fn editor_selection(st: &TabState) -> Option<(i32, i32)> {
-    st.editor_buf
-        .selection_bounds()
-        .map(|(start, end)| (start.offset(), end.offset()))
+/// The editor's current match as Find marks it, as buffer char offsets.
+fn editor_current(st: &TabState) -> Option<(i32, i32)> {
+    super::testkit::current_match(&st.editor_buf)
 }
 
 /// The editor buffer range of the query in matched paragraph `i`.
@@ -519,18 +523,18 @@ fn after_back_find_steps_on_from_the_match_landed_on_in_the_preview() {
 }
 
 /// TDD 23.16 in the editor-only view: Back lands the caret on a match, and that match is
-/// selected as a step would select it, so Find Next goes to the match after it rather
+/// marked as a step would mark it, so Find Next goes to the match after it rather
 /// than re-finding the one under the caret and only selecting it.
 ///
 /// MUTATION-CHECKED: dropping the `adopt_traversed_match` call from
-/// `navhistory::traverse` fails it on the selection after Back, and so does dropping the
-/// `select_range` from `adopt_editor_match`.
+/// `navhistory::traverse` fails it on the current match after Back, and so does dropping the
+/// `editorhit::set` from `adopt_editor_match_at`.
 #[gtktest::test]
 fn after_back_find_steps_on_from_the_match_landed_on_in_the_editor_only_view() {
     let _teardown = crate::window::testkit::Teardown::new();
     let win = window_over("adoptedit", &fixture(), "edit", true);
     let st = active(&win);
-    let [m1, m2, _] = MATCHED.map(source_line);
+    let m1 = source_line(MATCHED[0]);
 
     search(&win, QUERY);
     act(&win, "find-next");
@@ -538,9 +542,9 @@ fn after_back_find_steps_on_from_the_match_landed_on_in_the_editor_only_view() {
     act(&win, "nav-back");
     until_editor_at(&st, m1, (m1, MATCH_COL), "Back to land on the first match");
     assert_eq!(
-        editor_selection(&st),
+        editor_current(&st),
         Some(editor_match(&st, MATCHED[0])),
-        "the match Back landed on is selected as Find's current match"
+        "the match Back landed on is marked as Find's current match"
     );
     until_readout(
         &win,
@@ -550,11 +554,10 @@ fn after_back_find_steps_on_from_the_match_landed_on_in_the_editor_only_view() {
 
     act(&win, "find-next");
     assert_eq!(
-        caret(&st),
-        (m2, MATCH_COL),
+        editor_current(&st),
+        Some(editor_match(&st, MATCHED[1])),
         "Find Next goes to the match after the one Back landed on"
     );
-    assert_eq!(editor_selection(&st), Some(editor_match(&st, MATCHED[1])));
 }
 
 /// TDD 23.16 side by side with the editor searched: Back lands the preview on the match
@@ -562,8 +565,8 @@ fn after_back_find_steps_on_from_the_match_landed_on_in_the_editor_only_view() {
 /// its current one, so Find Next goes to the match after it.
 ///
 /// MUTATION-CHECKED: dropping the `adopt_traversed_match` call from
-/// `navhistory::traverse` fails it on the selection after Back, and so does dropping the
-/// `select_range` from `adopt_editor_match`.
+/// `navhistory::traverse` fails it on the current match after Back, and so does dropping the
+/// `editorhit::set` from `adopt_editor_match_at`.
 #[gtktest::test]
 fn after_back_find_steps_on_from_the_match_side_by_side_in_the_editor() {
     let _teardown = crate::window::testkit::Teardown::new();
@@ -583,14 +586,14 @@ fn after_back_find_steps_on_from_the_match_side_by_side_in_the_editor() {
         "precondition: Back reached the first match"
     );
     assert_eq!(
-        editor_selection(&st),
+        editor_current(&st),
         Some(editor_match(&st, MATCHED[0])),
         "the editor's current match is the one Back landed on"
     );
 
     act(&win, "find-next");
     assert_eq!(
-        editor_selection(&st),
+        editor_current(&st),
         Some(editor_match(&st, MATCHED[1])),
         "Find Next goes to the match after the one Back landed on"
     );

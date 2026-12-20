@@ -19,7 +19,7 @@ default-members = [".", "xtask", "richimg", "winplace", "htmlmark"]
 
 [package]
 name = "scribobulate"
-version = "1.2.1"
+version = "1.3.0"
 edition = "2021"
 description = "A native Linux Markdown viewer/editor that renders on the CPU with live reload"
 license = "Apache-2.0"

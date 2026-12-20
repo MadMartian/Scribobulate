@@ -446,6 +446,9 @@ pub(crate) struct TabState {
     /// re-enters and borrows this again is a process abort rather than an error
     /// (GTK4Rs/AP-61).
     pub(crate) find_scope: RefCell<Option<crate::window::FindScope>>,
+    /// The editor's current match, as Find's own mark rather than the selection
+    /// (`window::find::editorhit`).
+    pub(crate) find_editor_hit: RefCell<Option<crate::window::EditorHit>>,
     /// This tab's committed search terms and replacement texts, most recent first.
     ///
     /// Per tab and PERSISTED, unlike the live query. The distinction is the one the
@@ -811,6 +814,7 @@ impl TabState {
             // from a `TabInit` would leave those unmoved and the toggles lying.
             find_options: Cell::new(crate::window::FindOptions::default()),
             find_scope: RefCell::new(None),
+            find_editor_hit: RefCell::new(None),
             find_history: RefCell::default(),
             replace_history: RefCell::default(),
             chrome_cell: RefCell::new(chrome),

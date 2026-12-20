@@ -500,18 +500,17 @@ fn replace_acts_on_the_current_match_and_then_advances() {
         after, "aaa target bbb DONE ccc target\n",
         "the SECOND occurrence — the one that was highlighted — must be the one replaced"
     );
-    // …and the selection advanced to the next one rather than staying put.
-    let (sel_start, sel_end) = st
-        .editor_buf
-        .selection_bounds()
-        .expect("Replace advances to the next match and selects it");
+    // …and the current match advanced to the next one rather than staying put.
+    let (start, end) = super::testkit::current_match(&st.editor_buf)
+        .expect("Replace advances to the next match and marks it");
+    let at = |offset| st.editor_buf.iter_at_offset(offset);
     assert_eq!(
-        crate::saferizer::BufferText::of_range(&st.editor_buf, &sel_start, &sel_end).as_str(),
+        crate::saferizer::BufferText::of_range(&st.editor_buf, &at(start), &at(end)).as_str(),
         "target",
         "Replace must advance to the next match"
     );
     assert!(
-        sel_start.offset() > "aaa target bbb DONE".len() as i32,
+        start > "aaa target bbb DONE".len() as i32,
         "…the next one FORWARD, not back to the first"
     );
 }

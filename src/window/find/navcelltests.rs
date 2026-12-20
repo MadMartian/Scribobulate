@@ -480,14 +480,6 @@ fn until_editor_top(st: &TabState, line: i32, what: &str) {
     );
 }
 
-fn until_caret_line(st: &TabState, line: i32, what: &str) {
-    crate::testpump::until(
-        Clock::Idle,
-        &format!("{what} (the caret on line {line})"),
-        || caret(st).0 == line,
-    );
-}
-
 fn caret(st: &TabState) -> (i32, i32) {
     let it = st.editor_buf.iter_at_mark(&st.editor_buf.get_insert());
     (it.line(), it.line_offset())
@@ -529,12 +521,16 @@ fn back_in_the_split_view_returns_the_editor_to_where_the_reader_was() {
     search(&win, QUERY);
     let first_line = 2 + 2 * 250;
     let second_line = 2 + 2 * 330;
+    let current_line = || {
+        super::testkit::current_match(&st.editor_buf)
+            .map(|(start, _)| st.editor_buf.iter_at_offset(start).line())
+    };
     act(&win, "find-next");
-    until_caret_line(&st, first_line, "the first step");
+    assert_eq!(current_line(), Some(first_line), "the first step");
     act(&win, "find-next");
-    until_caret_line(&st, second_line, "the second step");
+    assert_eq!(current_line(), Some(second_line), "the second step");
     act(&win, "nav-back");
-    until_caret_line(&st, first_line, "Back to the first match");
+    assert_eq!(current_line(), Some(first_line), "Back to the first match");
     act(&win, "nav-back");
     until_editor_top(
         &st,

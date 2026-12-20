@@ -304,7 +304,7 @@ fn resync_find_bar_for_tab(window: &ApplicationWindow, st: &Rc<TabState>) {
             other.search_context.set_highlight(false);
             // Same reason, one layer down: a scoped highlight is a tag on that tab's
             // OWN buffer, so turning the engine's property off does not take it away.
-            crate::window::find::clear_editor_scope_highlight(&other);
+            crate::window::find::clear_editor_highlights(&other);
         }
     }
 
