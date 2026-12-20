@@ -545,6 +545,55 @@ fn widest_row_where(surface: cairo::ImageSurface, matches: impl Fn(u8, u8, u8) -
         .unwrap_or(0)
 }
 
+/// An unbroken horizontal run of matching pixels, with the colour of its first one.
+struct PixelRun {
+    /// The scanline the run is on.
+    y: usize,
+    /// Its leftmost pixel.
+    x: usize,
+    /// How many pixels long it is.
+    len: usize,
+    /// The colour at `(x, y)`, as (red, green, blue).
+    rgb: (u8, u8, u8),
+}
+
+impl std::fmt::Debug for PixelRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { y, x, len, rgb } = self;
+        write!(f, "{len} px from x={x}, y={y}, first pixel rgb{rgb:?}")
+    }
+}
+
+/// The longest unbroken run of fully-opaque pixels `matches` accepts on any one scanline.
+///
+/// Tells a FILL from a glyph edge, which neither an extent nor a count does: an extent is
+/// the same for a fill and for two stray pixels far apart, and a count adds up strays.
+fn longest_run_where(
+    surface: cairo::ImageSurface,
+    matches: impl Fn(u8, u8, u8) -> bool,
+) -> Option<PixelRun> {
+    let stride = surface.stride() as usize;
+    let width = surface.width() as usize;
+    let data = surface.take_data().expect("surface data");
+    let mut longest: Option<PixelRun> = None;
+    for (y, row) in data.chunks_exact(stride).enumerate() {
+        let mut run: Option<PixelRun> = None;
+        for (x, px) in row[..width * 4].chunks_exact(4).enumerate() {
+            let rgb @ (r, g, b) = (px[2], px[1], px[0]);
+            if px[3] != 0xff || !matches(r, g, b) {
+                run = None;
+                continue;
+            }
+            let current = run.get_or_insert(PixelRun { y, x, len: 0, rgb });
+            current.len += 1;
+            if longest.as_ref().is_none_or(|l| current.len > l.len) {
+                longest = Some(PixelRun { ..*current });
+            }
+        }
+    }
+    longest
+}
+
 /// Draw one document at `margin` onto a fresh white page and return the surface.
 fn drawn_page(
     md: &str,
@@ -2136,21 +2185,33 @@ fn a_translucent_panel_colour_composites_onto_the_page_rather_than_covering_it()
         extent_where(surface, composited).is_some(),
         "the translucent panel must COMPOSITE onto the paper — a wash, not a block"
     );
-    assert_eq!(
-        extent_where(drawn_page(md, &t, &p, MARGIN), solid),
-        None,
+    // A panel, not a pixel: this once failed on a single stray column, which a discarded
+    // alpha cannot produce, because the panel spans the quoted column (458 px here). The
+    // suspect is a glyph edge: the text is drawn with subpixel antialiasing, which darkens
+    // each channel separately, and a fringe of (3, 35, 115) over the wash was measured on
+    // an ordinary passing page. So only a run no glyph can span counts as the panel.
+    const PANEL_RUN: usize = 100;
+    let is_panel = |run: &Option<PixelRun>| run.as_ref().is_some_and(|r| r.len >= PANEL_RUN);
+    let page = drawn_page(md, &t, &p, MARGIN);
+    let _kept = KeptPage::new("pdf-translucent-panel", &page);
+    let run = longest_run_where(page, solid);
+    assert!(
+        !is_panel(&run),
         "the panel is on the page at full strength: its alpha was discarded, so a \
          theme's wash prints as a solid block and the reader sees a different document \
-         from the one on screen"
+         from the one on screen (longest run of the solid colour: {run:?})"
     );
 
     // The opaque case is unchanged, which is what keeps a theme that states no alpha
     // byte-identical (TDD 18.2).
     let mut opaque = theme();
     opaque.blockquote_bg = Some(gtk::gdk::RGBA::new(0.0, 0.0, 0.502, 1.0));
+    let run = longest_run_where(drawn_page(md, &opaque, &p, MARGIN), solid);
     assert!(
-        extent_where(drawn_page(md, &opaque, &p, MARGIN), solid).is_some(),
-        "an opaque panel must still print at full strength"
+        is_panel(&run),
+        "an opaque panel must still print at full strength, across at least {PANEL_RUN} \
+         pixels, which is also what lets the check above see one (longest run of the \
+         solid colour: {run:?})"
     );
 }
 
