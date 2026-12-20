@@ -80,19 +80,6 @@ pub(super) struct Chrome {
     pub menu_model: gtk::gio::Menu,
 }
 
-/// Put this window's remembered sidebar divider back, once the sidebar has a height
-/// to express it against (TDD 20.21).
-///
-/// **Not at build time, and not on `map`.** `gtk_paned_set_position` before the pane
-/// has been allocated is clamped against a zero-size allocation and lost — the trap
-/// `content_paned` below works around with a map-time re-apply, which is available to
-/// it only because its position is a fixed px width rather than a fraction of a height
-/// it cannot yet read. A fraction has nothing to multiply until the allocation exists.
-/// So the hook is `notify::max-position`, which `GtkPaned` emits from
-/// `gtk_paned_calc_position` — i.e. from a real `size_allocate`, which is precisely the
-/// first moment the question has an answer. One-shot: it disconnects itself, so the
-/// reader's later drags are never overwritten by a re-allocation (a window resize emits
-/// it again).
 /// How wide, in characters, a find-bar text field is — minimum and maximum both.
 ///
 /// **A single fixed width, not a floor.** The find bar's rows are wrap boxes, which
@@ -165,53 +152,40 @@ fn history_button(accessible_name: &str) -> gtk::MenuButton {
     btn
 }
 
-fn restore_sidebar_split(paned: &gtk::Paned, fraction: f64) {
-    // The handler disconnects itself, so it needs its own id — which `connect` only
-    // returns after the closure has been built. The shared cell is the handover. It
-    // holds no widget, so it closes no reference cycle (GTK4Rs/AP-63); the closure reaches
-    // the paned through the emitter argument, never a captured clone.
-    let handler: std::rc::Rc<std::cell::RefCell<Option<gtk::glib::SignalHandlerId>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
-    let slot = handler.clone();
-    let id = paned.connect_max_position_notify(move |paned| {
-        let Some(position) = crate::session::sidebar_divider_position(fraction, paned.height())
-        else {
-            return; // no allocation yet — wait for the one that has a height
-        };
-        paned.set_position(position);
-        if let Some(id) = slot.borrow_mut().take() {
-            paned.disconnect(id);
-        }
-    });
-    *handler.borrow_mut() = Some(id);
-}
-
-/// Keep the window's cached divider fraction in step with what the reader dragged, so
-/// `read_window_chrome` has a meaningful value to persist at close (TDD 20.21).
+/// Restore the window's remembered sidebar split, hold it through every layout, and keep
+/// it in step with what the reader drags (TDD 20.21).
 ///
-/// Only a position the reader set is remembered. When the sidebar's HEIGHT changes, GtkPaned
-/// moves the divider itself — proportionally, or clamped to a section's minimum when the
-/// window is too short — and announces it with the same `notify::position` a drag
-/// produces. GTK offers no flag saying which is which, so the height is the witness: a
-/// divider that moved while the height moved is GTK's doing and is not stored, and the
-/// remembered fraction is applied to the new height instead (which is what brings the
-/// reader's split back when the window grows again). A height change reaches us as
-/// `notify::max-position` (the divider's travel is height minus the end section's
-/// minimum), in either order with the position notify, so both handlers keep `seen_height`
-/// and the `resized` latch consistent whichever comes first.
+/// **The remembered fraction is applied whenever the divider's travel changes**:
+/// `notify::min-position` and `notify::max-position`, which `GtkPaned` emits from a real
+/// `size_allocate`. The first one is the restore. It cannot happen earlier, because a
+/// fraction has nothing to multiply until the sidebar has a height. A later one means the
+/// height or a section's minimum changed, and the reader's split comes back as far as the
+/// sections allow.
+///
+/// It is applied CLAMPED to that travel. `set_position` does not clamp, so a position past
+/// the end stands until the next layout pulls it in, and that pull has no height change
+/// beside it. A window restored squeezed did exactly this: the pull was read as a drag and
+/// saved over the reader's split (measured on GTK 4.6.9, about 0.1 s after the restore).
+///
+/// **Only a position the reader set is remembered.** GTK moves the divider itself with the
+/// same `notify::position` a drag produces and no flag to tell them apart. Its moves come
+/// from `gtk_paned_calc_position`, and each leaves a witness:
+/// - the height changed, so the divider moved in proportion or was clamped;
+/// - or the divider stood outside its travel, because a section's minimum grew past it.
+///
+/// A drag or a key on the focused divider has neither: GTK limits both to the travel, and
+/// they start from where the last layout left the divider, which is inside it. The
+/// position and travel notifies of one layout may arrive in either order.
 ///
 /// Reads through `session::sidebar_split_fraction`, which declines to answer for a
-/// hidden or unmapped sidebar — so a toggle that zeroes the sidebar's height cannot
+/// hidden or unmapped sidebar, so a toggle that zeroes the sidebar's height cannot
 /// overwrite the remembered split with a degenerate one.
 fn track_sidebar_split(paned: &gtk::Paned) {
     use std::cell::Cell;
     use std::rc::Rc;
-    // The sidebar height the divider was last seen at.
+    // The sidebar height and divider position last accounted for.
     let seen_height = Rc::new(Cell::new(0_i32));
-    // Set by the max-position notify of a height change, consumed by the position notify
-    // that follows it within the same allocation, and cleared by the next frame's tick
-    // if none does.
-    let resized = Rc::new(Cell::new(false));
+    let seen_position = Rc::new(Cell::new(0_i32));
     // Set while this code moves the divider, so its own notify is not read as a drag.
     let applying = Rc::new(Cell::new(false));
 
@@ -225,61 +199,38 @@ fn track_sidebar_split(paned: &gtk::Paned) {
             .and_then(|w| winstate::chrome(&w))
     }
 
-    {
-        let (seen_height, resized, applying) =
-            (seen_height.clone(), resized.clone(), applying.clone());
-        paned.connect_max_position_notify(move |paned| {
+    let apply_remembered = {
+        let (seen_height, seen_position, applying) =
+            (seen_height.clone(), seen_position.clone(), applying.clone());
+        move |paned: &gtk::Paned| {
             let height = paned.height();
-            if height == seen_height.get() {
-                return; // the end section's minimum moved, not the height
-            }
-            seen_height.set(height);
-            resized.set(true);
-            // The latch outlives only the allocation that set it: the next frame's tick
-            // runs after layout, so a position notify that was never coming cannot leave
-            // it set to swallow the reader's next drag.
-            let latch = resized.clone();
-            paned.add_tick_callback(move |_, _| {
-                latch.set(false);
-                gtk::glib::ControlFlow::Break
-            });
-            let Some(chrome) = chrome_of(paned) else {
-                return;
-            };
-            let Some(position) =
+            let remembered = chrome_of(paned).and_then(|chrome| {
                 crate::session::sidebar_divider_position(chrome.sidebar_split.get(), height)
-            else {
-                return;
-            };
-            // Stay inside the divider's travel: a position set past it is accepted as the
-            // property's value while GTK draws something else, and the two then disagree.
-            let (lo, hi) = (paned.min_position(), paned.max_position());
-            let position = if lo <= hi {
-                position.clamp(lo, hi)
-            } else {
-                position
-            };
-            if position != paned.position() {
+            });
+            if let Some(position) = remembered {
                 applying.set(true);
-                paned.set_position(position);
+                paned.set_position(position.min(paned.max_position()).max(paned.min_position()));
                 applying.set(false);
             }
-        });
-    }
+            seen_height.set(height);
+            seen_position.set(paned.position());
+        }
+    };
+    paned.connect_min_position_notify(apply_remembered.clone());
+    paned.connect_max_position_notify(apply_remembered);
+
     paned.connect_position_notify(move |paned| {
         if applying.get() {
             return;
         }
-        let height = paned.height();
-        // A divider that moved while the height moved is GTK's (a clamp, or a
-        // proportional resize), not the reader's.
-        let height_moved = height != seen_height.get();
-        seen_height.set(height);
-        if resized.replace(false) || height_moved {
+        let (height, position) = (paned.height(), paned.position());
+        let height_moved = seen_height.replace(height) != height;
+        let previous = seen_position.replace(position);
+        let was_outside = previous < paned.min_position() || previous > paned.max_position();
+        if position == previous || height_moved || was_outside {
             return;
         }
-        let Some(fraction) = crate::session::sidebar_split_fraction(paned.position(), height)
-        else {
+        let Some(fraction) = crate::session::sidebar_split_fraction(position, height) else {
             return;
         };
         if let Some(chrome) = chrome_of(paned) {
@@ -317,7 +268,6 @@ pub(crate) fn render_and_wire_preview(
 /// Assemble the window chrome around `toolbar`, render the initial content into the
 /// swappable slot, and set the assembled tree as the window's child. `tab_id` is the
 /// first tab's, already allocated, so its first render can name the tab it is shown in.
-#[allow(clippy::too_many_arguments)] // one per input the window's first build is made of
 pub(super) fn build_chrome(
     tab_id: crate::winstate::TabId,
     window: &ApplicationWindow,
@@ -326,7 +276,6 @@ pub(super) fn build_chrome(
     doc_dir: Option<&std::path::Path>,
     zoom_level: f64,
     show_unsafe_images: bool,
-    sidebar_split: f64,
 ) -> Chrome {
     // ── layout ──────────────────────────────────────────────────────────────
     // content_box is the per-tab body / stack page. Its single child is the
@@ -488,7 +437,6 @@ pub(super) fn build_chrome(
     // from one section.
     sidebar_paned.set_resize_start_child(true);
     sidebar_paned.set_resize_end_child(true);
-    restore_sidebar_split(&sidebar_paned, sidebar_split);
     track_sidebar_split(&sidebar_paned);
 
     let outline_scroller = outline_pane.scroller.clone();
