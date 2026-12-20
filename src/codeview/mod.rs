@@ -2398,10 +2398,33 @@ mod gtk_integration_tests {
     /// `gtk_text_btree_line_number couldn't find line` abort (researcher-sourced from
     /// gtktextbuffer.c:2569 / gtktextbtree.c:3196). The cross-buffer guard bails on the
     /// orphaned mark. This drives the exact sequence; reaching the final assert proves
-    /// the process survived the resolution (an unguarded build corrupts/aborts here).
+    /// the orphaned mark was never resolved. MEASURED on 4.6.9: without the guard
+    /// `scroll_to_mark` raises a `Gtk-CRITICAL` here, which ends the process where the
+    /// suite makes criticals fatal (Linux and Windows), and only logs on macOS.
+    ///
+    /// The view is on screen and allocated because the idle's own gates
+    /// (`run_scroll_work`) drop or park the work otherwise, before it reaches the guard:
+    /// on an unrealized view this test passed with the guard deleted.
     #[gtktest::test]
     fn a_scroll_mark_orphaned_by_set_buffer_is_never_resolved() {
+        use gtk::subclass::prelude::*;
         let view = CodePreviewView::new();
+        let win = gtk::Window::new();
+        win.set_default_size(400, 300);
+        win.set_child(Some(&view));
+        win.present();
+        let passes_the_idles_gates =
+            |view: &CodePreviewView| view.is_realized() && view.visible_rect().height() > 0;
+        crate::testpump::until(
+            crate::testpump::Clock::Frame,
+            "the view to be realized and allocated, which the scroll idle requires before \
+             it reaches the cross-buffer guard",
+            || passes_the_idles_gates(&view),
+        );
+
+        // From here to the swap there is no main-loop turn, so nothing lays buffer A out
+        // and the swap leaves no line display of A's behind: the orphaned mark is the only
+        // thing from A that is still held.
         let body_a: String = (0..200).map(|n| format!("alpha {n}\n")).collect();
         view.buffer().set_text(&body_a);
 
@@ -2431,38 +2454,37 @@ mod gtk_integration_tests {
             "an orphaned mark reports no owning buffer"
         );
 
-        // Pump the main loop so the pending scroll idle fires under the guard. Reaching
-        // the assert means scroll_to_mark was NOT called on the orphaned mark.
-        let ctx = gtk::glib::MainContext::default();
-        let mut spins = 0;
-        while ctx.pending() && spins < 1000 {
-            ctx.iteration(false);
-            spins += 1;
-        }
-        // The guard is only exercised if the pending scroll idle ACTUALLY ran. With no
-        // pending sources this loop spins zero times, the idle never fires, and the
-        // test passes having driven none of the sequence it describes — the failure
-        // mode is silence, not a red test.
+        // Wait for the scroll idle ITSELF: it empties `scroll_idle` as it fires, then runs
+        // its work in the same dispatch. The main context being quiet is not that event.
+        // Any unrelated source (a timer, the frame clock) keeps the context busy, and a
+        // quiet one says nothing about which sources ran.
         assert!(
-            spins > 0,
-            "no main-loop source was pending, so the deferred scroll idle never fired \
-             and the cross-buffer guard was never reached"
+            view.imp().scroll_idle.borrow().is_some(),
+            "the scroll idle must still be pending after the swap, or the guard is never \
+             reached"
         );
+        crate::testpump::until(
+            crate::testpump::Clock::Idle,
+            "the deferred scroll idle to fire against the orphaned mark",
+            || view.imp().scroll_idle.borrow().is_none(),
+        );
+        // `unrealize` also empties the slot, and an unallocated fire parks the work, so
+        // neither may be how the wait above ended.
         assert!(
-            !ctx.pending(),
-            "the idle queue must have drained within {spins} iterations, or the guarded \
-             idle may still be unrun"
+            passes_the_idles_gates(&view) && view.imp().scroll_await_alloc.borrow().is_none(),
+            "the scroll idle must have run its work, not been cancelled or parked"
         );
-        // Reaching this line IS the result: an unguarded build resolves the orphaned
-        // mark and aborts the process inside the loop above. The buffer equality below
-        // is deliberately NOT the evidence — `set_buffer(Some(&buf_b))` twenty lines up
-        // guarantees it, and it would hold just as well in a build that had aborted for
-        // any other reason. It is kept only to pin that the no-op left the view alone.
+        // Reaching this line IS the result: an unguarded build hands GTK the orphaned mark
+        // and dies on the critical inside the wait above. The buffer equality below is
+        // deliberately NOT the evidence: `set_buffer(Some(&buf_b))` above guarantees it, and
+        // it would hold just as well with the guard gone. It only pins that the no-op left
+        // the view alone.
         assert_eq!(
             view.buffer(),
             buf_b,
             "the guarded idle must have been a no-op, leaving the view on buffer B"
         );
+        win.destroy();
     }
 
     /// GTK4Rs/AP-89 regression: after a `set_buffer` swap warms then
