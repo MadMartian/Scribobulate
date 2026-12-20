@@ -331,7 +331,7 @@ mod gtk_integration_tests {
             "# body\n",
         );
         let old_path = tab.path.borrow().clone().expect("a backing path");
-        let baseline_before = tab.saved_baseline.borrow().clone();
+        let baseline_before = tab.saved_baseline().clone();
 
         perform_rename(&window, &tab, "after.md".to_string());
         assert!(
@@ -350,7 +350,7 @@ mod gtk_integration_tests {
         // 24.2 — not an edit.
         assert!(!tab.is_dirty(), "a rename must not dirty the document");
         assert_eq!(
-            *tab.saved_baseline.borrow(),
+            *tab.saved_baseline(),
             baseline_before,
             "the saved baseline is content, and content did not change"
         );

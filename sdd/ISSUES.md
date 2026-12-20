@@ -70,13 +70,11 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286); clearing the cache between cases was not enough | Medium |
-| [L](#l-typing-in-a-document-of-several-megabytes-is-slow-and-slower-with-spell-checking-on) | Linux, Windows | Production | Every key press copies the whole document several times, and each spelling underline makes those copies slower: at 4 MB on Windows a key takes about 60 ms, or 200 ms with checking on. Small documents show nothing | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [O](#o-back-from-a-search-returns-to-a-tables-top-after-a-scrollbar-drag-with-history-already-recorded) | Any | Production | After earlier Back rounds, a scrollbar drag followed by a search and two Backs returns to the top of the contents table, not to where the drag left the reader | Low |
 | [P](#p-on-windows-a-menu-bar-command-leaves-the-keyboard-off-the-editor) | Windows | Production | After any menu-bar command the editor has lost the keyboard: typing goes nowhere, and Space pasted the clipboard into the document. Shortcuts are fine. Not settled on Linux | Medium |
 | [Q](#q-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Production | One paragraph of many differently formatted pieces renders in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s | Low |
 | [R](#r-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it | Low |
-| [S](#s-on-windows-pasting-a-very-large-formatted-copy-freezes-the-window-for-seconds) | Windows | Upstream | Pasting a 17.7 MB formatted copy leaves the window unresponsive for about 5.5 s before the plain-text fallback lands | Low |
 | [T](#t-an-editor-scroll-test-intermittently-finds-the-main-loop-still-busy-on-linux-ci) | Linux | Test | `codeview::gtk_integration_tests::a_scroll_mark_orphaned_by_set_buffer_is_never_resolved` failed once in the coverage leg: the main loop still had work after the test drained it | Low |
 
 ## Monitored issues
@@ -384,9 +382,10 @@ Any pointer motion brings it back. Judged negligible by the operator.
 - Not an option: non-overlay scrollbars for the editor, as the preview has. Tried 2026-10-23 and
   rejected: the hide/show repair above leaves a classic scrollbar drawn but unclickable
   (no thumb drag, no trough click; Linux and Windows), and without the repair GTK 4.6
-  stops drawing its slider after about 11 Enters. A fresh Windows harness also counted
-  0 of 40 on the unchanged overlay scrollbar, so the 2-of-40 figure above has not been
-  reproduced since.
+  stops drawing its slider after about 11 Enters.
+
+**Not reproduced since**: a fresh Windows harness counted 0 of 40 on 2026-10-23, and 0 of 80
+on 2026-12-20 (GTK 4.24.1), the second with a check that the detector can see a missing slider.
 
 ## F. Every SVG is decoded by librsvg, which has a published use-after-free
 
@@ -510,6 +509,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 50566251332 (`feature/find-show-me`): pass
 - run 50573729361 (`feature/find-show-me`): pass
 - run 50580592419 (`master`): pass
+- run 50586021243 (`feature/spell-check`): pass
 
 ## H. A window restored squeezed keeps the squeezed sidebar split if grown late
 
@@ -698,24 +698,6 @@ effects still work. Read the grab holder with a debugger before killing the proc
 **Tally**:
 - none yet; the fix is not in a build the operator runs
 
-## L. Typing in a document of several megabytes is slow, and slower with spell checking on
-
-**Platform**: Linux, Windows (macOS not measured). **Scope**: Production. **Severity**: Low.
-
-**Observed** (2026-12-19, release builds, 4.1 MB of prose, keys 100 ms apart): on Windows a
-key holds the window for a median 52-62 ms with checking off and 201-228 ms with it on, after
-the first check has finished. A 30-line document takes about 0 ms either way. On Linux 40 keys
-cost 0.99 s of processor time off and 2.81 s on.
-
-**Cause**: the editor buffer's `changed` and `mark-set` handlers (`window/tabs/lifecycle.rs`)
-copy the whole text through `BufferText`, for `TabState::is_dirty` among others. A Linux profile
-puts the added time inside GTK's text-buffer code and the string it builds, not in the checker;
-that GTK copies piece by piece, and every underline splits the text into more pieces, is
-inferred from that. The copying was there before the checker.
-
-**Next step**: take one copy per change and share it between those handlers, dropped at the
-next change, then measure again with checking on.
-
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
 **Severity**: Medium (the setting can still be toggled by clicking the box; the label, the
@@ -852,25 +834,6 @@ with it, and that applying it never enters the undo history.
 **Not measured, same limit likely**: a table cell of several hundred thousand characters (a
 label with its own layout), one code-block line that long, and the PDF export, which lays each
 paragraph out in one layout.
-
-## S. On Windows, pasting a very large formatted copy freezes the window for seconds
-
-**Severity**: Low (the paste completes correctly, with its notice; only a payload far beyond
-what the converter accepts does this)
-
-**Platform**: Windows (GTK 4.24.1). macOS takes about 0.33 s for the same check.
-
-Pasting an Excel-shaped copy of 300 000 cells (17.7 MB of HTML) shows the right notice ("Pasted
-as plain text: the formatted version is too large to convert") at 0.6 s and inserts the plain
-text, but the window answers no window message from 0.18 s to 5.8 s. The same 5.2 MB of text
-with no HTML blocks for about 0.2 s, so the stall belongs to the HTML flavour.
-
-**Cause, inferred and not probed**: GDK-Win32 reads the whole clipboard HTML on the main thread
-before the application's capped read can refuse it.
-
-**Not reproduced since**: two runs on the release candidate the next morning, the same payload,
-answered window messages throughout (one miss at 0.17 s, as the text-only control). Whether the
-first sighting was the machine or the build is not known; a third sighting decides.
 
 ## T. An editor scroll test intermittently finds the main loop still busy on Linux CI
 

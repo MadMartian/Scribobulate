@@ -102,6 +102,7 @@
 //! `wire_tab_arrival` needs no chrome code). Editing `wire_tab_arrival` for a
 //! window-scoped seeding change is the signal you have taken a wrong turn.
 
+mod baseline;
 mod busynotice;
 mod chrome;
 mod decisions;

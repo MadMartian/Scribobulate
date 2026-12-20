@@ -850,7 +850,7 @@ fn saving_a_recovered_tab_retires_its_recovery_notice() {
         );
 
         // Save it — the ordinary thing a user does with recovered work.
-        tab.saved_baseline.replace(tab.editor_text());
+        tab.adopt_baseline(tab.editor_text());
         refresh_dirty_status(&win);
 
         assert!(

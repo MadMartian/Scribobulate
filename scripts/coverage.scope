@@ -290,6 +290,7 @@ src/window/find/matcher.rs
 src/window/find/options.rs
 src/window/find/plan.rs
 src/window/find/scope.rs
+src/winstate/baseline.rs
 src/winstate/busynotice.rs
 src/winstate/chrome.rs
 src/winstate/decisions.rs

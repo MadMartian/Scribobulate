@@ -376,7 +376,7 @@ fn save_with_guard_tab(window: &ApplicationWindow, st: Rc<TabState>, after: Opti
         match disk {
             Ok(disk_content) => {
                 if save_is_safe(
-                    &st.saved_baseline.borrow(),
+                    &st.saved_baseline(),
                     Some(&disk_content),
                     st.backing_loss.get().is_some(),
                     st.recovered_basis.borrow().as_deref(),

@@ -302,7 +302,7 @@ fn check_disk(tab: &Rc<TabState>, settled: bool) {
 /// function, before anything acts on the answer and mutates the same cells.
 fn decide(tab: &TabState, seen: winstate::DiskRead<'_>, settled: bool) -> winstate::ExternalChange {
     let source = tab.source();
-    let baseline = tab.saved_baseline.borrow();
+    let baseline = tab.saved_baseline();
     winstate::external_change_action(&winstate::DiskObservation {
         disk: seen,
         source: source.as_str(),

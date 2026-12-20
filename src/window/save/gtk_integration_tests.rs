@@ -215,7 +215,7 @@ fn a_second_save_while_one_is_in_flight_is_dropped_not_raced() {
         let on_disk = std::fs::read_to_string(&doc).unwrap();
         assert_eq!(
             on_disk,
-            *st.saved_baseline.borrow(),
+            *st.saved_baseline(),
             "the bytes on disk and the recorded clean baseline must be the SAME \
              text — two writes allowed to race can disagree, and the application \
              then believes it saved something it did not (C1)"
@@ -267,7 +267,7 @@ fn a_guard_read_our_own_save_overtook_is_re_read_not_challenged() {
             let st = Rc::clone(&st);
             move || {
                 st.set_source("ours\n");
-                *st.saved_baseline.borrow_mut() = "ours\n".to_owned();
+                st.adopt_baseline("ours\n".to_owned());
                 st.write_epoch.bump();
             }
         });

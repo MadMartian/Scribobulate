@@ -828,6 +828,7 @@
 - **Given** the user has made edits not yet written to disk
 - **When** they look at the window
 - **Then** an unsaved-changes indicator is visible, and it clears after saving
+- **And** typing stays as prompt in a document of several megabytes as in a short one: keeping the indicator right costs no copy of the document, except at most one of the edited document when an edit leaves it exactly as long as the saved text
 
 ### 4.5 Saving a new document
 - **Given** a document opened from a non-existent path (per 1.3) with content entered

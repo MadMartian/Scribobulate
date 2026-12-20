@@ -74,12 +74,12 @@ pub(crate) struct TabState {
     /// Written by a load or a save through [`TabState::adopt_baseline`], which also
     /// retires [`TabState::recovered_basis`]; the two describe one fact and must move
     /// together.
-    pub(crate) saved_baseline: RefCell<String>,
+    pub(crate) baseline: super::baseline::Baseline,
     /// Set while this tab holds recovered work whose file changed on disk after the
     /// snapshot was taken (TDD 22.7): the content digest of the file the recovered edits
     /// were made against, as the snapshot recorded it.
     ///
-    /// Needed because `saved_baseline` cannot say it. Recovery loads the tab from the
+    /// Needed because `baseline` cannot say it. Recovery loads the tab from the
     /// file as it is NOW, so the baseline equals the disk and the save guard's
     /// baseline-against-disk comparison calls the save safe — Save then wrote the
     /// recovered text over the newer file without a word (found on macOS, where the
@@ -754,7 +754,7 @@ impl TabState {
             swap_fail_status: Cell::new(None),
             recovered_at: Cell::new(None),
             path: RefCell::new(path),
-            saved_baseline: RefCell::new(text.clone()),
+            baseline: super::baseline::Baseline::of(text.clone(), &editor_buf),
             recovered_basis: RefCell::new(None),
             suggested_name: RefCell::new(None),
             source: RefCell::new(text),
@@ -947,12 +947,19 @@ impl TabState {
     /// baseline. Retires a recovery basis with it: the file and the baseline agree again,
     /// so the ordinary guard comparison is the whole truth.
     pub(crate) fn adopt_baseline(&self, text: String) {
-        *self.saved_baseline.borrow_mut() = text;
+        self.baseline.adopt(text);
         self.recovered_basis.replace(None);
     }
 
+    /// The text this tab was last loaded or saved with.
+    pub(crate) fn saved_baseline(&self) -> std::cell::Ref<'_, String> {
+        self.baseline.text()
+    }
+
+    /// Whether the editor holds anything but the saved baseline. Cheap to ask, however
+    /// large the document and however often: see `winstate::baseline`.
     pub(crate) fn is_dirty(&self) -> bool {
-        self.editor_text() != *self.saved_baseline.borrow()
+        self.baseline.differs_from(&self.editor_buf)
     }
 
     /// Whether closing this tab must prompt the user first, exactly as a dirty
