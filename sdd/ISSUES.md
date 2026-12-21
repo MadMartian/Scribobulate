@@ -503,6 +503,8 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 50664555016 (`fix/issue-batch-3`): pass (the run failed on another test, on Windows and macOS)
 - run 50668851401 (`fix/issue-batch-3`): pass
 - run 50673245298 (`master`): pass
+- run 50735490991 (`docs/close-slow-paragraph`): pass
+- run 50740438571 (`master`): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -627,6 +629,8 @@ shows `gtk_icon_paintable_finalize` on a loader thread during a case.
 - run 50664555016 (`fix/issue-batch-3`): pass (the run failed on another test, on Windows and macOS)
 - run 50668851401 (`fix/issue-batch-3`): pass
 - run 50673245298 (`master`): pass
+- run 50735490991 (`docs/close-slow-paragraph`): pass
+- run 50740438571 (`master`): pass
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
