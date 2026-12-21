@@ -823,6 +823,46 @@ fn a_scope_is_released_when_the_search_moves_to_the_other_pane() {
     );
 }
 
+/// The same release when the mode changes with the bar CLOSED: nothing re-runs the search
+/// then, so reopening the bar is what must notice (TDD 11.16). A ticked control over an
+/// unconfined search would let Replace All rewrite the whole document.
+///
+/// Mutation: drop `reconcile_find_scope` from the bar's opening and the toggle stays ticked.
+#[gtktest::test]
+fn a_scope_from_the_other_pane_is_released_when_the_bar_reopens() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let name = super::super::findbar::FIND_IN_SELECTION;
+    let app = test_app("com.extollit.scribobulate.integrationtest.findscopereopen");
+    let win = crate::window::new_window(&app, "IT-findscopereopen", MD, None);
+    let reopen = || gtk::gio::prelude::ActionGroupExt::activate_action(&win, "find", None);
+    for (from, to) in [("preview", "edit"), ("edit", "preview")] {
+        set_mode(&win, from);
+        reopen();
+        search(&win, "note");
+        select_range(&win, 0, 23);
+        set_option(&win, name, true);
+        let st = state(&win).expect("a tab");
+        assert!(
+            st.find_scope.borrow().is_some(),
+            "{from}: precondition: a passage is held"
+        );
+        st.chrome()
+            .find_entry
+            .emit_by_name::<()>("stop-search", &[]);
+
+        set_mode(&win, to);
+        reopen();
+        assert!(
+            !option_state(&win, name),
+            "{from} to {to}: the toggle must not claim a confinement nothing applies"
+        );
+        assert!(
+            st.find_scope.borrow().is_none(),
+            "{from} to {to}: the passage itself must be released"
+        );
+    }
+}
+
 /// The entries a field's drop-down would offer, in order, read through the menu model
 /// the popover is actually built from.
 fn history_rows(win: &ApplicationWindow, btn: &gtk::MenuButton) -> Vec<String> {

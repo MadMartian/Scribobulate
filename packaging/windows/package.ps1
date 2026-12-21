@@ -132,6 +132,13 @@ try {
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\verify-librsvg.ps1" $StageDir
     if ($LASTEXITCODE -ne 0) { throw "FAILED: the staged librsvg is below the security floor (exit $LASTEXITCODE)" }
 
+    # Nor around a file no row of licenses.psd1 attributes. The prefix is forwarded because
+    # that is where most rows' texts are read from.
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\verify-licenses.ps1" -SelfTest
+    if ($LASTEXITCODE -ne 0) { throw "FAILED: verify-licenses.ps1 -SelfTest (exit $LASTEXITCODE); its verdict cannot be trusted" }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\verify-licenses.ps1" -StageDir $StageDir -GtkPrefix $GtkPrefix -RepoRoot $repo
+    if ($LASTEXITCODE -ne 0) { throw "FAILED: the staged tree disagrees with licenses.psd1 (exit $LASTEXITCODE)" }
+
     $iscc = Find-Iscc
     if (-not $iscc) {
         # A missing ISCC.exe FAILS rather than warning: packaging was asked for explicitly,

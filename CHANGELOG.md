@@ -40,6 +40,8 @@ Windows form; on macOS, Ctrl becomes Cmd.
   New button, where Enter would press it.
 - **Back after a scrollbar drag** returns to where the drag left you. It could go to the
   place before the drag.
+- **Search in selection** unticks itself when Find is reopened in another view. It used to
+  stay ticked while the whole document was searched.
 - **The sidebar split you chose is kept** when a window is restored too short to show it.
 - **Linux and Windows:** after a command chosen from the menu bar, the keyboard goes back
   to where it was. Typing used to go nowhere until the editor was clicked.

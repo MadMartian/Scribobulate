@@ -63,6 +63,10 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
                     sync_replace_availability(&st);
                     // Show the match count label only if there is a search string.
                     mc.set_visible(!st.chrome().find_entry.text().is_empty());
+                    // A passage outlives the bar, and the view mode may have changed while
+                    // it was closed: let go of one the pane now searched cannot use
+                    // (TDD 11.16), before anything below asks whether one is held.
+                    reconcile_find_scope(&w, &st);
                     // The engine lights the whole buffer, so only when no passage
                     // confines the search; a held passage is repainted once the bar is
                     // revealed, below.

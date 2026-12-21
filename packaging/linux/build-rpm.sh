@@ -70,7 +70,7 @@ stage_payload "$payload" "$BIN" "$VERSION"
 # `dpkg-deb --build` packages the staged tree wholesale — which is exactly the shape
 # this derivation gives the rpm. There is now no second enumeration to forget.
 #
-# Directories are owned only under the package's own `%{_datadir}/$PKG` subtree;
+# Directories are owned only under the package's own `%{_datadir}/$PKG` subtree and doc folder;
 # `/usr/bin`, `/usr/share/applications` and the icon and man hierarchies belong to
 # other packages and must not be claimed.
 #
@@ -86,7 +86,8 @@ notice="/usr/share/doc/$PKG/THIRD-PARTY-LICENSES.md"
 (
     cd "$payload"
     find . -mindepth 1 \( -type f -o -type l \) ! -path ".$notice" -printf '"/%P"\n'
-    find . -mindepth 1 -type d -path "./usr/share/$PKG*" -printf '%%dir "/%P"\n'
+    find . -mindepth 1 -type d \( -path "./usr/share/$PKG*" -o -path "./usr/share/doc/$PKG" \) \
+        -printf '%%dir "/%P"\n'
 ) | sort > "$filelist"
 [ -f "$payload$notice" ] || { echo "build-rpm: staged payload has no $notice" >&2; exit 1; }
 echo "%license \"$notice\"" >> "$filelist"
