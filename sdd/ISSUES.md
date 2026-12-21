@@ -60,6 +60,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
+| [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Linux | Production | After a live reload in preview mode the preview sometimes shows only the document's last line, the rest blank, until the window is resized or the view mode is switched; the text itself is loaded correctly. Intermittent | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
 | [D](#d-showing-a-window-can-crash-the-app-while-gtk-is-dropping-an-unused-icon) | Any | Upstream | A window shown at the moment GTK's icon cache drops an icon it needs can crash the app; never reported from use, only from the test suite | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
@@ -67,8 +68,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [Q](#q-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Production | One paragraph of many differently formatted pieces renders in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s | Low |
-| [R](#r-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it | Low |
 
 ## Monitored issues
 
@@ -96,6 +95,8 @@ reused, and run in a series of their own apart from the IDs above.
 | [CLSD-06](#clsd-06-on-windows-the-process-outlives-quit-while-the-shell-finishes-a-network-browse) | Windows | Upstream | After a native file dialog has been used, the process outlives Quit by about a second (network-dependent) while Windows tears down a shell thread blocked in network browsing; the app itself has exited |
 | [CLSD-07](#clsd-07-typing-over-a-selection-takes-two-undos) | Any | Upstream | Typing over a selection of two or more characters takes two Ctrl+Z to undo: GTK records the deletion and the insertion as separate steps by design |
 | [CLSD-08](#clsd-08-after-an-update-on-macos-the-app-waits-on-a-documents-folder-prompt) | Mac | Upstream | After an update, a restored document under ~/Documents raises macOS's folder-access prompt, and the app waits on it until answered |
+| [CLSD-09](#clsd-09-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Upstream | One paragraph of many differently formatted pieces draws in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s |
+| [CLSD-10](#clsd-10-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it |
 
 
 ## CLSD-01. Tables are selection islands
@@ -199,6 +200,57 @@ triple-click-line, keyboard selection and PRIMARY ownership — all of which GTK
 free today, as the probe's control demonstrates — to un-break a minor limitation
 nobody has asked for. It would be a deliberate project chosen on product grounds, not an
 increment, and it should not be started from this entry.
+
+## A. After a live reload the preview can show only the document's last line
+
+**Severity**: Medium (reads as the document having been emptied; nothing is lost, and a
+resize or a view-mode switch restores it).
+
+**Observed** (2026-12-21, operator, Linux X11/KDE, installed 1.3.0, `--instance Coding`):
+`gtk-ticket.draft.md` (about 1.9 KB, short enough to fit the pane without scrolling) open
+in **preview** mode at 150% zoom, Candy theme, window on screen. An external rewrite of
+one line (a coding agent's edit tool, and later `sed -i`; both replace the file by
+rename) live-reloads it, and the preview visibly drops to the last line alone, the rest
+blank. Seen four times in one evening; the operator reproduced it with `sed`, unreliably.
+Shrinking the window, or switching to Split, restores the whole page at once. Switching
+mode reads nothing from disk, so the loaded text was correct and only the rebuilt preview
+was wrong.
+
+**Logged**: each occurrence is a single `applying external reload` of the right byte count
+(1911-1913 bytes); no second, partial read. The only GTK output is the usual `GtkGizmo
+(slider) reported min width -2` pair after every reload.
+
+**Not reproduced** (2026-12-21, Sonnet sub-agent, Xvfb with no window manager, 1280x1000,
+debug build): about 250 rename rewrites across rapid bursts, a background tab, a save from
+Split first, a scrolled document and a fitting one. Every reload restored to the right
+line and the adjustment stayed sane. Not tried there: a real compositor, the operator's
+window size, a focused window under KWin.
+
+**Suspected**, not measured: in preview mode a live reload builds a brand-new preview
+(`window::reload::apply_external_reload`, `ViewMode::Preview`) and restores the reading
+position onto it. A `GtkTextView` whose adjustment is written, or whose `line_at_y` is
+read, before it has an allocation pins to its last paragraph and does not come back
+(GTK4Rs/AP-13, GTK4Rs/AP-263); on a page that fits there is no scroll left to undo it, and
+a resize forces the fresh layout that does. Which write or read does it, and why only
+sometimes, is unknown. One candidate: `CodePreviewView::wire_scroll_position_tracking`
+records `restore_target` from a raw `line_at_y` on any `value-changed` while
+`user_scrolling` is set.
+
+**Diagnostics**: with `RUST_LOG` admitting `scribobulate::window::reload=debug`, every
+preview-mode live reload logs the line it restored to and, a second later, the top line,
+line count, adjustment value/upper/page and the view's size
+(`window::reload::log_preview_reload_settle`). A recurrence with that on says whether the
+view was pinned to its last line and what the adjustment held.
+
+**Mitigation options**:
+- Find the write or read that lands before the allocation and gate it on `page_size > 0`
+  (the GTK4Rs/AP-13 guard), once the debug log has caught one.
+- Re-render the preview in place on a live reload, as Split already does, instead of
+  building a new view: removes the fresh-view window altogether but changes the reload
+  path the Reading-Position Preservation CAM covers.
+- Accept: resize or switch modes when it happens.
+
+macOS and Windows have not been checked.
 
 ## B. Every native file chooser invocation grows RSS on macOS
 
@@ -448,6 +500,9 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 50600457684 (`master`): pass
 - run 50600990120 (`fix/menu-bar-focus`): pass
 - run 50603901797 (`fix/icon-cache-crash`): pass
+- run 50664555016 (`fix/issue-batch-3`): pass (the run failed on another test, on Windows and macOS)
+- run 50668851401 (`fix/issue-batch-3`): pass
+- run 50673245298 (`master`): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -458,6 +513,8 @@ correctly).
 Closing a full-screen window logs `Gdk-CRITICAL gdk_surface_request_layout: assertion
 'frame_clock' failed`: at File ▸ Exit (2 of 2 on 4.24.1) and on ⌘W with no quit (1 of 1).
 With no full-screen window, 0 of 2. Linux (GTK 4.6.9) 0 of 3; Windows (GTK 4.22.4) none.
+Again on 2026-12-20, macOS 27.3, GTK 4.24.1: 3 of 3 closes, and 4 of 4 runs of a standalone C
+reproducer (no app code).
 
 **Cause** (backtrace under `G_DEBUG=fatal-criticals`, 4.24.1). `gtk_window_close` destroys
 the surface (`gtk_window_unrealize` → `gdk_surface_destroy`, which drops the frame clock).
@@ -482,8 +539,9 @@ main's `-[GdkMacosWindow windowDidResize:]` (`gdk/macos/GdkMacosWindow.c`) still
 `GDK_IS_MACOS_TOPLEVEL_SURFACE`, and `windowDidMove:` has no destroyed check either. No
 ticket or merge request matches; the nearest,
 [gtk!8493](https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/8493) ("macos: fix crash when
-unfullscreening windows", merged), guards only the toolbar update. A ticket is drafted for
-the operator to file.
+unfullscreening windows", merged), guards only the toolbar update. Filed 2026-12-20 as
+[gtk#8643](https://gitlab.gnome.org/GNOME/gtk/-/work_items/8643), with a standalone C
+reproducer.
 
 **Related sighting** (2026-12-05, macOS, during TDD 15.10f, which uses maximized and full-screen windows): after a cancelled File ▸ Open the panel lingered, the first ⌘Q did nothing, and a second ⌘Q quit with a GDK frame-clock assertion. Not reproduced (2026-12-07, `mac` seat, GTK 4.24.1: 5 tries with a plain window, 3 in full screen; the panel left and the first ⌘Q quit every time). Read as this entry's assertion until it recurs.
 
@@ -566,6 +624,9 @@ shows `gtk_icon_paintable_finalize` on a loader thread during a case.
 
 **Tally**:
 - run 50603901797 (`fix/icon-cache-crash`): pass
+- run 50664555016 (`fix/issue-batch-3`): pass (the run failed on another test, on Windows and macOS)
+- run 50668851401 (`fix/issue-batch-3`): pass
+- run 50673245298 (`master`): pass
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -665,63 +726,6 @@ outside presses ourselves (more code, loses the popover's grab).
 **Not yet checked**: Linux and Windows.
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
-
-## Q. A long paragraph whose lines each carry their own formatting takes seconds to draw
-
-**Severity**: Low (looks like a hang, but completes and loses nothing; needs a paragraph of
-thousands of lines with formatting on nearly every line, which ordinary documents do not have)
-
-**Platform**: Any. Measured on Linux (GTK 4.6.9).
-
-A paragraph is one line of the preview's buffer. The renderer gathers neighbouring pieces that
-carry the same tags and inserts each gathered run once, so a plain paragraph of 40 000 lines
-renders in 0.27 s. A paragraph whose pieces change formatting on every line still costs one
-insertion per piece, and on GTK 4.6.9 each insertion, and each lookup of a position by
-character offset, walks the line's segments from its start. Measured, release build, each line
-holding `**bold**` and a code span:
-
-| Lines | Time |
-|---|---|
-| 1 000 | 0.97 s |
-| 2 000 | 4.0 s |
-| 4 000 | 12.2 s |
-| 5 000 | 17.5 s |
-
-The window is unresponsive meanwhile, on opening such a file in the preview and in split view
-after each edit. A plain paragraph of 40 000 lines opens in about 8 s on Windows and 3 s on
-macOS; on Windows (GTK 4.24.1, measured by when the window's pixels settle) switching to split
-view takes about 8 s and each keystroke in split view about 7 s, against about 1.3 s and 1.7 s
-for the same text as separate paragraphs. What is left is the toolkit laying out one very long
-line.
-
-**Fix idea**: build the paragraph's text and tag ranges off the buffer, insert the text once,
-then apply the tags. Whether GTK offers a cheaper exact way to apply many tags along one long
-line is unknown and goes to the researcher before any attempt.
-
-## R. A source line of several hundred thousand characters shows as one unwrapped line in the editor
-
-**Severity**: Low (needs one physical line of several hundred thousand characters, which a
-soft-wrapped Markdown file rarely has; the preview shows the text, and nothing is lost)
-
-**Platform**: Any. Measured on Linux (GTK 4.6.9, GtkSourceView with word wrap); the same Pango
-limit was seen on macOS (GTK 4.24.1, Pango 1.58.2).
-
-Pango measures a run of text in 32-bit units of 1/1024 px, so one run wider than about 2.1
-million pixels, roughly 366 000 characters of prose, wraps round to nothing, and a wrapped
-GtkTextView draws its line as a single overprinted row. The preview cuts any line past a bound
-into chunks with an invisible tag (TECH's `renderer/` entry), so a
-long paragraph wraps there. The editor does not: a 405 000-character physical line is one 18 px
-row in it, while an 81 000-character line wraps (10 296 px). A file written as many short
-source lines, the usual shape, is unaffected in the editor.
-
-**Fix idea**: the same tag in the editor's buffer, re-cut on the edited line after each insertion
-or deletion when that line is past the bound — about a millisecond per keystroke on such a line,
-nothing elsewhere. To settle first: whether the editor's syntax highlighting re-tagging interacts
-with it, and that applying it never enters the undo history.
-
-**Not measured, same limit likely**: a table cell of several hundred thousand characters (a
-label with its own layout), one code-block line that long, and the PDF export, which lays each
-paragraph out in one layout.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
@@ -939,3 +943,88 @@ every update asks again.
 **Why not fixed**: the prompt is macOS's (TCC), and the app can neither answer nor
 pre-empt it. A stable grant needs a stable signing identity — the Developer ID signature
 whose absence `packaging/macos/README.md` records. Reopen when that signing lands.
+
+## CLSD-09. A long paragraph whose lines each carry their own formatting takes seconds to draw
+
+**Status**: Closed by the operator (2026-12-20). The cause is GTK's, and the one remedy on our
+side costs more than it is worth: it puts the preview's position tracking at risk for a paragraph
+of thousands of lines with formatting on nearly every one, which ordinary documents do not have.
+The draw completes and loses nothing.
+
+**Platform**: Any. **Scope**: Upstream. Measured on Linux (GTK 4.6.9).
+
+A paragraph is one line of the preview's buffer. The renderer gathers neighbouring pieces that
+carry the same tags and inserts each gathered run once, so a plain paragraph of 40 000 lines
+renders in 0.27 s. A paragraph whose pieces change formatting on every line still costs one
+insertion per piece, and on GTK 4.6.9 each insertion, and each lookup of a position by
+character offset, walks the line's segments from its start. Measured, release build, each line
+holding `**bold**` and a code span:
+
+| Lines | Time |
+|---|---|
+| 1 000 | 0.97 s |
+| 2 000 | 4.0 s |
+| 4 000 | 12.2 s |
+| 5 000 | 17.5 s |
+
+The window is unresponsive meanwhile, on opening such a file in the preview and in split view
+after each edit. A plain paragraph of 40 000 lines opens in about 8 s on Windows and 3 s on
+macOS; on Windows (GTK 4.24.1, measured by when the window's pixels settle) switching to split
+view takes about 8 s and each keystroke in split view about 7 s, against about 1.3 s and 1.7 s
+for the same text as separate paragraphs. What is left is the toolkit laying out one very long
+line.
+
+**Upstream** (checked 2026-12-20): GTK's text tree keeps one line as a linked list of segments and
+walks it from the start on every insert, tag and offset lookup. The standalone program below shows
+it outside this application. No ticket matches this case (GTK's tracker searched for text view and
+buffer slowness, long lines, `apply_tag` and `gtktextbtree`), and none was filed. The nearest,
+[gtk#3832](https://gitlab.gnome.org/GNOME/gtk/-/issues/3832), "Modernizing GtkTextView", open since
+2021, says the tree "has scalability problems with long lines".
+
+**Reopen if** GTK changes that structure, or a real document meets this.
+
+**Known remedy** (researcher, and repeated here with a standalone program on GTK
+4.6.9, 2026-12-20): insert each formatted run on a temporary line of its own, tag it there, then
+delete the temporary newlines by joining neighbouring lines in pairs, last pair first, until one
+line is left. Text and tags came out identical, in 0.026 s against 1.98 s at 2 000 lines; the
+researcher measured 0.05 s against 12.9 s at 5 000. The first layout of the finished line, about
+0.9 s at 5 000, stays. The cost is that every offset the renderer records while building would be
+shifted by the temporary newlines.
+
+**Ruled out**: inserting the text once and then applying the tags stays quadratic (2.2 to 9.0 s at
+5 000 lines), because every tag applied walks the whole line again; `insert_markup` and
+`insert_range` apply tags the same way. GTK 4.24.1 and main have the same code.
+
+## CLSD-10. A source line of several hundred thousand characters shows as one unwrapped line in the editor
+
+**Status**: Closed by the operator (2026-12-20). The limit is Pango's. The remedy on our side puts
+undo and syntax highlighting in the editor at risk for a single physical line of several hundred
+thousand characters, which a Markdown file rarely has. The preview shows the text, and nothing is
+lost.
+
+**Platform**: Any. **Scope**: Upstream. Measured on Linux (GTK 4.6.9, GtkSourceView with word wrap); the same Pango
+limit was seen on macOS (GTK 4.24.1, Pango 1.58.2).
+
+Pango measures a run of text in 32-bit units of 1/1024 px, so one run wider than about 2.1
+million pixels, roughly 366 000 characters of prose, wraps round to nothing, and a wrapped
+GtkTextView draws its line as a single overprinted row. The preview cuts any line past a bound
+into chunks with an invisible tag (TECH's `renderer/` entry), so a
+long paragraph wraps there. The editor does not: a 405 000-character physical line is one 18 px
+row in it, while an 81 000-character line wraps (10 296 px). A file written as many short
+source lines, the usual shape, is unaffected in the editor.
+
+**Upstream** (checked 2026-12-20): [pango#582](https://gitlab.gnome.org/GNOME/pango/-/issues/582),
+"Garbled text rendering a very long line", open since 2020: half a megabyte of JSON on one line
+draws garbled in gedit and GNOME Builder, two other GtkSourceView editors. Linked by symptom only;
+it has not been traced to the 32-bit limit above.
+
+**Reopen if** Pango lifts the limit, or a real document meets this.
+
+**Known remedy, not tried**: the same tag in the editor's buffer, re-cut on the edited line after each insertion
+or deletion when that line is past the bound — about a millisecond per keystroke on such a line,
+nothing elsewhere. To settle first: whether the editor's syntax highlighting re-tagging interacts
+with it, and that applying it never enters the undo history.
+
+**Not measured, same limit likely**: a table cell of several hundred thousand characters (a
+label with its own layout), one code-block line that long, and the PDF export, which lays each
+paragraph out in one layout.
