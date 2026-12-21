@@ -55,6 +55,7 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
                 if let Some(st) = state(&w) {
                     // A selection within one line in the pane being searched becomes
                     // the term (TDD 11.20). Set first, so everything below reads it.
+                    crate::window::find::keepselection::prepare(fe);
                     if let Some(seed) = selection_seed(&w, &st) {
                         fe.set_text(&seed);
                     }
@@ -165,6 +166,7 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
                     return;
                 }
                 let Some(st) = state(&w) else { return };
+                take_up_typed_query(&w, &st);
                 record_committed_query(&st);
                 find_step(&w, &st.search_context, dir);
             });
@@ -367,12 +369,9 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
     find_entry.connect_search_changed(glib::clone!(
         #[weak(rename_to = w)]
         window,
-        move |entry| {
+        move |_| {
             let Some(st) = state(&w) else { return };
-            // Remember this tab's own query (operator decision Q13) so switching
-            // away and back repopulates it rather than showing another tab's term.
-            *st.find_query.borrow_mut() = entry.text().to_string();
-            refresh_find(&w, &st);
+            take_up_typed_query(&w, &st);
         }
     ));
 
@@ -469,7 +468,7 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
                 HistoryField::Find => {
                     chrome.find_entry.set_text(text);
                     record_committed_query(&st);
-                    refresh_find(&w, &st);
+                    take_up_typed_query(&w, &st);
                 }
                 // A replacement is not an action on its own; it fills the field and
                 // waits, exactly as typing it would.
@@ -486,6 +485,7 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
         window,
         move |_| {
             let Some(st) = state(&w) else { return };
+            take_up_typed_query(&w, &st);
             record_committed_query(&st);
             record_committed_replacement(&st);
             replace_current_match(&w, &st, re.text().as_str());
@@ -499,6 +499,7 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
         window,
         move |_| {
             let Some(st) = state(&w) else { return };
+            take_up_typed_query(&w, &st);
             record_committed_query(&st);
             record_committed_replacement(&st);
             replace_all_matches(&w, &st, re.text().as_str());
@@ -582,6 +583,23 @@ fn build_history_menu(st: &Rc<TabState>, field: HistoryField) -> gtk::gio::Menu 
         menu.append_item(&item);
     }
     menu
+}
+
+/// Search for what the find field holds, unless that is already the search in hand.
+///
+/// The field reports a change only after a pause in typing, so a command given sooner
+/// (Enter, Next, Replace All) has to take the new text up itself: it would otherwise act on
+/// the LAST term, and the late report would then restart the search and undo its step
+/// (TDD 11.25). That late report finds nothing left to do here.
+fn take_up_typed_query(window: &ApplicationWindow, st: &Rc<TabState>) {
+    let text = st.chrome().find_entry.text();
+    if *st.find_query.borrow() == text.as_str() {
+        return;
+    }
+    // Remember this tab's own query (operator decision Q13) so switching away and back
+    // repopulates it rather than showing another tab's term.
+    *st.find_query.borrow_mut() = text.to_string();
+    refresh_find(window, st);
 }
 
 /// Record the find field's current text as a committed search term.

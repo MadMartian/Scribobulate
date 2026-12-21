@@ -863,6 +863,39 @@ fn a_scope_from_the_other_pane_is_released_when_the_bar_reopens() {
     }
 }
 
+/// TDD 11.25: a command given before the field's delayed report of a change acts on what is
+/// typed, and the late report does not take its step back.
+///
+/// Mutation: drop `take_up_typed_query` from the step and it acts on the last term; drop its
+/// early return and the late report resets the readout to no current match.
+#[gtktest::test]
+fn enter_right_after_typing_steps_to_the_new_terms_match() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let app = test_app("com.extollit.scribobulate.integrationtest.findfastenter");
+    let win = crate::window::new_window(&app, "IT-findfastenter", MD, None);
+    for mode in ["preview", "edit"] {
+        set_mode(&win, mode);
+        search(&win, "zzz");
+        let st = state(&win).expect("a tab");
+        let entry = &st.chrome().find_entry;
+        entry.set_text("note");
+        entry.emit_activate();
+        crate::testpump::until(
+            crate::testpump::Clock::Idle,
+            "the step to be counted",
+            || super::testkit::readout_now(&win).starts_with("1 of "),
+        );
+        entry.emit_activate();
+        // Longer than the field waits before it reports a change.
+        crate::testpump::drain_for(
+            crate::testpump::Clock::Frame,
+            std::time::Duration::from_millis(400),
+        );
+        let readout = super::testkit::readout_now(&win);
+        assert!(readout.starts_with("2 of "), "{mode}: {readout}");
+    }
+}
+
 /// The entries a field's drop-down would offer, in order, read through the menu model
 /// the popover is actually built from.
 fn history_rows(win: &ApplicationWindow, btn: &gtk::MenuButton) -> Vec<String> {

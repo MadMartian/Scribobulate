@@ -1,8 +1,9 @@
 //! **The one writer of a table cell's Pango attribute overlay.**
 //!
 //! A `GtkLabel` has ONE attribute list (`set_attributes`), laid over its markup's own,
-//! and two features draw on a cell through it: find's match washes (backgrounds,
-//! `window::find`) and the selected-text ink (foregrounds, [`super::linkink`]). Each
+//! and two features draw on a cell through it: find's match washes (a background,
+//! and an ink for the current match, `window::find`) and the selected text (its ink, and no
+//! background of its own, [`super::linkink`]). Each
 //! writing the list directly would erase the other's — a find wash vanishing the moment
 //! a cell's selection is inked, and the ink vanishing when find clears — so each owns a
 //! LAYER here, and the label is given their composition. `clippy.toml` bans the raw
@@ -17,11 +18,12 @@ use crate::saferizer::qdata_key::QdataKey;
 use gtk::pango;
 use gtk::Label;
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 
-/// Which feature a layer belongs to. Composed in this order, so a later layer wins
-/// where both set the same attribute (they do not today: find sets backgrounds, the
-/// ink sets foregrounds).
+/// Which feature a layer belongs to. Where both paint the same text, find's match wins:
+/// the ink is cut away under it, because Pango settles an overlap by which range starts
+/// later, never by which was added last.
 #[derive(Clone, Copy)]
 pub(crate) enum Layer {
     /// `window::find`'s match washes.
@@ -46,18 +48,59 @@ impl Layers {
 
     /// The composed list, or `None` when no layer carries anything.
     fn composed(&self) -> Option<pango::AttrList> {
-        let layers = [&self.find, &self.ink];
-        if layers.iter().all(|l| l.is_none()) {
+        if self.find.is_none() && self.ink.is_none() {
             return None;
         }
+        let attributes = |list: &Option<pango::AttrList>| {
+            list.as_ref().map(|l| l.attributes()).unwrap_or_default()
+        };
         let out = pango::AttrList::new();
-        for list in layers.into_iter().flatten() {
-            for attr in list.attributes() {
-                out.insert(attr);
+        let find = attributes(&self.find);
+        for attr in &find {
+            out.insert(attr.clone());
+        }
+        for attr in attributes(&self.ink) {
+            let taken: Vec<_> = find
+                .iter()
+                .filter(|f| paints_ink(f.type_()) == paints_ink(attr.type_()))
+                .map(|f| f.start_index()..f.end_index())
+                .collect();
+            for left in outside(attr.start_index()..attr.end_index(), &taken) {
+                let mut part = attr.clone();
+                part.set_start_index(left.start);
+                part.set_end_index(left.end);
+                out.insert(part);
             }
         }
         Some(out)
     }
+}
+
+/// Whether an attribute colours the text, rather than what is behind it.
+fn paints_ink(kind: pango::AttrType) -> bool {
+    matches!(
+        kind,
+        pango::AttrType::Foreground | pango::AttrType::ForegroundAlpha
+    )
+}
+
+/// The parts of `range` that none of `taken` covers, in order.
+fn outside(range: Range<u32>, taken: &[Range<u32>]) -> Vec<Range<u32>> {
+    let mut taken = taken.to_vec();
+    taken.sort_by_key(|t| t.start);
+    let mut left = Vec::new();
+    let mut at = range.start;
+    for t in taken {
+        if t.start > at {
+            left.push(at..t.start.min(range.end));
+        }
+        at = at.max(t.end);
+        if at >= range.end {
+            return left;
+        }
+    }
+    left.push(at..range.end);
+    left
 }
 
 const LAYERS: QdataKey<Rc<RefCell<Layers>>> = QdataKey::new("scrib-cell-attr-layers");
@@ -102,13 +145,45 @@ fn force_cell_repaint(label: &Label) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Layer, Layers};
+    use super::{outside, Layer, Layers};
     use gtk::pango;
 
     fn one(attr: pango::Attribute) -> Option<pango::AttrList> {
         let list = pango::AttrList::new();
         list.insert(attr);
         Some(list)
+    }
+
+    #[test]
+    fn a_match_keeps_its_wash_inside_a_selection() {
+        assert_eq!(outside(0..10, &[]), vec![0..10]);
+        assert_eq!(outside(0..10, &[6..8, 2..4]), vec![0..2, 4..6, 8..10]);
+        assert_eq!(outside(3..6, std::slice::from_ref(&(0..4))), vec![4..6]);
+        assert_eq!(outside(3..6, std::slice::from_ref(&(0..9))), vec![]);
+        assert_eq!(outside(3..6, std::slice::from_ref(&(8..9))), vec![3..6]);
+
+        let ranged = |mut a: pango::Attribute, from, to| {
+            a.set_start_index(from);
+            a.set_end_index(to);
+            one(a)
+        };
+        let mut layers = Layers::default();
+        *layers.slot(Layer::Ink) = ranged(pango::AttrInt::new_background_alpha(1).into(), 2, 9);
+        *layers.slot(Layer::Find) = ranged(pango::AttrColor::new_background(9, 9, 9).into(), 0, 5);
+        let got: Vec<_> = layers
+            .composed()
+            .expect("two layers")
+            .attributes()
+            .iter()
+            .map(|a| (a.type_(), a.start_index(), a.end_index()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (pango::AttrType::Background, 0, 5),
+                (pango::AttrType::BackgroundAlpha, 5, 9)
+            ]
+        );
     }
 
     #[test]

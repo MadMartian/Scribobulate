@@ -225,6 +225,14 @@ fn byte_at(text: &str, index: i32) -> usize {
         .map_or(text.len(), |(byte, _)| byte)
 }
 
+/// The nearest Pango has to a transparent background: it reads an alpha of 0 as unset,
+/// which is opaque.
+const CLEAR: u16 = 1;
+
+/// The selected text's ink, and no background of its own. A label draws a run's background
+/// over the selection's fill (it draws the text again on top of it), so an inline-code
+/// chip, a highlight or an annotation in a cell hid the selection; the body draws the
+/// selection over them. Find's washes are kept (`cellattrs`).
 fn ink_attributes(applied: &Applied) -> pango::AttrList {
     let to_u16 = |c: f32| (c.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16;
     let ink = &applied.ink;
@@ -245,6 +253,10 @@ fn ink_attributes(applied: &Applied) -> pango::AttrList {
         alpha.set_start_index(start);
         alpha.set_end_index(end);
         list.insert(alpha);
+        let mut fill = pango::AttrInt::new_background_alpha(CLEAR);
+        fill.set_start_index(start);
+        fill.set_end_index(end);
+        list.insert(fill);
     }
     list
 }
@@ -342,7 +354,7 @@ mod tests {
     use gtk::pango;
 
     #[test]
-    fn each_inked_range_gets_the_ink_and_its_alpha_and_nothing_else() {
+    fn each_inked_range_gets_the_ink_and_its_alpha_and_a_clear_background() {
         let applied = Applied {
             ranges: vec![2..5, 9..12],
             ink: gtk::gdk::RGBA::new(1.0, 0.0, 0.5, 0.5),
@@ -352,13 +364,21 @@ mod tests {
             .into_iter()
             .map(|a| (a.type_(), a.start_index(), a.end_index()))
             .collect();
-        let (fg, alpha) = (
+        let (fg, alpha, fill) = (
             pango::AttrType::Foreground,
             pango::AttrType::ForegroundAlpha,
+            pango::AttrType::BackgroundAlpha,
         );
         assert_eq!(
             got,
-            vec![(fg, 2, 5), (alpha, 2, 5), (fg, 9, 12), (alpha, 9, 12)]
+            vec![
+                (fg, 2, 5),
+                (alpha, 2, 5),
+                (fill, 2, 5),
+                (fg, 9, 12),
+                (alpha, 9, 12),
+                (fill, 9, 12)
+            ]
         );
         let first = ink_attributes(&applied).attributes()[0].clone();
         let c = first
@@ -420,6 +440,61 @@ mod gtk_integration_tests {
         ));
         label.set_selectable(true);
         label
+    }
+
+    /// The background alpha the label is drawn with at byte `at`, markup and overlay merged.
+    fn drawn_background_alpha(label: &Label, at: i32) -> Option<i32> {
+        let drawn = label.layout().attributes()?;
+        let mut runs = drawn.iterator();
+        loop {
+            let (start, end) = runs.range();
+            if (start..end).contains(&at) {
+                return runs
+                    .get(pango::AttrType::BackgroundAlpha)
+                    .and_then(|a| a.downcast::<pango::AttrInt>().ok())
+                    .map(|a| a.value());
+            }
+            if !runs.next_style_change() {
+                return None;
+            }
+        }
+    }
+
+    /// TDD 2.9b: selected text in a cell carries no background of its own, wherever the
+    /// selection starts, so the selection shows over inline code, a highlight and an
+    /// annotation; the text beside it keeps its own. Mutation: drop the clear background
+    /// from the ink and the first loop fails.
+    #[gtktest::test]
+    fn a_selection_in_a_cell_shows_over_every_background_the_cell_paints() {
+        let label = cell_markup_label(
+            "aa <span background=\"#203040ff\">code</span> \
+             <span background=\"#203040\" bgalpha=\"60%\">mark</span> z",
+        );
+        label.set_selectable(true);
+        let window = gtk::Window::new();
+        window.set_child(Some(&label));
+        GtkWindowExt::set_focus(&window, Some(&label));
+        for (from, to) in [(0, 14), (3, 12)] {
+            label.select_region(from, to);
+            refresh_cell_selection_ink(&label);
+            for at in [3, 6, 8, 11] {
+                assert_eq!(
+                    drawn_background_alpha(&label, at),
+                    Some(i32::from(super::CLEAR)),
+                    "selection {from}..{to}, byte {at}"
+                );
+            }
+        }
+        label.select_region(8, 12);
+        refresh_cell_selection_ink(&label);
+        assert_ne!(
+            drawn_background_alpha(&label, 4),
+            Some(i32::from(super::CLEAR)),
+            "code outside the selection keeps its chip"
+        );
+        label.select_region(0, 0);
+        refresh_cell_selection_ink(&label);
+        window.destroy();
     }
 
     /// Case 1, outside a view: selecting part of a cell's link gives exactly the selected

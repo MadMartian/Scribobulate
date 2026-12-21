@@ -62,6 +62,19 @@ pub(in crate::window) fn guard(window: &ApplicationWindow, field: &impl IsA<gtk:
     }
 }
 
+/// Realize `field` before the caller puts text in it. A field is first realized when its bar
+/// is first shown, and GTK then claims PRIMARY for a selection already in it without
+/// announcing one (`gtk_text_realize`), which [`guard`] cannot see.
+pub(in crate::window) fn prepare(field: &impl IsA<gtk::Editable>) {
+    let Some(text) = field.delegate() else {
+        return;
+    };
+    // A window not yet on screen has no selection to lose.
+    if text.root().is_some_and(|root| root.is_realized()) {
+        text.realize();
+    }
+}
+
 fn selections(window: &ApplicationWindow) -> Vec<Held> {
     let Some(st) = state(window) else {
         return Vec::new();

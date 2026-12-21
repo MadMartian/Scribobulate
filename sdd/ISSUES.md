@@ -62,17 +62,13 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 |----|----------|-------|-------|----------|
 | [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Linux | Production | After a live reload in preview mode the preview sometimes shows only the document's last line, the rest blank, until the window is resized or the view mode is switched; the text itself is loaded correctly. Intermittent | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
-| [C](#c-another-programs-clipboard-can-crash-the-app-on-linux) | Linux | Upstream | When another program takes the clipboard and answers GTK's question about its formats with nothing, GTK reads a missing name and the app crashes. Seen twice on the operator's machine | High |
 | [D](#d-showing-a-window-can-crash-the-app-while-gtk-is-dropping-an-unused-icon) | Any | Upstream | A window shown at the moment GTK's icon cache drops an icon it needs can crash the app; never reported from use, only from the test suite | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
 | [H](#h-folding-a-collapsible-section-that-ends-the-document-redraws-the-whole-page) | Any | Production | Opening or closing a `<details>` section that is the last thing in the document fails the fast update's length check, logs an error and redraws the whole page; the page is right | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
-| [L](#l-the-current-find-match-in-a-terminal-theme-table-cell-is-hard-to-read) | Any | Production | In the Terminal theme, the current find match inside a table cell is light grey on cyan, about 1.9:1; in body text it turns black | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [O](#o-in-some-themes-every-find-match-in-a-table-cell-looks-like-the-current-one) | Any | Production | A table cell paints an ordinary find match without the transparency body text gives it, so in Synthwave two matches look current at once | Low |
-| [P](#p-enter-pressed-right-after-typing-a-search-term-is-lost) | Any | Production | Pressing Enter within about a tenth of a second of typing a search term does not step to the next match | Low |
 
 ## Monitored issues
 
@@ -305,31 +301,6 @@ here because this entry exists in order to be deleted when the defect is fixed, 
 evidence must outlive it. Do not restate its figures here; several carry caveats that do not
 survive summarising, and the transferable lessons already have permanent homes in
 `sdd/ANTI-PATTERNS.md`.
-
-## C. Another program's clipboard can crash the app on Linux
-
-**Severity**: High (the whole process dies; unsaved edits are offered back from the
-crash-recovery snapshot).
-
-**Observed** (operator's machine, X11/KDE, GTK 4.6.9): two crashes with the same stack, in
-1.1.0 (2026-12-01) and 1.1.1 (2026-12-21), after about three and eight days of running. The log
-shows nothing being done in the app at the time: apart from drawing warnings, its last
-entries are 63 hours and 15 minutes earlier.
-
-**Cause**: GDK's X11 clipboard. The stack runs from an X event, through a `g_task_return`, to
-a call of `g_str_equal (type, "ATOM")` with a null `type`. MEASURED: the null fault address
-from the reports, and the string and the neighbouring clipboard calls read from the
-disassembly of the installed library. That it is the clipboard's request for the new owner's
-formats (`TARGETS`) is read from that code, not from symbols, which could not be fetched.
-What program answered, and with what, is unknown. The app's own code is not on the stack.
-
-**Not known**: whether later GTK has it, and whether Wayland or the other platforms can meet
-it (the code is X11's). 1.3.0 runs on the same GTK and is exposed.
-
-**Upstream**: not searched and not filed yet (2026-12-21).
-
-**Next step**: reproduce it with a small program that owns `CLIPBOARD` and answers `TARGETS`
-with no type; search GNOME/gtk; then file it, or work around it here if one is reachable.
 
 ## D. Showing a window can crash the app while GTK is dropping an unused icon
 
@@ -742,48 +713,6 @@ effects still work. Read the grab holder with a debugger before killing the proc
   4.6.9) since 2026-12-18. On 2026-12-20 the operator tried several times to bring the freeze on
   and could not; nothing logged. Not recorded which running copy was tried: a 1.1.1 without the
   fix was open beside it.
-
-## O. In some themes every find match in a table cell looks like the current one
-
-**Severity**: Low (colour only; the counter and stepping are right).
-
-**Observed** (2026-12-21, 1.3.0, Linux/Xvfb, 3 of 3): in Synthwave, with a body match current,
-another match inside a table cell is solid `(255,60,175)` beside the current match's
-`(255,47,146)`. Terminal also paints the cell solid, but in a distinct colour. The System
-theme is right. Not looked for on macOS or Windows; the code is shared.
-
-**Cause** (read, not tested by a change): `find::cell_hl_all` takes the theme colour through
-`u16_triple`, which has no alpha, where body text keeps it. The code predates v1.0.0.
-
-**Fix**: carry the alpha to the cell as a Pango background-alpha attribute, and test that a
-cell and body text paint the same wash for a theme whose colour is translucent.
-
-## P. Enter pressed right after typing a search term is lost
-
-**Severity**: Low (press Enter again; the counter and the highlight always agree).
-
-**Observed** (2026-12-21, 1.3.0, Linux/Xvfb, synthetic keys): on a settled document, Enter
-5 ms after the last letter did nothing, 10 of 10; at 300 ms every step landed, 10 of 10. On a
-small document it was lost at 5, 50 and 100 ms and honoured at 200 ms, 5 of 5 each. This
-falls short of the find-stepping rubric. Not tried on macOS or Windows.
-
-**Second, separate loss**: with Find opened about a second after switching a large document
-to Edit, one step in three was lost in 3 of 10 runs even at 300 ms. Cause unknown.
-
-**Suspected**, not measured: the search entry reports a change after a short delay, so Enter
-arrives before the new term is searched for.
-
-**Fix**: have Enter apply a pending change of term before it steps.
-
-## L. The current find match in a Terminal-theme table cell is hard to read
-
-**Severity**: Low (one theme, one match at a time; the match is still marked).
-
-**Observed** (2026-12-21, `windows` seat, 1.3.0): in the Terminal theme the current match in a
-table cell is `#aaaaaa` on `#55ffff`, about 1.9:1. In body text the same match gets black
-ink. The colour is unchanged since v1.2.0. Other dark themes were not checked.
-
-**Fix**: give a cell's current match the ink body text gets.
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
