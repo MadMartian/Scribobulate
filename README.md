@@ -221,9 +221,11 @@ take the version from `Cargo.toml` and install the same payload, defined once in
 ### macOS
 
 Download the `.dmg` from the [latest release](https://github.com/MadMartian/Scribobulate/releases/latest)
-(macOS 11 or later, Apple silicon), open it and drag Scribobulate to Applications.
+(macOS 11 or later, Apple silicon), open it, and in the window that appears drag
+the Scribobulate icon onto the Applications folder.
 The app is not notarised, so the first launch is refused: choose **Done**, not Move to
-Trash, then **System Settings ▸ Privacy & Security ▸ Open Anyway**.
+Trash, then **System Settings ▸ Privacy & Security ▸ Open Anyway**. To uninstall, quit it and
+move it from Applications to the Trash.
 
 Or build from source. Install the Homebrew GTK dependencies first — skipping this is the most common
 build failure (`pkg-config` can't find `gtk4`/`cairo`/`pango`/etc.):

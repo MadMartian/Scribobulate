@@ -79,7 +79,7 @@ writing to somebody else's server would undo all three at once.
   no publication plans either way.
 - **Two registers, two jobs.** [`sdd/ISSUES.md`](sdd/ISSUES.md) is a working
   register: ephemeral, tightly scoped, and meant for tracking within and across
-  developer sessions. It is supposed to *shrink*, and it holds 11 open items as I
+  developer sessions. It is supposed to *shrink*, and it holds 14 open items as I
   write this. GitHub issues do the other job, the permanent public record, and
   each register serves its own purpose.
 - **Attribution is maintained.** Apache-2.0, with every dependency's licence
