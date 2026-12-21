@@ -461,6 +461,8 @@ correctly).
 Closing a full-screen window logs `Gdk-CRITICAL gdk_surface_request_layout: assertion
 'frame_clock' failed`: at File ▸ Exit (2 of 2 on 4.24.1) and on ⌘W with no quit (1 of 1).
 With no full-screen window, 0 of 2. Linux (GTK 4.6.9) 0 of 3; Windows (GTK 4.22.4) none.
+Again on 2026-12-20, macOS 27.3, GTK 4.24.1: 3 of 3 closes, and 4 of 4 runs of a standalone C
+reproducer (no app code).
 
 **Cause** (backtrace under `G_DEBUG=fatal-criticals`, 4.24.1). `gtk_window_close` destroys
 the surface (`gtk_window_unrealize` → `gdk_surface_destroy`, which drops the frame clock).
@@ -485,8 +487,9 @@ main's `-[GdkMacosWindow windowDidResize:]` (`gdk/macos/GdkMacosWindow.c`) still
 `GDK_IS_MACOS_TOPLEVEL_SURFACE`, and `windowDidMove:` has no destroyed check either. No
 ticket or merge request matches; the nearest,
 [gtk!8493](https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/8493) ("macos: fix crash when
-unfullscreening windows", merged), guards only the toolbar update. A ticket is drafted for
-the operator to file.
+unfullscreening windows", merged), guards only the toolbar update. Filed 2026-12-20 as
+[gtk#8643](https://gitlab.gnome.org/GNOME/gtk/-/work_items/8643), with a standalone C
+reproducer.
 
 **Related sighting** (2026-12-05, macOS, during TDD 15.10f, which uses maximized and full-screen windows): after a cancelled File ▸ Open the panel lingered, the first ⌘Q did nothing, and a second ⌘Q quit with a GDK frame-clock assertion. Not reproduced (2026-12-07, `mac` seat, GTK 4.24.1: 5 tries with a plain window, 3 in full screen; the panel left and the first ⌘Q quit every time). Read as this entry's assertion until it recurs.
 
