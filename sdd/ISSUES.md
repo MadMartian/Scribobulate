@@ -71,6 +71,8 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [L](#l-the-current-find-match-in-a-terminal-theme-table-cell-is-hard-to-read) | Any | Production | In the Terminal theme, the current find match inside a table cell is light grey on cyan, about 1.9:1; in body text it turns black | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
+| [O](#o-in-some-themes-every-find-match-in-a-table-cell-looks-like-the-current-one) | Any | Production | A table cell paints an ordinary find match without the transparency body text gives it, so in Synthwave two matches look current at once | Low |
+| [P](#p-enter-pressed-right-after-typing-a-search-term-is-lost) | Any | Production | Pressing Enter within about a tenth of a second of typing a search term does not step to the next match | Low |
 
 ## Monitored issues
 
@@ -740,6 +742,38 @@ effects still work. Read the grab holder with a debugger before killing the proc
   4.6.9) since 2026-12-18. On 2026-12-20 the operator tried several times to bring the freeze on
   and could not; nothing logged. Not recorded which running copy was tried: a 1.1.1 without the
   fix was open beside it.
+
+## O. In some themes every find match in a table cell looks like the current one
+
+**Severity**: Low (colour only; the counter and stepping are right).
+
+**Observed** (2026-12-21, 1.3.0, Linux/Xvfb, 3 of 3): in Synthwave, with a body match current,
+another match inside a table cell is solid `(255,60,175)` beside the current match's
+`(255,47,146)`. Terminal also paints the cell solid, but in a distinct colour. The System
+theme is right. Not looked for on macOS or Windows; the code is shared.
+
+**Cause** (read, not tested by a change): `find::cell_hl_all` takes the theme colour through
+`u16_triple`, which has no alpha, where body text keeps it. The code predates v1.0.0.
+
+**Fix**: carry the alpha to the cell as a Pango background-alpha attribute, and test that a
+cell and body text paint the same wash for a theme whose colour is translucent.
+
+## P. Enter pressed right after typing a search term is lost
+
+**Severity**: Low (press Enter again; the counter and the highlight always agree).
+
+**Observed** (2026-12-21, 1.3.0, Linux/Xvfb, synthetic keys): on a settled document, Enter
+5 ms after the last letter did nothing, 10 of 10; at 300 ms every step landed, 10 of 10. On a
+small document it was lost at 5, 50 and 100 ms and honoured at 200 ms, 5 of 5 each. This
+falls short of the find-stepping rubric. Not tried on macOS or Windows.
+
+**Second, separate loss**: with Find opened about a second after switching a large document
+to Edit, one step in three was lost in 3 of 10 runs even at 300 ms. Cause unknown.
+
+**Suspected**, not measured: the search entry reports a change after a short delay, so Enter
+arrives before the new term is searched for.
+
+**Fix**: have Enter apply a pending change of term before it steps.
 
 ## L. The current find match in a Terminal-theme table cell is hard to read
 
