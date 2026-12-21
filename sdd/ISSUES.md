@@ -244,7 +244,7 @@ view was pinned to its last line and what the adjustment held.
 
 **Mitigation options**:
 - Find the write or read that lands before the allocation and gate it on `page_size > 0`
-  (the AP-13 guard), once the debug log has caught one.
+  (the GTK4Rs/AP-13 guard), once the debug log has caught one.
 - Re-render the preview in place on a live reload, as Split already does, instead of
   building a new view: removes the fresh-view window altogether but changes the reload
   path the Reading-Position Preservation CAM covers.
