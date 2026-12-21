@@ -577,6 +577,7 @@ pub(crate) fn apply_external_reload(window: &ApplicationWindow, content: &str) {
                     reason = "a reading-position restore: a reload re-applies the reader's place on the rebuilt preview and must not lead (Reading-Position Preservation CAM)"
                 )]
                 restore_preview_scroll_to_line_fresh(&sw, top_line);
+                log_preview_reload_settle(st.id, &sw, top_line);
             }
             rewire_copy_action(window);
         }
@@ -615,6 +616,54 @@ pub(crate) fn apply_external_reload(window: &ApplicationWindow, content: &str) {
     // A clean reload just replaced the content under the user — flag it (D13).
     super::toast::show_reload_toast(window);
 }
+/// How long after a preview-mode live reload [`log_preview_reload_settle`] reads the
+/// rebuilt view: past the restore and the first layout passes, so what it records is
+/// what the reader is left looking at.
+const RELOAD_SETTLE_PROBE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Record, at debug level, where a preview-mode live reload put the reader: the line it
+/// restored to now, and the rebuilt view's scroll range and top line once it has settled.
+/// Numbers only, never text (POLICY § Logging).
+///
+/// Evidence for an intermittent defect that could not be reproduced on demand: after a
+/// live reload a short document can show only its last line until the window is resized,
+/// which is the signature of a text view pinned to its last paragraph (GTK4Rs/AP-13,
+/// GTK4Rs/AP-263). With `RUST_LOG=scribobulate::window::reload=debug` the persistent log
+/// then says whether the top line was the last one and what the adjustment held.
+fn log_preview_reload_settle(
+    tab: crate::winstate::TabId,
+    sw: &gtk::ScrolledWindow,
+    restored_to: crate::preview::lineanchor::LineAnchor,
+) {
+    if !log::log_enabled!(log::Level::Debug) {
+        return;
+    }
+    log::debug!(
+        "tab {tab}: preview reload restoring to line {}",
+        restored_to.line()
+    );
+    let sw = sw.downgrade();
+    gtk::glib::timeout_add_local_once(RELOAD_SETTLE_PROBE, move || {
+        let Some(sw) = sw.upgrade() else { return };
+        let Some(view) = sw.child().and_then(|c| c.downcast::<gtk::TextView>().ok()) else {
+            return;
+        };
+        let adj = sw.vadjustment();
+        let top = crate::preview::lineanchor::viewport_anchor(&view).line();
+        log::debug!(
+            "tab {tab}: preview reload settled: top line {top} of {}, value {:.1}, \
+             upper {:.1}, page {:.1}, view {}x{}, mapped {}",
+            view.buffer().line_count(),
+            adj.value(),
+            adj.upper(),
+            adj.page_size(),
+            view.width(),
+            view.height(),
+            view.is_mapped(),
+        );
+    });
+}
+
 /// GTK-object integration tests (POLICY.md §Testing "GTK-object integration
 /// tests"). Unlike every other test in the crate, these construct a real
 /// `gtk::Application` + `ApplicationWindow` — they need a live GDK display

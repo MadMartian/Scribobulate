@@ -60,6 +60,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
+| [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Linux | Production | After a live reload in preview mode the preview sometimes shows only the document's last line, the rest blank, until the window is resized or the view mode is switched; the text itself is loaded correctly. Intermittent | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
 | [D](#d-showing-a-window-can-crash-the-app-while-gtk-is-dropping-an-unused-icon) | Any | Upstream | A window shown at the moment GTK's icon cache drops an icon it needs can crash the app; never reported from use, only from the test suite | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
@@ -199,6 +200,57 @@ triple-click-line, keyboard selection and PRIMARY ownership — all of which GTK
 free today, as the probe's control demonstrates — to un-break a minor limitation
 nobody has asked for. It would be a deliberate project chosen on product grounds, not an
 increment, and it should not be started from this entry.
+
+## A. After a live reload the preview can show only the document's last line
+
+**Severity**: Medium (reads as the document having been emptied; nothing is lost, and a
+resize or a view-mode switch restores it).
+
+**Observed** (2026-12-21, operator, Linux X11/KDE, installed 1.3.0, `--instance Coding`):
+`gtk-ticket.draft.md` (about 1.9 KB, short enough to fit the pane without scrolling) open
+in **preview** mode at 150% zoom, Candy theme, window on screen. An external rewrite of
+one line (a coding agent's edit tool, and later `sed -i`; both replace the file by
+rename) live-reloads it, and the preview visibly drops to the last line alone, the rest
+blank. Seen four times in one evening; the operator reproduced it with `sed`, unreliably.
+Shrinking the window, or switching to Split, restores the whole page at once. Switching
+mode reads nothing from disk, so the loaded text was correct and only the rebuilt preview
+was wrong.
+
+**Logged**: each occurrence is a single `applying external reload` of the right byte count
+(1911-1913 bytes); no second, partial read. The only GTK output is the usual `GtkGizmo
+(slider) reported min width -2` pair after every reload.
+
+**Not reproduced** (2026-12-21, Sonnet sub-agent, Xvfb with no window manager, 1280x1000,
+debug build): about 250 rename rewrites across rapid bursts, a background tab, a save from
+Split first, a scrolled document and a fitting one. Every reload restored to the right
+line and the adjustment stayed sane. Not tried there: a real compositor, the operator's
+window size, a focused window under KWin.
+
+**Suspected**, not measured: in preview mode a live reload builds a brand-new preview
+(`window::reload::apply_external_reload`, `ViewMode::Preview`) and restores the reading
+position onto it. A `GtkTextView` whose adjustment is written, or whose `line_at_y` is
+read, before it has an allocation pins to its last paragraph and does not come back
+(GTK4Rs/AP-13, GTK4Rs/AP-263); on a page that fits there is no scroll left to undo it, and
+a resize forces the fresh layout that does. Which write or read does it, and why only
+sometimes, is unknown. One candidate: `CodePreviewView::wire_scroll_position_tracking`
+records `restore_target` from a raw `line_at_y` on any `value-changed` while
+`user_scrolling` is set.
+
+**Diagnostics**: with `RUST_LOG` admitting `scribobulate::window::reload=debug`, every
+preview-mode live reload logs the line it restored to and, a second later, the top line,
+line count, adjustment value/upper/page and the view's size
+(`window::reload::log_preview_reload_settle`). A recurrence with that on says whether the
+view was pinned to its last line and what the adjustment held.
+
+**Mitigation options**:
+- Find the write or read that lands before the allocation and gate it on `page_size > 0`
+  (the AP-13 guard), once the debug log has caught one.
+- Re-render the preview in place on a live reload, as Split already does, instead of
+  building a new view: removes the fresh-view window altogether but changes the reload
+  path the Reading-Position Preservation CAM covers.
+- Accept: resize or switch modes when it happens.
+
+macOS and Windows have not been checked.
 
 ## B. Every native file chooser invocation grows RSS on macOS
 
