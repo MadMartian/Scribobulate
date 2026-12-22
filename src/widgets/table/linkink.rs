@@ -287,7 +287,10 @@ fn probe_ink(parent: &gtk::Widget, chain: &[gtk::Widget]) -> gtk::gdk::RGBA {
         node.set_state_flags(flags, true);
         above = node;
     }
-    let ink = above.style_context().color();
+    let mut ink = above.style_context().color();
+    // Invisible in a text view while the find bar is open (`preview::css`), where the text
+    // beneath shows instead; a cell has no text beneath.
+    ink.set_alpha(1.0);
     for node in chain.iter().rev() {
         node.unparent();
     }

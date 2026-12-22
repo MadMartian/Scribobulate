@@ -283,8 +283,9 @@ More: [`packaging/macos/README.md`](packaging/macos/README.md).
 Download `Scribobulate-<version>-x64-setup.exe` from the
 [latest release](https://github.com/MadMartian/Scribobulate/releases/latest) (Windows 10
 or later, x64) and run it. It is not signed, so SmartScreen warns first: **More info ▸
-Run anyway**. It installs for your account only and needs no administrator rights,
-unless Windows lacks the current Visual C++ runtime, which it then installs.
+Run anyway**. The first time, it asks whether to install for you only or for all users.
+Installing for you only needs no administrator rights, unless Windows lacks the current
+Visual C++ runtime, which it then installs.
 
 Or build from source. The GTK runtime comes from
 [gvsbuild](https://github.com/wingtk/gvsbuild), built once per machine; after

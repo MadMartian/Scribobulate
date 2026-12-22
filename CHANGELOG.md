@@ -5,7 +5,7 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
-## v1.3.0 — 2026-12-21
+## v1.3.0 — 2026-12-22
 
 A feature release: spell checking in the editor, and a Find that shows you where the
 match is and leaves your selection alone. Shortcuts are given in their Linux and

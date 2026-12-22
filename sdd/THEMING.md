@@ -562,12 +562,14 @@ page the reading theme does not own.
 > differently over one fill: GTK 4.6's Adwaita gives a label's selection white text on
 > the same pale fill the body's dark selected text sits on (~1.5:1).
 
-**While the find bar is open the fill is see-through** and the ink returns to the page's
-own, in both panes and in cells, because GTK draws no highlight under an opaque selection
-and the matches inside it would vanish (TDD 11.24). The static sheet has the rule for the
+**While the find bar is open the fill is see-through**, in both panes and in cells, because
+GTK draws no highlight under an opaque selection and the matches inside it would vanish
+(TDD 11.24). The static sheet has the rule for the
 editor and an unthemed page, and the generated one for a themed page, from `selection_bg`.
-Limit: GTK draws all selected text in the selection node's one ink, so on a dark page a
-match inside the selection has the page's pale ink on its highlight, never an ink of its own.
+GTK draws a text view's selected text a second time in the selection node's one ink, over
+the text in its own colours; while finding, that ink is all but transparent, so prose, links
+and matches show through the tint in the colours they have outside it. A cell's text keeps
+the page's ink, and its current match the ink its own fill needs (`cellattrs`).
 
 ### Why a key on top of a working derivation
 

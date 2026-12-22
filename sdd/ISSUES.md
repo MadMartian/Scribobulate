@@ -530,6 +530,8 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 50893536006 (`release/1.3.0`, packaging): pass
 - run 50929994869 (`bug/release-1.3.0-fixes`): pass
 - run 50946377048 (`bug/release-1.3.0-fixes`, macOS attempt 2): pass
+- run 50958420272 (`release/1.3.0`, macOS attempt 2): pass
+- run 50969093417 (`release/1.3.0`, packaging): pass
 
 ## H. Folding a collapsible section that ends the document redraws the whole page
 
@@ -677,6 +679,8 @@ shows `gtk_icon_paintable_finalize` on a loader thread during a case.
 - run 50893536006 (`release/1.3.0`, packaging): pass
 - run 50929994869 (`bug/release-1.3.0-fixes`): pass
 - run 50946377048 (`bug/release-1.3.0-fixes`, macOS attempt 2): pass
+- run 50958420272 (`release/1.3.0`, macOS attempt 2): pass
+- run 50969093417 (`release/1.3.0`, packaging): pass
 
 ## L. Pixel Quest's ordinary find matches almost vanish inside a selection
 
@@ -794,7 +798,8 @@ outside presses ourselves (more code, loses the popover's grab).
 
 **Observed** (2026-12-21, Linux/Xvfb in System; `mac` seat in System, Sepia and Pixel Quest): in
 System an ordinary match is `#B2B76D` in body text and `#F6D32D` in a cell, the current one
-`#B87C50` and `#FF7800`. With nothing selected they agree.
+`#B87C50` and `#FF7800`. With nothing selected they agree. The selection's tint has since been
+made lighter, so the body figures are now closer to the cell's; the difference remains.
 
 **Suspected**, not tested: the text view draws its selection over a tag's background, and a cell
 draws its wash over the selection.

@@ -38,11 +38,15 @@ pub(crate) fn css() -> &'static str {
      /* Base conflict toast — likewise recoloured by `theme_css` under a reading theme. */
      /* While the find bar is open the selection is see-through, in both panes and in the
         table cells: GTK draws no tag or attribute background under an opaque one, so the
-        matches inside it would vanish (TDD 11.24). The ink goes back to the page's own,
-        because the selection's was chosen against the solid fill. */
+        matches inside it would vanish (TDD 11.24). GTK draws a text view's selected text
+        a second time, all in the selection's one ink, over the text in its own colours;
+        that second drawing is made invisible, so a match keeps the ink its fill needs.
+        Not fully transparent: GTK reads an alpha of 0 as unset, which is opaque. A cell's
+        text is inked by `widgets::table::linkink`, so its rule keeps the page's ink. */
      window.scrib-finding textview > text selection,
      window.scrib-finding .cell selection {
-         background-color: alpha(@theme_selected_bg_color, 0.35); color: inherit; }
+         background-color: alpha(@theme_selected_bg_color, 0.25); color: inherit; }
+     window.scrib-finding textview > text selection { color: alpha(currentColor, 0.01); }
      .conflict-toast { border-radius: 10px; padding: 10px 16px;
                        background-color: mix(@theme_bg_color, @theme_selected_bg_color, 0.10);
                        border: 1px solid alpha(@theme_fg_color, 0.20); }
@@ -182,14 +186,18 @@ pub(crate) fn css() -> &'static str {
 use crate::palette::{to_hex_opaque, Palette};
 use crate::theme::Theme;
 
+/// How solid the selection's fill is while the find bar is open. The static sheet states
+/// the same number.
+const FINDING_SELECTION_ALPHA: f32 = 0.25;
+
+/// The ink of a text view's selected text while the find bar is open: not seen, so the text
+/// beneath shows in its own colours. The static sheet says why it is not 0.
+const UNDRAWN_INK_ALPHA: f32 = 0.01;
+
 /// An `rgba(r,g,b,a)` literal — for the few surfaces that must stay TRANSLUCENT
 /// because they overlay content (the image-selection tint sits over the image).
 /// Everywhere else the alpha is pre-composited against the page in Rust, so the
 /// generated rule carries a concrete colour and the derivation stays unit-testable.
-/// How solid the selection's fill is while the find bar is open. The static sheet states
-/// the same number.
-const FINDING_SELECTION_ALPHA: f32 = 0.35;
-
 fn rgba_css(c: gtk::gdk::RGBA, alpha: f32) -> String {
     format!(
         "rgba({},{},{},{alpha})",
@@ -356,6 +364,10 @@ pub(crate) fn theme_css(theme: &Theme, palette: &Palette) -> String {
              {{ background-color: {}; color: {}; }}\n",
             rgba_css(palette.selection_bg, FINDING_SELECTION_ALPHA),
             to_hex_opaque(palette.body_fg)
+        ));
+        out.push_str(&format!(
+            "window.scrib-finding textview.scrib-preview > text selection {{ color: {}; }}\n",
+            rgba_css(palette.body_fg, UNDRAWN_INK_ALPHA)
         ));
     }
 
@@ -876,6 +888,36 @@ mod tests {
             !s.contains("scribtable .cell selection"),
             "System must not emit a cell-selection rule (the body doesn't either):\n{s}"
         );
+    }
+
+    /// TDD 11.24: with the find bar open the selection is a tint over the text, so what is
+    /// under it is read through it. Every theme's prose and matches stay readable.
+    #[test]
+    fn text_stays_readable_through_the_selection_while_finding() {
+        use crate::palette::{contrast, ink_on, over};
+        let themes = crate::theme::themes();
+        for crate::theme::ChooserEntry { id, .. } in themes.chooser_list() {
+            let theme = themes.resolve(&id);
+            let Some(page) = theme.background else {
+                continue; // The desktop's own colours.
+            };
+            let palette = Palette::for_theme(&theme);
+            let mut tint = palette.selection_bg;
+            tint.set_alpha(super::FINDING_SELECTION_ALPHA);
+            let read = |fill, ink| contrast(over(over(page, fill), tint), over(ink, tint));
+            let current = theme.find_hl_current_color.rgba();
+            let prose = read(page, palette.body_fg);
+            assert!(prose >= 4.5, "{id}: prose {prose:.2}");
+            for (what, ratio) in [
+                ("the current match", read(current, ink_on(current))),
+                (
+                    "another match",
+                    read(theme.find_hl_all_color.rgba(), palette.body_fg),
+                ),
+            ] {
+                assert!(ratio >= 3.0, "{id}: {what} {ratio:.2}");
+            }
+        }
     }
 
     /// A cell's ink is STATED, from the same key and under the same condition as the
