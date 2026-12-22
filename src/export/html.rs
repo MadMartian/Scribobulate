@@ -1825,6 +1825,30 @@ mod html_sink_tests {
         );
     }
 
+    /// TDD 2.26g — an image or an anchor beside a disclosure's tags is on the side of them
+    /// the document wrote it, so a reader who opens nothing still sees what is outside.
+    #[test]
+    fn what_touches_a_disclosures_tags_stays_on_its_own_side_in_the_artefact() {
+        let out = html_of(concat!(
+            "<details>\n<summary>S</summary>\n<a id=\"in\"></a>\n\n",
+            "BODY\n\n</details>\n<a id=\"out\"></a>\n<img src=\"none.png\">\n\nend\n",
+        ));
+        let at = |needle: &str| {
+            assert_eq!(out.matches(needle).count(), 1, "{needle}: {out}");
+            out.find(needle)
+        };
+        let order = [
+            at("<details>"),
+            at("id=\"in\""),
+            at("BODY"),
+            at("</details>"),
+            at("id=\"out\""),
+            at("title=\"Image not found"),
+            at("end</p>"),
+        ];
+        assert!(order.is_sorted(), "{order:?}: {out}");
+    }
+
     /// TDD 2.17b — the artefact's ids answer as the preview's resolver does. A shadowed
     /// `id` left in would come first and capture the fragment.
     #[test]

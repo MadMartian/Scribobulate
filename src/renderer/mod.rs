@@ -50,6 +50,7 @@ mod emit;
 mod end;
 mod events;
 pub(crate) mod frontmatter;
+pub(crate) mod htmlblock;
 pub(crate) mod image;
 pub(crate) mod itemsplit;
 mod normalize;
@@ -623,12 +624,24 @@ pub(crate) struct Renderer {
     /// start/end). Rendered at `TagEnd::HtmlBlock` as a `<picture>`/`<img>` image if
     /// it parses to one, else dropped (sanitize-by-omission). See ScrAP-147.
     html_acc: String,
+    /// Where each of those lines sits in the source.
+    html_lines: disclosure::LineSources,
+    /// What the last raw-HTML block drew, divided among the disclosures in it. See
+    /// [`Self::take_html_claims`].
+    html_claims: Vec<disclosure::HtmlClaim>,
+    /// Which of its named anchors are on the page, among what it showed. See
+    /// [`Self::take_html_marks`].
+    html_marks: Vec<crate::anchors::HtmlMark<i32>>,
+    /// The disclosure this render is writing the region of, when it is a region render
+    /// ([`Self::seed`]). The region ends at that block's `</details>`, which can be in the
+    /// middle of an event.
+    region_key: Option<crate::fold::FoldKey>,
     /// True while accumulating a raw HTML block (between `Tag::HtmlBlock` start/end).
     in_html_block: bool,
     /// `Some(candidates)` while inside a raw-HTML `<picture>` — the ordered image
     /// candidates gathered from its `<source>`/`<img>` tags, carried ACROSS events
     /// (a single-line `<picture>` arrives as separate `Event::InlineHtml` events).
-    /// Closed and rendered at `</picture>` or its container's end (`start::feed_html`
+    /// Closed and rendered at `</picture>` or its container's end (`start::feed_image_tag`
     /// / `flush_open_picture`). See ScrAP-147.
     picture_open: Option<Vec<String>>,
     /// The declared `width`/`height` of the `<img>` whose candidate renders next (or, in
@@ -712,8 +725,8 @@ pub(crate) struct DisclosureFrame {
     ///
     /// Distinct from [`Self::key`] since two `<details>` can share a block, and both
     /// are needed: the key identifies the disclosure, the block start identifies the
-    /// EVENT it was written in — which is what `sourcemap` matches a node on, and what
-    /// the pre-scan's cross-check compares.
+    /// EVENT it was written in, which says whether a block nested in this one was opened
+    /// by the same event.
     pub block_start: usize,
     /// The summary label, once `<summary>` has supplied one. `None` until then, which
     /// is what lets the renderer apply the default label for a disclosure that never
@@ -747,9 +760,9 @@ pub(crate) struct DisclosureFrame {
     /// `</summary>`, or at the end of the fragment for a `<details>` that never
     /// carries one (rubric 2.26d).
     pub emitted: bool,
-    /// Has this frame written LITERAL text of its own — i.e. is this an UNSPACED
-    /// disclosure? See [`DisclosureExtent::spliceable`], which it decides.
-    pub wrote_literal: bool,
+    /// Did the raw-HTML event that OPENED this block write part of its BODY too — literal
+    /// text (an UNSPACED disclosure), an image, or another disclosure? See [`DisclosureExtent::spliceable`], which it decides.
+    pub body_in_opening_event: bool,
     /// Buffer char offset of this block's summary line, once written.
     ///
     /// **The visible place everything inside a collapsed block is reached at.** A
@@ -835,6 +848,10 @@ pub(crate) struct DisclosureExtent {
     ///
     /// The full re-render is correct there and costs one render of a document that by
     /// construction contains a malformed shape — not a hot path. ScrAP-340.
+    ///
+    /// **False too for a block whose opening event also holds an image of its body, or opens
+    /// one nested inside it**: the image, or the nested summary line, is part of this body,
+    /// and that same event writes it.
     pub spliceable: bool,
 }
 
@@ -929,10 +946,6 @@ pub(crate) struct CollapsedSite {
     /// Buffer char offset of the OUTERMOST block's summary line — the only position
     /// in the buffer any of this content owns, and the nearest one a reader can see.
     pub summary_offset: i32,
-    /// Source offset of the raw-HTML BLOCK the outermost collapsed disclosure was
-    /// written in — which is the offset a `sourcemap` node carries, and is not the
-    /// disclosure's own key when two share a block.
-    pub block_start: usize,
 }
 
 /// A [`Renderer`]'s inter-block state, captured mid-walk at the exact point it
@@ -1077,6 +1090,7 @@ impl Renderer {
     /// immediately after construction and before [`Self::write_at`].
     pub(crate) fn seed(&mut self, seed: RegionSeed) {
         self.inter = seed.0;
+        self.region_key = self.inter.disclosure_stack.last().map(|frame| frame.key);
     }
 
     /// Is this renderer currently anywhere inside the disclosure `key` names —
@@ -1263,7 +1277,6 @@ impl Renderer {
     pub(crate) fn collapsed_site(&self) -> Option<CollapsedSite> {
         let outermost = self.inter.disclosure_stack.iter().find(|f| f.collapsed)?;
         Some(CollapsedSite {
-            block_start: outermost.block_start,
             chain: self
                 .inter
                 .disclosure_stack
@@ -1274,6 +1287,21 @@ impl Renderer {
             summary_offset: outermost.summary_offset,
         })
     }
+
+    /// The last raw-HTML block's claims, taken by the walk that builds the source map —
+    /// straight after the block's `End` event, before another can replace them.
+    pub(crate) fn take_html_claims(&mut self) -> Vec<disclosure::HtmlClaim> {
+        std::mem::take(&mut self.html_claims)
+    }
+
+    /// The last raw-HTML block's named anchors that are on the page, in order with
+    /// whatever else it showed, for `anchors::NamedAnchorWalk::html_block`. Decided here
+    /// because one block can hold both sides of a closed disclosure's tags, and only the
+    /// renderer knows which side it is on. Taken like [`Self::take_html_claims`].
+    pub(crate) fn take_html_marks(&mut self) -> Vec<crate::anchors::HtmlMark<i32>> {
+        std::mem::take(&mut self.html_marks)
+    }
+
     /// A parser construct this renderer deliberately renders as nothing, announced
     /// rather than dropped in silence.
     ///
@@ -1354,6 +1382,10 @@ impl Renderer {
             image_alt_depth: 0,
             image_tints: Vec::new(),
             html_acc: String::new(),
+            html_lines: disclosure::LineSources::default(),
+            html_claims: Vec::new(),
+            html_marks: Vec::new(),
+            region_key: None,
             in_html_block: false,
             picture_open: None,
             declared_size: None,

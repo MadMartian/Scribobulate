@@ -25,6 +25,10 @@ pub(crate) mod win32;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 
+// Answers a GTK defect on the two backends where a surface can let a press through.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) mod tooltipinput;
+
 // X11 is a display backend rather than an OS, but it is gated here for the same reason:
 // a platform whose GTK has no X11 backend must compile none of it.
 #[cfg(all(unix, not(target_os = "macos")))]

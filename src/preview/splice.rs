@@ -245,7 +245,7 @@ pub(super) enum SpliceRefusal {
 ///
 /// [`SpliceRefusal::Untouched`] when `key` has no recorded extent in `old_extents`
 /// (nothing was drawn for it last render — an ancestor was collapsed, or it was never
-/// emitted), when its body is unspliceable literal text, when the recorded extent is
+/// emitted), when its opening event wrote part of its body, when the recorded extent is
 /// not a range inside `buf`, or when PASS A's own walk does not draw it either — every
 /// one of those decided BEFORE the delete at [`SpliceRefusal::Untouched`]'s promise.
 ///
@@ -271,12 +271,13 @@ pub(super) fn splice(
         return Err(SpliceRefusal::Untouched);
     };
     // An UNSPACED disclosure's body is literal text inside its own opening raw-HTML
-    // event, which a region walk seeded BELOW that event can never write — so the
-    // splice would delete the body and put nothing back. Refused here, before the
-    // buffer is touched, and the caller's full re-render renders it correctly.
+    // event, and an image or a nested block can stand there too. A region walk seeded
+    // BELOW that event can never write any of them — so the splice would delete the body
+    // and put less back. Refused here, before the buffer is touched, and the caller's
+    // full re-render renders it correctly.
     if !old_extent.spliceable {
         log::debug!(
-            "preview::splice: refusing key {key:?} — its body is literal text inside the \
+            "preview::splice: refusing key {key:?} — part of its body was written by its \
              opening raw-HTML block, which a region render cannot reproduce; falling back \
              to a full re-render"
         );

@@ -188,3 +188,20 @@ fn an_anchor_does_not_disturb_github_numbering() {
     assert_eq!(anchors.resolve("same-1"), Some(("same-1", 1)));
     assert_eq!(anchors.resolve("a"), Some(("same", 0)));
 }
+
+/// A disclosure's closing tag, or an image, ABOVE an anchor in the same raw-HTML block is
+/// not between it and the heading below; the same thing under the anchor is.
+#[test]
+fn what_shares_an_anchors_block_counts_only_where_it_sits() {
+    let closes = "<details>\n<summary>S</summary>\n\nb\n\n</details>\n<a id=\"f\"></a>\n\n# H\n";
+    assert!(is_attached(closes, "f", 0));
+    assert!(is_attached(
+        "<img src=\"a.png\">\n<a id=\"f\"></a>\n\n# H\n",
+        "f",
+        0
+    ));
+    assert!(is_bare(
+        "<a id=\"f\"></a>\n<details>\n<summary>S</summary>\n\nb\n\n</details>\n\n# H\n",
+        "f"
+    ));
+}

@@ -153,7 +153,7 @@ fn splice_failures(name: &str, md: &str) -> Vec<String> {
     failures
 }
 
-fn assert_every_toggle_splices(cases: &[(&str, &str)]) {
+pub(super) fn assert_every_toggle_splices(cases: &[(&str, &str)]) {
     let failures: Vec<String> = cases
         .iter()
         .flat_map(|(name, md)| splice_failures(name, md))

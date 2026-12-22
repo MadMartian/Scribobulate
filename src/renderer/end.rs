@@ -348,7 +348,7 @@ impl Renderer {
             // The raw HTML block is complete: feed its accumulated body (block HTML
             // arrives line-by-line in `html_acc`, events.rs) through the scanner,
             // rendering any `<picture>`/`<img>` images, else dropped (sanitize by
-            // omission). Flush a `<picture>` left open by a malformed/unclosed block.
+            // omission), and flushing a `<picture>` a malformed block left open.
             // See ScrAP-147 / TDD 2.23.
             // TOTAL, not guarded, for the reason `events.rs`'s twin gives — and here
             // a failed guard was worse than a dropped event: it left `in_html_block`
@@ -359,7 +359,6 @@ impl Renderer {
                     self.in_html_block = false;
                     let html = std::mem::take(&mut self.html_acc);
                     self.feed_html_block(&html);
-                    self.flush_open_picture();
                 } else {
                     self.dropped_construct("an HTML-block close with no open block");
                 }

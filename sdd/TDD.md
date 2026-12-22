@@ -10,7 +10,7 @@
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.30 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.45 |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.46 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
 | 11 | Find & replace | 11.1 – 11.25 |
 | 12 | Document outline | 12.1 – 12.29 |
@@ -1870,6 +1870,11 @@
 - **When** the application looks at the clipboard
 - **Then** it carries on, with nothing offered to paste
 
+### 9.46 A press on a tooltip acts on what it covers
+- **Given** a tooltip is showing
+- **When** the reader presses on it
+- **Then** the press acts on what the tooltip covers and the application carries on
+
 ## 10. Markdown formatting commands
 
 > The Format menu, its toolbar section, and the caret overlay all drive one
@@ -3541,6 +3546,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **When** it is rendered under each installed theme
 - **Then** both remain clearly visible against that theme's page — no near-invisible pale wash on a cream page
 - **And** the text of every find match is readable on its highlight, whatever colour that text has elsewhere, on a light and a dark desktop alike; a match in a selection stays visible and readable too
+- **And** a find match stands out from whatever it is drawn on, not only from the page: a heading's band, a table's header, a quote, code, a disclosure's summary
 
 ### 18.6 A highlight looks the same in a table cell as in prose
 - **Given** an annotated or found term appearing both in body prose and inside a table cell

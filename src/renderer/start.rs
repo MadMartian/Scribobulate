@@ -3,12 +3,17 @@
 //! image safety gate + anchored-picture (or broken-image placeholder) build.
 
 use super::blockspacing;
+use super::disclosure::DetailsTag;
+use super::htmlblock::HtmlItem;
 use super::image::image_placeholder_tooltip;
+use super::picture::ImgTag;
 use super::{Renderer, TableState, DEFAULT_SUMMARY_LABEL};
+use crate::anchors::HtmlMark;
 pub(crate) use crate::imagecache::{load_texture, LoadedImage};
 use crate::links::resolve_image;
 use gtk::prelude::*;
 use pulldown_cmark::{CodeBlockKind, Tag};
+use std::ops::ControlFlow;
 
 impl Renderer {
     /// Write whatever separator `kind` needs before its own content.
@@ -227,7 +232,7 @@ impl Renderer {
                 // safety gate, load a texture (native GdkTexture → gdk-pixbuf loader
                 // fallback), and anchor the picture or a broken-image placeholder. The
                 // exact same machinery serves a raw-HTML `<picture>`/`<img>` —
-                // see `feed_html`/`render_image_slot` (ScrAP-147).
+                // see `feed_image_tag`/`render_image_slot` (ScrAP-147).
                 //
                 // UNLESS this image is itself inside another image's ALT TEXT
                 // (`![![i](a.png) tail](b.png)`), where it is not an image at all:
@@ -265,10 +270,11 @@ impl Renderer {
                 // Begin accumulating a raw HTML block. pulldown-cmark emits its body
                 // line-by-line as `Event::Html` events between this and `TagEnd::HtmlBlock`
                 // (events.rs appends them to `html_acc`); the block is fed through the
-                // image scanner — rendering any `<picture>`/`<img>`, else dropped — when
-                // it closes (end.rs → `feed_html`). See ScrAP-147.
+                // HTML scanner — rendering any `<picture>`/`<img>`, else dropped — when
+                // it closes (end.rs → `feed_html_block`). See ScrAP-147.
                 self.in_html_block = true;
                 self.html_acc.clear();
+                self.html_lines.clear();
             }
 
             // Inert BY OPTION — `normalize::md_options` enables neither FOOTNOTES,
@@ -284,21 +290,61 @@ impl Renderer {
         }
     }
 
-    /// Feed a raw-HTML fragment (a whole accumulated block, or one inline tag)
-    /// through the image scanner, replaying its [`ImgTag`](super::picture::ImgTag)
-    /// stream against the `<picture>` grouping state carried on `self` ACROSS events.
-    /// A `<picture>` collects its `<source>`/`<img>` candidates (first decodable wins
-    /// at `</picture>`); each ungrouped `<img>`/`<source>` renders immediately as its
-    /// own image. A fragment with no `<source>`/`<img>` renders NOTHING — all other
-    /// raw HTML stays sanitized by omission (ScrAP-147 / TDD 2.23).
+    /// Replay one whole raw-HTML block — its images, its disclosure tags and text, and its
+    /// named anchors — **in the order the document wrote them** (`super::htmlblock`). A
+    /// block can hold a closed disclosure's `</details>`, so whether an item is on the page
+    /// depends on which tags came before it. All other raw HTML renders NOTHING: it stays
+    /// sanitized by omission (ScrAP-147 / TDD 2.23).
     ///
-    /// The grouping MUST persist across events: a single-line `<picture>…</picture>`
-    /// is not a CommonMark HTML block, so pulldown-cmark emits its tags as separate
-    /// `Event::InlineHtml` events — grouping within one call would lose the fallback.
-    /// `flush_open_picture` closes a still-open group at the end of its container.
+    /// Leaves the block's [`HtmlClaim`](super::disclosure::HtmlClaim)s behind for
+    /// [`Renderer::take_html_claims`] and its anchors for [`Renderer::take_html_marks`].
     pub(super) fn feed_html_block(&mut self, html: &str) {
-        self.feed_picture_html(html);
-        self.feed_disclosure_html(html);
+        let mut cuts = super::disclosure::EventCuts::new(self.end_offset(), self.hidden_by());
+        self.html_marks.clear();
+        if self.replay_html_block(html, &mut cuts).is_continue() {
+            // A `<details>` with no `<summary>` still gets its line, with the default
+            // label — the affordance must exist wherever the construct does, or the
+            // rendering is lossy with respect to the source (rubric 2.26d).
+            self.emit_pending_summary();
+        }
+        self.flush_open_picture();
+        self.html_claims = cuts.finish(html, &self.html_lines, &self.event_src, self.end_offset());
+    }
+
+    /// [`Self::feed_html_block`]'s loop. Breaks where a region render ends, which can be in
+    /// the middle of the block.
+    fn replay_html_block(
+        &mut self,
+        html: &str,
+        cuts: &mut super::disclosure::EventCuts,
+    ) -> ControlFlow<()> {
+        let items = super::htmlblock::scan_html_block(html);
+        let mut rest = items.as_slice();
+        while let Some((placed, after)) = rest.split_first() {
+            rest = after;
+            match &placed.item {
+                HtmlItem::Anchor(name) => {
+                    if !self.body_is_hidden() {
+                        self.html_marks
+                            .push(HtmlMark::Named(name.clone(), self.end_offset()));
+                    }
+                }
+                HtmlItem::Image(tag) => {
+                    self.html_marks.push(HtmlMark::Shown);
+                    self.feed_image_tag(tag);
+                }
+                HtmlItem::Disclosure(tag) => {
+                    self.html_marks.push(HtmlMark::Shown);
+                    // A `<picture>` belongs to one side of a tag: what it collected so far
+                    // is drawn, or hidden, there.
+                    if !matches!(tag, DetailsTag::Text { .. }) {
+                        self.flush_open_picture();
+                    }
+                    self.feed_details_tag(tag, placed.end, rest, cuts)?;
+                }
+            }
+        }
+        ControlFlow::Continue(())
     }
 
     /// The INLINE half: an `Event::InlineHtml` carries a tag sitting mid-paragraph,
@@ -318,121 +364,151 @@ impl Renderer {
     /// rubric-2.26d case is a whole unspaced construct arriving as ONE raw-HTML block,
     /// which an inline event by definition is not.
     pub(super) fn feed_inline_html(&mut self, html: &str) {
-        self.feed_picture_html(html);
-    }
-
-    fn feed_picture_html(&mut self, html: &str) {
-        use super::picture::ImgTag;
         for tag in super::picture::scan_image_tags(html) {
-            match tag {
-                // A new `<picture>`: flush any still-open one first (malformed nesting).
-                ImgTag::PictureOpen => {
-                    self.flush_open_picture();
-                    self.picture_open = Some(Vec::new());
-                }
-                ImgTag::PictureClose => self.flush_open_picture(),
-                ImgTag::Declared(size) => self.declared_size = Some(size),
-                ImgTag::Candidate(src) => match &mut self.picture_open {
-                    Some(group) => group.push(src),
-                    None => self.render_image_slot(&[src]),
-                },
-            }
+            self.feed_image_tag(&tag);
         }
     }
 
-    /// Replay the disclosure tag stream against the renderer's `disclosure_stack`.
+    /// Apply one image tag to the `<picture>` grouping state carried on `self` ACROSS
+    /// events. A `<picture>` collects its `<source>`/`<img>` candidates (first decodable
+    /// wins at `</picture>`); each ungrouped `<img>`/`<source>` renders immediately as its
+    /// own image.
     ///
-    /// Separate from the `<picture>` replay above rather than interleaved with it:
-    /// the two constructs share a fragment but nothing else, and one loop handling
-    /// both would make each one's state machine harder to read than either is alone.
-    /// Both are driven from `feed_html` so a caller cannot reach one and miss the
-    /// other.
-    fn feed_disclosure_html(&mut self, html: &str) {
-        use super::disclosure::DetailsTag;
-        for tag in super::disclosure::scan_disclosure_tags(html) {
-            match tag {
-                DetailsTag::DetailsOpen { open, at } => {
-                    // The block's identity is where its own `<details>` TAG begins in
-                    // the SOURCE — stable across every re-render that does not change
-                    // the text, which is exactly the set of events a reader expects a
-                    // fold to survive (`crate::fold`).
-                    //
-                    // The block's offset plus the tag's offset within it, because two
-                    // `<details>` can share a block: the compact GitHub form is one
-                    // CommonMark type-6 block, and keying on the block alone gave both
-                    // siblings one identity (F-TEST-B-005). The same sum is computed
-                    // by `DisclosureSpan::fold_key`, and that the two agree is what
-                    // the cursor's cross-check below is for.
-                    let block_start = self.event_src.start;
-                    let key = crate::fold::FoldKey::from_source_offset(block_start + at);
-                    // A block the document never closes cannot fold — see
-                    // `DisclosureFrame::foldable`. Asked FIRST, and unconditionally,
-                    // because the answer comes from a cursor that must advance once
-                    // per `<details>` however this block turns out.
-                    let span_index = self.inter.disclosure_cursor.seen();
-                    let foldable = self.opening_details_is_closed(block_start);
-                    let collapsed = foldable && self.folds.is_collapsed(key, open);
-                    self.inter.disclosure_stack.push(super::DisclosureFrame {
-                        key,
-                        block_start,
-                        span_index,
-                        foldable,
-                        collapsed,
-                        label: None,
-                        in_summary: false,
-                        emitted: false,
-                        wrote_literal: false,
-                        summary_offset: 0,
-                        summary_end: 0,
-                        body_start: 0,
-                        label_end: 0,
-                    });
+    /// The grouping MUST persist across events: a single-line `<picture>…</picture>`
+    /// is not a CommonMark HTML block, so pulldown-cmark emits its tags as separate
+    /// `Event::InlineHtml` events — grouping within one call would lose the fallback.
+    /// `flush_open_picture` closes a still-open group at the end of its container.
+    fn feed_image_tag(&mut self, tag: &ImgTag) {
+        match tag {
+            // A new `<picture>`: flush any still-open one first (malformed nesting).
+            ImgTag::PictureOpen => {
+                self.flush_open_picture();
+                self.picture_open = Some(Vec::new());
+            }
+            ImgTag::PictureClose => self.flush_open_picture(),
+            ImgTag::Declared(size) => self.declared_size = Some(*size),
+            ImgTag::Candidate(src) => match &mut self.picture_open {
+                Some(group) => group.push(src.clone()),
+                None => self.render_image_slot(std::slice::from_ref(src)),
+            },
+        }
+    }
+
+    /// Apply one disclosure tag to the renderer's `disclosure_stack`. `end` is where it ends
+    /// in the block and `rest` the block's items after it. Breaks at the `</details>` a
+    /// region render ends with.
+    fn feed_details_tag(
+        &mut self,
+        tag: &DetailsTag,
+        end: usize,
+        rest: &[super::htmlblock::PlacedItem],
+        cuts: &mut super::disclosure::EventCuts,
+    ) -> ControlFlow<()> {
+        match tag {
+            &DetailsTag::DetailsOpen { open, at } => {
+                // A block nested in the event that opened its parent puts part of
+                // the parent's body in that event, as literal text would.
+                self.enter_disclosure_body();
+                // The block's identity is where its own `<details>` TAG begins in
+                // the SOURCE — stable across every re-render that does not change
+                // the text, which is exactly the set of events a reader expects a
+                // fold to survive (`crate::fold`).
+                //
+                // The block's offset plus the tag's offset within it, because two
+                // `<details>` can share a block: the compact GitHub form is one
+                // CommonMark type-6 block, and keying on the block alone gave both
+                // siblings one identity (F-TEST-B-005). The same sum is computed
+                // by `DisclosureSpan::fold_key`, and that the two agree is what
+                // the cursor's cross-check below is for.
+                let block_start = self.event_src.start;
+                let key = crate::fold::FoldKey::from_source_offset(block_start + at);
+                // A block the document never closes cannot fold — see
+                // `DisclosureFrame::foldable`. Asked FIRST, and unconditionally,
+                // because the answer comes from a cursor that must advance once
+                // per `<details>` however this block turns out.
+                let span_index = self.inter.disclosure_cursor.seen();
+                let foldable = self.opening_details_is_closed(block_start);
+                let collapsed = foldable && self.folds.is_collapsed(key, open);
+                cuts.opens(key, at, self.end_offset(), self.hidden_by());
+                self.inter.disclosure_stack.push(super::DisclosureFrame {
+                    key,
+                    block_start,
+                    span_index,
+                    foldable,
+                    collapsed,
+                    // Found now, because an image or text ahead of the `<summary>`
+                    // writes the summary line before its own tag is reached.
+                    label: super::htmlblock::label_ahead(rest).map(str::to_owned),
+                    in_summary: false,
+                    emitted: false,
+                    body_in_opening_event: false,
+                    summary_offset: 0,
+                    summary_end: 0,
+                    body_start: 0,
+                    label_end: 0,
+                });
+            }
+            DetailsTag::SummaryOpen => {
+                if let Some(frame) = self.inter.disclosure_stack.last_mut() {
+                    frame.in_summary = true;
                 }
-                DetailsTag::SummaryOpen => {
-                    if let Some(frame) = self.inter.disclosure_stack.last_mut() {
-                        frame.in_summary = true;
-                    }
+            }
+            DetailsTag::SummaryText(text) => {
+                if let Some(frame) = self.inter.disclosure_stack.last_mut() {
+                    frame.label = Some(text.clone());
                 }
-                DetailsTag::SummaryText(text) => {
-                    if let Some(frame) = self.inter.disclosure_stack.last_mut() {
-                        frame.label = Some(text);
-                    }
+            }
+            DetailsTag::SummaryClose => {
+                if let Some(frame) = self.inter.disclosure_stack.last_mut() {
+                    frame.in_summary = false;
                 }
-                DetailsTag::SummaryClose => {
-                    if let Some(frame) = self.inter.disclosure_stack.last_mut() {
-                        frame.in_summary = false;
-                    }
-                    self.emit_pending_summary();
+                self.emit_pending_summary();
+            }
+            // A literal-text run, in the frame it sits inside (rubric 2.26d, the
+            // unspaced case).
+            DetailsTag::Text { text, .. } => {
+                self.enter_disclosure_body();
+                if !self.inside_collapsed_body() {
+                    self.block_sep();
+                    self.insert(text);
                 }
-                // A literal-text run, in the frame it sits inside (rubric 2.26d, the
-                // unspaced case). The summary line is written FIRST — it is what makes
-                // `inside_collapsed_body` true, so writing the body before it would
-                // put a closed block's body on the page under a toggle that then had
-                // nothing to fold.
-                DetailsTag::Text { text, .. } => {
-                    self.emit_pending_summary();
-                    // Recorded whatever the fold state: the extent this frame produces
-                    // must say "not spliceable" in BOTH states, or the collapsed
-                    // render would offer a splice the expanded one cannot fulfil.
-                    if let Some(frame) = self.inter.disclosure_stack.last_mut() {
-                        frame.wrote_literal = true;
+            }
+            // A stray `</details>` closes nothing rather than underflowing —
+            // malformed input degrades predictably (rubric 2.26d).
+            DetailsTag::DetailsClose => {
+                self.record_disclosure_extent();
+                if let Some(closed) = self.inter.disclosure_stack.pop() {
+                    cuts.closes(end, self.end_offset(), self.hidden_by());
+                    // A region render ends here even when the event does not: what
+                    // follows is the next block's, already in the live buffer.
+                    if self.region_key == Some(closed.key) {
+                        return ControlFlow::Break(());
                     }
-                    if !self.inside_collapsed_body() {
-                        self.block_sep();
-                        self.insert(&text);
-                    }
-                }
-                // A stray `</details>` closes nothing rather than underflowing —
-                // malformed input degrades predictably (rubric 2.26d).
-                DetailsTag::DetailsClose => {
-                    self.record_disclosure_extent();
-                    self.inter.disclosure_stack.pop();
                 }
             }
         }
-        // A `<details>` with no `<summary>` still gets its line, with the default
-        // label — the affordance must exist wherever the construct does, or the
-        // rendering is lossy with respect to the source (rubric 2.26d).
+        ControlFlow::Continue(())
+    }
+
+    /// The renderer is about to write a piece of the innermost open disclosure's body.
+    ///
+    /// The summary line is written FIRST — it is what makes `inside_collapsed_body` true,
+    /// so writing the body before it would put a closed block's body on the page above a
+    /// toggle that then had nothing to fold. What the block's own `<summary>` holds is not
+    /// the body: the reader sees it whatever the block's state. A second one's is.
+    ///
+    /// Recorded whatever the fold state: the extent this frame produces must say "not
+    /// spliceable" in BOTH states, or the collapsed render would offer a splice the
+    /// expanded one cannot fulfil. Only for the event that opened the block; a later one is
+    /// inside the region, which a region render replays.
+    fn enter_disclosure_body(&mut self) {
+        let event_start = self.event_src.start;
+        match self.inter.disclosure_stack.last_mut() {
+            Some(frame) if !frame.in_summary || frame.emitted => {
+                frame.body_in_opening_event |= frame.block_start == event_start;
+            }
+            _ => return,
+        }
         self.emit_pending_summary();
     }
 
@@ -459,13 +535,13 @@ impl Renderer {
         if ancestors.iter().any(|f| f.collapsed && f.emitted) {
             return;
         }
-        let (key, summary_offset, summary_end, body_start, label_end, wrote_literal) = (
+        let (key, summary_offset, summary_end, body_start, label_end, body_in_opening_event) = (
             frame.key,
             frame.summary_offset,
             frame.summary_end,
             frame.body_start,
             frame.label_end,
-            frame.wrote_literal,
+            frame.body_in_opening_event,
         );
         let body_end = self.end_offset();
         self.disclosure_extents.push(super::DisclosureExtent {
@@ -473,7 +549,7 @@ impl Renderer {
             summary: crate::span::BufferSpan::new(summary_offset, summary_end),
             body: crate::span::BufferSpan::new(body_start, body_end),
             volatile: crate::span::BufferSpan::new(label_end, body_end),
-            spliceable: !wrote_literal,
+            spliceable: !body_in_opening_event,
         });
     }
 
@@ -492,10 +568,28 @@ impl Renderer {
     /// the events would be a second implementation of the suppression rule, free to
     /// disagree with the first.
     pub(crate) fn inside_collapsed_body(&self) -> bool {
+        self.hidden_by().is_some()
+    }
+
+    /// The outermost collapsed disclosure whose body the renderer is inside — the one
+    /// whose summary line stands on the page for everything written here.
+    fn hidden_by(&self) -> Option<crate::fold::FoldKey> {
         self.inter
             .disclosure_stack
             .iter()
-            .any(|f| f.collapsed && f.emitted)
+            .find(|f| f.collapsed && f.emitted)
+            .map(|f| f.key)
+    }
+
+    /// Would a piece of body written now be hidden? [`Self::inside_collapsed_body`], and
+    /// also between a closed block's `<details>` and the summary line it has yet to get.
+    fn body_is_hidden(&self) -> bool {
+        self.inside_collapsed_body()
+            || self
+                .inter
+                .disclosure_stack
+                .last()
+                .is_some_and(|f| f.collapsed && !f.in_summary)
     }
 
     /// Write the innermost open disclosure's summary line, if it has not been written.
@@ -692,6 +786,8 @@ impl Renderer {
         // Taken before any early return, so a size never outlives the slot it was
         // declared for and lands on the next image.
         let declared = self.declared_size.take();
+        // Ahead of the gate below, which a closed block's summary line is what arms.
+        self.enter_disclosure_body();
         // **A COLLAPSED body's images are not resolved, not fetched and not anchored.**
         // The collapse mechanism's own contract is that a hidden body's events simply
         // do not reach the buffer (`events.rs`), and raw-HTML events are exempted from

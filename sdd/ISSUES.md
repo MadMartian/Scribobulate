@@ -62,13 +62,14 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 |----|----------|-------|-------|----------|
 | [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Linux | Production | After a live reload in preview mode the preview sometimes shows only the document's last line, the rest blank, until the window is resized or the view mode is switched; the text itself is loaded correctly. Intermittent | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
-| [C](#c-two-collapsible-sections-with-no-blank-line-between-them-confuse-the-copy-map) | Any | Production | When a `<details>` block starts on the line right after another's `</details>`, a debug build panics while rendering, because the second block's toggle is missing from the map that copying reads. The effect in a release build is not measured | Low |
+| [C](#c-a-closed-collapsible-section-inside-a-block-quote-shows-no-body-preview) | Any | Production | A closed collapsible section inside a block quote shows no preview of its hidden text beside its label; Find may miss that text too, which is not tried | Low |
 | [D](#d-showing-a-window-can-crash-the-app-while-gtk-is-dropping-an-unused-icon) | Any | Upstream | A window shown at the moment GTK's icon cache drops an icon it needs can crash the app; never reported from use, only from the test suite | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
-| [H](#h-in-candy-and-terminal-an-ordinary-find-match-is-faint-on-some-surfaces) | Any | Production | An ordinary match hardly stands out on Candy's top-level heading band and on Terminal's table header; its text is readable | Low |
+| [H](#h-in-bedtime-a-find-match-on-marked-text-is-faint-inside-a-selection) | Any | Production | In Bedtime an ordinary find match on `==marked==` text is slightly faint when the match is also inside a selection | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
+| [L](#l-a-press-on-a-tooltip-may-crash-the-app-on-windows) | Windows | Upstream | GTK can crash when the mouse is pressed on a tooltip that is just hiding. Worked around on Linux, not reproduced on macOS, not yet tried on Windows | Medium |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 
 ## Monitored issues
@@ -303,17 +304,19 @@ evidence must outlive it. Do not restate its figures here; several carry caveats
 survive summarising, and the transferable lessons already have permanent homes in
 `sdd/ANTI-PATTERNS.md`.
 
-## C. Two collapsible sections with no blank line between them confuse the copy map
+## C. A closed collapsible section inside a block quote shows no body preview
 
-**Severity**: Low (not reported from use; raise it if a release build is found to lose copied text).
+**Severity**: Low (the section still opens and shows its text).
 
-**Observed** (2026-12-22, Linux, debug build, a full render): `</details>` with `<details>` on
-the next line panics in `sourcemap::debug_verify` with "anchored child ... has no source map
-node". The second block's toggle has no node. The check is compiled into debug builds only.
-What a release build does is not measured; copying across the second block is where to look.
+**Observed** (2026-12-22, Linux): a closed `<details>` in a quote shows its label with no preview
+of what it hides, unlike one outside a quote.
 
-**Fix**: give every toggle written from one raw-HTML event a node of its own, with a test on
-that shape.
+**Cause** (measured on the reduction, not traced in the running app): the body is reduced from
+the source starting at `<details>`, so the `>` before each later line is read as part of that
+raw HTML and nothing is left. Find reads hidden text through the same reduction, so it probably
+misses matches there; not tried.
+
+**Fix**: strip the container's line markers before reducing the body, and try Find on the shape.
 
 ## D. Showing a window can crash the app while GTK is dropping an unused icon
 
@@ -536,17 +539,19 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51010115818 (`master`): pass
 - run 51011407224 (`chore/bump-1.3.1`): pass
 - run 51020188283 (`master`): pass (Windows only; macOS never acquired a runner)
+- run 51035670282 (`bug/issue-batch-4`, macOS attempt 4): pass
 
-## H. In Candy and Terminal an ordinary find match is faint on some surfaces
+## H. In Bedtime a find match on marked text is faint inside a selection
 
-**Severity**: Low (two themes, one surface each; the text on the match is readable).
+**Severity**: Low (one theme, and only with three highlights on the same words).
 
-**Observed** (2026-12-22, Linux/Xvfb, drawn pixels): the largest channel difference between an
-ordinary match's fill and what is behind it is 18 of 255 on Candy's level-one heading band (14
-inside a selection) and 30 of 255 on Terminal's table header. For scale, Pixel Quest's match
-was hard to see at 29 and is plain at 58.
+**Observed** (2026-12-22, computed from the theme's colours, not read off the page): the match's
+fill differs from the mark behind it by 32 of 255 inside a selection, against a floor of 40
+(`palette::matchlook::MATCH_FILL_FLOOR`), and by 43 outside one. Terminal's clears the floor.
+Matches on marks or annotations in the other themes have not all been checked, and
+`window::find::looktests` covers neither surface.
 
-**Fix**: a `find_hl_all_color` in each theme that stands off those surfaces as well as the page.
+**Fix**: add marks and annotations to that test's document, then retune whatever fails.
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -684,6 +689,38 @@ shows `gtk_icon_paintable_finalize` on a loader thread during a case.
 - run 50996644630 (`v1.3.0` release, macOS attempt 2): pass
 - run 51010115818 (`master`): pass
 - run 51011407224 (`chore/bump-1.3.1`): pass
+- run 51035670282 (`bug/issue-batch-4`, macOS attempt 4): pass
+
+## L. A press on a tooltip may crash the app on Windows
+
+**Severity**: Medium (it ends the app; rare by hand, since the press must arrive within
+milliseconds of the pointer moving onto the tooltip). Not yet tried on Windows.
+
+**macOS** (2026-12-22, GTK 4.24.1, no workaround): 0 crashes and 0 criticals in 30 tries,
+though AppKit did hand the press to the hidden tooltip's window in all 20 that were watched.
+Whether GTK takes the grab there was not checked.
+
+**Symptom** (2026-12-22, Linux, GTK 4.6.9, before the workaround): rest the pointer until any
+tooltip shows, move onto it and press in the same instant, then drag. A release build died with
+SIGSEGV 8 times out of 8 when driven by a script.
+
+**Cause**: GTK records the hidden tooltip as the holder of the press through a bare pointer
+(`GtkPointerFocus.grab_widget`), frees the tooltip half a second later, and uses the pointer at
+the next motion or release.
+
+**Evidence that it is GTK's**: followed in a debugger with GTK's symbols, and a plain C program
+of one button with a tooltip logs `g_object_ref: assertion 'G_IS_OBJECT (object)' failed` on the
+same steps.
+
+**Upstream**: gone in current GTK, so not filed. The plain C program, pressed and dragged on X11
+(2026-12-22), logs criticals on 4.6.9, dies with SIGSEGV on 4.8.3, 4.14.5 and 4.20.4, and shows
+nothing in 8 tries each on 4.22.5 and 4.24.0. What changed was not traced. No ticket was found in
+GNOME/gtk issues and merge requests, searching "tooltip click crash", "tooltip use-after-free",
+"pointer focus grab_widget" and "implicit grab dangling".
+
+**Workaround**: `src/platform/tooltipinput.rs`, on X11 and Wayland only (Wayland not run). The plain C program is
+`probes/tooltip-press-uaf.c`.
+Windows would swallow the press instead of passing it on, so it needs another remedy if affected.
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 

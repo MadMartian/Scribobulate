@@ -10,6 +10,9 @@ mod tags;
 /// What FOLLOWS the toggled block, the end of the document included.
 mod boundary;
 
+/// Blocks whose tags share one raw-HTML event.
+mod adjacent;
+
 use crate::fold::{FoldKey, FoldState};
 use crate::span::BufferSpan;
 

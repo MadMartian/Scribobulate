@@ -8,7 +8,9 @@
 use super::{align_of, heading_level, plain_text};
 use super::{Align, Block, ExportDoc, ImageRef, ImageSource, Inline, ListItem, RenderOptions};
 use crate::links::{self, ImageResolution};
-use crate::renderer::{is_inline_tag, BlockScripts, Script};
+use crate::renderer::disclosure::DetailsTag;
+use crate::renderer::htmlblock::{label_ahead, scan_html_block, HtmlItem};
+use crate::renderer::{is_inline_tag, BlockScripts, ImgTag, Script};
 use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 use std::collections::HashSet;
 
@@ -70,52 +72,11 @@ pub(super) struct Builder<'a> {
     /// (F-AP-B-201). All three walks now scan byte-identical input.
     in_html_block: bool,
     html_acc: String,
-    /// Disclosure tags seen inside the raw-HTML block currently open, applied when
-    /// that block ENDS.
-    ///
-    /// Deferred rather than applied as each `Event::Html` line arrives, because a
-    /// `Tag::HtmlBlock` has its own frame on `self.open` for the duration; opening a
-    /// disclosure frame on top of it would have the block's own `End` pop the
-    /// disclosure instead.
-    pending_details: Vec<crate::renderer::disclosure::DetailsTag>,
     has_unembedded_remote: bool,
     /// The block-scope tight-construct table for the document being walked, so a
     /// `~~ … ~~` fence wrapping other inline markup exports struck rather than as
     /// two literal `~~` — Document Rendering CAM row 17 (exports as it renders).
     scripts: BlockScripts,
-}
-
-/// The label an UNCLOSED `<details>` renders as an ordinary line, and the index just
-/// past the tags that supplied it.
-///
-/// Scans forward only to the `</summary>` that belongs to this tag — a `<details>` or
-/// `</details>` ends the search, so an unclosed block never borrows a sibling's label.
-/// With no `<summary>` of its own it takes the same default the preview applies.
-fn unclosed_label(
-    tags: &[crate::renderer::disclosure::DetailsTag],
-    from: usize,
-) -> (String, usize) {
-    use crate::renderer::disclosure::DetailsTag;
-    let mut label = None;
-    let mut i = from;
-    while i < tags.len() {
-        match &tags[i] {
-            DetailsTag::SummaryText(text) => label = Some(text.clone()),
-            DetailsTag::SummaryClose => {
-                i += 1;
-                break;
-            }
-            DetailsTag::SummaryOpen => {}
-            DetailsTag::DetailsOpen { .. } | DetailsTag::DetailsClose | DetailsTag::Text { .. } => {
-                break
-            }
-        }
-        i += 1;
-    }
-    (
-        label.unwrap_or_else(|| crate::renderer::DEFAULT_SUMMARY_LABEL.to_string()),
-        i,
-    )
 }
 
 /// What the model is for, which decides what a link's or image's destination becomes and,
@@ -207,7 +168,6 @@ impl<'a> Builder<'a> {
             event_src: 0..0,
             in_html_block: false,
             html_acc: String::new(),
-            pending_details: Vec::new(),
             has_unembedded_remote: false,
         }
     }
@@ -507,23 +467,14 @@ impl<'a> Builder<'a> {
         if is_block_end(&tag) {
             self.flush_implicit();
         }
-        // A raw-HTML block's tags are complete only now, and its own frame is off the
-        // stack as of the pop below — so the disclosure frames it opens or closes are
-        // applied after that, where they nest against the document's blocks rather
-        // than against the block that spelled them.
-        let details = (tag == TagEnd::HtmlBlock).then(|| {
-            // The block's tags are complete only NOW, so this is where it is scanned.
+        let popped = self.open.pop();
+        // A raw-HTML block is complete only NOW, so this is where it is scanned — and its
+        // own frame is off the stack, so what it opens, closes or draws nests against the
+        // document's blocks rather than against the block that spelled it.
+        if tag == TagEnd::HtmlBlock {
             self.in_html_block = false;
             let html = std::mem::take(&mut self.html_acc);
-            self.html_block(&html);
-            (
-                self.event_src.start,
-                std::mem::take(&mut self.pending_details),
-            )
-        });
-        let popped = self.open.pop();
-        if let Some((block_start, details)) = details {
-            self.apply_details(block_start, details);
+            self.html_block(self.event_src.start, &html);
         }
         let Some(open) = popped else { return };
         match open {
@@ -556,7 +507,7 @@ impl<'a> Builder<'a> {
                 let inner = self.block_stack.pop().unwrap_or_default();
                 self.push_block(Block::BlockQuote(inner));
             }
-            // Opened and closed by `apply_details`, from the raw-HTML tags that
+            // Opened and closed by `html_block`, from the raw-HTML tags that
             // delimit it, never by a `TagEnd` — so reaching here means a Markdown
             // construct closed while a disclosure frame was on top, which the
             // interleaving above prevents. Closed rather than dropped: losing the
@@ -651,91 +602,110 @@ impl<'a> Builder<'a> {
         });
     }
 
-    /// Apply the disclosure tags a raw-HTML block carried.
+    /// Replay one whole raw-HTML BLOCK — disclosure tags and text, images and named
+    /// anchors — in the order the document wrote them, as the preview does, and from the
+    /// SAME scan: the permitted set is a security posture with one owner, and a construct
+    /// taught to the renderer alone is silently absent from every artefact (Document
+    /// Rendering CAM row 17).
     ///
-    /// Only a block the pre-scan says is CLOSED opens a frame. An unclosed
+    /// Only a disclosure the pre-scan says is CLOSED opens a frame. An unclosed
     /// `<details>` groups nothing: its label becomes an ordinary paragraph and the
     /// content after it stays where it was, which is the same recovery the preview
     /// applies (rubric 2.26d) — and the reason the two agree is that they read the
     /// same pre-scan rather than each guessing.
-    fn apply_details(
-        &mut self,
-        block_start: usize,
-        tags: Vec<crate::renderer::disclosure::DetailsTag>,
-    ) {
-        use crate::renderer::disclosure::DetailsTag;
-        let mut i = 0;
-        while i < tags.len() {
-            let tag = tags[i].clone();
-            i += 1;
+    fn html_block(&mut self, block_start: usize, html: &str) {
+        let items = scan_html_block(html);
+        // An unclosed block's `<summary>`, whose label is already on the page.
+        let mut label_used = false;
+        // The body of the block whose `<summary>` this is. What a summary holds beside its
+        // label stands above the block, as in the preview, so the body steps aside for it.
+        let mut body_aside: Option<Vec<Block>> = None;
+        let mut rest = items.as_slice();
+        while let Some((placed, after)) = rest.split_first() {
+            rest = after;
+            let tag = match &placed.item {
+                HtmlItem::Anchor(name) => {
+                    self.push_inline(Inline::Anchor(name.clone()));
+                    continue;
+                }
+                HtmlItem::Image(tag) => {
+                    self.image_tag(tag.clone());
+                    continue;
+                }
+                HtmlItem::Disclosure(tag) => tag,
+            };
+            self.flush_implicit();
+            // A `<picture>` belongs to one side of a tag, as in the preview.
+            if !matches!(tag, DetailsTag::Text { .. }) {
+                self.end_picture();
+                self.block_stack.extend(body_aside.take());
+            }
             match tag {
                 DetailsTag::DetailsOpen { open, .. } => {
-                    let closed = self
+                    label_used = !self
                         .disclosure_cursor
                         .opening_is_closed(&self.disclosures, block_start);
-                    if !closed {
+                    if label_used {
                         // **The label is authored content and survives; only the
                         // grouping is refused** — the same recovery the preview
                         // applies (`renderer::start`, rubric 2.26d). Dropping the
                         // whole construct lost the reader's own words from the
                         // artefact while the pane still showed them (F-AP-B-203).
-                        //
-                        // Read ahead for it rather than waiting for `SummaryText`:
-                        // there is no frame for that arm to write onto, and the
-                        // consumed tags must not then also reach it.
-                        let (label, next) = unclosed_label(&tags, i);
-                        i = next;
-                        self.flush_implicit();
-                        let start = self.rendered;
-                        self.rendered += label.chars().count() as i32;
-                        self.push_block(Block::Paragraph(vec![Inline::Text {
-                            text: label,
-                            span: (start, self.rendered),
-                        }]));
-                        continue;
+                        self.push_literal(
+                            label_ahead(rest).unwrap_or(crate::renderer::DEFAULT_SUMMARY_LABEL),
+                        );
+                    } else {
+                        self.block_stack.push(Vec::new());
+                        self.open.push(Open::Disclosure {
+                            summary: String::new(),
+                            open: *open,
+                        });
                     }
-                    self.flush_implicit();
-                    self.block_stack.push(Vec::new());
-                    self.open.push(Open::Disclosure {
-                        summary: String::new(),
-                        open,
-                    });
                 }
-                // The label arrives inside the same raw-HTML block as the tag that
-                // opened the frame, so it is written onto the frame already on the
-                // stack rather than carried in a second pending slot.
                 // F-SPEC-002: an allowlisted block's literal text reached the preview
                 // and no exported artefact — the construct half-taught in exactly the
                 // way Document Rendering CAM row 17 warns about. It arrives here in
                 // document order, so it lands in the frame it belongs to.
-                DetailsTag::Text { text, .. } => {
-                    let start = self.rendered;
-                    self.rendered += text.chars().count() as i32;
-                    self.flush_implicit();
-                    self.push_block(Block::Paragraph(vec![Inline::Text {
-                        text,
-                        span: (start, self.rendered),
-                    }]));
-                }
-                DetailsTag::SummaryText(text) => {
-                    if let Some(Open::Disclosure { summary, .. }) = self.open.last_mut() {
-                        *summary = text;
+                DetailsTag::Text { text, .. } => self.push_literal(text),
+                DetailsTag::SummaryOpen => {
+                    if !label_used && matches!(self.open.last(), Some(Open::Disclosure { .. })) {
+                        body_aside = self.block_stack.pop();
                     }
                 }
+                // The label arrives inside the same raw-HTML block as the tag that
+                // opened the frame, so it is written onto the frame already on the stack.
+                DetailsTag::SummaryText(text) => {
+                    if let (false, Some(Open::Disclosure { summary, .. })) =
+                        (label_used, self.open.last_mut())
+                    {
+                        summary.clone_from(text);
+                    }
+                }
+                DetailsTag::SummaryClose => label_used = false,
                 DetailsTag::DetailsClose => {
+                    label_used = false;
                     if matches!(self.open.last(), Some(Open::Disclosure { .. })) {
-                        self.flush_implicit();
                         let frame = self.open.pop();
                         if let Some(Open::Disclosure { summary, open }) = frame {
                             self.close_disclosure(summary, open);
                         }
                     }
                 }
-                // The summary's delimiters carry nothing this sink needs; its text
-                // arrives as `SummaryText` above.
-                DetailsTag::SummaryOpen | DetailsTag::SummaryClose => {}
             }
         }
+        self.flush_implicit();
+        self.end_picture();
+        self.block_stack.extend(body_aside);
+    }
+
+    /// A paragraph of a raw-HTML block's own text.
+    fn push_literal(&mut self, text: &str) {
+        let start = self.rendered;
+        self.rendered += text.chars().count() as i32;
+        self.push_block(Block::Paragraph(vec![Inline::Text {
+            text: text.to_owned(),
+            span: (start, self.rendered),
+        }]));
     }
 
     /// Pop a disclosure's collected body and emit the block.
@@ -761,69 +731,68 @@ impl<'a> Builder<'a> {
         });
     }
 
-    /// A whole raw-HTML BLOCK: images and disclosures both.
-    fn html_block(&mut self, html: &str) {
-        // The SAME scanner the preview reads, never a second tag walk — the permitted
-        // set is a security posture with one owner, and a construct taught to the
-        // renderer alone is silently absent from every artefact (Document Rendering
-        // CAM row 17, which is the defect this arm closes).
-        self.pending_details
-            .extend(crate::renderer::disclosure::scan_disclosure_tags(html));
-        self.inline_html(html);
-    }
-
-    /// One INLINE raw-HTML tag: images only. See the `Event::InlineHtml` arm.
+    /// One INLINE raw-HTML tag: images and named anchors only. See the
+    /// `Event::InlineHtml` arm.
     fn inline_html(&mut self, html: &str) {
         for name in crate::anchors::scan_named_anchors(html) {
             self.push_inline(Inline::Anchor(name));
         }
         for tag in crate::renderer::scan_image_tags(html) {
-            match tag {
-                // The declared size belongs to the SLOT, as in the preview: inside a
-                // `<picture>` whose winner was already pushed from a `<source>`, it is
-                // applied to that image; otherwise the next candidate takes it.
-                crate::renderer::ImgTag::Declared(size) => {
-                    let winner = if self.picture_open && self.picture_taken {
-                        match self.inline_stack.last_mut().and_then(|v| v.last_mut()) {
-                            Some(Inline::Image(img)) => Some(img),
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    };
-                    match winner {
-                        Some(img) => img.declared = Some(size),
-                        None => self.pending_declared = Some(size),
+            self.image_tag(tag);
+        }
+    }
+
+    /// One image tag, against the `<picture>` grouping state.
+    fn image_tag(&mut self, tag: ImgTag) {
+        match tag {
+            // The declared size belongs to the SLOT, as in the preview: inside a
+            // `<picture>` whose winner was already pushed from a `<source>`, it is
+            // applied to that image; otherwise the next candidate takes it.
+            ImgTag::Declared(size) => {
+                let winner = if self.picture_open && self.picture_taken {
+                    match self.inline_stack.last_mut().and_then(|v| v.last_mut()) {
+                        Some(Inline::Image(img)) => Some(img),
+                        _ => None,
                     }
-                }
-                crate::renderer::ImgTag::PictureOpen => {
-                    self.picture_open = true;
-                    self.picture_taken = false;
-                }
-                crate::renderer::ImgTag::PictureClose => {
-                    self.picture_open = false;
-                    self.picture_taken = false;
-                }
-                crate::renderer::ImgTag::Candidate(src) => {
-                    // Inside a `<picture>` the first candidate that resolves wins and
-                    // the rest are its fallbacks; outside one, every candidate is its
-                    // own independent image — nothing links them (ScrAP-147).
-                    if self.picture_open && self.picture_taken {
-                        continue;
-                    }
-                    let mut image = self.resolve(&src, String::new(), None);
-                    image.declared = self.pending_declared.take();
-                    let usable = !matches!(image.source, ImageSource::Missing(_));
-                    if self.picture_open {
-                        if !usable {
-                            continue;
-                        }
-                        self.picture_taken = true;
-                    }
-                    self.push_inline(Inline::Image(image));
+                } else {
+                    None
+                };
+                match winner {
+                    Some(img) => img.declared = Some(size),
+                    None => self.pending_declared = Some(size),
                 }
             }
+            ImgTag::PictureOpen => {
+                self.picture_open = true;
+                self.picture_taken = false;
+            }
+            ImgTag::PictureClose => self.end_picture(),
+            ImgTag::Candidate(src) => {
+                // Inside a `<picture>` the first candidate that resolves wins and
+                // the rest are its fallbacks; outside one, every candidate is its
+                // own independent image — nothing links them (ScrAP-147).
+                if self.picture_open && self.picture_taken {
+                    return;
+                }
+                let mut image = self.resolve(&src, String::new(), None);
+                image.declared = self.pending_declared.take();
+                let usable = !matches!(image.source, ImageSource::Missing(_));
+                if self.picture_open {
+                    if !usable {
+                        return;
+                    }
+                    self.picture_taken = true;
+                }
+                self.push_inline(Inline::Image(image));
+            }
         }
+    }
+
+    /// End a `<picture>` group: nothing after it is one of its fallbacks, or its size.
+    fn end_picture(&mut self) {
+        self.picture_open = false;
+        self.picture_taken = false;
+        self.pending_declared = None;
     }
 
     /// How many constructs are open.

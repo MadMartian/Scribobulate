@@ -9,11 +9,13 @@ use super::waypoints::{finalize_waypoint_map, waypoint_src_offset};
 use crate::codeview::CodePreviewView;
 use crate::config::config;
 use crate::palette::Palette;
+use crate::renderer::disclosure::{Claimant, HtmlClaim};
 use crate::renderer::{frontmatter, Renderer};
 use crate::widgets::table::ScribTableWidget;
 use gtk::prelude::*;
 use gtk::{TextBuffer, TextChildAnchor};
 use pulldown_cmark::{Event, Tag, TagEnd};
+use std::collections::HashMap;
 
 /// Everything one render hands to the `CodePreviewView` — the CONTENT half, in its
 /// two halves.
@@ -409,46 +411,6 @@ pub(super) fn build_render_products_with_theme(
     ))
 }
 
-/// What a walked event earns in the render's buffer-keyed maps, given whether it was
-/// inside a collapsed disclosure BEFORE and AFTER it was processed.
-///
-/// **The one decision in `build_products`' loop that is not about a GTK object.** The
-/// dispatcher around it is 296 lines over a live `GtkTextBuffer`, so this rule was
-/// reachable only by rendering a document and reading the maps back — and the rule is
-/// three cases whose consequences are silent when wrong: a claim minted inside a
-/// collapsed body puts a buffer range on text that reached no buffer; a missing widen at
-/// the close makes a copy across the block reconstruct the summary line the reader can
-/// see rather than the block's full Markdown (rubric 2.8i). Extracted so the decision
-/// has a test rather than a document (F-DRY-A-005, the F-TEST-002 remainder).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum MapClaim {
-    /// Inside a collapsed body throughout — the event reached no buffer, so it earns
-    /// nothing.
-    None,
-    /// The event that CLOSED a collapsed block. Its whole source — opening tags, hidden
-    /// body and `</details>` — belongs to the one node the summary line already owns, so
-    /// that node is WIDENED to cover it rather than a second, empty-buffered node being
-    /// minted beside it.
-    WidenOpening,
-    /// An ordinary event outside any collapsed body: it earns a node of its own, if it
-    /// has a copy kind at all.
-    OwnNode,
-}
-
-/// The rule itself: what `site_before` (the collapsed site as the event arrived) and
-/// `site_after` (as it left) mean for the maps.
-///
-/// **Asymmetric on purpose.** "Inside before, outside after" is the block CLOSING, and
-/// is the only case that widens. "Outside before" earns a node whatever happened after,
-/// because a block OPENING is an event the reader can see the summary of.
-pub(super) fn map_claim(inside_before: bool, inside_after: bool) -> MapClaim {
-    match (inside_before, inside_after) {
-        (true, true) => MapClaim::None,
-        (true, false) => MapClaim::WidenOpening,
-        (false, _) => MapClaim::OwnNode,
-    }
-}
-
 /// A whole-document render of an already-[`Prepared`] document into a fresh scratch
 /// buffer — **the splice's PASS A**, and what [`build_render_products_with_theme`] is
 /// now a thin wrapper over.
@@ -562,6 +524,9 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
     // the source map is a pure function of THIS render (never re-derived from source
     // — the renderer strips syntax and synthesises content; TDD 2.8).
     let mut raw_evs: Vec<crate::sourcemap::RawEv> = Vec::new();
+    // Which of those records covers each disclosure's summary line. A closed block's
+    // record is widened over its hidden body when its `</details>` arrives.
+    let mut summary_nodes: HashMap<crate::fold::FoldKey, usize> = HashMap::new();
     // Per-table-cell sourcemaps (document order = row-major cell order), so cell
     // copy is char-precise Markdown like the body. A cell's "buffer" is its label's
     // plain text (what `label.selection_bounds()` indexes); its offset basis is the
@@ -700,9 +665,12 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
             }
         }
         let is_heading_end = matches!(ev, Event::End(TagEnd::Heading(_)));
+        let is_html_block_end = matches!(ev, Event::End(TagEnd::HtmlBlock));
         // Outside a collapsed body only, like the headings themselves: a `#fragment`
         // names a position, and hidden text has none until the reader expands it.
-        if !collapsed {
+        // A raw-HTML block is asked about after it is processed, below: one can arrive
+        // inside a collapsed body and end outside it.
+        if !collapsed && !is_html_block_end {
             named_anchors.observe(&ev, before);
         }
         r.process(ev);
@@ -753,51 +721,51 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
                 },
             });
         }
-        // The decision is `map_claim`'s and is unit-tested there; this loop carries it
-        // out. The `site` the widen needs is the one the event ARRIVED inside.
-        match (
-            map_claim(site.is_some(), r.collapsed_site().is_some()),
-            &site,
-        ) {
-            (MapClaim::None, _) => {}
-            (MapClaim::WidenOpening, Some(site)) => {
-                // Matched on the outermost block's own SOURCE EVENT, not on its fold
-                // key: two `<details>` can share one raw-HTML block, so the key is no
-                // longer the offset a node carries (F-TEST-B-005).
-                let block_start = if site.chain.is_empty() {
-                    src_start
-                } else {
-                    site.block_start
-                };
-                match raw_evs
-                    .iter_mut()
-                    .rev()
-                    .find(|e| e.src.start == block_start)
-                {
-                    Some(opening) => opening.src.end = src_end,
-                    // Unreachable while the summary line is emitted from the same
-                    // raw-HTML block the key names. Logged rather than ignored: the
-                    // consequence is a copy that silently omits the block's body.
-                    None => log::error!(
-                        "sourcemap: collapsed disclosure in the raw-HTML block at source byte \
-                         {block_start} closed with no node covering its summary line; a copy \
-                         across it will omit the body"
-                    ),
+        if is_html_block_end {
+            named_anchors.html_block(r.take_html_marks());
+            // One raw-HTML event can close one disclosure and open the next, so what it
+            // earns is decided per part of it, never for the event as a whole.
+            for HtmlClaim { buf, src, claimant } in r.take_html_claims() {
+                match claimant {
+                    Claimant::Own { opens } => {
+                        // The event's own waypoint is recorded above, and is absent when
+                        // it arrived inside a collapsed body.
+                        if buf.start != buf.end {
+                            waypoint_map.push((buf.start, src.start));
+                        }
+                        summary_nodes.extend(opens.into_iter().map(|key| (key, raw_evs.len())));
+                        raw_evs.push(crate::sourcemap::RawEv {
+                            buf,
+                            src,
+                            kind: crate::sourcemap::RawKind::Atomic,
+                        });
+                    }
+                    // The hidden body and its `</details>` belong to the node the summary
+                    // line already has, so a copy across that line reconstructs the
+                    // block's whole Markdown (rubric 2.8i).
+                    Claimant::Closes(key) => {
+                        match summary_nodes.get(&key).and_then(|&i| raw_evs.get_mut(i)) {
+                            Some(opening) => opening.src.end = src.end,
+                            // Unreachable while a summary line is claimed by the event
+                            // that wrote it. Logged rather than ignored: the consequence
+                            // is a copy that silently omits the block's body.
+                            None => log::error!(
+                                "sourcemap: the collapsed disclosure at source byte {} closed \
+                                 with no node covering its summary line; a copy across it will \
+                                 omit the body",
+                                key.source_offset()
+                            ),
+                        }
+                    }
                 }
             }
-            // Unreachable: `WidenOpening` is returned only for `inside_before`, which
-            // IS `site.is_some()`. Named rather than swallowed, so the pairing reads as
-            // the invariant it is rather than as a case someone forgot.
-            (MapClaim::WidenOpening, None) => {}
-            (MapClaim::OwnNode, _) => {
-                if let Some(kind) = copy_kind {
-                    raw_evs.push(crate::sourcemap::RawEv {
-                        buf: crate::sourcemap::BufSpan::new(before, after),
-                        src: src_range,
-                        kind,
-                    });
-                }
-            }
+        } else if let (false, Some(kind)) = (collapsed, copy_kind) {
+            // Every other event: a node of its own, unless it reached no buffer.
+            raw_evs.push(crate::sourcemap::RawEv {
+                buf: crate::sourcemap::BufSpan::new(before, after),
+                src: src_range,
+                kind,
+            });
         }
     }
     // Every margin and scale tag is on now, so a paragraph's real width is readable:
@@ -1451,39 +1419,6 @@ mod pure_tests {
 ///
 /// Three cases, each with a silent consequence when wrong — which is why the rule is
 /// worth reaching directly rather than through a rendered document and its maps.
-#[cfg(test)]
-mod map_claim_tests {
-    use super::{map_claim, MapClaim};
-
-    #[test]
-    fn an_event_that_never_left_a_collapsed_body_earns_nothing() {
-        assert_eq!(map_claim(true, true), MapClaim::None);
-    }
-
-    /// The CLOSE of a collapsed block. Minting a node of its own here instead would put
-    /// an empty-buffered node beside the summary line's, and a copy across the block
-    /// would then reconstruct the summary text the reader can see rather than the
-    /// block's full Markdown (rubric 2.8i).
-    #[test]
-    fn the_event_that_closes_a_collapsed_block_widens_the_opening() {
-        assert_eq!(map_claim(true, false), MapClaim::WidenOpening);
-    }
-
-    /// **Asymmetric on purpose, and this is the case that says so.** An event that
-    /// ARRIVES outside a collapsed body earns a node whatever happened after it — a
-    /// block OPENING is an event whose summary the reader can see. Treating the two
-    /// directions alike would deny that summary line a node of its own.
-    #[test]
-    fn an_event_that_arrives_outside_a_collapsed_body_always_earns_a_node() {
-        assert_eq!(map_claim(false, false), MapClaim::OwnNode);
-        assert_eq!(
-            map_claim(false, true),
-            MapClaim::OwnNode,
-            "including the one that OPENS a collapsed block"
-        );
-    }
-}
-
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
     use super::build_render_products;

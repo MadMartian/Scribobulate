@@ -9,7 +9,7 @@ use super::super::testkit::{test_app, ThemeSheet};
 use super::testkit::{search, until_readout};
 use crate::codeview::painttest::framebuffer_of;
 use crate::codeview::CodePreviewView;
-use crate::palette::contrast;
+use crate::palette::{contrast, difference, MATCH_FILL_FLOOR};
 use crate::testpump::{until, Clock};
 use crate::theme::{activate_for_test, ActiveThemeGuard, ChooserEntry, Theme, Themes};
 use gtk::prelude::*;
@@ -21,35 +21,44 @@ use std::rc::Rc;
 /// The block is a glyph that is all ink, so the ink is a colour many pixels hold rather than
 /// the fringe of a letter (ScrAP-359).
 const TERM: &str = "alpha█";
-/// A match in a sentence, in a heading, and in a table's header and body.
+/// A match on every surface a theme gives its own fill. The table is last, because its
+/// cells are read after the body.
 const DOC: &str = "alpha█ and alpha█ then some words\n\n\
      # Heading alpha█ here\n\n\
+     ## Heading alpha█ here\n\n\
+     ### Heading alpha█ here\n\n\
+     > Quoted alpha█ here\n\n\
+     Some `code alpha█ here` in a line\n\n\
+     ```\nfenced alpha█ here\n```\n\n\
+     <details open>\n<summary>Fold alpha█ here</summary>\n\nfolded words\n\n</details>\n\n\
      | Note alpha█ here |\n| --- |\n| Cell alpha█ here |\n| [alpha█ link](https://a.invalid) |\n\n\
      closing words\n";
 /// The matches in the order Find steps to them.
-const PLACES: [&str; 6] = [
+const PLACES: [&str; 12] = [
     "prose 1",
     "prose 2",
-    "heading",
+    "heading 1",
+    "heading 2",
+    "heading 3",
+    "quote",
+    "inline code",
+    "code block",
+    "summary",
     "header cell",
     "cell",
     "link cell",
 ];
 const PROSE: usize = 1;
-const HEADING: usize = 2;
-const HEAD: usize = 3;
-const CELL: usize = 4;
-const LINK: usize = 5;
+const HEAD: usize = 9;
+const CELL: usize = 10;
+const LINK: usize = 11;
 
-/// The least a match's fill may differ from what is around it, on its most different
-/// channel: a difference of lightness alone, or of hue alone, both count. Bedtime's, the
-/// faintest that is plain to see, is 46 inside a selection.
-const FILL_FLOOR: f32 = 40.0 / 255.0;
 /// Text on a match under the selection's tint: WCAG's floor for large text, as
 /// `preview::css` holds the prose beside it to more.
 const TINTED_INK_FLOOR: f64 = 3.0;
 
-/// A match as it is drawn, and the colour beside it.
+/// A match as it is drawn, and the colour beside it. A band that runs from one colour to
+/// another is judged here on one row of it; `palette::matchlook`'s tests judge the rest.
 #[derive(Clone, Copy)]
 struct Drawn {
     fill: gdk::RGBA,
@@ -106,7 +115,8 @@ fn commonest(
         }
     }
     let mut seen: Vec<_> = seen.into_iter().collect();
-    seen.sort_unstable_by_key(|(_, count)| std::cmp::Reverse(*count));
+    // The colour itself settles a tie, so a gradient answers the same on every run.
+    seen.sort_unstable_by_key(|(rgb, count)| (std::cmp::Reverse(*count), *rgb));
     seen.into_iter()
         .map(|(rgb, _)| {
             let [r, g, b] = rgb.map(|c| f32::from(c) / 255.0);
@@ -159,47 +169,91 @@ fn cell_rect(view: &CodePreviewView, cell: &Label, from: usize, to: usize) -> gd
     )
 }
 
-/// Every match in [`PLACES`] as it is drawn now.
+/// The letters, the block and the space of one match, as they lie on `view` when called.
+type Parts<'a> = Box<dyn Fn() -> [gdk::Rectangle; 3] + 'a>;
+
+/// How often [`drawn`] scrolls to one match before it gives up.
+const SCROLL_TRIES: usize = 60;
+
+/// Whether all of `area` is on the part of the page `view` shows.
+fn shown(view: &CodePreviewView, area: &gdk::Rectangle) -> bool {
+    area.y() >= 0 && area.y() + area.height() <= view.height()
+}
+
+/// Every match in [`PLACES`] as it is drawn now. The page is taller than a small screen
+/// lets the window be, so a match out of view is scrolled to and read off a new frame.
 fn drawn(view: &CodePreviewView) -> Vec<Drawn> {
     next_frame(view);
-    let (w, h) = (view.width(), view.height());
-    let frame = framebuffer_of(view, f64::from(w), f64::from(h));
-    let width = usize::try_from(w).expect("mapped");
-    assert_eq!(
-        frame.len(),
-        width * h as usize * 4,
-        "the whole view is drawn"
-    );
-    // The letters show the fill, the block after them the ink, the space after that the page.
-    let look = |[letters, block, space]: [gdk::Rectangle; 3]| {
-        let at = |rect, except| commonest(&frame, width, rect, except);
-        let ink = at(block, None);
-        Drawn {
-            // A bold heading's letters cover more of their rectangle than they leave.
-            fill: at(letters, Some(ink)),
-            ink,
-            beside: at(space, None),
-        }
+    let width = usize::try_from(view.width()).expect("mapped");
+    let taken = || {
+        let (w, h) = (view.width(), view.height());
+        let frame = framebuffer_of(view, f64::from(w), f64::from(h));
+        assert_eq!(
+            frame.len(),
+            width * h as usize * 4,
+            "the whole view is drawn"
+        );
+        frame
     };
     let buf = view.buffer();
     let text = buf.slice(&buf.start_iter(), &buf.end_iter(), true);
-    let mut out: Vec<Drawn> = text
-        .match_indices(TERM)
-        .map(|(byte, _)| {
-            let at = i32::try_from(text[..byte].chars().count()).expect("short");
-            look([(0, 5), (5, 6), (6, 7)].map(|(from, to)| body_rect(view, at + from, at + to)))
-        })
-        .collect();
+    let mut places: Vec<Parts> = Vec::new();
+    for (byte, _) in text.match_indices(TERM) {
+        let at = i32::try_from(text[..byte].chars().count()).expect("short");
+        places.push(Box::new(move || {
+            [(0, 5), (5, 6), (6, 7)].map(|(from, to)| body_rect(view, at + from, at + to))
+        }));
+    }
     for (_, cell) in crate::preview::cell_search_targets(view) {
         let text = cell.text();
         let Some(at) = text.find(TERM) else { continue };
         let (block, end) = (at + TERM.len() - '█'.len_utf8(), at + TERM.len());
-        out.push(look(
+        places.push(Box::new(move || {
             [(at, block), (block, end), (end, end + 1)]
-                .map(|(from, to)| cell_rect(view, &cell, from, to)),
-        ));
+                .map(|(from, to)| cell_rect(view, &cell, from, to))
+        }));
     }
-    assert_eq!(out.len(), PLACES.len(), "every match is on the page");
+    assert_eq!(places.len(), PLACES.len(), "every match is on the page");
+
+    let mut frame = taken();
+    let mut out = Vec::new();
+    for (place, (parts, name)) in places.iter().zip(PLACES).enumerate() {
+        let mut areas = parts();
+        // More than once, because Find's own scroll to the current match may still be on
+        // its way. The picture comes before the places: taking it can turn the main loop.
+        for _ in 0..SCROLL_TRIES {
+            if areas.iter().all(|area| shown(view, area)) {
+                break;
+            }
+            let adj = view.vadjustment().expect("a scrolled preview");
+            // A cell out of view is nowhere in particular, but the table ends the page.
+            let to = if place < HEAD {
+                adj.value() + f64::from(areas[0].y() - view.height() / 2)
+            } else {
+                adj.upper()
+            };
+            crate::saferizer::scrollpos::jump(&adj, to);
+            next_frame(view);
+            frame = taken();
+            areas = parts();
+        }
+        assert!(
+            areas.iter().all(|area| shown(view, area)),
+            "{name} is scrolled into view: {areas:?} in {}",
+            view.height()
+        );
+        // The letters show the fill, the block after them the ink, the space after that the
+        // page.
+        let [letters, block, space] = areas;
+        let at = |rect, except| commonest(&frame, width, rect, except);
+        let ink = at(block, None);
+        out.push(Drawn {
+            // A bold heading's letters cover more of their rectangle than they leave.
+            fill: at(letters, Some(ink)),
+            ink,
+            beside: at(space, None),
+        });
+    }
     out
 }
 
@@ -232,15 +286,15 @@ fn page(name: &str, n: usize) -> (ApplicationWindow, CodePreviewView) {
     ));
     let win = crate::window::new_window(&app, "IT-look", DOC, None);
     crate::window::change_action_state(&win, "view-mode", &"preview".to_variant());
-    win.set_default_size(900, 700);
+    win.set_default_size(900, 1000);
     win.present();
     search(&win, TERM);
-    until_readout(&win, "6 matches", "the count");
+    until_readout(&win, &format!("{} matches", PLACES.len()), "the count");
     for at in 1..=n {
         crate::window::actions::simple_action(&win, "find-next")
             .expect("registered")
             .activate(None);
-        until_readout(&win, &format!("{at} of 6"), "the step");
+        until_readout(&win, &format!("{at} of {}", PLACES.len()), "the step");
     }
     let view = crate::window::zoom::get_preview_view(&win).expect("a preview");
     until(Clock::Frame, "the page to be laid out", || {
@@ -271,19 +325,6 @@ fn hex(c: gdk::RGBA) -> String {
     crate::palette::to_hex_opaque(c)
 }
 
-/// How far apart two colours are on their most different channel, from 0 to 1.
-fn difference(a: gdk::RGBA, b: gdk::RGBA) -> f32 {
-    let channels = [
-        (a.red(), b.red()),
-        (a.green(), b.green()),
-        (a.blue(), b.blue()),
-    ];
-    channels
-        .iter()
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0, f32::max)
-}
-
 fn same(a: gdk::RGBA, b: gdk::RGBA) -> bool {
     // The text view's own second drawing of selected text is 1% ink, so not exact.
     difference(a, b) <= 4.0 / 255.0
@@ -295,7 +336,7 @@ fn verdict(faults: Vec<String>) {
 }
 
 /// TDD 18.5, 11.24: every match stands out from what is beside it and its text is readable,
-/// in prose, a heading and a cell, with and without a selection.
+/// on every surface in [`PLACES`], with and without a selection.
 #[gtktest::test]
 fn every_match_is_seen_and_read_in_every_theme() {
     let _teardown = crate::window::testkit::Teardown::new();
@@ -313,17 +354,14 @@ fn every_match_is_seen_and_read_in_every_theme() {
             } else {
                 crate::palette::WCAG_AA_TEXT
             };
-            for (at, (place, d)) in PLACES.iter().zip(drawn(&view)).enumerate() {
+            for (place, d) in PLACES.iter().zip(drawn(&view)) {
                 let (ink, fill) = (contrast(d.ink, d.fill), difference(d.fill, d.beside));
                 let line = format!(
                     "{theme:12} selected={selected:5} {place:12} fill {} ink {} beside {}  ink {ink:5.2}  fill {:3.0}",
                     hex(d.fill), hex(d.ink), hex(d.beside), fill * 255.0
                 );
                 println!("{line}");
-                // A heading's band and a table's header are surfaces of the theme's own, which
-                // `find_hl_all_color` is not chosen against.
-                let on_the_page = !matches!(at, HEADING | HEAD);
-                if ink < ink_floor || (on_the_page && fill < FILL_FLOOR) {
+                if ink < ink_floor || fill < MATCH_FILL_FLOOR {
                     faults.push(line);
                 }
             }

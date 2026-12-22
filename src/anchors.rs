@@ -328,25 +328,42 @@ pub(crate) struct NamedAnchor<P> {
 /// tag here for the same reason an `<img>` there is not an image. `<a>` stays off the
 /// rendering allowlist: it draws nothing, and only `id` and `name` are read.
 pub(crate) fn scan_named_anchors(html: &str) -> Vec<String> {
-    use crate::renderer::rawhtml::{attr, RawHtml, RawItem, TagKind};
+    use crate::renderer::rawhtml::{RawHtml, RawItem};
     let doc = RawHtml::lex(html);
-    let mut names = Vec::new();
-    for item in doc.items() {
-        let RawItem::Tag(tag) = item else { continue };
-        let is_anchor_open = matches!(tag.kind, TagKind::Opens | TagKind::Empty)
-            && crate::renderer::rawhtml::element_name(tag.lower) == Some("a");
-        if !is_anchor_open {
-            continue;
-        }
-        for key in ["id", "name"] {
-            if let Some(value) = attr(tag.text, key).filter(|v| !v.is_empty()) {
-                if !names.contains(&value) {
-                    names.push(value);
-                }
-            }
-        }
-    }
-    names
+    doc.items()
+        .filter_map(|item| match item {
+            RawItem::Tag(tag) => Some(anchor_names(&tag)),
+            RawItem::Text(_) => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// The names one lexed tag declares: an `<a>` open tag's `id`, then its `name` when that
+/// says something else.
+pub(crate) fn anchor_names(
+    tag: &crate::renderer::rawhtml::RawTag<'_>,
+) -> impl Iterator<Item = String> {
+    use crate::renderer::rawhtml::{attr, element_name, TagKind};
+    let declares =
+        matches!(tag.kind, TagKind::Opens | TagKind::Empty) && element_name(tag.lower) == Some("a");
+    let read = |key| {
+        declares
+            .then(|| attr(tag.text, key).filter(|v| !v.is_empty()))
+            .flatten()
+    };
+    let id = read("id");
+    let name = read("name").filter(|name| id.as_ref() != Some(name));
+    id.into_iter().chain(name)
+}
+
+/// One thing a raw-HTML block holds, as [`NamedAnchorWalk`] needs to know it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HtmlMark<P> {
+    /// Something the reader can see, or one side of it.
+    Shown,
+    /// A named anchor, and the caller's position at it.
+    Named(String, P),
 }
 
 /// Classifies a document's named anchors from its event stream, one event at a time.
@@ -438,14 +455,15 @@ impl<P: Copy> NamedAnchorWalk<P> {
                 }
             }
             Event::End(TagEnd::HtmlBlock) => {
+                use crate::renderer::htmlblock::{scan_html_block, HtmlItem};
                 let html = self.html_block.take().unwrap_or_default();
-                let shows_something = !crate::renderer::scan_image_tags(&html).is_empty()
-                    || !crate::renderer::disclosure::scan_disclosure_tags(&html).is_empty();
-                if shows_something {
-                    self.visible();
-                }
-                let names = scan_named_anchors(&html);
-                self.take_names(names, pos, !shows_something);
+                let marks = scan_html_block(&html)
+                    .into_iter()
+                    .map(|placed| match placed.item {
+                        HtmlItem::Anchor(name) => HtmlMark::Named(name, pos),
+                        HtmlItem::Disclosure(_) | HtmlItem::Image(_) => HtmlMark::Shown,
+                    });
+                self.html_block(marks);
             }
             Event::InlineHtml(html) => {
                 if !crate::renderer::scan_image_tags(html).is_empty() {
@@ -455,7 +473,9 @@ impl<P: Copy> NamedAnchorWalk<P> {
                 if let Some((held, true)) = &mut self.paragraph {
                     held.extend(names.into_iter().map(|name| (name, pos)));
                 } else {
-                    self.take_names(names, pos, false);
+                    for name in names {
+                        self.bare(name, pos);
+                    }
                 }
             }
             Event::Text(t) if self.paragraph.is_some() && t.trim().is_empty() => {}
@@ -520,13 +540,18 @@ impl<P: Copy> NamedAnchorWalk<P> {
         }
     }
 
-    /// Hold `names` for the next heading, or record them as bare positions.
-    fn take_names(&mut self, names: Vec<String>, pos: P, hold: bool) {
-        if hold {
-            self.pending.extend(names.into_iter().map(|n| (n, pos)));
-        } else {
-            for name in names {
-                self.bare(name, pos);
+    /// Read a whole raw-HTML block at its end, from what it holds in document order: an
+    /// anchor with nothing shown after it is held for the next heading.
+    ///
+    /// The preview calls this in place of [`Self::observe`] for that one event, with the
+    /// anchors that are on the page, because a block can hold both sides of a closed
+    /// disclosure's tags. A walk that folds nothing has it called for it.
+    pub(crate) fn html_block(&mut self, marks: impl IntoIterator<Item = HtmlMark<P>>) {
+        self.html_block = None;
+        for mark in marks {
+            match mark {
+                HtmlMark::Shown => self.visible(),
+                HtmlMark::Named(name, pos) => self.pending.push((name, pos)),
             }
         }
     }
