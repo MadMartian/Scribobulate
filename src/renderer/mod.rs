@@ -1172,14 +1172,17 @@ impl Renderer {
         self.inter.at_start = at_start;
     }
 
-    /// Re-establish the block separator a region render's own content does not
-    /// own. `block_sep` is written LAZILY by the next block's own `Start` event —
-    /// but a region render's next block is not being re-rendered at all; it is
-    /// already sitting in the live buffer immediately past the splice, untouched,
-    /// so nothing will ever call `block_sep` on its behalf. This is a region
-    /// render's last action, whichever fold state it wrote.
-    pub(crate) fn finish_region(&mut self) {
-        self.block_sep();
+    /// End a region render: write `separator_newlines` newlines after it, then the tags
+    /// and marks that depend on the finished text.
+    ///
+    /// The separator is GIVEN rather than decided here. The next block writes it, and that
+    /// block is already in the live buffer below the splice, or does not exist: a region
+    /// render cannot see which, and asking for a paragraph's gap regardless left two stray
+    /// newlines after a disclosure that ended the document.
+    pub(crate) fn finish_region(&mut self, separator_newlines: i32) {
+        for _ in 0..separator_newlines {
+            self.newline();
+        }
         // The caller reads the buffer directly once this returns.
         self.flush();
         self.apply_enclosing_container_tags();
@@ -1206,6 +1209,7 @@ impl Renderer {
     /// NOT record `blockquote_ranges` or list markers: those are drawn from PASS A's
     /// full-document maps, which the install adopts wholesale.
     fn apply_enclosing_container_tags(&mut self) {
+        use gtk::prelude::TextBufferExt;
         let Some(start) = self.region_start else {
             return;
         };
@@ -1213,11 +1217,16 @@ impl Renderer {
         if end <= start {
             return;
         }
-        // The item's first line sits ABOVE the region, so every line here is a
-        // continuation: giving the first one `li-{depth}` would open an inter-item gap
-        // inside one item.
-        if !self.inter.item_starts.is_empty() {
-            self.apply_list_item_lines(self.inter.lists.len(), start, end, true);
+        // The item's first line begins ABOVE the region, so a line that starts in here is
+        // a continuation: giving it `li-{depth}` would open an inter-item gap inside one
+        // item. What a collapsed block writes first is different, the preview, which
+        // carries on the summary line; where that line is the item's own first, it takes
+        // the first line's tag like the label before it.
+        if let Some(&item_start) = self.inter.item_starts.last() {
+            let at = self.buf().iter_at_offset(start);
+            let on_first_line =
+                !at.ends_line() && at.line() == self.buf().iter_at_offset(item_start).line();
+            self.apply_list_item_lines(self.inter.lists.len(), start, end, !on_first_line);
         }
         // Every open level, so the deepest wins on priority exactly as it does when the
         // levels close in order.

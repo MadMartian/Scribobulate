@@ -515,6 +515,7 @@
 - **When** the reader expands or collapses that block
 - **Then** the view does not visibly travel — the document never drops to its top and glides back — and the line under the reader's eye is still under it when the transition finishes
 - **And** this does not degrade with document length: a longer document must not make the transition more visible
+- **And** it holds wherever the block sits, whatever comes after it and when nothing does
 - **Rationale** 2.26h promises the destination; this promises the journey. They are different failures — a re-render that lands correctly after visibly throwing the reader to the top satisfies 2.26h and is still the thing the reader complains about
 
 ### 2.26j Everything that points into the document survives a toggle

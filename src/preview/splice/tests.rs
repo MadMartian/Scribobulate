@@ -7,6 +7,9 @@
 /// can still be styled differently, and nothing in this file can see that.
 mod tags;
 
+/// What FOLLOWS the toggled block, the end of the document included.
+mod boundary;
+
 use crate::fold::{FoldKey, FoldState};
 use crate::span::BufferSpan;
 
@@ -85,15 +88,12 @@ fn assert_one_region(w: &BothWays) {
         w.opened_text[..at],
         "everything before the region renders identically under either fold state"
     );
-    // **Normalised through the newline run, and that is a constraint on the
-    // splice rather than a looseness in the test.** `block_sep` is written lazily
-    // by the NEXT block, so the separator following a disclosure is not part of
-    // the block's own render and its LENGTH depends on what preceded it: MEASURED,
-    // a collapsed block leaves one newline before the next heading where an
-    // expanded one leaves two. So the splice must delete through the newline run
-    // after the region and let the region render re-establish it — a splice that
-    // stopped at the region's end would leave the separator wrong by one character
-    // and shift every offset below it.
+    // **Normalised through the newline run, and that is a constraint on the splice rather
+    // than a looseness in the test.** `block_sep` is written lazily by the NEXT block, so
+    // the separator after a disclosure is not part of the block's own render and its LENGTH
+    // depends on what preceded it: MEASURED, a collapsed block leaves one newline before
+    // the next heading where an expanded one leaves two. The splice makes up exactly that
+    // difference (`super::SeparatorChange`; [`boundary`] has the shapes of it).
     let tail = |text: &[char], from: usize| -> Vec<char> {
         text[from..]
             .iter()
