@@ -31,9 +31,10 @@
 //!    valid against the live buffer wholesale, with no translation.
 //! 2. **The live delete** — [`crate::renderer::DisclosureExtent::volatile`] names the
 //!    region a toggle changes; the caller's PRE-splice extent for `key` is deleted
-//!    from the LIVE buffer, through the newline run that follows it (see the module
-//!    docs above — `block_sep` is lazy, so that run belongs to whatever comes next,
-//!    not to this block).
+//!    from the LIVE buffer. The newlines after it are the next block's separator, and
+//!    their number can differ between the two fold states, so the difference (and only
+//!    the difference) is removed here or written by the pass below: see
+//!    [`SeparatorChange`].
 //! 3. **PASS SEED+LIVE** ([`render_region`]) — a second renderer, writing at the
 //!    deletion point in the LIVE buffer, seeded from a throwaway walk's state at the
 //!    exact moment it reaches `key`'s region (`crate::renderer::RegionSeed`). No
@@ -163,25 +164,55 @@ pub(crate) struct RegionWidgets {
     pub(crate) disclosure_toggles: Vec<DisclosureToggle>,
 }
 
-/// Where the region delete ends: `from`, advanced through the run of newlines that
-/// follows it, stopping at the end of the buffer.
+/// The length of the run of newlines starting at `from`. `char_at` answers `None` past
+/// the end of the text.
 ///
-/// **A display-free seam over the splice's only arithmetic.** `splice` is otherwise all
-/// live `GtkTextBuffer`, so this rule could previously be exercised only by rendering a
-/// document and reading the text back — which tests the boundary through everything else
-/// at once and cannot reach its edges (a region at the very end of the buffer, a run of
-/// several blank lines, a region with no trailing newline at all). `char_at` answers
-/// `None` past the end, which is what `TextIter::is_end` means at the call site.
-///
-/// The trailing run is taken because a block's rendered region owns the separator after
-/// it: leaving it behind accumulates a blank line per toggle, and taking one too many
-/// eats the next block's own.
-fn delete_end_through_newlines(from: i32, char_at: impl Fn(i32) -> Option<char>) -> i32 {
+/// Display-free, so the boundary's edges are tested without rendering a document.
+fn newline_run(from: i32, char_at: impl Fn(i32) -> Option<char>) -> i32 {
     let mut end = from;
     while char_at(end) == Some('\n') {
         end += 1;
     }
-    end
+    end - from
+}
+
+/// The character of `buf` at `offset`, or `None` at its end.
+fn char_at(buf: &TextBuffer, offset: i32) -> Option<char> {
+    let iter = buf.iter_at_offset(offset);
+    (!iter.is_end()).then(|| iter.char())
+}
+
+/// What a toggle does to the newlines BELOW its region.
+///
+/// They are the separator the next block writes before itself, so neither the toggled
+/// block nor its region render can say how many there are. The number depends on what the
+/// region ends with (a collapsed summary line already ends in one newline, a paragraph in
+/// none) and on what comes next: a paragraph wants a full gap, a list's next item a single
+/// newline, and the end of the document nothing, because no block is there to write one.
+/// PASS A has rendered the whole document in the new fold state, so the number is READ
+/// from its buffer and never worked out a second time here.
+///
+/// **Only the difference is touched, and it is taken from the region's side.** The run can
+/// hold more than a separator: a code block that opens with blank lines starts with
+/// newlines of its own, which carry its tags. Those are the last ones in the run and are
+/// the same in both fold states, so changing the near end leaves them alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SeparatorChange {
+    /// Newlines after the old region that go with it.
+    remove: i32,
+    /// Newlines to write after the new region.
+    add: i32,
+}
+
+impl SeparatorChange {
+    /// The change from a run of `old` newlines, in the live buffer, to one of `new`, in
+    /// PASS A's.
+    fn between(old: i32, new: i32) -> Self {
+        Self {
+            remove: (old - new).max(0),
+            add: (new - old).max(0),
+        }
+    }
 }
 
 /// Why a [`splice`] produced no outcome — and, critically, whether the live buffer
@@ -290,17 +321,18 @@ pub(super) fn splice(
     };
     let target_collapsed = new_extent.body.is_empty();
 
-    // The live delete, through the trailing newline run. The BOUNDARY is decided by
-    // `delete_end_through_newlines` — the one piece of pure arithmetic in this function,
-    // and the one whose being wrong is silent: a boundary one character out leaves the
-    // buffer a character longer or shorter than PASS A's map describes, which every
-    // offset below the splice then inherits.
-    let region_end = delete_end_through_newlines(old_volatile.end, |offset| {
-        let iter = buf.iter_at_offset(offset);
-        (!iter.is_end()).then(|| iter.char())
-    });
+    // The live delete, and whatever part of the separator below it the new fold state
+    // does not have. The boundary is `SeparatorChange`'s arithmetic, and its being wrong
+    // is silent: one character out leaves the buffer longer or shorter than PASS A's map
+    // describes, and every offset below the splice inherits that.
+    let separator = SeparatorChange::between(
+        newline_run(old_volatile.end, |offset| char_at(buf, offset)),
+        newline_run(new_extent.volatile.end, |offset| {
+            char_at(&products.buf, offset)
+        }),
+    );
     let mut del_start = buf.iter_at_offset(old_volatile.start);
-    let mut del_end = buf.iter_at_offset(region_end);
+    let mut del_end = buf.iter_at_offset(old_volatile.end + separator.remove);
     buf.delete(&mut del_start, &mut del_end);
     let after_delete = buf.char_count();
 
@@ -313,6 +345,7 @@ pub(super) fn splice(
         key,
         old_volatile.start,
         target_collapsed,
+        separator.add,
     ) else {
         return Err(SpliceRefusal::RegionLost);
     };
@@ -403,7 +436,8 @@ pub(super) fn clip_to_region(
 }
 
 /// PASS SEED+LIVE: capture the inter-block state a full render under `folds` would
-/// have at `key`'s region, then write that region into `buf` at `at_offset`.
+/// have at `key`'s region, then write that region into `buf` at `at_offset`, followed by
+/// `separator_newlines` newlines ([`SeparatorChange::add`]).
 ///
 /// Reparses `md` from the top rather than reusing PASS A's own walk, which costs a
 /// second walk up to the region — accepted CPU, not a correctness risk (module
@@ -418,6 +452,7 @@ fn render_region(
     key: FoldKey,
     at_offset: i32,
     target_collapsed: bool,
+    separator_newlines: i32,
 ) -> Option<RegionWidgets> {
     let cleaned = prepared.cleaned();
 
@@ -460,7 +495,7 @@ fn render_region(
                         // A collapsed target has no body events to process at all
                         // — `Renderer::process`'s own suppression would swallow
                         // them if it did.
-                        finished = Some(r.finish());
+                        finished = Some(r.finish(separator_newlines));
                         break;
                     }
                     live = Some(r);
@@ -473,7 +508,7 @@ fn render_region(
                     // region ends here. Everything after this belongs to content
                     // already sitting in the live buffer, untouched; a region
                     // render must never reach past its own block.
-                    finished = Some(r.finish());
+                    finished = Some(r.finish(separator_newlines));
                     break;
                 }
                 live = Some(r);
@@ -508,7 +543,7 @@ fn render_region(
 /// extracted it, and it is what puts the rule inside the coverage gate.
 #[cfg(test)]
 mod boundary_tests {
-    use super::delete_end_through_newlines;
+    use super::{newline_run, SeparatorChange};
 
     /// The reader: a buffer's characters, answering `None` past the end exactly as
     /// `TextIter::is_end` does.
@@ -545,46 +580,39 @@ mod boundary_tests {
     }
 
     #[test]
-    fn a_region_followed_by_one_newline_takes_it() {
-        //            0123 4567
-        let text = "abc\ndef";
-        assert_eq!(delete_end_through_newlines(3, chars_of(text)), 4);
+    fn a_newline_run_is_counted_whole_and_only_where_it_starts() {
+        for (text, from, run) in [
+            ("abc\ndef", 3, 1),
+            ("abc\n\n\ndef", 3, 3),
+            ("abcdef", 3, 0),
+            // A run, and no run, that reach the end of the buffer.
+            ("abc\n\n", 3, 2),
+            ("abc", 3, 0),
+            // A newline further on belongs to whatever follows.
+            ("abcx\n", 3, 0),
+        ] {
+            assert_eq!(newline_run(from, chars_of(text)), run, "{text:?}");
+        }
     }
 
     #[test]
-    fn a_run_of_blank_lines_is_taken_whole() {
-        // Three newlines after the region — a block followed by two blank lines. Taking
-        // only the first would leave a blank line behind on every toggle.
-        let text = "abc\n\n\ndef";
-        assert_eq!(delete_end_through_newlines(3, chars_of(text)), 6);
-    }
-
-    #[test]
-    fn a_region_with_no_trailing_newline_takes_nothing_extra() {
-        let text = "abcdef";
-        assert_eq!(delete_end_through_newlines(3, chars_of(text)), 3);
-    }
-
-    #[test]
-    fn a_region_ending_at_the_buffers_end_stops_there() {
-        // The edge the live loop needed `is_end()` for: nothing to read past the end, and
-        // the boundary must not run away.
-        let text = "abc";
-        assert_eq!(delete_end_through_newlines(3, chars_of(text)), 3);
-    }
-
-    #[test]
-    fn a_trailing_newline_run_that_reaches_the_buffers_end_stops_at_it() {
-        let text = "abc\n\n";
-        assert_eq!(delete_end_through_newlines(3, chars_of(text)), 5);
-    }
-
-    #[test]
-    fn a_newline_that_is_not_adjacent_is_not_taken() {
-        // Only the run IMMEDIATELY after the region counts; a newline further on belongs
-        // to whatever follows.
-        let text = "abcx\n";
-        assert_eq!(delete_end_through_newlines(3, chars_of(text)), 3);
+    fn only_the_difference_between_two_separators_is_touched() {
+        for (old, new, remove, add) in [
+            // Expanding above a paragraph, and collapsing again.
+            (1, 2, 0, 1),
+            (2, 1, 1, 0),
+            // Nothing follows: neither state has a separator.
+            (0, 0, 0, 0),
+            // A code block's own two leading newlines stay where they are.
+            (3, 4, 0, 1),
+            (4, 3, 1, 0),
+        ] {
+            assert_eq!(
+                SeparatorChange::between(old, new),
+                SeparatorChange { remove, add },
+                "{old} newlines becoming {new}"
+            );
+        }
     }
 }
 

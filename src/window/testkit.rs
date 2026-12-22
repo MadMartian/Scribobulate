@@ -40,17 +40,25 @@ pub(crate) struct ThemeSheet(gtk::CssProvider);
 impl ThemeSheet {
     /// At the app's own rung, `APPLICATION + 1` (`app::setup::theme_provider`).
     pub(crate) fn install(theme: &crate::theme::Theme) -> Self {
+        Self::add(
+            &crate::preview::theme_css(theme, &crate::palette::Palette::for_theme(theme)),
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        )
+    }
+
+    /// The sheet every theme shares (`preview::css`), at the app's rung for it.
+    pub(crate) fn of_the_app() -> Self {
+        Self::add(
+            crate::preview::css(),
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        )
+    }
+
+    fn add(css: &str, priority: u32) -> Self {
         let display = gtk::gdk::Display::default().expect("this test needs a display");
         let provider = gtk::CssProvider::new();
-        provider.load_from_data(&crate::preview::theme_css(
-            theme,
-            &crate::palette::Palette::for_theme(theme),
-        ));
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
-        );
+        provider.load_from_data(css);
+        gtk::style_context_add_provider_for_display(&display, &provider, priority);
         Self(provider)
     }
 }

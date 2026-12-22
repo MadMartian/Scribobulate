@@ -969,8 +969,31 @@ mod gtk_integration_tests {
             "| c | d |\n|---|---|\n| 3 | 4 |\n\n",
             "tail paragraph\n"
         );
+        assert_installs_what_a_full_re_render_would(MD);
+    }
+
+    /// The same for a block that ENDS the document, where no later block writes a separator
+    /// below the region (`super::super::SeparatorChange`), opening and closing.
+    #[gtktest::test]
+    fn a_pane_spliced_at_the_documents_end_installs_what_a_full_re_render_would() {
+        const MD: &str = concat!(
+            "# Heading one\n\n",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n\n",
+            "<details>\n<summary>S</summary>\n\n",
+            "## Hidden heading\n\n",
+            "a hidden [link](https://example.invalid/) above a table\n\n",
+            "| c | d |\n|---|---|\n| 3 | 4 |\n\n",
+            "</details>\n"
+        );
+        assert_installs_what_a_full_re_render_would(MD);
+        assert_installs_what_a_full_re_render_would(&MD.replace("<details>", "<details open>"));
+    }
+
+    /// Splice the one disclosure of `md` in a rendered pane and hold everything the pane
+    /// then holds against a full re-render: the body of the two tests above.
+    fn assert_installs_what_a_full_re_render_would(md: &str) {
         let spans = crate::renderer::disclosure::scan_document(
-            MD,
+            md,
             crate::renderer::frontmatter::Show::AsDisclosure,
         );
         assert_eq!(spans.len(), 1, "one disclosure in the fixture");
@@ -981,7 +1004,7 @@ mod gtk_integration_tests {
         // The pane under test: rendered at the document's own fold state, then SPLICED.
         let pane = crate::preview::render(
             None,
-            MD,
+            md,
             None,
             1.0,
             false,
@@ -992,7 +1015,7 @@ mod gtk_integration_tests {
             &view,
             SpliceInputs {
                 notice_tab: None,
-                md: MD,
+                md,
                 doc_dir: None,
                 zoom: 1.0,
                 allow_unsafe_images: false,
@@ -1012,7 +1035,7 @@ mod gtk_integration_tests {
         // route the splice is claiming to be indistinguishable from.
         let reference_pane = crate::preview::render(
             None,
-            MD,
+            md,
             None,
             1.0,
             false,
@@ -1024,7 +1047,7 @@ mod gtk_integration_tests {
             .parent()
             .and_then(|p| p.downcast::<gtk::ScrolledWindow>().ok())
             .expect("render() puts the view in a ScrolledWindow");
-        crate::preview::re_render(None, &scroller, MD, None, 1.0, false, &after);
+        crate::preview::re_render(None, &scroller, md, None, 1.0, false, &after);
 
         // **And the maps as BUILT, which is the side that makes this oracle able to
         // fail at all.** Comparing two installed panes measures nothing about the
@@ -1035,7 +1058,7 @@ mod gtk_integration_tests {
         // build produces, are compared pane to pane.
         let built = crate::preview::build::build_render_products_with_theme(
             None,
-            MD,
+            md,
             None,
             1.0,
             false,

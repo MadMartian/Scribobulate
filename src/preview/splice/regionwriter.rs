@@ -135,13 +135,14 @@ impl RegionWriter<Writing> {
         self.r.is_open(key)
     }
 
-    /// Close the region and hand back the widgets it created.
+    /// Close the region, write `separator_newlines` newlines after it
+    /// (`super::SeparatorChange::add`), and hand back the widgets it created.
     ///
     /// Consumes the writer, so `finish_region` runs exactly once and the outputs are
     /// unreachable before it has. Only the region's OWN children are here — never a
     /// survivor of the caller's delete.
-    pub(super) fn finish(mut self) -> RegionWidgets {
-        self.r.finish_region();
+    pub(super) fn finish(mut self, separator_newlines: i32) -> RegionWidgets {
+        self.r.finish_region(separator_newlines);
         // `attach_anchored`'s own trailing `queue_resize`, which the eager path would
         // otherwise skip: parenting N children queues N resizes on the view, but the
         // batched one is what the two-step route does and the arms must differ only in

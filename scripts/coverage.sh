@@ -951,7 +951,9 @@ IGNORE='src[/\\](window[/\\](tabs[/\\]|editbar[/\\]|navhistory[/\\])?[a-z_]+|win
 # individually for the reason `altsuppression` is.
 # `preview/itemsplittests.rs` is the same kind again: the `#[gtktest::test]` bodies for a
 # paragraph too long for one Pango item, laid out in a presented view.
-IGNORE_TESTONLY='src[/\\](testpump|testmotion|animation[/\\]sprites[/\\]testkit|preview[/\\]markertests|preview[/\\]cellmarkertests|preview[/\\]linebreaks|preview[/\\]longpara|preview[/\\]itemsplittests|preview[/\\]altsuppression|preview[/\\]refusalnotice|preview[/\\]scripttests|preview[/\\]splice[/\\]excursion([/\\][a-z_]+)*|animation[/\\]visibility[/\\]gtk_tests([/\\][a-z_]+)*|window[/\\]tabs[/\\]documents[/\\]gtk_integration_tests|window[/\\]filter_escape_tests|window[/\\]find[/\\](parity|bartests|replacetests|splittests|foldtests|navtests|navcelltests|annotatetests|showtests|selectiontests|testkit)|widgets[/\\]spritetests|gtk_log_harness|logrepeat_reproduce)\.rs'
+# `window/find/looktests.rs` is the same kind as `parity`: the `#[gtktest::test]` bodies that
+# read a match's drawn colours in every theme.
+IGNORE_TESTONLY='src[/\\](testpump|testmotion|animation[/\\]sprites[/\\]testkit|preview[/\\]markertests|preview[/\\]cellmarkertests|preview[/\\]linebreaks|preview[/\\]longpara|preview[/\\]itemsplittests|preview[/\\]altsuppression|preview[/\\]refusalnotice|preview[/\\]scripttests|preview[/\\]splice[/\\]excursion([/\\][a-z_]+)*|animation[/\\]visibility[/\\]gtk_tests([/\\][a-z_]+)*|window[/\\]tabs[/\\]documents[/\\]gtk_integration_tests|window[/\\]filter_escape_tests|window[/\\]find[/\\](parity|bartests|replacetests|splittests|foldtests|navtests|navcelltests|annotatetests|showtests|selectiontests|looktests|testkit)|widgets[/\\]spritetests|gtk_log_harness|logrepeat_reproduce)\.rs'
 
 # SCOPE_FILE — the measured set, recorded. Its own header states its role; the one thing
 # worth repeating HERE, where the enforcement lives, is what keeps the two files from

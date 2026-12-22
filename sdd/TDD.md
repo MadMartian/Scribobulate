@@ -515,6 +515,7 @@
 - **When** the reader expands or collapses that block
 - **Then** the view does not visibly travel — the document never drops to its top and glides back — and the line under the reader's eye is still under it when the transition finishes
 - **And** this does not degrade with document length: a longer document must not make the transition more visible
+- **And** it holds wherever the block sits, whatever comes after it and when nothing does
 - **Rationale** 2.26h promises the destination; this promises the journey. They are different failures — a re-render that lands correctly after visibly throwing the reader to the top satisfies 2.26h and is still the thing the reader complains about
 
 ### 2.26j Everything that points into the document survives a toggle
@@ -3539,11 +3540,13 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **Given** a document with an annotation highlight and find matches
 - **When** it is rendered under each installed theme
 - **Then** both remain clearly visible against that theme's page — no near-invisible pale wash on a cream page
+- **And** the text of every find match is readable on its highlight, whatever colour that text has elsewhere, on a light and a dark desktop alike; a match in a selection stays visible and readable too
 
 ### 18.6 A highlight looks the same in a table cell as in prose
 - **Given** an annotated or found term appearing both in body prose and inside a table cell
 - **When** it is rendered under any theme
 - **Then** the cell's highlight is the same colour as the body's, as see-through as the body's, and with the same text colour on it — the two rendering paths differ, the look does not
+- **And** a find match inside a selection looks the same in both, whether the selection covers the page or only the cell's own text
 
 ### 18.7 The theme applies to the preview only
 - **Given** Sepia is selected

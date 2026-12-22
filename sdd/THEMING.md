@@ -569,7 +569,18 @@ editor and an unthemed page, and the generated one for a themed page, from `sele
 GTK draws a text view's selected text a second time in the selection node's one ink, over
 the text in its own colours; while finding, that ink is all but transparent, so prose, links
 and matches show through the tint in the colours they have outside it. A cell's text keeps
-the page's ink, and its current match the ink its own fill needs (`cellattrs`).
+the page's ink.
+
+**A match states its own ink** (`palette::MatchLook`): the page's where that reads on
+`find_hl_all_color` at 4.5:1, over the page and over a table's header, else black or white; the
+current match always black or white. So a link or a heading takes that ink inside a match, not
+its own, which was chosen for another surface.
+
+**A match in a selected cell is given the tinted colours**, because GTK stacks the two the other
+way round there: a text view draws its selection over a tag's background, a label draws an
+attribute's background over its selection. `MatchLook::over_selection` and `in_own_selection`
+compute the colours that composite to what prose shows, for a see-through fill too, and
+`cellattrs` uses them on the selected part of each match.
 
 ### Why a key on top of a working derivation
 

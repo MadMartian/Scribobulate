@@ -183,12 +183,8 @@ pub(crate) fn css() -> &'static str {
 
 // ── generated preview CSS ─────────────────────────────────────────────────────
 
-use crate::palette::{to_hex_opaque, Palette};
+use crate::palette::{to_hex_opaque, Palette, FINDING_SELECTION_ALPHA};
 use crate::theme::Theme;
-
-/// How solid the selection's fill is while the find bar is open. The static sheet states
-/// the same number.
-const FINDING_SELECTION_ALPHA: f32 = 0.25;
 
 /// The ink of a text view's selected text while the find bar is open: not seen, so the text
 /// beneath shows in its own colours. The static sheet says why it is not 0.
@@ -903,7 +899,7 @@ mod tests {
             };
             let palette = Palette::for_theme(&theme);
             let mut tint = palette.selection_bg;
-            tint.set_alpha(super::FINDING_SELECTION_ALPHA);
+            tint.set_alpha(crate::palette::FINDING_SELECTION_ALPHA);
             let read = |fill, ink| contrast(over(over(page, fill), tint), over(ink, tint));
             let current = theme.find_hl_current_color.rgba();
             let prose = read(page, palette.body_fg);
