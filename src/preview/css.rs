@@ -890,7 +890,7 @@ mod tests {
     /// under it is read through it. Every theme's prose and matches stay readable.
     #[test]
     fn text_stays_readable_through_the_selection_while_finding() {
-        use crate::palette::{contrast, ink_on, over};
+        use crate::palette::{contrast, over, MatchLook};
         let themes = crate::theme::themes();
         for crate::theme::ChooserEntry { id, .. } in themes.chooser_list() {
             let theme = themes.resolve(&id);
@@ -901,15 +901,12 @@ mod tests {
             let mut tint = palette.selection_bg;
             tint.set_alpha(crate::palette::FINDING_SELECTION_ALPHA);
             let read = |fill, ink| contrast(over(over(page, fill), tint), over(ink, tint));
-            let current = theme.find_hl_current_color.rgba();
+            let (ordinary, current) = (MatchLook::ordinary(&theme), MatchLook::current(&theme));
             let prose = read(page, palette.body_fg);
             assert!(prose >= 4.5, "{id}: prose {prose:.2}");
             for (what, ratio) in [
-                ("the current match", read(current, ink_on(current))),
-                (
-                    "another match",
-                    read(theme.find_hl_all_color.rgba(), palette.body_fg),
-                ),
+                ("the current match", read(current.fill, current.ink)),
+                ("another match", read(ordinary.fill, ordinary.ink)),
             ] {
                 assert!(ratio >= 3.0, "{id}: {what} {ratio:.2}");
             }

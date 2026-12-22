@@ -428,9 +428,9 @@ heading_band_color_h2 = "#9e1449"
 # arbitrary depths.
 #   h1: hue 181° (link turquoise) at half value  → lemon 5.58:1 at the stop, 7.00:1 at grape
 #   h2: hue 123° (the requested #149c1a) at 66%  → lemon 5.55:1 at the stop, 6.30:1 at pink
-# Neither run dips below its stop anywhere along it. `find_hl_all_color`'s #0a5658 is this
-# file's other deep turquoise and is deliberately NOT reused for h1, so a title band cannot
-# be mistaken for a find highlight.
+# Neither run dips below its stop anywhere along it. `find_hl_all_color` is solved against
+# both runs, so moving a stop here means measuring that colour again
+# (`palette::matchlook`'s tests do).
 heading_band_gradient_to_color_h1 = "#116364"
 heading_band_gradient_to_color_h2 = "#0d6811"
 heading_band_radius      = 8
@@ -583,11 +583,18 @@ code_inline_bg = "#1d2a60"  # LIFTED above the page — deliberately the opposit
                             # the block, so an inline span can never look like a stray fragment
                             # of a fenced block (ink 13.5:1)
 
-# Overlays: one SHADE per palette hue, every one far under the L<=0.1833 ceiling the white
-# ink sets (each was derived under the old pink ink's L<=0.0896 and none was raised), so the
-# body ink stays legible on all four AND no two can be confused for each other.
+# Overlays: one SHADE per palette hue, every one under the L<=0.1833 ceiling the white ink
+# sets (the find match, L=0.159, is the only one near it), so the body ink stays legible on
+# all four AND no two can be confused for each other.
 annotation_hl_color = "#6c2a92"   # grape   — ink 8.8:1
-find_hl_all_color = "#0a5658"   # deep turquoise — ink 8.5:1
+find_hl_all_color = "#1272be"   # candy blue — ink 5.0:1. BLUER AND BRIGHTER than a shade of
+                              # the turquoise, because an ordinary match is drawn on every
+                              # surface here and one of them, h1's band, ends in that shade:
+                              # a deep turquoise #0a5658 came within 13/255 of it. White ink
+                              # leaves luminance only for more blue, so this is hue 204°,
+                              # between the links and the page. On its most different channel
+                              # it is 60/255 from the nearest row of h1's band, 113 from the
+                              # page and 140 from the header
 find_hl_current_color = "#fb6f92"   # HOT PINK, undiluted. Deliberately BRIGHT rather than shaded:
                               # the current match is a transient pointer, and the shipped
                               # themes treat it that way (Synthwave #ff2f92, Terminal #55ffff
@@ -671,8 +678,8 @@ table_cell_radius    = 8
 # phosphors — green and amber), in a monospace face. Distinct from Synthwave's neon
 # outrun; a "retro computer" mood. Green CRT base (bg + body) with an otherwise
 # canonical 16-colour ANSI/VGA accent set: cyan links/selection, yellow headings,
-# a DOS-blue (Norton-Commander) header bar, magenta/blue find+annotation washes,
-# grey line work. No heading_font: headings stay mono, just larger.
+# a DOS-blue (Norton-Commander) header bar, a magenta annotation wash, blue find
+# matches, grey line work. No heading_font: headings stay mono, just larger.
 [themes.terminal]
 name          = "Terminal"
 symbol        = "👾"
@@ -700,9 +707,13 @@ syntect_theme = "base16-ocean.dark"
 selection_bg  = "#00aaaa"   # ANSI 6 cyan text-selection
 blockquote_bar_color = "#6c9fff"  # light-blue quote bar
 
-# ANSI-on-black highlights — washes, so the light-gray body text stays readable on them:
+# ANSI-on-black highlights — washes, so the light-gray body text stays readable on them,
+# except the two find colours, which are opaque and state their own ink:
 annotation_hl_color = "#ff55ff_40"   # ANSI 13 bright-magenta wash
-find_hl_all_color = "#5555ff_59"   # ANSI 12 bright-blue wash
+find_hl_all_color = "#5555ff"   # ANSI 12 bright blue, white text on it at 5.1:1. Undiluted: a wash
+                                 # of it over the ANSI 4 blue of a table's header or a
+                                 # disclosure's bar is that same blue again (30/255 apart at
+                                 # 35%, 85/255 now)
 find_hl_current_color = "#55ffff"      # ANSI 14 bright cyan — current match
 addition_fg     = "#55ff55"      # suggested edit, added text — ANSI 10 bright green
 deletion_fg     = "#ff5555"      # suggested edit, removed text — ANSI 9 bright red
@@ -798,10 +809,13 @@ code_inline_bg = "#3F3F3F"   # lifted above it (ink 5.8:1)
 # 4.5:1 on it, and the page itself is already L 0.0319. So all four live in a narrow
 # value band and are told apart by HUE, not by lightness.
 annotation_hl_color = "#4F4420"   # olive-amber — the annotated-claim overlay (ink 5.3:1)
-find_hl_all_color = "#30506F"   # steel blue — the one COOL hue on the page, so a find match can
+find_hl_all_color = "#305076"   # steel blue — the one COOL hue on the page, so a find match can
                               # never be mistaken for an annotation (ink 4.6:1). As bright as
                               # the ceiling allows: it must also show through the selection
-                              # band, which is see-through while finding (TDD 11.24)
+                              # band, which is see-through while finding (TDD 11.24), and
+                              # stand off the lifted greys of inline code and a table's
+                              # header there. Blue is the channel that buys that distance for
+                              # the least luminance
 find_hl_current_color = "#E0A040"   # bright amber, undiluted: the current match is a transient pointer,
                               # and every shipped theme treats it as one (5.7:1 on the page)
 addition_fg     = "#b8b46a"      # suggested edit, added text — khaki
@@ -1246,10 +1260,11 @@ disclosure_preview_fg  = "#ffd400"
 # Four distinct hue families, one per overlay, same discipline every theme here
 # follows: green wash for annotations, gold wash for ==marks==, violet for every find
 # match, undiluted orange for the current one. The violet is this strong because a paler
-# lavender has the page's own lightness and vanishes, most of all under a selection.
+# lavender has the page's own lightness and vanishes, most of all on inline code under a
+# selection, which is what sets how low its green is.
 annotation_hl_color = "#4fae6e_61"
 addition_fg     = "#006b00"      # suggested edit, added text — 8-bit green
 deletion_fg     = "#a80000"      # suggested edit, removed text — 8-bit red
 mark_bg         = "#ffd400_66"
-find_hl_all_color = "#cc9dff"
+find_hl_all_color = "#cc92ff"
 find_hl_current_color = "#ff6a3d"

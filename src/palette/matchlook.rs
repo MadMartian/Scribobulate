@@ -96,9 +96,30 @@ fn with_alpha(mut c: gdk::RGBA, alpha: f32) -> gdk::RGBA {
     c
 }
 
+/// The least a match's fill may differ from what is around it, on its most different
+/// channel: a difference of lightness alone, or of hue alone, both count. The nearest any
+/// theme comes is Bedtime's inline code inside a selection, 41.
+#[cfg(test)]
+pub(crate) const MATCH_FILL_FLOOR: f32 = 40.0 / 255.0;
+
+/// How far apart two colours are on their most different channel, from 0 to 1.
+#[cfg(test)]
+pub(crate) fn difference(a: gdk::RGBA, b: gdk::RGBA) -> f32 {
+    let channels = [
+        (a.red(), b.red()),
+        (a.green(), b.green()),
+        (a.blue(), b.blue()),
+    ];
+    channels
+        .iter()
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f32::max)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::{ChooserEntry, Themes};
 
     fn rgb(hex: &str) -> gdk::RGBA {
         gdk::RGBA::parse(hex).expect("a colour")
@@ -129,6 +150,61 @@ mod tests {
             assert!(close(drawn, prose), "alpha {alpha}: {drawn} {prose}");
             assert_eq!(own.ink, beneath.ink);
         }
+    }
+
+    /// TDD 18.5: an ordinary match stands off every row of every band a theme draws behind
+    /// text, with and without a selection over it. A gradient runs down the band, so one
+    /// row of it is not evidence about the next; the drawn half, and the bands that are a
+    /// picture, are `window::find::looktests`'. Mutation: give Candy's match a colour near
+    /// either end of a heading's band.
+    #[test]
+    fn a_match_stands_off_the_whole_of_every_band() {
+        const STEPS: u32 = 64;
+        let themes = Themes::builtin();
+        let (mut faults, mut bands) = (Vec::new(), 0);
+        for ChooserEntry { id, .. } in themes.chooser_list() {
+            let theme = themes.resolve(&id);
+            let Some(page) = theme.background else {
+                continue; // The desktop's own colours.
+            };
+            let fill = MatchLook::ordinary(&theme).fill;
+            let tint = finding_selection(&theme);
+            let headings = (0..crate::theme::HEADING_LEVELS)
+                .map(|n| (format!("heading {}", n + 1), theme.heading_band_decor(n)));
+            let others = [
+                ("table header".to_string(), theme.table_head_decor()),
+                ("summary".to_string(), theme.disclosure_band_decor()),
+            ];
+            for (place, band) in headings.chain(others) {
+                let Some((from, to)) = band.gradient.or(band.flat.map(|c| (c, c))) else {
+                    continue;
+                };
+                if band.sprite.is_some() {
+                    continue;
+                }
+                bands += 1;
+                let nearest = (0..=STEPS)
+                    .map(|n| over(page, mix_rgba(from, to, f64::from(n) / f64::from(STEPS))))
+                    .map(|row| (row, over(row, fill)))
+                    .map(|(row, seen)| {
+                        let selected = difference(over(seen, tint), over(row, tint));
+                        (difference(seen, row), selected)
+                    })
+                    .fold((1.0, 1.0), |a: (f32, f32), b| (a.0.min(b.0), a.1.min(b.1)));
+                let (plain, selected) = nearest;
+                let line = format!(
+                    "{id:12} {place:12} {:3.0} selected {:3.0}",
+                    plain * 255.0,
+                    selected * 255.0
+                );
+                println!("{line}");
+                if plain.min(selected) < MATCH_FILL_FLOOR {
+                    faults.push(line);
+                }
+            }
+        }
+        assert!(bands > 0, "no theme states a band");
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
 
     /// TDD 18.5: the page's ink where it reads on the fill, else one that does. Mutation:

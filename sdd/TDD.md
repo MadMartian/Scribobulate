@@ -3541,6 +3541,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **When** it is rendered under each installed theme
 - **Then** both remain clearly visible against that theme's page — no near-invisible pale wash on a cream page
 - **And** the text of every find match is readable on its highlight, whatever colour that text has elsewhere, on a light and a dark desktop alike; a match in a selection stays visible and readable too
+- **And** a find match stands out from whatever it is drawn on, not only from the page: a heading's band, a table's header, a quote, code, a disclosure's summary
 
 ### 18.6 A highlight looks the same in a table cell as in prose
 - **Given** an annotated or found term appearing both in body prose and inside a table cell

@@ -66,7 +66,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [D](#d-showing-a-window-can-crash-the-app-while-gtk-is-dropping-an-unused-icon) | Any | Upstream | A window shown at the moment GTK's icon cache drops an icon it needs can crash the app; never reported from use, only from the test suite | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
-| [H](#h-in-candy-and-terminal-an-ordinary-find-match-is-faint-on-some-surfaces) | Any | Production | An ordinary match hardly stands out on Candy's top-level heading band and on Terminal's table header; its text is readable | Low |
+| [H](#h-in-bedtime-a-find-match-on-marked-text-is-faint-inside-a-selection) | Any | Production | In Bedtime an ordinary find match on `==marked==` text is slightly faint when the match is also inside a selection | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
@@ -540,16 +540,17 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51020188283 (`master`): pass (Windows only; macOS never acquired a runner)
 - run 51035670282 (`bug/issue-batch-4`, macOS attempt 4): pass
 
-## H. In Candy and Terminal an ordinary find match is faint on some surfaces
+## H. In Bedtime a find match on marked text is faint inside a selection
 
-**Severity**: Low (two themes, one surface each; the text on the match is readable).
+**Severity**: Low (one theme, and only with three highlights on the same words).
 
-**Observed** (2026-12-22, Linux/Xvfb, drawn pixels): the largest channel difference between an
-ordinary match's fill and what is behind it is 18 of 255 on Candy's level-one heading band (14
-inside a selection) and 30 of 255 on Terminal's table header. For scale, Pixel Quest's match
-was hard to see at 29 and is plain at 58.
+**Observed** (2026-12-22, computed from the theme's colours, not read off the page): the match's
+fill differs from the mark behind it by 32 of 255 inside a selection, against a floor of 40
+(`palette::matchlook::MATCH_FILL_FLOOR`), and by 43 outside one. Terminal's clears the floor.
+Matches on marks or annotations in the other themes have not all been checked, and
+`window::find::looktests` covers neither surface.
 
-**Fix**: a `find_hl_all_color` in each theme that stands off those surfaces as well as the page.
+**Fix**: add marks and annotations to that test's document, then retune whatever fails.
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
