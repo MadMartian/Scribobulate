@@ -170,6 +170,10 @@ fn on_startup(app: &Application) {
     // because no X event has been read yet.
     #[cfg(all(unix, not(target_os = "macos")))]
     crate::platform::x11reply::install();
+    // Lets a press on a tooltip through to the page, because GTK would keep a pointer to
+    // the tooltip after freeing it. Before any window, so every tooltip is covered.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    crate::platform::tooltipinput::install();
     #[cfg(windows)]
     crate::platform::win32::track_system_dark_mode();
     add_new_action(app);

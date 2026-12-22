@@ -90,7 +90,9 @@ off unix", never "already dead"; GTK4Rs/AP-3), whereas `platform/mac/` and
 `platform/win32/` exist because GTK **does not do something** there that it does
 elsewhere, and `platform/x11.rs` exists because GTK **does something it does not expose**: its X11
 backend places popovers by screen coordinates it never hands the application.
-`platform/x11reply.rs`, beside it, keeps an empty clipboard reply from crashing GTK before 4.7.2. The
+`platform/x11reply.rs`, beside it, keeps an empty clipboard reply from crashing GTK before 4.7.2, and
+`platform/tooltipinput.rs` lets a press on a tooltip through to the page, because GTK would go on
+using the tooltip after freeing it. The
 platform seams are gated at their declarations in `platform/mod.rs`
 rather than at the crate roots, so each gate is a single fact shared by both crate
 roots (`lib.rs` and `gtk_suite.rs`) instead of two declarations that can drift.

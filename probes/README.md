@@ -1313,3 +1313,11 @@ Needs a real, unlocked desktop session, same as every other live-input probe her
 `GtkWindow::is_fullscreen()`/`is_active()` are read straight off the widget in the click
 log line, so a transcript states the window's own belief about its state at the moment of
 each click rather than leaving it inferred.
+
+## `tooltip-press-uaf.c` — a press on a tooltip outlives the tooltip
+
+A window of one button with a tooltip and a text view, in plain C. A press that lands on the
+tooltip as it hides leaves GTK using a widget it has freed: on GTK 4.6.9 under X11 it logs
+`g_object_ref: assertion 'G_IS_OBJECT (object)' failed` at the release. The steps are in its
+header; the press has to come in the same command as the move, because one sent separately
+arrives too late to land there. The application's answer is `src/platform/tooltipinput.rs`.

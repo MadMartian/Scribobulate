@@ -69,6 +69,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [H](#h-in-bedtime-a-find-match-on-marked-text-is-faint-inside-a-selection) | Any | Production | In Bedtime an ordinary find match on `==marked==` text is slightly faint when the match is also inside a selection | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
+| [L](#l-a-press-on-a-tooltip-may-crash-the-app-on-windows) | Windows | Upstream | GTK can crash when the mouse is pressed on a tooltip that is just hiding. Worked around on Linux, not reproduced on macOS, not yet tried on Windows | Medium |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 
 ## Monitored issues
@@ -689,6 +690,37 @@ shows `gtk_icon_paintable_finalize` on a loader thread during a case.
 - run 51010115818 (`master`): pass
 - run 51011407224 (`chore/bump-1.3.1`): pass
 - run 51035670282 (`bug/issue-batch-4`, macOS attempt 4): pass
+
+## L. A press on a tooltip may crash the app on Windows
+
+**Severity**: Medium (it ends the app; rare by hand, since the press must arrive within
+milliseconds of the pointer moving onto the tooltip). Not yet tried on Windows.
+
+**macOS** (2026-12-22, GTK 4.24.1, no workaround): 0 crashes and 0 criticals in 30 tries,
+though AppKit did hand the press to the hidden tooltip's window in all 20 that were watched.
+Whether GTK takes the grab there was not checked.
+
+**Symptom** (2026-12-22, Linux, GTK 4.6.9, before the workaround): rest the pointer until any
+tooltip shows, move onto it and press in the same instant, then drag. A release build died with
+SIGSEGV 8 times out of 8 when driven by a script.
+
+**Cause**: GTK records the hidden tooltip as the holder of the press through a bare pointer
+(`GtkPointerFocus.grab_widget`), frees the tooltip half a second later, and uses the pointer at
+the next motion or release.
+
+**Evidence that it is GTK's**: followed in a debugger with GTK's symbols, and a plain C program
+of one button with a tooltip logs `g_object_ref: assertion 'G_IS_OBJECT (object)' failed` on the
+same steps.
+
+**Upstream**: gone in current GTK, so not filed. The plain C program, pressed and dragged on X11
+(2026-12-22), logs criticals on 4.6.9, dies with SIGSEGV on 4.8.3, 4.14.5 and 4.20.4, and shows
+nothing in 8 tries each on 4.22.5 and 4.24.0. What changed was not traced. No ticket was found in
+GNOME/gtk issues and merge requests, searching "tooltip click crash", "tooltip use-after-free",
+"pointer focus grab_widget" and "implicit grab dangling".
+
+**Workaround**: `src/platform/tooltipinput.rs`, on X11 and Wayland only (Wayland not run). The plain C program is
+`probes/tooltip-press-uaf.c`.
+Windows would swallow the press instead of passing it on, so it needs another remedy if affected.
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
