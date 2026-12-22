@@ -529,6 +529,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 50885791710 (`release/1.3.0`): pass
 - run 50893536006 (`release/1.3.0`, packaging): pass
 - run 50929994869 (`bug/release-1.3.0-fixes`): pass
+- run 50946377048 (`bug/release-1.3.0-fixes`, macOS attempt 2): pass
 
 ## H. Folding a collapsible section that ends the document redraws the whole page
 
@@ -675,6 +676,7 @@ shows `gtk_icon_paintable_finalize` on a loader thread during a case.
 - run 50885791710 (`release/1.3.0`): pass
 - run 50893536006 (`release/1.3.0`, packaging): pass
 - run 50929994869 (`bug/release-1.3.0-fixes`): pass
+- run 50946377048 (`bug/release-1.3.0-fixes`, macOS attempt 2): pass
 
 ## L. Pixel Quest's ordinary find matches almost vanish inside a selection
 

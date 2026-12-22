@@ -2,7 +2,7 @@
 
 Scribobulate is built with AI, and I am not going to be coy about it: the
 overwhelming majority of the code, tests, and documentation in this repository was
-written by AI agents working under my direction, and 975 of its 1,098 commits carry a
+written by AI agents working under my direction, and 982 of its 1,105 commits carry a
 `Co-Authored-By: Claude` trailer to say so. If you are reading this, you probably
 work the same way. Here is the process I use, and the evidence that it holds up.
 
@@ -91,7 +91,7 @@ This is the part I care about most, because a green test run is where the work
 starts. The gates below are mandatory, and the ones an agent would most like to
 skip are the ones written down hardest.
 
-- **Behaviour is pinned before it is built.** [`sdd/TDD.md`](sdd/TDD.md) holds 744
+- **Behaviour is pinned before it is built.** [`sdd/TDD.md`](sdd/TDD.md) holds 747
   Given/When/Then rubrics, and a change that introduces behaviour with no rubric
   is incomplete by policy.
 - **Roughly 3,000 automated tests** run under `cargo test` plus a GTK integration
