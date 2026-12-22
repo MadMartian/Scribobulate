@@ -198,7 +198,8 @@ mod imp {
             // not the theme paints one — so a theme that stops painting it releases
             // what the last pass was playing.
             self.sprites.begin_pass();
-            if theme.table_head_is_painted() {
+            // Not under a body selection, whose fill lies beneath the band and must show.
+            if theme.table_head_is_painted() && self.body_ink.get().is_none() {
                 let decor = theme.table_head_decor();
                 let obj = self.obj();
                 let frames = self.sprites.frames(obj.upcast_ref());
@@ -255,6 +256,9 @@ mod imp {
     }
 }
 
+/// On a header cell while a body selection spans its table; `preview::css` gives it no fill.
+pub(crate) const HEAD_IN_SELECTION: &str = "in-selection";
+
 glib::wrapper! {
     pub(crate) struct ScribTableWidget(ObjectSubclass<imp::ScribTableWidget>)
         @extends gtk::Widget,
@@ -292,10 +296,11 @@ impl ScribTableWidget {
 
     /// Tell the table whether the preview's selection spans it — `Some` carrying the
     /// body's selection ink ([`body_selection_ink`], read once per selection change by
-    /// the caller rather than once per cell) — so its body cells ink their text as
-    /// selected body text is inked (`linkink`, case 2). A header cell is skipped: its own
-    /// fill covers the selection's, so its ink is still on that fill. Called on every
-    /// selection change; touches the cells only when the answer changes.
+    /// the caller rather than once per cell) — so its cells ink their text as
+    /// selected body text is inked (`linkink`, case 2). The header gives up its own fill,
+    /// which would cover the selection's: a flat one by [`HEAD_IN_SELECTION`], a painted
+    /// one by not being painted. Called on every selection change; touches the cells only
+    /// when the answer changes.
     pub(crate) fn set_in_body_selection(&self, ink: Option<gdk::RGBA>) {
         use gtk::subclass::prelude::*;
         let imp = self.imp();
@@ -304,12 +309,17 @@ impl ScribTableWidget {
         }
         for cell in imp.cells.borrow().iter() {
             if cell.widget.has_css_class("cell-head") {
-                continue;
+                if ink.is_some() {
+                    cell.widget.add_css_class(HEAD_IN_SELECTION);
+                } else {
+                    cell.widget.remove_css_class(HEAD_IN_SELECTION);
+                }
             }
             if let Some(label) = cell.widget.downcast_ref::<gtk::Label>() {
                 linkink::set_body_selection_ink(label, ink);
             }
         }
+        self.queue_draw();
     }
 
     /// Set the content-column width the table must fit into (from the view's live

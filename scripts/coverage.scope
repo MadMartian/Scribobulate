@@ -184,6 +184,7 @@ src/platform/linux/automount.rs
 src/platform/linux/process.rs
 src/platform/mod.rs
 src/platform/x11.rs
+src/platform/x11reply.rs
 src/preview/annotate.rs
 src/preview/annotate/press.rs
 src/preview/build.rs

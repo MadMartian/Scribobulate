@@ -62,12 +62,16 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 |----|----------|-------|-------|----------|
 | [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Linux | Production | After a live reload in preview mode the preview sometimes shows only the document's last line, the rest blank, until the window is resized or the view mode is switched; the text itself is loaded correctly. Intermittent | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
+| [C](#c-in-the-system-theme-on-a-dark-desktop-finds-ordinary-matches-are-hard-to-read) | Any | Production | On a dark desktop with the System theme, every match but the current one is white text on the match yellow, in body text and table cells alike | Low |
 | [D](#d-showing-a-window-can-crash-the-app-while-gtk-is-dropping-an-unused-icon) | Any | Upstream | A window shown at the moment GTK's icon cache drops an icon it needs can crash the app; never reported from use, only from the test suite | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
+| [H](#h-folding-a-collapsible-section-that-ends-the-document-redraws-the-whole-page) | Any | Production | Opening or closing a `<details>` section that is the last thing in the document fails the fast update's length check, logs an error and redraws the whole page; the page is right | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
+| [L](#l-pixel-quests-ordinary-find-matches-almost-vanish-inside-a-selection) | Any | Production | In Pixel Quest, a match in body text that is inside the selection and is not the current one can hardly be seen | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
+| [O](#o-inside-a-selection-find-matches-in-body-text-and-in-table-cells-differ-in-colour) | Any | Production | With Find open over a selection, matches in body text are tinted by the selection and matches in table cells are not | Low |
 
 ## Monitored issues
 
@@ -226,6 +230,11 @@ Split first, a scrolled document and a fitting one. Every reload restored to the
 line and the adjustment stayed sane. Not tried there: a real compositor, the operator's
 window size, a focused window under KWin.
 
+**Nor on the operator's desktop** (2026-12-21, KWin/X11, release build of 1.3.0, the same
+document, theme, zoom and window size): 0 of 590 reloads, each judged by screenshot, with
+one tab and with a copy of the operator's 14; `sed -i`, renames, bursts, a shrinking page,
+resizes, minimised. Not tried: the pointer or wheel in use during the reload.
+
 **Suspected**, not measured: in preview mode a live reload builds a brand-new preview
 (`window::reload::apply_external_reload`, `ViewMode::Preview`) and restores the reading
 position onto it. A `GtkTextView` whose adjustment is written, or whose `line_at_y` is
@@ -295,6 +304,17 @@ here because this entry exists in order to be deleted when the defect is fixed, 
 evidence must outlive it. Do not restate its figures here; several carry caveats that do not
 survive summarising, and the transferable lessons already have permanent homes in
 `sdd/ANTI-PATTERNS.md`.
+
+## C. In the System theme on a dark desktop, Find's ordinary matches are hard to read
+
+**Severity**: Low (the matches are still marked and counted; the current one is readable).
+
+**Observed** (2026-12-21, `mac` seat, 1.3.0 fixes): with nothing selected, text on an ordinary
+match keeps the page's white ink over the yellow wash. Not measured as a ratio. Not looked for
+on Linux or Windows; the code is shared.
+
+**Fix**: give the ordinary match an ink of its own, as the current match has, or a darker wash
+on a dark page, in body and cells together.
 
 ## D. Showing a window can crash the app while GTK is dropping an unused icon
 
@@ -505,6 +525,29 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 50673245298 (`master`): pass
 - run 50735490991 (`docs/close-slow-paragraph`): pass
 - run 50740438571 (`master`): pass
+- run 50746508444 (`master`): pass
+- run 50885791710 (`release/1.3.0`): pass
+- run 50893536006 (`release/1.3.0`, packaging): pass
+- run 50929994869 (`bug/release-1.3.0-fixes`): pass
+- run 50946377048 (`bug/release-1.3.0-fixes`, macOS attempt 2): pass
+- run 50958420272 (`release/1.3.0`, macOS attempt 2): pass
+- run 50969093417 (`release/1.3.0`, packaging): pass
+
+## H. Folding a collapsible section that ends the document redraws the whole page
+
+**Severity**: Low (the page is right; it costs a full redraw and one ERROR in the log).
+
+**Observed** (2026-12-21, release testing on Linux, then a throwaway GTK test): when a
+`<details>` block is the last thing in the document, `preview::splice::splice` ends with a
+buffer one or two characters longer than PASS A's map, returns `RegionLost`, and the caller
+redraws the page whole. 8 of 8 for the last block, opening and closing; 0 of 16 for a block
+with another block or text after it. The code is the same in v1.2.0.
+
+**Suspected**, not measured: the separator newlines after the region, which the next block
+normally writes, and which here has no next block.
+
+**Fix**: settle the trailing newlines at the end of the document, with a test on a document
+that ends in a disclosure; the existing splice tests all have text after it.
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -631,6 +674,24 @@ shows `gtk_icon_paintable_finalize` on a loader thread during a case.
 - run 50673245298 (`master`): pass
 - run 50735490991 (`docs/close-slow-paragraph`): pass
 - run 50740438571 (`master`): pass
+- run 50746508444 (`master`): pass
+- run 50885791710 (`release/1.3.0`): pass
+- run 50893536006 (`release/1.3.0`, packaging): pass
+- run 50929994869 (`bug/release-1.3.0-fixes`): pass
+- run 50946377048 (`bug/release-1.3.0-fixes`, macOS attempt 2): pass
+- run 50958420272 (`release/1.3.0`, macOS attempt 2): pass
+- run 50969093417 (`release/1.3.0`, packaging): pass
+
+## L. Pixel Quest's ordinary find matches almost vanish inside a selection
+
+**Severity**: Low (one theme; the count and stepping are right, and the current match shows).
+
+**Observed** (2026-12-21, `mac` seat, 1.3.0 fixes): Find open over a body selection, whose
+see-through fill lies over the match's wash. Not looked for on Linux or Windows; the code is
+shared.
+
+**Fix**: a stronger `find_hl_all` or a weaker see-through selection in that theme, checked
+against the other themes.
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -730,6 +791,20 @@ outside presses ourselves (more code, loses the popover's grab).
 **Not yet checked**: Linux and Windows.
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
+
+## O. Inside a selection, find matches in body text and in table cells differ in colour
+
+**Severity**: Low (both are marked; the colours differ only inside a selection).
+
+**Observed** (2026-12-21, Linux/Xvfb in System; `mac` seat in System, Sepia and Pixel Quest): in
+System an ordinary match is `#B2B76D` in body text and `#F6D32D` in a cell, the current one
+`#B87C50` and `#FF7800`. With nothing selected they agree. The selection's tint has since been
+made lighter, so the body figures are now closer to the cell's; the difference remains.
+
+**Suspected**, not tested: the text view draws its selection over a tag's background, and a cell
+draws its wash over the selection.
+
+**Fix**: decide which of the two is wanted, then composite the cell's wash to match.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 

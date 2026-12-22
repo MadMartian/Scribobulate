@@ -21,9 +21,11 @@ scribobulate \- configuration and reading-theme files for scribobulate
 .I ~/.config/scribobulate/config.toml
 .br
 .I ~/.config/scribobulate/themes.toml
+.br
+.I ~/.config/scribobulate/keymap.toml
 .SH DESCRIPTION
 .BR scribobulate (1)
-reads two optional TOML files. Neither has to exist.
+reads three optional TOML files. None has to exist.
 .PP
 .I config.toml
 holds application settings \(em window size, page margins, the code font. It is
@@ -35,6 +37,9 @@ holds the preview reading themes: the colours, typography and decoration
 geometry the rendered document is drawn with. It is searched for in several
 places and merged, so a user file can adjust a single key of a shipped theme
 without restating it.
+.PP
+.I keymap.toml
+holds your own keyboard shortcuts.
 .PP
 .B A malformed file never prevents startup.
 A file that does not parse is reported in the log and ignored. Within a file
@@ -705,6 +710,22 @@ list_step = 36
 blockquote_bar_width = 5
 .fi
 .RE
+.SH KEYMAP FILE
+.I ~/.config/scribobulate/keymap.toml
+rebinds or removes shortcuts. It is merged over the built-in ones, so it names only
+the commands it changes, and is read once at startup. Each key is a command's name in
+quotes, and each value a list of up to two keystrokes: the first is the one the menus
+show. An empty list leaves the command without a shortcut.
+.PP
+.RS 4
+.nf
+"win.find\-replace" = ["Ctrl+Shift+F"]
+"win.save\-all"     = []
+"app.spell\-check"  = ["Ctrl+Alt+S"]
+.fi
+.RE
+.PP
+Help > Keyboard Shortcuts lists the shortcuts in use and shows where the file belongs.
 .SH SPELLING DICTIONARIES
 To check spelling in another language, put its Hunspell dictionary, a pair of files
 such as
@@ -736,6 +757,9 @@ Application settings.
 .TP
 .I ~/.config/scribobulate/themes.toml
 User reading-theme overrides.
+.TP
+.I ~/.config/scribobulate/keymap.toml
+Your own keyboard shortcuts.
 .TP
 .I ~/.config/scribobulate/dictionaries/
 Spelling dictionaries of your own.

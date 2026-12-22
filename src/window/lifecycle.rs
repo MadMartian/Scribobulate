@@ -152,7 +152,13 @@ pub(crate) fn persist_all_windows_session(closing: &ApplicationWindow) {
         shown: toolbar_shown,
         sections: toolbar_sections,
     } = crate::window::toolbarchrome::current(&app);
-    let (spell_check, spell_language) = crate::app::spellmenu::choices(&app);
+    // The saved values, not this process's: the choice is written when it is made
+    // (`app::spellmenu`), and another process sharing this session may have made the last.
+    let crate::session::Session {
+        spell_check,
+        spell_language,
+        ..
+    } = crate::session::load();
     crate::session::save(&crate::session::Session {
         split_swap: swapped,
         split_vertical: vertical,

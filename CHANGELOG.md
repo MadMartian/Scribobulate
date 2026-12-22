@@ -5,6 +5,55 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
+## v1.3.0 — 2026-12-22
+
+A feature release: spell checking in the editor, and a Find that shows you where the
+match is and leaves your selection alone. Shortcuts are given in their Linux and
+Windows form; on macOS, Ctrl becomes Cmd.
+
+### New
+
+- **Spell checking** (Edit ▸ Spell Checker), off until you turn it on. Misspelled prose
+  is underlined in the editor, never code, addresses or markup. Right-click an
+  underlined word for up to five corrections, each undone in one step, or to ignore the
+  word everywhere or in this instance only. Nothing you write leaves your machine.
+- **Spelling dictionaries.** American, Australian, British and Canadian English are
+  included, and the language follows your system's until you pick one. For any other
+  language, add its Hunspell dictionary (`man 5 scribobulate`, or the README's Tips).
+- **Show me** in the find bar scrolls back to the current match and flashes it, in the
+  editor, the preview and table cells.
+
+### Changed
+
+- **Find leaves your selection alone.** The current match has a highlight of its own in
+  the reading theme's colour, so searching, stepping and replacing no longer select text
+  or move the caret, and *Search in selection* stays available while you have a
+  selection. The match count follows the current match as you edit around it.
+- **Bedtime's search matches are brighter**, so they stand out inside a selection too.
+
+### Fixed
+
+- **Typing in documents of several megabytes** no longer slows down with the size of
+  the document.
+- **A click right after a menu closes** is no longer lost.
+- **Closing Find in the preview** returns the keyboard to the page, not to the toolbar's
+  New button, where Enter would press it.
+- **Back after a scrollbar drag** returns to where the drag left you. It could go to the
+  place before the drag.
+- **Search in selection** unticks itself when Find is reopened in another view. It used to
+  stay ticked while the whole document was searched.
+- **Selected text in a table cell** now looks selected over inline code, highlights and
+  annotations, as it does in body text, and so does a table's header row.
+- **Find's matches in table cells** look as they do in body text in every theme. In some
+  themes every one looked like the current match, or the current one was hard to read.
+- **Enter right after typing a search term** steps to the new term's match. It used to be
+  lost.
+- **Linux:** the app could crash when another program took the clipboard and then had
+  nothing to offer.
+- **The sidebar split you chose is kept** when a window is restored too short to show it.
+- **Linux and Windows:** after a command chosen from the menu bar, the keyboard goes back
+  to where it was. Typing used to go nowhere until the editor was clicked.
+
 ## v1.2.0 — 2026-12-18
 
 A feature release: the clipboard carries formatting both ways, and a web page, an HTML

@@ -48,11 +48,6 @@ unsaved-work snapshot.
 Force a separate process instead of reusing the running one \(em useful for
 running a development build alongside an installed one. The remaining arguments
 are still treated as files to open.
-.IP
-This switch is scanned out of the command line before the application registers
-itself, which is why it does not appear in
-.BR \-\-help :
-by the time GLib parses options, the decision it controls has already been made.
 .TP
 .BI \-\-instance " NAME\fR, " \-\-instance= NAME
 Run as the named instance
@@ -71,10 +66,7 @@ is redirected for it.
 is a short run of ASCII letters and digits starting with a letter, and is not case
 sensitive: the folder and the application ID use it in lower case, and only the
 title keeps the spelling given. Any other name is refused with a message and a
-non-zero exit; it never falls back to the default instance. Like
-.BR \-\-new\-instance ,
-this switch does not appear in
-.BR \-\-help .
+non-zero exit; it never falls back to the default instance.
 .TP
 .B \-\-probe\-startup
 Print a startup marker and exit 0 without opening a window. It is a packaging
@@ -137,18 +129,27 @@ crash-recovery snapshots. Defaults to
 .SS Configuration
 .TP
 .I ~/.config/scribobulate/config.toml
-Window, margin, code-font and outline settings.
+Window, margin, code-font, outline, image and spell-checking settings.
 .TP
 .I ~/.config/scribobulate/themes.toml
 User overrides for preview reading themes, merged over the installed themes per
 theme id and per key.
 .TP
+.I ~/.config/scribobulate/keymap.toml
+Your own keyboard shortcuts, merged over the built-in ones per command.
+.TP
+.I ~/.config/scribobulate/dictionaries/
+Spelling dictionaries of your own.
+.TP
+.I ~/.config/scribobulate/ignored\-words.toml
+Words the spell checker ignores in every instance.
+.TP
 .I /usr/share/scribobulate/themes.toml
 The installed reading themes.
 .PP
-Both files are documented in
+These files are documented in
 .BR scribobulate (5).
-A malformed one is reported and ignored; neither can prevent the application
+A malformed one is reported and ignored; none can prevent the application
 from starting.
 .SS State
 .TP
@@ -222,6 +223,9 @@ Every Rust crate statically linked into the program, each with its own notice
 .br
 The editor's Markdown highlighting \(em a modified GtkSourceView
 markdown.lang, licensed LGPL-2.1-or-later
+.br
+The English spelling dictionaries \(em derived from SCOWL,
+with their own copyright notice
 .br
 The GTK runtime bundled on macOS and Windows
 (GLib, cairo, Pango, librsvg and more), one notice folder per library:
