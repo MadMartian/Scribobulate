@@ -2468,11 +2468,14 @@ Then two countermeasures, which are **continuous, not one-time setup**:
   selected a range may have selected nothing of the kind, and any assertion about the
   clipboard downstream is then about the wrong text. Same family as `kp:` above: a
   primitive that reports success while delivering nothing (GTK4Rs/AP-245, GEP-61).
+  **Use `dm:` (drag-move) for the waypoints instead of `m:`**: `dd:`, several `dm:` about
+  8 pt apart, then `du:` extended a selection inside a table cell, 2 of 2 (`mac` seat,
+  2026-12-22). Not tried in prose, so read the selection back before relying on it.
   What DOES work here: **double-click selects a word**, and **Cmd+A selects everything**.
   ⚠️ `tc:` triple-click behaves as a double-click — a WORD, not a line — and Shift+Cmd+
-  Right after a click selects nothing in the preview. So on this platform the reliable
+  Right after a click selects nothing in the preview. So without `dm:` the reliable
   selections are one word or all of it; anything in between is unreliable, and a check
-  needing an arbitrary range should be re-expressed against a primitive that does not
+  needing an arbitrary range in prose should be re-expressed against a primitive that does not
   depend on dragging. Find is usually the substitute: it asserts the same offset
   integrity a copy would, without the selection.
 - **Scroll** — **not available** in either `System Events` or `cliclick`; neither

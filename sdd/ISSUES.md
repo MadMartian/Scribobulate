@@ -536,6 +536,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51010115818 (`master`): pass
 - run 51011407224 (`chore/bump-1.3.1`): pass
 - run 51020188283 (`master`): pass (Windows only; macOS never acquired a runner)
+- run 51035670282 (`bug/issue-batch-4`, macOS attempt 4): pass
 
 ## H. In Candy and Terminal an ordinary find match is faint on some surfaces
 
@@ -684,6 +685,7 @@ shows `gtk_icon_paintable_finalize` on a loader thread during a case.
 - run 50996644630 (`v1.3.0` release, macOS attempt 2): pass
 - run 51010115818 (`master`): pass
 - run 51011407224 (`chore/bump-1.3.1`): pass
+- run 51035670282 (`bug/issue-batch-4`, macOS attempt 4): pass
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
