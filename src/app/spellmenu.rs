@@ -164,15 +164,30 @@ pub(crate) fn add_actions(app: &Application) {
             name,
             parameter,
             &initial,
-            |app, _| apply(app),
+            move |app, _| {
+                remember(app, name);
+                apply(app);
+            },
         ));
     }
     apply(app);
 }
 
-/// What the reader chose, for the session: whether checking is on, and the language,
+/// Save the setting `name` as it now stands, and only it (TDD 31.6).
+fn remember(app: &Application, name: &str) {
+    let (on, language) = choices(app);
+    crate::session::amend(|session| {
+        if name == ENABLED {
+            session.spell_check = on;
+        } else {
+            session.spell_language = language;
+        }
+    });
+}
+
+/// What the reader chose: whether checking is on, and the language,
 /// `None` for Automatic.
-pub(crate) fn choices(app: &Application) -> (bool, Option<String>) {
+fn choices(app: &Application) -> (bool, Option<String>) {
     let on = app
         .action_state(ENABLED)
         .and_then(|v| v.get::<bool>())
@@ -356,10 +371,16 @@ mod gtk_integration_tests {
             app.activate_action(LANGUAGE, Some(&"qqa".to_variant()));
             assert_eq!(in_use().as_deref(), Some("qqa"));
 
+            let left = || {
+                let saved = crate::session::load();
+                (saved.spell_check, saved.spell_language)
+            };
+            let chosen = (true, Some("qqa".to_owned()));
+            assert_eq!(left(), chosen, "saved as it is chosen, so a crash keeps it");
+            // Another process sharing the session chose last; this one quitting keeps that.
+            crate::session::amend(|session| session.spell_check = false);
             crate::window::persist_for_test(&window);
-            let saved = crate::session::load();
-            assert!(saved.spell_check);
-            assert_eq!(saved.spell_language.as_deref(), Some("qqa"));
+            assert_eq!(left(), (false, chosen.1));
         });
     }
 }

@@ -17,7 +17,7 @@ models), and live-reloads files the instant an agent changes them on disk.
 > `.deb`, `.rpm`, `.dmg`, Windows installer). Rendering, the editing pane (with live
 > split-preview), live reload, and conflict handling are all in —
 > Scribobulate opens and displays full-fidelity Markdown (tables,
-> syntax-highlighted code, task lists, images) at 0 MiB VRAM / ~80 MiB RAM as a
+> syntax-highlighted code, task lists, images) at 0 MiB VRAM and about 80 MiB RAM for a small document, as a
 > single-instance multi-window, multi-tab app, reloads files as they change on disk, and
 > when a change lands under unsaved edits it prompts you to reload or keep your
 > work (a clean change reloads silently with a brief notice). Unsaved edits also
@@ -221,9 +221,11 @@ take the version from `Cargo.toml` and install the same payload, defined once in
 ### macOS
 
 Download the `.dmg` from the [latest release](https://github.com/MadMartian/Scribobulate/releases/latest)
-(macOS 11 or later, Apple silicon), open it and drag Scribobulate to Applications.
+(macOS 26 or later, Apple silicon), open it, and in the window that appears drag
+the Scribobulate icon onto the Applications folder.
 The app is not notarised, so the first launch is refused: choose **Done**, not Move to
-Trash, then **System Settings ▸ Privacy & Security ▸ Open Anyway**.
+Trash, then **System Settings ▸ Privacy & Security ▸ Open Anyway**. To uninstall, quit it and
+move it from Applications to the Trash.
 
 Or build from source. Install the Homebrew GTK dependencies first — skipping this is the most common
 build failure (`pkg-config` can't find `gtk4`/`cairo`/`pango`/etc.):

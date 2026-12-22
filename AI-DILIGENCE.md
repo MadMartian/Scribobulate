@@ -36,7 +36,7 @@ diffing trees rather than by trusting the push.
 Scribobulate itself ships no AI features. It does not summarize your document, it
 does not call a model, and it has no account to sign into. It is a Markdown viewer
 and editor for the documents *your* agents write, and it earns its keep by staying
-out of the way: native CPU rendering, 0 MiB VRAM, roughly 80 MiB RAM, so the GPU
+out of the way: native CPU rendering, 0 MiB VRAM, about 80 MiB RAM for a small document, so the GPU
 stays free for the models you actually chose to run.
 
 Concretely, on the privacy side:
@@ -79,7 +79,7 @@ writing to somebody else's server would undo all three at once.
   no publication plans either way.
 - **Two registers, two jobs.** [`sdd/ISSUES.md`](sdd/ISSUES.md) is a working
   register: ephemeral, tightly scoped, and meant for tracking within and across
-  developer sessions. It is supposed to *shrink*, and it holds 11 open items as I
+  developer sessions. It is supposed to *shrink*, and it holds 15 open items as I
   write this. GitHub issues do the other job, the permanent public record, and
   each register serves its own purpose.
 - **Attribution is maintained.** Apache-2.0, with every dependency's licence

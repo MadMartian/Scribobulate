@@ -30,6 +30,9 @@ pub(crate) mod linux;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) mod x11;
 
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) mod x11reply;
+
 // ── where a point on a surface is on the screen ─────────────────────────────────────
 
 /// Where `(x, y)` on `surface` lies in screen coordinates — the space `gdk::Monitor`

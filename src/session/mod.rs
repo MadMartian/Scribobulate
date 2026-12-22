@@ -162,6 +162,16 @@ pub(crate) fn load() -> Session {
     }
 }
 
+/// Change one app-wide setting in the saved session now, leaving the rest as it is on
+/// disk. For a choice that must outlive a crash, and that a second process sharing this
+/// session must not undo when it quits. Not held back by [`FROZEN`]: it writes back the
+/// windows it read, so it cannot shrink the set.
+pub(crate) fn amend(change: impl FnOnce(&mut Session)) {
+    let mut session = load();
+    change(&mut session);
+    write(&session);
+}
+
 /// Persist the session (best effort — a write failure is non-fatal, but is
 /// now logged rather than silently swallowed, QA round-1 L1: a permissions or
 /// full-disk problem used to fail invisibly, leaving no trace for a future bug
@@ -171,6 +181,15 @@ pub(crate) fn load() -> Session {
 /// default window — every other window's saved layout silently gone.
 /// write-temp-then-rename makes that torn-write window impossible.
 pub(crate) fn save(session: &Session) {
+    // Suppressed during a coordinated quit's window-close sequence so the upfront
+    // full-session snapshot is not overwritten by a shrinking set (see [`FROZEN`]).
+    if FROZEN.with(|f| f.get()) {
+        return;
+    }
+    write(session);
+}
+
+fn write(session: &Session) {
     // TEST BUILDS ONLY — never compiled into the shipped app.
     //
     // A test must never write the *real* state directory. The integration tests
@@ -205,11 +224,6 @@ pub(crate) fn save(session: &Session) {
          scratch directory (see session::with_state_home_for_test)."
     );
 
-    // Suppressed during a coordinated quit's window-close sequence so the upfront
-    // full-session snapshot is not overwritten by a shrinking set (see [`FROZEN`]).
-    if FROZEN.with(|f| f.get()) {
-        return;
-    }
     let Some(path) = session_path() else { return };
     if let Some(dir) = path.parent() {
         // Through the one seam, so `session.toml` lands inside a private directory —

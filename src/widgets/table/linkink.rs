@@ -22,11 +22,11 @@
 //! **2. A body selection that spans the table — the whole cell was wrong.** The cells
 //! are not selected at all (a table is one `U+FFFC` to the buffer's selection), but the
 //! text view paints its selection fill under that character, which is the whole table,
-//! and the body cells are transparent — so the cells LOOK selected while every glyph in
+//! and the cells are transparent — so they LOOK selected while every glyph in
 //! them keeps its unselected ink on the fill. The preview's selection handler marks the
-//! table ([`super::ScribTableWidget::set_in_body_selection`]) and each body cell then
-//! inks its whole text as the body's selected text is inked. A header cell is left
-//! alone: its own fill sits over the selection's, so its ink is still on its own fill.
+//! table ([`super::ScribTableWidget::set_in_body_selection`]) and each cell then
+//! inks its whole text as the body's selected text is inked. A header cell has a fill of
+//! its own, which would cover the selection's, and gives it up while marked.
 //!
 //! MEASURED (GTK 4.6.9, Xvfb, every built-in reading theme and three desktop themes):
 //! case 1's links hit every theme, and under System on Adwaita a cell's plain selected
@@ -225,6 +225,14 @@ fn byte_at(text: &str, index: i32) -> usize {
         .map_or(text.len(), |(byte, _)| byte)
 }
 
+/// The nearest Pango has to a transparent background: it reads an alpha of 0 as unset,
+/// which is opaque.
+const CLEAR: u16 = 1;
+
+/// The selected text's ink, and no background of its own. A label draws a run's background
+/// over the selection's fill (it draws the text again on top of it), so an inline-code
+/// chip, a highlight or an annotation in a cell hid the selection; the body draws the
+/// selection over them. Find's washes are kept (`cellattrs`).
 fn ink_attributes(applied: &Applied) -> pango::AttrList {
     let to_u16 = |c: f32| (c.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16;
     let ink = &applied.ink;
@@ -245,6 +253,10 @@ fn ink_attributes(applied: &Applied) -> pango::AttrList {
         alpha.set_start_index(start);
         alpha.set_end_index(end);
         list.insert(alpha);
+        let mut fill = pango::AttrInt::new_background_alpha(CLEAR);
+        fill.set_start_index(start);
+        fill.set_end_index(end);
+        list.insert(fill);
     }
     list
 }
@@ -342,7 +354,7 @@ mod tests {
     use gtk::pango;
 
     #[test]
-    fn each_inked_range_gets_the_ink_and_its_alpha_and_nothing_else() {
+    fn each_inked_range_gets_the_ink_and_its_alpha_and_a_clear_background() {
         let applied = Applied {
             ranges: vec![2..5, 9..12],
             ink: gtk::gdk::RGBA::new(1.0, 0.0, 0.5, 0.5),
@@ -352,13 +364,21 @@ mod tests {
             .into_iter()
             .map(|a| (a.type_(), a.start_index(), a.end_index()))
             .collect();
-        let (fg, alpha) = (
+        let (fg, alpha, fill) = (
             pango::AttrType::Foreground,
             pango::AttrType::ForegroundAlpha,
+            pango::AttrType::BackgroundAlpha,
         );
         assert_eq!(
             got,
-            vec![(fg, 2, 5), (alpha, 2, 5), (fg, 9, 12), (alpha, 9, 12)]
+            vec![
+                (fg, 2, 5),
+                (alpha, 2, 5),
+                (fill, 2, 5),
+                (fg, 9, 12),
+                (alpha, 9, 12),
+                (fill, 9, 12)
+            ]
         );
         let first = ink_attributes(&applied).attributes()[0].clone();
         let c = first
@@ -422,6 +442,61 @@ mod gtk_integration_tests {
         label
     }
 
+    /// The background alpha the label is drawn with at byte `at`, markup and overlay merged.
+    fn drawn_background_alpha(label: &Label, at: i32) -> Option<i32> {
+        let drawn = label.layout().attributes()?;
+        let mut runs = drawn.iterator();
+        loop {
+            let (start, end) = runs.range();
+            if (start..end).contains(&at) {
+                return runs
+                    .get(pango::AttrType::BackgroundAlpha)
+                    .and_then(|a| a.downcast::<pango::AttrInt>().ok())
+                    .map(|a| a.value());
+            }
+            if !runs.next_style_change() {
+                return None;
+            }
+        }
+    }
+
+    /// TDD 2.9b: selected text in a cell carries no background of its own, wherever the
+    /// selection starts, so the selection shows over inline code, a highlight and an
+    /// annotation; the text beside it keeps its own. Mutation: drop the clear background
+    /// from the ink and the first loop fails.
+    #[gtktest::test]
+    fn a_selection_in_a_cell_shows_over_every_background_the_cell_paints() {
+        let label = cell_markup_label(
+            "aa <span background=\"#203040ff\">code</span> \
+             <span background=\"#203040\" bgalpha=\"60%\">mark</span> z",
+        );
+        label.set_selectable(true);
+        let window = gtk::Window::new();
+        window.set_child(Some(&label));
+        GtkWindowExt::set_focus(&window, Some(&label));
+        for (from, to) in [(0, 14), (3, 12)] {
+            label.select_region(from, to);
+            refresh_cell_selection_ink(&label);
+            for at in [3, 6, 8, 11] {
+                assert_eq!(
+                    drawn_background_alpha(&label, at),
+                    Some(i32::from(super::CLEAR)),
+                    "selection {from}..{to}, byte {at}"
+                );
+            }
+        }
+        label.select_region(8, 12);
+        refresh_cell_selection_ink(&label);
+        assert_ne!(
+            drawn_background_alpha(&label, 4),
+            Some(i32::from(super::CLEAR)),
+            "code outside the selection keeps its chip"
+        );
+        label.select_region(0, 0);
+        refresh_cell_selection_ink(&label);
+        window.destroy();
+    }
+
     /// Case 1, outside a view: selecting part of a cell's link gives exactly the selected
     /// text the ink of the label's own `selection` node, and dropping the selection takes
     /// it away — even once focus has left the cell. Mutation: inking the whole link rather than its
@@ -448,8 +523,8 @@ mod gtk_integration_tests {
         window.destroy();
     }
 
-    /// Case 2: a body selection spanning the table inks every body cell's whole text in
-    /// the BODY's selection ink, leaves a header cell alone, and clearing it leaves no
+    /// Case 2: a body selection spanning the table inks every cell's whole text in
+    /// the BODY's selection ink, takes a header cell's own fill away (TDD 2.9b), and clearing it leaves no
     /// ink anywhere in the cell's layout.
     ///
     /// The last assertion is the GTK 4.6 trap `cellattrs::force_cell_repaint` exists for:
@@ -457,7 +532,7 @@ mod gtk_integration_tests {
     /// layout and on screen (MEASURED; GTK4Rs/AP-45). Mutation: dropping that repaint
     /// fails it.
     #[gtktest::test]
-    fn a_body_selection_over_a_table_inks_its_body_cells_and_clears_cleanly() {
+    fn a_body_selection_over_a_table_inks_its_cells_and_clears_cleanly() {
         let head = cell_markup_label("Head");
         head.add_css_class("cell-head");
         let plain = cell_markup_label("plain <b>bold</b>");
@@ -490,17 +565,16 @@ mod gtk_integration_tests {
             foregrounds(linked.attributes()),
             vec![(0..whole(&linked), ink)]
         );
-        assert!(
-            head.attributes().is_none(),
-            "a header cell's ink sits on its own fill and must not change"
-        );
+        assert_eq!(foregrounds(head.attributes()), vec![(0..whole(&head), ink)]);
+        assert!(head.has_css_class(super::super::HEAD_IN_SELECTION));
 
         // Lay both cells out while inked, as a paint would — the trap needs a layout
         // to have been built with the ink in it.
-        let _ = (plain.layout(), linked.layout());
+        let _ = (head.layout(), plain.layout(), linked.layout());
 
         table.set_in_body_selection(None);
-        for cell in [&plain, &linked] {
+        assert!(!head.has_css_class(super::super::HEAD_IN_SELECTION));
+        for cell in [&head, &plain, &linked] {
             assert!(cell.attributes().is_none());
             assert!(
                 !foregrounds(cell.layout().attributes())

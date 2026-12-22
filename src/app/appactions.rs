@@ -230,6 +230,8 @@ pub(super) fn add_about_action(app: &Application) {
                     "each with its own notice",
                     "The editor's Markdown highlighting — a modified GtkSourceView",
                     "markdown.lang, licensed LGPL-2.1-or-later",
+                    "The English spelling dictionaries — derived from SCOWL,",
+                    "with their own copyright notice",
                     "The GTK runtime bundled on macOS and Windows",
                     "(GLib, cairo, Pango, librsvg and more), one notice folder per library:",
                     "macOS: Scribobulate.app/Contents/Resources/licenses",

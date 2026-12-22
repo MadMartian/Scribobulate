@@ -109,6 +109,27 @@ fn no_find_control_touches_the_selection() {
     }
 }
 
+/// The first Find in a window, opened on a selection that becomes the term (TDD 11.20),
+/// keeps it. Mutation: drop `keepselection::prepare` and the selection goes.
+#[gtktest::test]
+fn the_first_find_on_a_one_line_selection_keeps_it() {
+    // The bar slides open, so its field is first realized a frame after it was filled.
+    let _motion = crate::testmotion::AnimatedScrolls::pin();
+    let _teardown = crate::window::testkit::Teardown::new();
+    for mode in ["preview", "edit"] {
+        let (win, buf) = window_in(&format!("first{mode}"), mode);
+        until(Clock::Frame, "the window to be on screen", || {
+            win.is_mapped()
+        });
+        buf.select_range(&buf.iter_at_offset(4), &buf.iter_at_offset(9));
+        act(&win, "find");
+        crate::testpump::drain_for(Clock::Frame, std::time::Duration::from_millis(300));
+        let st = state(&win).expect("a tab");
+        assert_eq!(st.chrome().find_entry.text(), "alpha", "{mode}: the term");
+        assert_eq!(selection(&buf), Some((4, 9)), "{mode}");
+    }
+}
+
 /// Confined to the selection, the steps stay in it, show each match, and leave it selected.
 #[gtktest::test]
 fn stepping_inside_the_selection_keeps_it() {

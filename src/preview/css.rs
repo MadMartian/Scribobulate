@@ -451,6 +451,11 @@ pub(crate) fn theme_css(theme: &Theme, palette: &Palette) -> String {
         "scribtable .cell-head {{ font-weight: {};{}{}{} }}\n",
         theme.typography.bold_weight, head_bg, head_fg, head_font
     ));
+    // Under a body selection the header has no fill, so the selection's shows (TDD 2.9b).
+    out.push_str(&format!(
+        "scribtable .cell-head.{} {{ background-color: transparent; }}\n",
+        crate::widgets::table::HEAD_IN_SELECTION
+    ));
 
     // A link inside a table cell takes the reading theme's link colour, from the SAME
     // `link_fg` key the body's `link` GtkTextTag uses (`tags.rs`) — one theme key,
@@ -1074,6 +1079,9 @@ mod tests {
                 &theme,
             );
             let css = theme_css(&theme, &palette);
+            // TDD 2.9b: whoever fills it, not while a body selection spans the table.
+            assert!(css
+                .contains("scribtable .cell-head.in-selection { background-color: transparent; }"));
             let rule = css
                 .lines()
                 .find(|l| l.starts_with("scribtable .cell-head"))

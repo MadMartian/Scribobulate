@@ -94,6 +94,19 @@
             Basis     = 'Project-original art (operator ruling, 2026-10-30), versioned under data\sprites and staged verbatim by stage.ps1.'
         },
         @{
+            # The spelling dictionaries, staged from data\dictionaries. Named file by file,
+            # for the reason the themes row gives: another language must reach this table on
+            # purpose, with its own terms.
+            Id        = 'scowl-dictionaries'
+            Component = 'SCOWL English dictionaries (Hunspell)'
+            Match     = '^share\\scribobulate\\dictionaries\\en_(AU|CA|GB|US)\.(aff|dic)$'
+            License   = 'HPND-sell-variant AND BSD-3-Clause'
+            Source    = 'repo:notices\40-dictionaries.md'
+            Expect    = 'Copyright 2000-2026 by Kevin Atkinson'
+            Evidence  = 'M'
+            Basis     = 'The notice quotes the README published with the dictionaries at wordlist.aspell.net; stage.ps1 copies data\dictionaries verbatim.'
+        },
+        @{
             # NOT STAGED TODAY. The About dialog tells the user this file is "in the
             # distribution"; the distribution does not contain it. Kept in the table
             # so the gate says so on every run rather than waiting to be noticed.

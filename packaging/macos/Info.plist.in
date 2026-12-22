@@ -28,7 +28,8 @@
   <key>CFBundleShortVersionString</key><string>@VERSION@</string>
   <key>CFBundleVersion</key><string>@VERSION@</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <!-- What the bundled Homebrew libraries are built for, not what our own code needs. -->
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
 
   <!-- The macOS counterpart of the .desktop file's Categories= line, and a far
        weaker one: it is single-valued, so it cannot express that this app belongs

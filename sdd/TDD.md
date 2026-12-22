@@ -10,9 +10,9 @@
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.30 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.43 |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.45 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
-| 11 | Find & replace | 11.1 – 11.24 |
+| 11 | Find & replace | 11.1 – 11.25 |
 | 12 | Document outline | 12.1 – 12.29 |
 | 13 | Preview zoom | 13.1 – 13.12 |
 | 14 | Show Unsafe Images | 14.1 – 14.10 |
@@ -233,6 +233,13 @@
 - **And** a link in a cell is only its text: clicking the link follows it, clicking elsewhere in the cell does not, and a drag across the link's text selects it without following it, so its caption can be copied
 - **And** clicking a link whose text is selected clears the selection without following the link, as its text cursor promises; the next click follows it
 - **And** returning to a document after following a link from one of its table cells leaves that cell as the reader left it; nothing in it becomes selected
+
+### 2.9b Selected text in a table cell always looks selected
+- **Given** a table cell whose text is painted with a background of its own (inline code, a highlight, an annotation, a suggested edit)
+- **When** the reader selects some or all of it, in the cell or as part of a larger selection
+- **Then** the selected part shows the selection's colour, as it does in body text, and the rest of the cell keeps its own
+- **And** a selection running across a whole table shows on its header row as it does on the rows below
+- **And** a Find match inside the selection still shows as a match
 
 ### 2.13 Blockquote bar color adapts to the desktop theme
 - **Given** a document containing a blockquote, rendered under the **System** reading theme (§18) on a light or dark desktop theme
@@ -1857,6 +1864,11 @@
 - **And** a command that moves the keyboard (Find, Annotate ▸ Comment) leaves it where the command put it
 - **And** F10, which moves the keyboard to the menu bar without opening a menu, leaves it there
 
+### 9.45 Another program's clipboard cannot crash the application
+- **Given** another program owns the clipboard and answers wrongly, or with nothing, when asked what it holds
+- **When** the application looks at the clipboard
+- **Then** it carries on, with nothing offered to paste
+
 ## 10. Markdown formatting commands
 
 > The Format menu, its toolbar section, and the caret overlay all drive one
@@ -2234,7 +2246,7 @@
 - **Then** the scope is not silently reinterpreted against the new render: the toggle turns itself off and the search covers the whole pane, because a reference that cannot be resolved obliges a re-derivation rather than a confident wrong answer
 - **And** that happens at the re-render itself, with no search interaction — a scope released only when the reader next touches the search is not stale but *inconsistent*, and the release then looks to them like the search losing its place on a keystroke. A fold splice is the case that makes the distinction visible, because a `GtkTextTag` range moves with an insertion of its own accord while a held offset does not: the highlight goes on looking correct while the bound behind it no longer resolves
 - **And when** the search moves to the other pane — a view-mode switch making the editor the target while a preview passage is held, or the reverse
-- **Then** the passage is released and the toggle unticks, because a range in a rendering of the document is not a position in its source and neither means anything in the other pane. The count in that case was always truthful; it is the CONTROL that must not go on claiming a confinement nothing applies
+- **Then** the passage is released and the toggle unticks, whether the find bar was open for the switch or is opened after it, because a range in a rendering of the document is not a position in its source and neither means anything in the other pane. The count in that case was always truthful; it is the CONTROL that must not go on claiming a confinement nothing applies
 - **And given** no selection, and none already captured
 - **When** the reader looks at the in-selection control
 - **Then** it is insensitive with an explanatory description — and a captured scope keeps it sensitive after the selection that made it is gone, or the reader is stuck inside it
@@ -2311,6 +2323,11 @@
 - **And when** the reader edits the text while a match is current
 - **Then** the highlight follows that match, or goes if it no longer matches, and the count names its new position
 - **Rationale** the selection says what the reader wants to act on. Marking matches with it replaced the passage they meant to search, and turned *Search in selection* on and off as they stepped
+
+### 11.25 Stepping acts on the term as typed
+- **Given** the reader has just changed the search term
+- **When** they step, replace, or replace all, however soon after the last letter
+- **Then** it acts on the term now in the field, and the match it lands on stays the current one
 
 ## 12. Document outline
 
@@ -3526,7 +3543,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 ### 18.6 A highlight looks the same in a table cell as in prose
 - **Given** an annotated or found term appearing both in body prose and inside a table cell
 - **When** it is rendered under any theme
-- **Then** the cell's highlight is the same colour as the body's — the two rendering paths differ, the colour does not
+- **Then** the cell's highlight is the same colour as the body's, as see-through as the body's, and with the same text colour on it — the two rendering paths differ, the look does not
 
 ### 18.7 The theme applies to the preview only
 - **Given** Sepia is selected
@@ -5179,7 +5196,7 @@ spell checking is on, the language in use, and the words ignored in scope.
 ### 31.6 Enabled is remembered per instance and starts off
 - **Given** a first launch, or the reader's last choice in this instance
 - **When** the application starts
-- **Then** spell checking is off on a first launch, and otherwise is whatever the reader last chose in this instance
+- **Then** spell checking is off on a first launch, and otherwise is whatever the reader last chose in this instance, however the application ended after that and whichever of its running copies closed last
 - **And** another instance keeps its own choice
 
 ### 31.7 Spelling underlines always match the text on screen

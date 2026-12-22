@@ -166,6 +166,10 @@ fn on_startup(app: &Application) {
     // Keeps a closed menu from taking the next click, as GTK otherwise lets it. Before any
     // window, so every menu is covered.
     crate::hiddenmotion::install();
+    // Survives a clipboard owner that answers with nothing, which kills GTK 4.6. Here
+    // because no X event has been read yet.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    crate::platform::x11reply::install();
     #[cfg(windows)]
     crate::platform::win32::track_system_dark_mode();
     add_new_action(app);

@@ -93,12 +93,6 @@ impl ThemeColor {
     pub(crate) fn alpha_pct(self) -> String {
         format!("{}%", (self.rgba().alpha() * 100.0).round() as i32)
     }
-    /// The 16-bit-per-channel triple a `GtkLabel`'s Pango attribute list wants.
-    pub(crate) fn u16_triple(self) -> (u16, u16, u16) {
-        let ch = |x: f32| (x.clamp(0.0, 1.0) * 65535.0).round() as u16;
-        let c = self.rgba();
-        (ch(c.red()), ch(c.green()), ch(c.blue()))
-    }
 }
 
 /// Typography — all Pango tag attributes, so all compose with zoom for free.
@@ -550,8 +544,6 @@ mod tests {
         let c = ThemeColor(parse_color("#FFD133_61").unwrap());
         assert_eq!(c.hex(), "#ffd133");
         assert_eq!(c.alpha_pct(), "38%");
-        let (red, _green, _blue) = c.u16_triple();
-        assert_eq!(red, 0xffff);
         assert_eq!(c.rgba().alpha(), 97.0 / 255.0);
     }
 }

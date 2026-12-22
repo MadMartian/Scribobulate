@@ -484,7 +484,7 @@ The writing is gate 3b's; this gate confirms it still holds once gates 4 to 9 ar
   1. the change log;
   2. **Known issues** — the waivers from gate 2 and the deferrals from gate 3 that a
      user can hit, in the user's terms;
-  3. **Requirements** — GTK ≥ 4.6 on Linux (the floor in `Cargo.toml`), macOS ≥ 11.0
+  3. **Requirements** — GTK ≥ 4.6 on Linux (the floor in `Cargo.toml`), macOS ≥ 26
      (`Info.plist.in`), Windows x64; the Ubuntu release the Linux packages were built on
      (named in the workflow, which is the owner);
   4. the signing disclosure (above).

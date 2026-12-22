@@ -350,15 +350,89 @@ fn preview_current_tag(buf: &gtk::TextBuffer) -> gtk::TextTag {
 // Pango background attributes overlaid on the cell's existing markup instead
 // (`gtk_label_set_attributes` composes with markup — ScrAP-36).
 //
-// Both come from the SAME theme keys the body path reads — the representations
-// differ (a tag's RGBA vs. a Pango u16 triple), the source does not. They were two
-// independent literals, each free to drift from its body twin (TDD 18.6; POLICY
-// "One theme key, every application path").
-fn cell_hl_all() -> (u16, u16, u16) {
-    crate::theme::active().find_hl_all_color.u16_triple()
+// Both come from the SAME theme keys the body path reads (TDD 18.6; POLICY "One theme
+// key, every application path"), alpha included: a wash without it is a solid block that
+// reads as the current match. The current match states its own ink, as its body tag does.
+fn cell_wash(wash: plan::Wash, start: u32, end: u32) -> Vec<gtk::pango::Attribute> {
+    use gtk::pango::{AttrColor, AttrInt};
+    let theme = crate::theme::active();
+    let to_u16 = |c: f32| (c.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16;
+    let (fill, ink) = match wash {
+        plan::Wash::All => (theme.find_hl_all_color.rgba(), None),
+        plan::Wash::Current => {
+            let fill = theme.find_hl_current_color.rgba();
+            (fill, Some(crate::palette::ink_on(fill)))
+        }
+    };
+    let rgb = |c: gdk::RGBA| (to_u16(c.red()), to_u16(c.green()), to_u16(c.blue()));
+    let (r, g, b) = rgb(fill);
+    let mut out: Vec<gtk::pango::Attribute> = vec![
+        AttrColor::new_background(r, g, b).into(),
+        // Always stated, or the wash takes the alpha of whatever markup it covers. Pango
+        // reads 0 as unset, which is opaque.
+        AttrInt::new_background_alpha(to_u16(fill.alpha()).max(1)).into(),
+    ];
+    if let Some(ink) = ink {
+        let (r, g, b) = rgb(ink);
+        out.push(AttrColor::new_foreground(r, g, b).into());
+        out.push(AttrInt::new_foreground_alpha(to_u16(ink.alpha()).max(1)).into());
+    }
+    for attr in &mut out {
+        attr.set_start_index(start);
+        attr.set_end_index(end);
+    }
+    out
 }
-fn cell_hl_current() -> (u16, u16, u16) {
-    crate::theme::active().find_hl_current_color.u16_triple()
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod washtests {
+    use super::*;
+    use gtk::pango;
+
+    /// TDD 18.6: a match in a cell is painted with the body tag's fill, alpha and ink, in
+    /// every bundled theme. Mutation: drop the alpha, or the current match's ink.
+    #[gtktest::test]
+    fn a_match_in_a_cell_is_painted_as_the_body_paints_it() {
+        let themes = crate::theme::themes();
+        for crate::theme::ChooserEntry { id, .. } in themes.chooser_list() {
+            let _active = crate::theme::activate_for_test(themes.resolve(&id));
+            let buf = gtk::TextBuffer::new(None);
+            for (wash, tag) in [
+                (plan::Wash::All, preview_hl_tag(&buf)),
+                (plan::Wash::Current, preview_current_tag(&buf)),
+            ] {
+                let to_u16 = |c: f32| (c * f32::from(u16::MAX)).round() as u16;
+                let look = |fill: Option<gdk::RGBA>| {
+                    fill.map(|c| {
+                        let rgb = [c.red(), c.green(), c.blue()].map(to_u16);
+                        (rgb, i32::from(to_u16(c.alpha())))
+                    })
+                };
+                let body = (look(tag.background_rgba()), look(tag.foreground_rgba()));
+                let attrs = cell_wash(wash, 1, 4);
+                assert!(attrs
+                    .iter()
+                    .all(|a| (a.start_index(), a.end_index()) == (1, 4)));
+                let find = |kind| attrs.iter().find(|a| a.type_() == kind).cloned();
+                let part = |colour, alpha| {
+                    let c = find(colour)?.downcast::<pango::AttrColor>().ok()?.color();
+                    let a = find(alpha)?.downcast::<pango::AttrInt>().ok()?.value();
+                    Some(([c.red(), c.green(), c.blue()], a))
+                };
+                let cell = (
+                    part(
+                        pango::AttrType::Background,
+                        pango::AttrType::BackgroundAlpha,
+                    ),
+                    part(
+                        pango::AttrType::Foreground,
+                        pango::AttrType::ForegroundAlpha,
+                    ),
+                );
+                assert_eq!(cell, body, "{id}");
+            }
+        }
+    }
 }
 
 /// One occurrence of the search term in the preview, in document order. Body
@@ -804,14 +878,9 @@ fn apply_preview_highlights(
     for (key, spans) in &painted.cells {
         let list = matched.entry(*key).or_default();
         for span in spans {
-            let (r, g, b) = match span.wash {
-                plan::Wash::Current => cell_hl_current(),
-                plan::Wash::All => cell_hl_all(),
-            };
-            let mut attr = gtk::pango::AttrColor::new_background(r, g, b);
-            attr.set_start_index(span.byte_start);
-            attr.set_end_index(span.byte_end);
-            list.insert(attr);
+            for attr in cell_wash(span.wash, span.byte_start, span.byte_end) {
+                list.insert(attr);
+            }
         }
     }
     // Apply per cell: a matched cell gets its match-only list, every other cell is
