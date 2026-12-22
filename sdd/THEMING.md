@@ -506,6 +506,9 @@ through the same `widgets::paint_band_into` a heading band takes.
 > The rule's other declarations (weight, ink, face) are unaffected either way; this
 > drops a fill, not a header.
 
+While a body selection spans the table neither mechanism fills the header, so the
+selection's own fill, which lies beneath, shows there too (TDD 2.9b).
+
 **The band's extent is the header CELL, not the header row** — one band per column
 heading, so a scene appears once per heading and the gaps between columns stay
 page-coloured. That is the operator's design call and also the only extent the three

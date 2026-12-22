@@ -43,7 +43,7 @@ Windows form; on macOS, Ctrl becomes Cmd.
 - **Search in selection** unticks itself when Find is reopened in another view. It used to
   stay ticked while the whole document was searched.
 - **Selected text in a table cell** now looks selected over inline code, highlights and
-  annotations, as it does in body text.
+  annotations, as it does in body text, and so does a table's header row.
 - **Find's matches in table cells** look as they do in body text in every theme. In some
   themes every one looked like the current match, or the current one was hard to read.
 - **Enter right after typing a search term** steps to the new term's match. It used to be

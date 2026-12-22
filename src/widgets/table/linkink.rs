@@ -22,11 +22,11 @@
 //! **2. A body selection that spans the table — the whole cell was wrong.** The cells
 //! are not selected at all (a table is one `U+FFFC` to the buffer's selection), but the
 //! text view paints its selection fill under that character, which is the whole table,
-//! and the body cells are transparent — so the cells LOOK selected while every glyph in
+//! and the cells are transparent — so they LOOK selected while every glyph in
 //! them keeps its unselected ink on the fill. The preview's selection handler marks the
-//! table ([`super::ScribTableWidget::set_in_body_selection`]) and each body cell then
-//! inks its whole text as the body's selected text is inked. A header cell is left
-//! alone: its own fill sits over the selection's, so its ink is still on its own fill.
+//! table ([`super::ScribTableWidget::set_in_body_selection`]) and each cell then
+//! inks its whole text as the body's selected text is inked. A header cell has a fill of
+//! its own, which would cover the selection's, and gives it up while marked.
 //!
 //! MEASURED (GTK 4.6.9, Xvfb, every built-in reading theme and three desktop themes):
 //! case 1's links hit every theme, and under System on Adwaita a cell's plain selected
@@ -523,8 +523,8 @@ mod gtk_integration_tests {
         window.destroy();
     }
 
-    /// Case 2: a body selection spanning the table inks every body cell's whole text in
-    /// the BODY's selection ink, leaves a header cell alone, and clearing it leaves no
+    /// Case 2: a body selection spanning the table inks every cell's whole text in
+    /// the BODY's selection ink, takes a header cell's own fill away (TDD 2.9b), and clearing it leaves no
     /// ink anywhere in the cell's layout.
     ///
     /// The last assertion is the GTK 4.6 trap `cellattrs::force_cell_repaint` exists for:
@@ -532,7 +532,7 @@ mod gtk_integration_tests {
     /// layout and on screen (MEASURED; GTK4Rs/AP-45). Mutation: dropping that repaint
     /// fails it.
     #[gtktest::test]
-    fn a_body_selection_over_a_table_inks_its_body_cells_and_clears_cleanly() {
+    fn a_body_selection_over_a_table_inks_its_cells_and_clears_cleanly() {
         let head = cell_markup_label("Head");
         head.add_css_class("cell-head");
         let plain = cell_markup_label("plain <b>bold</b>");
@@ -565,17 +565,16 @@ mod gtk_integration_tests {
             foregrounds(linked.attributes()),
             vec![(0..whole(&linked), ink)]
         );
-        assert!(
-            head.attributes().is_none(),
-            "a header cell's ink sits on its own fill and must not change"
-        );
+        assert_eq!(foregrounds(head.attributes()), vec![(0..whole(&head), ink)]);
+        assert!(head.has_css_class(super::super::HEAD_IN_SELECTION));
 
         // Lay both cells out while inked, as a paint would — the trap needs a layout
         // to have been built with the ink in it.
-        let _ = (plain.layout(), linked.layout());
+        let _ = (head.layout(), plain.layout(), linked.layout());
 
         table.set_in_body_selection(None);
-        for cell in [&plain, &linked] {
+        assert!(!head.has_css_class(super::super::HEAD_IN_SELECTION));
+        for cell in [&head, &plain, &linked] {
             assert!(cell.attributes().is_none());
             assert!(
                 !foregrounds(cell.layout().attributes())

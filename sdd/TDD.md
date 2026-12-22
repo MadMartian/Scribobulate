@@ -238,6 +238,7 @@
 - **Given** a table cell whose text is painted with a background of its own (inline code, a highlight, an annotation, a suggested edit)
 - **When** the reader selects some or all of it, in the cell or as part of a larger selection
 - **Then** the selected part shows the selection's colour, as it does in body text, and the rest of the cell keeps its own
+- **And** a selection running across a whole table shows on its header row as it does on the rows below
 - **And** a Find match inside the selection still shows as a match
 
 ### 2.13 Blockquote bar color adapts to the desktop theme
