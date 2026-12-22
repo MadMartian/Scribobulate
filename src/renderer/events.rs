@@ -280,6 +280,8 @@ impl Renderer {
             // no catch-all now, and there is no guard either.
             Event::Html(t) => {
                 if self.in_html_block {
+                    self.html_lines
+                        .push(self.html_acc.len(), self.event_src.clone());
                     self.html_acc.push_str(&t);
                 } else {
                     // Block HTML outside a block: pulldown always brackets these

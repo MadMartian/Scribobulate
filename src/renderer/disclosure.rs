@@ -47,6 +47,10 @@ pub(crate) use preview::preview_insert_text;
 mod identity;
 pub(crate) use identity::opening_delimiter;
 
+/// Which part of one raw-HTML event each disclosure was written from.
+mod claims;
+pub(crate) use claims::{Claimant, EventCuts, HtmlClaim, LineSources};
+
 /// One disclosure-relevant tag from a raw-HTML fragment, in document order.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub(crate) enum DetailsTag {
@@ -108,8 +112,8 @@ fn extend(range: &mut Option<std::ops::Range<usize>>, run: &std::ops::Range<usiz
 
 /// Scan a raw-HTML fragment for the ordered disclosure tag stream.
 ///
-/// Every consumer of raw HTML calls **this**, never its own tag walk — the preview
-/// renderer and the export sink alike — so the permitted set cannot be reproduced
+/// Every consumer reads a tag through [`DisclosureReader`], never its own tag walk — the
+/// preview renderer and the export sink alike — so the permitted set cannot be reproduced
 /// approximately anywhere (CAM Document Rendering row 17: a construct taught to the
 /// renderer alone is silently absent from every exported artefact).
 pub(crate) fn scan_disclosure_tags(html: &str) -> Vec<DetailsTag> {
@@ -120,46 +124,72 @@ pub(crate) fn scan_disclosure_tags(html: &str) -> Vec<DetailsTag> {
     // `<summary>` written inside a `<script>` supplied a real disclosure's label
     // (F-SEC-210).
     let doc = RawHtml::lex(html);
+    let mut reader = DisclosureReader::default();
     let mut tags = Vec::new();
-    // Byte offset just past the last `<summary>`'s `>`, while one is open. The text
-    // run is closed by `</summary>`, never by the end of the fragment: an unclosed
-    // `<summary>` yields no text rather than swallowing the rest of the block, which
-    // is the same "does not swallow the remainder" rule rubric 2.26d states for an
-    // unclosed `<details>`.
-    let mut summary_from: Option<usize> = None;
-
     for item in doc.items() {
+        reader.read(doc.src(), &item, |tag, _| tags.push(tag));
+    }
+    tags
+}
+
+/// Reads a lexed fragment's disclosure tags, one item at a time: what
+/// [`scan_disclosure_tags`] is made of, and what `renderer::htmlblock` reads beside the
+/// block's images and anchors.
+#[derive(Debug, Default)]
+pub(super) struct DisclosureReader {
+    /// Byte offset just past the last `<summary>`'s `>`, while one is open. The text
+    /// run is closed by `</summary>`, never by the end of the fragment: an unclosed
+    /// `<summary>` yields no text rather than swallowing the rest of the block, which
+    /// is the same "does not swallow the remainder" rule rubric 2.26d states for an
+    /// unclosed `<details>`.
+    summary_from: Option<usize>,
+}
+
+impl DisclosureReader {
+    /// Hand `push` each disclosure tag `item` of the fragment `src` amounts to, with the
+    /// byte offset just past it.
+    pub(super) fn read(
+        &mut self,
+        src: &str,
+        item: &RawItem<'_>,
+        mut push: impl FnMut(DetailsTag, usize),
+    ) {
         let tag = match item {
             RawItem::Text(run) => {
-                push_text_run(&mut tags, run.at, run.text);
-                continue;
+                if let Some((text, end)) = literal_run(run.at, run.text) {
+                    push(text, end);
+                }
+                return;
             }
             RawItem::Tag(tag) => tag,
         };
         let TagKind::Known(el) = tag.kind else {
             // An unrecognised element contributes no disclosure tag. Its *text* was
             // already decided by the lexer, which is the point of reading one stream.
-            continue;
+            return;
         };
         match el {
-            RawHtmlElement::DetailsOpen => tags.push(DetailsTag::DetailsOpen {
-                // `open` is boolean: presence is the whole signal.
-                open: has_attr(tag.lower, "open"),
-                at: tag.at,
-            }),
-            RawHtmlElement::DetailsClose => tags.push(DetailsTag::DetailsClose),
+            RawHtmlElement::DetailsOpen => push(
+                DetailsTag::DetailsOpen {
+                    // `open` is boolean: presence is the whole signal.
+                    open: has_attr(tag.lower, "open"),
+                    at: tag.at,
+                },
+                tag.end,
+            ),
+            RawHtmlElement::DetailsClose => push(DetailsTag::DetailsClose, tag.end),
             RawHtmlElement::SummaryOpen => {
-                tags.push(DetailsTag::SummaryOpen);
-                summary_from = Some(tag.end);
+                push(DetailsTag::SummaryOpen, tag.end);
+                self.summary_from = Some(tag.end);
             }
             RawHtmlElement::SummaryClose => {
-                if let Some(from) = summary_from.take() {
-                    let text = htmlmark::read::one_line(&doc.src()[from..tag.at]);
+                if let Some(from) = self.summary_from.take() {
+                    let text = htmlmark::read::one_line(&src[from..tag.at]);
                     if !text.is_empty() {
-                        tags.push(DetailsTag::SummaryText(text));
+                        push(DetailsTag::SummaryText(text), tag.end);
                     }
                 }
-                tags.push(DetailsTag::SummaryClose);
+                push(DetailsTag::SummaryClose, tag.end);
             }
             // Image elements are allowlisted but belong to `renderer::picture`. Named
             // explicitly rather than caught by a `_` arm so that adding an element to
@@ -171,22 +201,25 @@ pub(crate) fn scan_disclosure_tags(html: &str) -> Vec<DetailsTag> {
             | RawHtmlElement::Img => {}
         }
     }
-    tags
 }
 
-/// Push one literal run, trimmed, dropping it when nothing but whitespace is left —
-/// the block separator around it is the renderer's to decide, not the document's.
-fn push_text_run(tags: &mut Vec<DetailsTag>, at: usize, text: &str) {
+/// One literal run, trimmed, and the offset just past it; `None` when nothing but
+/// whitespace is left — the block separator around it is the renderer's to decide, not the
+/// document's.
+fn literal_run(at: usize, text: &str) -> Option<(DetailsTag, usize)> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return;
+        return None;
     }
     // The offset follows the TRIM, so it names the first character actually shown.
-    let lead = text.len() - text.trim_start().len();
-    tags.push(DetailsTag::Text {
-        at: at + lead,
-        text: trimmed.to_owned(),
-    });
+    let at = at + (text.len() - text.trim_start().len());
+    Some((
+        DetailsTag::Text {
+            at,
+            text: trimmed.to_owned(),
+        },
+        at + trimmed.len(),
+    ))
 }
 
 /// One `<details>` block the document declares, in document order.

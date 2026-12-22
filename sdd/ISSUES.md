@@ -62,7 +62,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 |----|----------|-------|-------|----------|
 | [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Linux | Production | After a live reload in preview mode the preview sometimes shows only the document's last line, the rest blank, until the window is resized or the view mode is switched; the text itself is loaded correctly. Intermittent | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
-| [C](#c-two-collapsible-sections-with-no-blank-line-between-them-confuse-the-copy-map) | Any | Production | When a `<details>` block starts on the line right after another's `</details>`, a debug build panics while rendering, because the second block's toggle is missing from the map that copying reads. The effect in a release build is not measured | Low |
+| [C](#c-a-closed-collapsible-section-inside-a-block-quote-shows-no-body-preview) | Any | Production | A closed collapsible section inside a block quote shows no preview of its hidden text beside its label; Find may miss that text too, which is not tried | Low |
 | [D](#d-showing-a-window-can-crash-the-app-while-gtk-is-dropping-an-unused-icon) | Any | Upstream | A window shown at the moment GTK's icon cache drops an icon it needs can crash the app; never reported from use, only from the test suite | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
@@ -303,17 +303,19 @@ evidence must outlive it. Do not restate its figures here; several carry caveats
 survive summarising, and the transferable lessons already have permanent homes in
 `sdd/ANTI-PATTERNS.md`.
 
-## C. Two collapsible sections with no blank line between them confuse the copy map
+## C. A closed collapsible section inside a block quote shows no body preview
 
-**Severity**: Low (not reported from use; raise it if a release build is found to lose copied text).
+**Severity**: Low (the section still opens and shows its text).
 
-**Observed** (2026-12-22, Linux, debug build, a full render): `</details>` with `<details>` on
-the next line panics in `sourcemap::debug_verify` with "anchored child ... has no source map
-node". The second block's toggle has no node. The check is compiled into debug builds only.
-What a release build does is not measured; copying across the second block is where to look.
+**Observed** (2026-12-22, Linux): a closed `<details>` in a quote shows its label with no preview
+of what it hides, unlike one outside a quote.
 
-**Fix**: give every toggle written from one raw-HTML event a node of its own, with a test on
-that shape.
+**Cause** (measured on the reduction, not traced in the running app): the body is reduced from
+the source starting at `<details>`, so the `>` before each later line is read as part of that
+raw HTML and nothing is left. Find reads hidden text through the same reduction, so it probably
+misses matches there; not tried.
+
+**Fix**: strip the container's line markers before reducing the body, and try Find on the shape.
 
 ## D. Showing a window can crash the app while GTK is dropping an unused icon
 

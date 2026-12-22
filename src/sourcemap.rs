@@ -174,7 +174,8 @@ pub(crate) fn classify(ev: &Event) -> Option<RawKind> {
         // `Start(HtmlBlock)` and `End(HtmlBlock)` both report the block's range,
         // and the per-line `Html` events report one line each). So the End event is
         // where the buffer content and the source it came from coincide, and it is
-        // the one that earns the node.
+        // the one that earns the node. `preview::build` divides that node among the
+        // disclosures the block holds (`renderer::disclosure::HtmlClaim`).
         Event::End(TagEnd::HtmlBlock) => RawKind::Atomic,
         Event::End(end) => RawKind::End(construct_of_tagend(*end)?),
 
@@ -1815,15 +1816,22 @@ fn resolve_node(md: &Kept, node: &Node, a: i32, b: i32, emit_gaps: bool) -> Stri
 fn reconstruct(md: &Kept, children: &[Node], a: i32, b: i32, emit_gaps: bool) -> String {
     let mut out = String::new();
     let mut prev_end: Option<usize> = None;
+    // Markup since the last overlapped child that drew nothing: a `</details>`, a comment.
+    let mut undrawn: Vec<Range<usize>> = Vec::new();
     for child in children {
         let BufSpan { start: k0, end: k1 } = child.buf();
         if a.max(k0) >= b.min(k1) {
+            // It has no characters to select, so it is in the copy exactly when what is
+            // on either side of it is.
+            if let (Node::Opaque { src, .. }, true, true) = (child, k0 == k1, prev_end.is_some()) {
+                undrawn.push(src.clone());
+            }
             continue; // this child is outside the selection
         }
         if let Some(prev_end) = prev_end {
             let gap = prev_end..child.src_start();
             if gap.start < gap.end {
-                let g = md.slice(gap);
+                let g = md.slice(gap.clone());
                 if emit_gaps || emits_leading_marker(child, a, b) {
                     // Full inter-sibling source: block separators, and the per-line
                     // `> `/`- `/indent markers a crossed (or marker-fronting) block
@@ -1836,12 +1844,23 @@ fn reconstruct(md: &Kept, children: &[Node], a: i32, b: i32, emit_gaps: bool) ->
                     // BLANK-LINE newlines must survive so stitched siblings keep
                     // their separation — a loose list item's two paragraphs stay
                     // `top\n\nloose para`, not collapsed onto one line.
-                    out.extend(g.chars().filter(|&c| c == '\n'));
+                    // So must markup that drew nothing: it is content, not a marker, and
+                    // without its `</details>` a disclosure would swallow what follows.
+                    let mut from = gap.start;
+                    for src in undrawn.iter().filter(|u| gap.start <= u.start) {
+                        let blank = md.slice(from..src.start.max(from));
+                        out.extend(blank.chars().filter(|&c| c == '\n'));
+                        out.push_str(&md.slice(src.clone()));
+                        from = src.end;
+                    }
+                    let blank = md.slice(from..gap.end.max(from));
+                    out.extend(blank.chars().filter(|&c| c == '\n'));
                 }
             }
         }
         out.push_str(&resolve_node(md, child, a, b, emit_gaps));
         prev_end = Some(child.src_end());
+        undrawn.clear();
     }
     out
 }

@@ -6,7 +6,7 @@
 //! `events.rs`/`end.rs`). It returns the ordered [`ImgTag`] stream — `<picture>`
 //! open/close and each `<source>`/`<img>` candidate — which the renderer replays
 //! against a `<picture>` grouping state it carries **across events**
-//! (`Renderer::feed_html`). That cross-event state is essential: a *single-line*
+//! (`Renderer::feed_image_tag`). That cross-event state is essential: a *single-line*
 //! `<picture><source><img></picture>` is NOT a CommonMark HTML block (the first tag
 //! isn't followed by only whitespace), so pulldown-cmark emits its tags as
 //! SEPARATE `Event::InlineHtml` events — grouping them inside one parse call would
@@ -33,10 +33,10 @@
 // span two features; this module reads it and never restates it.
 pub(crate) use htmlmark::model::DeclaredSize;
 
-use super::rawhtml::{attr, RawHtml, RawHtmlElement, RawItem, TagKind};
+use super::rawhtml::{attr, RawHtml, RawHtmlElement, RawItem, RawTag, TagKind};
 
 /// One image-relevant tag from a raw-HTML fragment, in document order.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ImgTag {
     /// `<picture>` — opens a fallback group.
     PictureOpen,
@@ -64,9 +64,10 @@ fn css_pixels(value: &str) -> Option<i32> {
 /// Scan a raw-HTML fragment for the ordered image tag stream (see the module docs).
 /// The `<picture>` grouping itself is applied by the caller across events.
 ///
-/// Every consumer of raw HTML calls **this**, never its own tag walk: the preview's
-/// renderer and the export sink alike, so the permitted set cannot be reproduced
-/// approximately anywhere.
+/// For an INLINE tag; a whole block is read by `renderer::htmlblock`, in order with its
+/// other contents. Every consumer reads a tag through [`read_image_tag`], never its own
+/// tag walk: the preview's renderer and the export sink alike, so the permitted set
+/// cannot be reproduced approximately anywhere.
 pub(crate) fn scan_image_tags(html: &str) -> Vec<ImgTag> {
     // **The shared lexer, never a tag walk of this scanner's own** — see
     // `rawhtml::lex`. Its predecessor found its own `<`s, which meant it walked
@@ -75,48 +76,55 @@ pub(crate) fn scan_image_tags(html: &str) -> Vec<ImgTag> {
     // element opaque here by construction rather than by remembering to skip it.
     let doc = RawHtml::lex(html);
     let mut tags = Vec::new();
-
     for item in doc.items() {
-        let RawItem::Tag(tag) = item else { continue };
-        let TagKind::Known(el) = tag.kind else {
-            continue;
-        };
-        match el {
-            RawHtmlElement::PictureOpen => tags.push(ImgTag::PictureOpen),
-            RawHtmlElement::PictureClose => tags.push(ImgTag::PictureClose),
-            RawHtmlElement::Source => {
-                if let Some(url) = attr(tag.text, "srcset")
-                    .as_deref()
-                    .and_then(first_srcset_url)
-                {
-                    tags.push(ImgTag::Candidate(url));
-                }
-            }
-            RawHtmlElement::Img => {
-                if let Some(src) = attr(tag.text, "src") {
-                    let declared = DeclaredSize {
-                        width: attr(tag.text, "width").as_deref().and_then(css_pixels),
-                        height: attr(tag.text, "height").as_deref().and_then(css_pixels),
-                    };
-                    if declared.width.is_some() || declared.height.is_some() {
-                        tags.push(ImgTag::Declared(declared));
-                    }
-                    tags.push(ImgTag::Candidate(src));
-                }
-            }
-            // The disclosure elements are allowlisted, but they are not IMAGE tags —
-            // `renderer::disclosure` scans them. Named explicitly rather than caught
-            // by a `_` arm so that adding an element to the allowlist fails to
-            // compile here until someone decides whether this scanner cares about it;
-            // a wildcard would silently render it as nothing, which is the failure
-            // mode TDD 2.25 pins for the parser dispatchers.
-            RawHtmlElement::DetailsOpen
-            | RawHtmlElement::DetailsClose
-            | RawHtmlElement::SummaryOpen
-            | RawHtmlElement::SummaryClose => {}
+        if let RawItem::Tag(tag) = item {
+            read_image_tag(&tag, |image| tags.push(image));
         }
     }
     tags
+}
+
+/// Hand `push` what one lexed tag says about images, if anything. The one reading of a
+/// tag, for [`scan_image_tags`] and for `renderer::htmlblock`, which reads images in
+/// order with everything else a block holds.
+pub(super) fn read_image_tag(tag: &RawTag<'_>, mut push: impl FnMut(ImgTag)) {
+    let TagKind::Known(el) = tag.kind else {
+        return;
+    };
+    match el {
+        RawHtmlElement::PictureOpen => push(ImgTag::PictureOpen),
+        RawHtmlElement::PictureClose => push(ImgTag::PictureClose),
+        RawHtmlElement::Source => {
+            if let Some(url) = attr(tag.text, "srcset")
+                .as_deref()
+                .and_then(first_srcset_url)
+            {
+                push(ImgTag::Candidate(url));
+            }
+        }
+        RawHtmlElement::Img => {
+            if let Some(src) = attr(tag.text, "src") {
+                let declared = DeclaredSize {
+                    width: attr(tag.text, "width").as_deref().and_then(css_pixels),
+                    height: attr(tag.text, "height").as_deref().and_then(css_pixels),
+                };
+                if declared.width.is_some() || declared.height.is_some() {
+                    push(ImgTag::Declared(declared));
+                }
+                push(ImgTag::Candidate(src));
+            }
+        }
+        // The disclosure elements are allowlisted, but they are not IMAGE tags —
+        // `renderer::disclosure` scans them. Named explicitly rather than caught
+        // by a `_` arm so that adding an element to the allowlist fails to
+        // compile here until someone decides whether this scanner cares about it;
+        // a wildcard would silently render it as nothing, which is the failure
+        // mode TDD 2.25 pins for the parser dispatchers.
+        RawHtmlElement::DetailsOpen
+        | RawHtmlElement::DetailsClose
+        | RawHtmlElement::SummaryOpen
+        | RawHtmlElement::SummaryClose => {}
+    }
 }
 
 /// The first URL of an HTML `srcset` value: `"a.webp 2x, b.webp 1x"` → `"a.webp"`.

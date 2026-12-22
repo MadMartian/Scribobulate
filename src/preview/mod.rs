@@ -24,6 +24,8 @@
 //! * [`css`] — the preview/table/outline/tab-strip CSS.
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
+mod adjacenttests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 mod altsuppression;
 pub(crate) mod annotate;
 pub(crate) use annotate::AnnotateKind;
@@ -32,6 +34,8 @@ pub(crate) mod build;
 mod cellmarkertests;
 mod cells;
 mod css;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod htmlordertests;
 mod interactions;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod itemsplittests;

@@ -137,3 +137,98 @@ fn a_break_tag_exports_as_a_line_break() {
     assert_eq!(break_count("a<br>\n\nb"), 0, "one that ends its block");
     assert_eq!(break_count("`a<br>b` \\<br> <brx>"), 0);
 }
+
+/// The model's blocks in order: a disclosure as `>LABEL(body)`, an image as `*`, an anchor
+/// as `#name`, and text as itself.
+fn order(blocks: &[Block]) -> String {
+    let inline = |i: &Inline| match i {
+        Inline::Image(_) => "*".to_string(),
+        Inline::Anchor(name) => format!("#{name}"),
+        other => crate::export::plain_text(std::slice::from_ref(other)),
+    };
+    blocks
+        .iter()
+        .map(|block| match block {
+            Block::Disclosure { summary, body, .. } => {
+                format!(">{}({})", crate::export::plain_text(summary), order(body))
+            }
+            Block::List { items, .. } => items.iter().map(|i| order(&i.blocks)).collect(),
+            Block::BlockQuote(inner) => order(inner),
+            Block::Heading { inlines, .. } | Block::Paragraph(inlines) => {
+                inlines.iter().map(inline).collect()
+            }
+            Block::Table { .. } | Block::CodeBlock { .. } | Block::Rule => String::new(),
+        })
+        .collect()
+}
+
+/// **An image or an anchor exports on the side of a disclosure's tags the document wrote
+/// it** (TDD 2.26g, 25.1). They were all placed ahead of every tag of their event, and an
+/// image inside a block left it unable to end.
+#[test]
+fn raw_html_sharing_an_event_with_a_disclosure_exports_in_document_order() {
+    let cases = [
+        (
+            "<details>\n<summary>S</summary>\n\nb\n\n</details>\n<img src=\"n.png\">\n<a id=\"x\"></a>\n\nE\n",
+            ">S(b)*#xE",
+        ),
+        (
+            "<details>\n<summary>S</summary>\n<a id=\"x\"></a>\n<img src=\"n.png\">\n\nb\n\n</details>\n\nE\n",
+            ">S(#x*b)E",
+        ),
+        (
+            "<details><summary>S</summary>a<img src=\"n.png\">b</details><img src=\"n.png\">\n\nE\n",
+            ">S(a*b)*E",
+        ),
+        (
+            "<details>\n<summary>S</summary>\n\nb\n\n<img src=\"n.png\">\n\nc\n\n</details>\n\nE\n",
+            ">S(b*c)E",
+        ),
+        (
+            "<details>\n<summary>S</summary>\n\nb\n\n</details>\n<img src=\"n.png\">\n<details>\n<summary>T</summary>\n\nc\n\n</details>\n",
+            ">S(b)*>T(c)",
+        ),
+        (
+            "> <details>\n> <summary>S</summary>\n>\n> b\n>\n> </details>\n> <img src=\"n.png\">\n\nE\n",
+            ">S(b)*E",
+        ),
+        (
+            "- <details>\n  <summary>S</summary>\n\n  b\n\n  </details>\n  <img src=\"n.png\">\n\nE\n",
+            ">S(b)*E",
+        ),
+        // What a summary holds beside its label stands above the block, as in the preview.
+        // The label itself is the summary's source, tags and all.
+        (
+            "<details>\n<summary><img src=\"n.png\"><a id=\"x\"></a>S</summary>\n\nb\n\n</details>\n\nE\n",
+            "*#x><img src=\"n.png\"><a id=\"x\"></a>S(b)E",
+        ),
+        // A block that is never closed groups nothing, and its label stands where it began.
+        (
+            "<details>\n<img src=\"n.png\">\n<summary>S</summary>\n\nb\n",
+            "S*b",
+        ),
+        ("<img src=\"n.png\">\n\nE\n", "*E"),
+    ];
+    let failures: Vec<String> = cases
+        .iter()
+        .filter_map(|(md, want)| {
+            let got = order(&doc_of(md).blocks);
+            (got != *want).then(|| format!("{got} for {want} in {md:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// A `<picture>` a closing tag cuts in two is one image on each side of it, not one image
+/// whose fallback the block took with it.
+#[test]
+fn a_picture_a_disclosure_tag_cuts_exports_on_both_sides() {
+    let opts = RenderOptions {
+        allow_unsafe_images: true,
+        ..RenderOptions::default()
+    };
+    let md = "<details>\n<summary>S</summary>\n\nb\n\n<picture>\n\
+              <source srcset=\"https://example.com/a.png\">\n</details>\n\
+              <img src=\"https://example.com/b.png\">\n</picture>\n\nE\n";
+    assert_eq!(order(&doc::build(md, &opts).blocks), ">S(b*)*E");
+}

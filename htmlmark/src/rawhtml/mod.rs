@@ -31,7 +31,7 @@
 mod lex;
 mod tags;
 
-pub use lex::{is_raw_text_name, RawHtml, RawItem, TagKind};
+pub use lex::{is_raw_text_name, RawHtml, RawItem, RawTag, TagKind};
 pub use tags::{attr, attributes, element_name, has_attr, tag_name, value_spans};
 
 /// One raw-HTML element this application renders rather than drops.

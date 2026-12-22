@@ -204,12 +204,14 @@ src/readingpos.rs
 src/renderer/blockquote.rs
 src/renderer/blockspacing.rs
 src/renderer/disclosure.rs
+src/renderer/disclosure/claims.rs
 src/renderer/disclosure/identity.rs
 src/renderer/disclosure/preview.rs
 src/renderer/emit.rs
 src/renderer/end.rs
 src/renderer/events.rs
 src/renderer/frontmatter.rs
+src/renderer/htmlblock.rs
 src/renderer/image.rs
 src/renderer/itemsplit.rs
 src/renderer/mod.rs
