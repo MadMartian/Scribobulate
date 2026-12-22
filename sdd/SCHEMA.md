@@ -732,8 +732,8 @@ banded heading does.
 | `deletion_fg` | colour | `#c8102e` | Ink for what a suggested edit would remove — a deletion's text and a replacement's old side, drawn struck through (the line takes `strikethrough_color` where set). Walked like `addition_fg`. |
 | `deletion_bg` | colour | — (absent) | Fill behind what a suggested edit would remove. Omitted, there is no fill at all. |
 | `annotation_chip_sprite` | sprite path | — | A sprite drawn in place of the flat chip fill. No expression in the PDF's inline Pango markup — a stated scope limit (TDD 18.19). |
-| `find_hl_all_color` | colour | `#f6d32d` | Highlight for all find matches. |
-| `find_hl_current_color` | colour | `#ff7800` | Highlight for the current find match. Like `find_hl_all_color` and `annotation_hl_color` this is an **overlay wash with no surface to inherit from**, so it resolves to a stated literal rather than to a derivation of the desktop probe — the column said "derived" and the code never was. |
+| `find_hl_all_color` | colour | `#f6d32d` | Highlight for all find matches. The text on it takes the page's ink where that reads at 4.5:1, else black or white; there is no key for it. |
+| `find_hl_current_color` | colour | `#ff7800` | Highlight for the current find match, its text in black or white, whichever reads better. Like `find_hl_all_color` and `annotation_hl_color` this is an **overlay wash with no surface to inherit from**, so it resolves to a stated literal rather than to a derivation of the desktop probe — the column said "derived" and the code never was. |
 
 ## Keymap file (`keymap.toml`)
 

@@ -1244,11 +1244,12 @@ disclosure_fg          = "#fff3c4"
 disclosure_preview_fg  = "#ffd400"
 
 # Four distinct hue families, one per overlay, same discipline every theme here
-# follows: green wash for annotations, gold wash for ==marks==, pale lavender for
-# every find match, undiluted orange for the current one.
+# follows: green wash for annotations, gold wash for ==marks==, violet for every find
+# match, undiluted orange for the current one. The violet is this strong because a paler
+# lavender has the page's own lightness and vanishes, most of all under a selection.
 annotation_hl_color = "#4fae6e_61"
 addition_fg     = "#006b00"      # suggested edit, added text — 8-bit green
 deletion_fg     = "#a80000"      # suggested edit, removed text — 8-bit red
 mark_bg         = "#ffd400_66"
-find_hl_all_color = "#d9c6f5"
+find_hl_all_color = "#cc9dff"
 find_hl_current_color = "#ff6a3d"

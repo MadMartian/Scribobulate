@@ -20,7 +20,7 @@ use gtk::{gdk, gsk};
 /// The realize/unrealize pair is not optional: dropping a realized `CairoRenderer`
 /// does NOT honour the object's teardown contract, and on a build with GLib
 /// assertions compiled in that is a hard abort rather than a leak (GTK4Rs/AP-272).
-pub(super) fn framebuffer_of(view: &CodePreviewView, w: f64, h: f64) -> Vec<u8> {
+pub(crate) fn framebuffer_of(view: &CodePreviewView, w: f64, h: f64) -> Vec<u8> {
     until_painted(view);
     let paintable = gtk::WidgetPaintable::new(Some(view));
     let snapshot = gtk::Snapshot::new();

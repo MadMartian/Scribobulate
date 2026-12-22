@@ -31,6 +31,9 @@ mod history;
 /// Where the find cursor's preview hit sits, held against the render's waypoint map so a
 /// fold splice or a re-render cannot move it. Pure.
 mod hitanchor;
+/// What a match looks like on the drawn page, in every theme (TDD 18.5, 18.6).
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod looktests;
 /// The one matcher every preview text is searched with. GTK-free, and measured against
 /// the editor's engine by [`parity`].
 mod matcher;
@@ -72,6 +75,7 @@ mod splittests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod testkit;
 
+use crate::palette::MatchLook;
 use crate::widgets::table::cellattrs;
 pub(crate) use history::{row_label, FindHistory};
 use hitanchor::HitAnchor;
@@ -307,37 +311,29 @@ impl FindScope {
 pub(super) const PREVIEW_HL_TAG: &str = "scrib-search-hl";
 
 /// The reusable "highlight every match" tag on a preview buffer — the active
-/// theme's `find_hl_all`, distinct from the tag that marks the *current* match
-/// ([`PREVIEW_CURRENT_TAG`]). Created once per buffer, then looked up.
+/// theme's [`MatchLook::ordinary`], distinct from the tag that marks the *current* match
+/// ([`PREVIEW_CURRENT_TAG`]). Created once per render, which empties the tag table.
 ///
 /// The colour must be theme-sourced rather than a fixed yellow: a warm reading page
 /// makes the system yellow barely readable, so a hardcoded highlight doesn't merely
 /// look off — it FAILS at its one job (TDD 18.5).
 fn preview_hl_tag(buf: &gtk::TextBuffer) -> gtk::TextTag {
-    let table = buf.tag_table();
-    if let Some(t) = table.lookup(PREVIEW_HL_TAG) {
-        return t;
-    }
-    let tag = gtk::TextTag::new(Some(PREVIEW_HL_TAG));
-    tag.set_background_rgba(Some(&crate::theme::active().find_hl_all_color.rgba()));
-    table.add(&tag);
-    tag
+    match_tag(buf, PREVIEW_HL_TAG, MatchLook::ordinary)
 }
 
-/// Name of the preview's current-match `GtkTextTag`, painted over the all-matches one.
-/// A tag of Find's own, never the selection, which is the reader's (TDD 11.24).
-pub(super) const PREVIEW_CURRENT_TAG: &str = "scrib-search-current";
-
-/// The current-match tag on a preview buffer, in the theme's `find_hl_current`. Above
-/// every other tag, because the all-matches tag covers the same characters.
-fn preview_current_tag(buf: &gtk::TextBuffer) -> gtk::TextTag {
+/// The tag `name`, painting `look`, raised above every tag there is on each fetch: a link
+/// and a heading state an ink of their own.
+fn match_tag(
+    buf: &gtk::TextBuffer,
+    name: &str,
+    look: fn(&crate::theme::Theme) -> MatchLook,
+) -> gtk::TextTag {
     let table = buf.tag_table();
-    let tag = table.lookup(PREVIEW_CURRENT_TAG).unwrap_or_else(|| {
-        let tag = gtk::TextTag::new(Some(PREVIEW_CURRENT_TAG));
-        let fill = crate::theme::active().find_hl_current_color.rgba();
-        tag.set_background_rgba(Some(&fill));
-        // Stated, or a dark page's pale ink would sit on it.
-        tag.set_foreground_rgba(Some(&crate::palette::ink_on(fill)));
+    let tag = table.lookup(name).unwrap_or_else(|| {
+        let tag = gtk::TextTag::new(Some(name));
+        let look = look(&crate::theme::active());
+        tag.set_background_rgba(Some(&look.fill));
+        tag.set_foreground_rgba(Some(&look.ink));
         table.add(&tag);
         tag
     });
@@ -345,94 +341,14 @@ fn preview_current_tag(buf: &gtk::TextBuffer) -> gtk::TextTag {
     tag
 }
 
-// Cell-match highlight colors. Body matches use buffer tags. Table cells are GtkLabel
-// children NOT in the buffer, so no buffer tag can reach them; we mark them with
-// Pango background attributes overlaid on the cell's existing markup instead
-// (`gtk_label_set_attributes` composes with markup — ScrAP-36).
-//
-// Both come from the SAME theme keys the body path reads (TDD 18.6; POLICY "One theme
-// key, every application path"), alpha included: a wash without it is a solid block that
-// reads as the current match. The current match states its own ink, as its body tag does.
-fn cell_wash(wash: plan::Wash, start: u32, end: u32) -> Vec<gtk::pango::Attribute> {
-    use gtk::pango::{AttrColor, AttrInt};
-    let theme = crate::theme::active();
-    let to_u16 = |c: f32| (c.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16;
-    let (fill, ink) = match wash {
-        plan::Wash::All => (theme.find_hl_all_color.rgba(), None),
-        plan::Wash::Current => {
-            let fill = theme.find_hl_current_color.rgba();
-            (fill, Some(crate::palette::ink_on(fill)))
-        }
-    };
-    let rgb = |c: gdk::RGBA| (to_u16(c.red()), to_u16(c.green()), to_u16(c.blue()));
-    let (r, g, b) = rgb(fill);
-    let mut out: Vec<gtk::pango::Attribute> = vec![
-        AttrColor::new_background(r, g, b).into(),
-        // Always stated, or the wash takes the alpha of whatever markup it covers. Pango
-        // reads 0 as unset, which is opaque.
-        AttrInt::new_background_alpha(to_u16(fill.alpha()).max(1)).into(),
-    ];
-    if let Some(ink) = ink {
-        let (r, g, b) = rgb(ink);
-        out.push(AttrColor::new_foreground(r, g, b).into());
-        out.push(AttrInt::new_foreground_alpha(to_u16(ink.alpha()).max(1)).into());
-    }
-    for attr in &mut out {
-        attr.set_start_index(start);
-        attr.set_end_index(end);
-    }
-    out
-}
+/// Name of the preview's current-match `GtkTextTag`, painted over the all-matches one.
+/// A tag of Find's own, never the selection, which is the reader's (TDD 11.24).
+pub(super) const PREVIEW_CURRENT_TAG: &str = "scrib-search-current";
 
-#[cfg(all(test, feature = "gtk-integration-tests"))]
-mod washtests {
-    use super::*;
-    use gtk::pango;
-
-    /// TDD 18.6: a match in a cell is painted with the body tag's fill, alpha and ink, in
-    /// every bundled theme. Mutation: drop the alpha, or the current match's ink.
-    #[gtktest::test]
-    fn a_match_in_a_cell_is_painted_as_the_body_paints_it() {
-        let themes = crate::theme::themes();
-        for crate::theme::ChooserEntry { id, .. } in themes.chooser_list() {
-            let _active = crate::theme::activate_for_test(themes.resolve(&id));
-            let buf = gtk::TextBuffer::new(None);
-            for (wash, tag) in [
-                (plan::Wash::All, preview_hl_tag(&buf)),
-                (plan::Wash::Current, preview_current_tag(&buf)),
-            ] {
-                let to_u16 = |c: f32| (c * f32::from(u16::MAX)).round() as u16;
-                let look = |fill: Option<gdk::RGBA>| {
-                    fill.map(|c| {
-                        let rgb = [c.red(), c.green(), c.blue()].map(to_u16);
-                        (rgb, i32::from(to_u16(c.alpha())))
-                    })
-                };
-                let body = (look(tag.background_rgba()), look(tag.foreground_rgba()));
-                let attrs = cell_wash(wash, 1, 4);
-                assert!(attrs
-                    .iter()
-                    .all(|a| (a.start_index(), a.end_index()) == (1, 4)));
-                let find = |kind| attrs.iter().find(|a| a.type_() == kind).cloned();
-                let part = |colour, alpha| {
-                    let c = find(colour)?.downcast::<pango::AttrColor>().ok()?.color();
-                    let a = find(alpha)?.downcast::<pango::AttrInt>().ok()?.value();
-                    Some(([c.red(), c.green(), c.blue()], a))
-                };
-                let cell = (
-                    part(
-                        pango::AttrType::Background,
-                        pango::AttrType::BackgroundAlpha,
-                    ),
-                    part(
-                        pango::AttrType::Foreground,
-                        pango::AttrType::ForegroundAlpha,
-                    ),
-                );
-                assert_eq!(cell, body, "{id}");
-            }
-        }
-    }
+/// The current-match tag on a preview buffer. Fetched after the all-matches one, which
+/// covers the same characters.
+fn preview_current_tag(buf: &gtk::TextBuffer) -> gtk::TextTag {
+    match_tag(buf, PREVIEW_CURRENT_TAG, MatchLook::current)
 }
 
 /// One occurrence of the search term in the preview, in document order. Body
@@ -873,28 +789,36 @@ fn apply_preview_highlights(
     // identically (no reflow, no scroll shift) — so a removed or recoloured match still
     // repaints even though its `set_attributes` ink did not grow. Now a cell with no match
     // carries no attributes at all, and its text selection paints normally.
-    let mut matched: std::collections::HashMap<plan::CellKey, gtk::pango::AttrList> =
-        std::collections::HashMap::new();
-    for (key, spans) in &painted.cells {
-        let list = matched.entry(*key).or_default();
-        for span in spans {
-            for attr in cell_wash(span.wash, span.byte_start, span.byte_end) {
-                list.insert(attr);
-            }
-        }
-    }
+    //
+    // Both looks come from the keys the body's tags read (TDD 18.6; POLICY "One theme key,
+    // every application path"), alpha included.
+    let theme = crate::theme::active();
+    let (ordinary, current) = (MatchLook::ordinary(&theme), MatchLook::current(&theme));
+    let selection = crate::palette::finding_selection(&theme);
+    let matches = |spans: &Vec<plan::CellSpan>| cellattrs::Matches {
+        found: spans
+            .iter()
+            .map(|span| cellattrs::Match {
+                bytes: span.byte_start..span.byte_end,
+                look: match span.wash {
+                    plan::Wash::All => ordinary,
+                    plan::Wash::Current => current,
+                },
+            })
+            .collect(),
+        selection,
+    };
     // Apply per cell: a matched cell gets its match-only list, every other cell is
     // cleared. Force the repaint on any cell that HAS or HAD an overlay (an unmatched,
     // never-highlighted cell is left untouched — nothing to paint or clear).
-    // The wash is find's LAYER of the cell's attributes, so it composes with the
-    // selected-text ink rather than erasing it (`widgets::table::cellattrs`), and that
-    // module owns the forced repaint.
+    // The matches compose with the selected-text ink rather than erasing it
+    // (`widgets::table::cellattrs`), and that module owns the forced repaint.
     for (_, label) in targets {
-        let want = matched.get(&(label.as_ptr() as usize));
-        if want.is_none() && !cellattrs::has_layer(label, cellattrs::Layer::Find) {
+        let want = painted.cells.get(&(label.as_ptr() as usize)).map(matches);
+        if want.is_none() && !cellattrs::has_matches(label) {
             continue;
         }
-        cellattrs::set_layer(label, cellattrs::Layer::Find, want.cloned());
+        cellattrs::set_matches(label, want);
     }
 }
 
@@ -1178,7 +1102,11 @@ fn editor_scope_hl_tag(buf: &sourceview::Buffer) -> gtk::TextTag {
     });
     match buf.style_scheme().and_then(|s| s.style("search-match")) {
         Some(style) => style.apply(&tag),
-        None => tag.set_background_rgba(Some(&crate::theme::active().find_hl_all_color.rgba())),
+        None => {
+            let look = MatchLook::ordinary(&crate::theme::active());
+            tag.set_background_rgba(Some(&look.fill));
+            tag.set_foreground_rgba(Some(&look.ink));
+        }
     }
     tag
 }

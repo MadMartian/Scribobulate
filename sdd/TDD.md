@@ -3539,11 +3539,13 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **Given** a document with an annotation highlight and find matches
 - **When** it is rendered under each installed theme
 - **Then** both remain clearly visible against that theme's page — no near-invisible pale wash on a cream page
+- **And** the text of every find match is readable on its highlight, whatever colour that text has elsewhere, on a light and a dark desktop alike; a match in a selection stays visible and readable too
 
 ### 18.6 A highlight looks the same in a table cell as in prose
 - **Given** an annotated or found term appearing both in body prose and inside a table cell
 - **When** it is rendered under any theme
 - **Then** the cell's highlight is the same colour as the body's, as see-through as the body's, and with the same text colour on it — the two rendering paths differ, the look does not
+- **And** a find match inside a selection looks the same in both, whether the selection covers the page or only the cell's own text
 
 ### 18.7 The theme applies to the preview only
 - **Given** Sepia is selected

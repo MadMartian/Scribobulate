@@ -4,10 +4,12 @@ use gtk::gdk;
 use gtk::prelude::*;
 
 mod codechips;
+mod matchlook;
 mod suggestion;
 #[cfg(test)]
 pub(crate) use codechips::over;
 pub(crate) use codechips::{surface_at, CodeChips, CodeRunSurface, CodeSurface};
+pub(crate) use matchlook::{finding_selection, MatchLook, FINDING_SELECTION_ALPHA};
 pub(crate) use suggestion::{SuggestionInks, SuggestionStyle};
 
 /// Convert a syntect highlighting color (0–255 channels) to a GDK RGBA.
@@ -461,15 +463,21 @@ impl Palette {
         Self::from_base(bg, fg, fg, accent, theme)
     }
 
-    /// [`Palette::resolve`] for an explicit theme — the seam the theme switch and
-    /// the tests use.
-    pub(crate) fn for_theme(theme: &crate::theme::Theme) -> Self {
+    /// The preview's page and body ink under `theme`, the desktop's where it states none.
+    pub(super) fn page_and_ink(theme: &crate::theme::Theme) -> (gdk::RGBA, gdk::RGBA) {
         let fg = theme
             .foreground
             .unwrap_or_else(|| probe_named(BODY_INK_NAMES, BODY_INK_FLOOR));
         let bg = theme
             .background
             .unwrap_or_else(|| probe_named(PAGE_NAMES, page_floor_for_ink(fg)));
+        (bg, fg)
+    }
+
+    /// [`Palette::resolve`] for an explicit theme — the seam the theme switch and
+    /// the tests use.
+    pub(crate) fn for_theme(theme: &crate::theme::Theme) -> Self {
+        let (bg, fg) = Self::page_and_ink(theme);
         let accent = theme
             .accent_color
             .unwrap_or_else(|| probe_named(ACCENT_NAMES, ACCENT_FLOOR));

@@ -42,19 +42,19 @@
 //! only for a label outside any view); the real nodes are private to GTK. The ink therefore matches the selected
 //! text beside it by construction, on every theme and in every window state.
 //!
-//! The ink is one LAYER of the cell's attributes ([`super::cellattrs`]), so it composes
-//! with find's match washes rather than replacing them.
+//! The ink is one part of the cell's attributes ([`super::cellattrs`]), so it composes
+//! with find's matches rather than replacing them.
 //!
 //! Re-applied only when the inked range or the ink actually changes, and the ink is read
 //! once per cell until the window's state changes, so a drag costs one attribute
 //! replacement per step that moves the selection and no style resolution.
 //! Case 1 is driven by [`refresh_cell_selection_ink`], case 2 by the table.
 
-use super::cellattrs::{set_layer, Layer};
+use super::cellattrs::{set_selected, Selected, SelectedBy};
 use crate::saferizer::qdata_key::QdataKey;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{glib, pango, Label};
+use gtk::{glib, Label};
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -142,35 +142,26 @@ pub(crate) fn set_body_selection_ink(label: &Label, ink: Option<gtk::gdk::RGBA>)
 struct InkState {
     body_ink: std::cell::Cell<Option<gtk::gdk::RGBA>>,
     own_ink: std::cell::Cell<Option<gtk::gdk::RGBA>>,
-    applied: RefCell<Option<Applied>>,
-}
-
-#[derive(PartialEq)]
-struct Applied {
-    ranges: Vec<Range<usize>>,
-    ink: gtk::gdk::RGBA,
+    applied: RefCell<Option<Selected>>,
 }
 
 impl InkState {
     fn refresh(&self, label: &Label) {
         let next = if let Some(ink) = self.body_ink.get() {
-            Some(Applied {
-                ranges: std::iter::once(0..label.text().len()).collect(),
-                ink,
-            })
+            selected(0..label.text().len(), ink, SelectedBy::Page)
         } else {
             self.own_selection(label)
         };
         if *self.applied.borrow() == next {
             return;
         }
-        set_layer(label, Layer::Ink, next.as_ref().map(ink_attributes));
+        set_selected(label, next.clone());
         self.applied.replace(next);
     }
 
     /// Case 1: the cell's own selected text, links included, in the ink the body's
     /// selected text takes — see [`cell_selection_ink`].
-    fn own_selection(&self, label: &Label) -> Option<Applied> {
+    fn own_selection(&self, label: &Label) -> Option<Selected> {
         let text = label.text();
         let (a, b) = label.selection_bounds()?;
         let range = selected_bytes(&text, a, b)?;
@@ -182,11 +173,14 @@ impl InkState {
                 ink
             }
         };
-        Some(Applied {
-            ranges: vec![range],
-            ink,
-        })
+        selected(range, ink, SelectedBy::Cell)
     }
+}
+
+/// `None` past the length a Pango attribute can index.
+fn selected(bytes: Range<usize>, ink: gtk::gdk::RGBA, by: SelectedBy) -> Option<Selected> {
+    let bytes = u32::try_from(bytes.start).ok()?..u32::try_from(bytes.end).ok()?;
+    Some(Selected { bytes, ink, by })
 }
 
 /// The byte range a label selection between characters `a` and `b` covers, in either
@@ -223,42 +217,6 @@ fn byte_at(text: &str, index: i32) -> usize {
         .ok()
         .and_then(|i| text.char_indices().nth(i))
         .map_or(text.len(), |(byte, _)| byte)
-}
-
-/// The nearest Pango has to a transparent background: it reads an alpha of 0 as unset,
-/// which is opaque.
-const CLEAR: u16 = 1;
-
-/// The selected text's ink, and no background of its own. A label draws a run's background
-/// over the selection's fill (it draws the text again on top of it), so an inline-code
-/// chip, a highlight or an annotation in a cell hid the selection; the body draws the
-/// selection over them. Find's washes are kept (`cellattrs`).
-fn ink_attributes(applied: &Applied) -> pango::AttrList {
-    let to_u16 = |c: f32| (c.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16;
-    let ink = &applied.ink;
-    let list = pango::AttrList::new();
-    for range in &applied.ranges {
-        let (Ok(start), Ok(end)) = (u32::try_from(range.start), u32::try_from(range.end)) else {
-            continue;
-        };
-        let mut fg = pango::AttrColor::new_foreground(
-            to_u16(ink.red()),
-            to_u16(ink.green()),
-            to_u16(ink.blue()),
-        );
-        fg.set_start_index(start);
-        fg.set_end_index(end);
-        list.insert(fg);
-        let mut alpha = pango::AttrInt::new_foreground_alpha(to_u16(ink.alpha()));
-        alpha.set_start_index(start);
-        alpha.set_end_index(end);
-        list.insert(alpha);
-        let mut fill = pango::AttrInt::new_background_alpha(CLEAR);
-        fill.set_start_index(start);
-        fill.set_end_index(end);
-        list.insert(fill);
-    }
-    list
 }
 
 /// The colour the body's selected text is drawn in, for the preview `inside` sits in:
@@ -353,43 +311,7 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::{byte_at, ink_attributes, selected_bytes, Applied};
-    use gtk::pango;
-
-    #[test]
-    fn each_inked_range_gets_the_ink_and_its_alpha_and_a_clear_background() {
-        let applied = Applied {
-            ranges: vec![2..5, 9..12],
-            ink: gtk::gdk::RGBA::new(1.0, 0.0, 0.5, 0.5),
-        };
-        let got: Vec<_> = ink_attributes(&applied)
-            .attributes()
-            .into_iter()
-            .map(|a| (a.type_(), a.start_index(), a.end_index()))
-            .collect();
-        let (fg, alpha, fill) = (
-            pango::AttrType::Foreground,
-            pango::AttrType::ForegroundAlpha,
-            pango::AttrType::BackgroundAlpha,
-        );
-        assert_eq!(
-            got,
-            vec![
-                (fg, 2, 5),
-                (alpha, 2, 5),
-                (fill, 2, 5),
-                (fg, 9, 12),
-                (alpha, 9, 12),
-                (fill, 9, 12)
-            ]
-        );
-        let first = ink_attributes(&applied).attributes()[0].clone();
-        let c = first
-            .downcast::<pango::AttrColor>()
-            .expect("a foreground")
-            .color();
-        assert_eq!((c.red(), c.green(), c.blue()), (u16::MAX, 0, 32768));
-    }
+    use super::{byte_at, selected_bytes};
 
     #[test]
     fn a_cell_selection_maps_to_one_byte_range_in_either_direction() {
@@ -483,7 +405,7 @@ mod gtk_integration_tests {
             for at in [3, 6, 8, 11] {
                 assert_eq!(
                     drawn_background_alpha(&label, at),
-                    Some(i32::from(super::CLEAR)),
+                    Some(i32::from(crate::widgets::table::cellattrs::CLEAR)),
                     "selection {from}..{to}, byte {at}"
                 );
             }
@@ -492,7 +414,7 @@ mod gtk_integration_tests {
         refresh_cell_selection_ink(&label);
         assert_ne!(
             drawn_background_alpha(&label, 4),
-            Some(i32::from(super::CLEAR)),
+            Some(i32::from(crate::widgets::table::cellattrs::CLEAR)),
             "code outside the selection keeps its chip"
         );
         label.select_region(0, 0);

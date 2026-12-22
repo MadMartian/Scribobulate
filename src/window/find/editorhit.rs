@@ -130,9 +130,9 @@ fn tag(buf: &gtk::TextBuffer) -> gtk::TextTag {
         table.add(&tag);
         tag
     });
-    let fill = crate::theme::active().find_hl_current_color.rgba();
-    tag.set_background_rgba(Some(&fill));
-    tag.set_foreground_rgba(Some(&crate::palette::ink_on(fill)));
+    let look = MatchLook::current(&crate::theme::active());
+    tag.set_background_rgba(Some(&look.fill));
+    tag.set_foreground_rgba(Some(&look.ink));
     tag.set_priority(table.size() - 1);
     tag
 }

@@ -82,7 +82,7 @@ mod marker_a11y_tests;
 mod ordertests;
 /// The framebuffer oracles both test modules read the paint back through.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
-mod painttest;
+pub(crate) mod painttest;
 
 pub(crate) use geometry::{move_or_create_mark, OUTLINE_TARGET_MARK};
 pub(crate) use markernav::{CardFocus, PendingMarkerOpen};
