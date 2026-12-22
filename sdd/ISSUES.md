@@ -540,6 +540,9 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51011407224 (`chore/bump-1.3.1`): pass
 - run 51020188283 (`master`): pass (Windows only; macOS never acquired a runner)
 - run 51035670282 (`bug/issue-batch-4`, macOS attempt 4): pass
+- run 51176532959 (`bug/issue-batch-5`): pass (Windows only; macOS never acquired a runner; the run failed on another test)
+- run 51191297519 (`bug/issue-batch-5`): pass (Windows on CI; macOS run by the Mac seat on its own machine)
+- run 51200920132 (`master`): pass
 
 ## H. In Bedtime a find match on marked text is faint inside a selection
 
@@ -690,6 +693,7 @@ shows `gtk_icon_paintable_finalize` on a loader thread during a case.
 - run 51010115818 (`master`): pass
 - run 51011407224 (`chore/bump-1.3.1`): pass
 - run 51035670282 (`bug/issue-batch-4`, macOS attempt 4): pass
+- run 51200920132 (`master`): pass
 
 ## L. A press on a tooltip may crash the app on Windows
 
