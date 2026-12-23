@@ -56,13 +56,14 @@ is MANUAL-TEST 15.10m, run by the `mac` seat at each GTK bump.
 most 8 KiB. **Not covered (accepted by the operator):** a real overflow on a thread with no stack
 guarantee, end to end, because Windows decides whether the filter runs at all.
 
-### ✅ 5. Finalized-object death: hold every icon for the length of a case (implemented; under observation)
+### ✅ 5. Finalized-object death: only the main thread lets an icon go (implemented; under observation)
 
 The cause is upstream (GNOME/gtk#8286), not the leaked production callback this plan first
-suspected. `held_icons` in `src/gtk_suite.rs` keeps a reference to every icon until its case ends,
-so a loader thread never drops the last one. Clearing the icon cache between cases was tried first
-and the crash recurred. Both the workaround's CI observation and the app's own exposure are
-tracked in ISSUES.md.
+suspected. `src/iconhold.rs` keeps a reference to every icon until the main thread finds it is the
+last one, so a loader thread never drops it. The app installs it too, and the suite runs the app's
+copy; it replaced one the suite had of its own, which held icons for the length of a case. Clearing
+the icon cache between cases was tried first and the crash recurred. CI observation is tracked in
+ISSUES.md.
 
 ### ✅ 6. A window-teardown barrier with a death assertion (implemented; adoption incomplete)
 

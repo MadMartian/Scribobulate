@@ -1,6 +1,7 @@
-# Where this packaging finds things in Homebrew. Sourced, not run, by bundle.sh,
-# stage-licenses.sh and verify-licenses.sh, so the loader directory and the
-# file-to-formula mapping are written once.
+# Where this packaging finds things in Homebrew. Sourced, not run, by bundle.sh and
+# stage-licenses.sh, so the loader directory and the file-to-formula mapping are written
+# once. BUILD-TIME ONLY: a check that runs on a finished installer must not source this,
+# because the checking Mac's Homebrew is not the building Mac's (attribution.sh).
 
 # The gdk-pixbuf module ABI directory, which names the loaders directory.
 PIXBUF_VER="2.10.0"
@@ -21,23 +22,14 @@ formula_of() {
     return 1
 }
 
-# Every formula whose files are in the icon themes bundled in $1/Contents/Resources/share/icons,
-# one per line. Icons are artwork under their own licences, and no Mach-O names them, so
-# formula_of never sees them. `hicolor` is shared: three formulae install into it.
-# icon-theme.cache is an index generated on the build machine, not anyone's artwork.
-# A bundle with no icons prints nothing; an icon that maps to no formula fails.
-icon_formulae() {
-    local icons="$1/Contents/Resources/share/icons" list f real out=""
-    [ -d "$icons" ] || return 0
-    list="$(find "$icons" -type f ! -name icon-theme.cache)" \
-        || { echo "homebrew.sh: find failed under $icons" >&2; return 2; }
-    [ -n "$list" ] || return 0
-    while IFS= read -r f; do
-        real="$(/usr/bin/readlink -f "/opt/homebrew/share/icons/${f#"$icons"/}" 2>/dev/null)" || real=""
-        case "$real" in
-            */Cellar/*) real="${real#*/Cellar/}"; out="$out${real%%/*}"$'\n' ;;
-            *) echo "homebrew.sh: no formula maps to bundled icon ${f#"$icons"/}" >&2; return 2 ;;
-        esac
-    done <<< "$list"
-    printf '%s' "$out" | sort -u
+# The formula the bundled icon at $1, relative to share/icons, came from. No Mach-O names
+# an icon, so formula_of never sees one. `hicolor` is shared: several formulae install into
+# it. Fails when nothing maps.
+icon_formula_of() {
+    local real
+    real="$(/usr/bin/readlink -f "/opt/homebrew/share/icons/$1" 2>/dev/null)" || return 1
+    case "$real" in
+        */Cellar/*) real="${real#*/Cellar/}"; printf '%s\n' "${real%%/*}" ;;
+        *) return 1 ;;
+    esac
 }

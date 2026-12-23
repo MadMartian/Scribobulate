@@ -705,6 +705,8 @@ pub(crate) struct Renderer {
     /// know whether the block is ever closed; this is that answer, pre-computed. See
     /// [`disclosure::scan_document`] for what assuming "yes" costs.
     disclosures: Vec<disclosure::DisclosureSpan>,
+    /// Reads the text [`Self::disclosures`]' bodies hide, for a collapsed block's preview.
+    body_texts: disclosure::BodyTexts,
     /// This walk's inter-block state — see [`InterBlock`], which is also exactly
     /// what a region render is seeded with.
     inter: InterBlock,
@@ -1157,7 +1159,9 @@ impl Renderer {
                     .get(frame.span_index)
                     .and_then(|span| span.body.clone())
             });
-            if let Some(insert) = disclosure::preview_insert_text(&self.cleaned, body_range) {
+            let insert =
+                disclosure::preview_insert_text(&self.body_texts, &self.cleaned, body_range);
+            if let Some(insert) = insert {
                 let preview_start = self.end_offset();
                 let mut iter = self.tip();
                 self.buf().insert(&mut iter, &insert);
@@ -1413,6 +1417,7 @@ impl Renderer {
             collapsed_blocks: Vec::new(),
             disclosure_extents: Vec::new(),
             disclosures: disclosure::scan_document(&scanned, frontmatter::Show::AsDisclosure),
+            body_texts: disclosure::BodyTexts::default(),
             // A fresh walk stands at the document start with nothing open. Stated as
             // one value rather than twelve initialisers, so this list and the seed's
             // cannot fall out of step.

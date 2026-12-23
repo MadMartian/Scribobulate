@@ -696,13 +696,16 @@ impl Renderer {
             // `</details>` to cover the block's whole source. So a copy across this
             // block still reconstructs its Markdown; this text is never part of it.
             //
-            // Derived from `disclosure::preview_insert_text`, which reuses
-            // `body_plain_text` — the SAME reduction find already applies to a
+            // Derived from `disclosure::preview_insert_text`, which reads the body
+            // through `BodyTexts` — the SAME reduction find already applies to a
             // collapsed body (rubric 5): never the raw Markdown, or an emphasised
             // word would show its own `*`.
             if !expanded {
-                let insert =
-                    super::disclosure::preview_insert_text(&self.cleaned, body_range.clone());
+                let insert = super::disclosure::preview_insert_text(
+                    &self.body_texts,
+                    &self.cleaned,
+                    body_range.clone(),
+                );
                 if let Some(insert) = insert {
                     let preview_start = self.end_offset();
                     self.insert(&insert);

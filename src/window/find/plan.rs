@@ -35,11 +35,16 @@ use std::collections::HashMap;
 /// by one search. Taking the [`Matcher`](super::matcher::Matcher) as an argument is
 /// what removes that: there is now one rule, and a caller cannot supply a different one
 /// to this path than it used for the buffer.
-pub(super) fn hidden_match_count(body_src: &str, matcher: &super::matcher::Matcher) -> usize {
-    if body_src.is_empty() {
-        return 0;
-    }
-    matcher.count(&crate::renderer::disclosure::body_plain_text(body_src))
+///
+/// `None` when `body` does not index `md`. `texts` is the reader for that one `md`, kept
+/// by the caller across a document's blocks.
+pub(super) fn hidden_match_count(
+    texts: &crate::renderer::disclosure::BodyTexts,
+    md: &str,
+    body: &std::ops::Range<usize>,
+    matcher: &super::matcher::Matcher,
+) -> Option<usize> {
+    Some(matcher.count(&texts.text(md, body)?))
 }
 
 /// A cell's identity for the purposes of this decision. The applier's key is a label
@@ -160,6 +165,13 @@ mod tests {
 
     /// The all-matches wash covers EVERY body hit, the current one included: the current
     /// one takes a second tag, so the wash has no gap when that tag is taken off.
+    /// The count over `body_src` as a whole hidden body.
+    fn hidden_match_count(body_src: &str, matcher: &super::super::matcher::Matcher) -> usize {
+        let texts = crate::renderer::disclosure::BodyTexts::default();
+        super::hidden_match_count(&texts, body_src, &(0..body_src.len()), matcher)
+            .expect("the whole string indexes itself")
+    }
+
     #[test]
     fn every_body_hit_is_tagged_and_only_one_is_current() {
         let hits = [body(0, 4), body(10, 14), body(20, 24)];
@@ -258,15 +270,12 @@ mod tests {
     fn an_empty_needle_finds_nothing_in_a_hidden_body() {
         // Not "every position matches": an empty query is a query with no answer, and
         // the visible path treats it the same way.
-        assert_eq!(
-            super::hidden_match_count("some hidden body text", &literal("")),
-            0
-        );
+        assert_eq!(hidden_match_count("some hidden body text", &literal("")), 0);
     }
 
     #[test]
     fn an_empty_hidden_body_yields_no_matches() {
-        assert_eq!(super::hidden_match_count("", &literal("anything")), 0);
+        assert_eq!(hidden_match_count("", &literal("anything")), 0);
     }
 
     #[test]
@@ -275,7 +284,7 @@ mod tests {
         // visible one must be decided by the same folding, or the count and the document
         // disagree.
         assert_eq!(
-            super::hidden_match_count("Alpha and alpha and ALPHA\n", &literal("alpha")),
+            hidden_match_count("Alpha and alpha and ALPHA\n", &literal("alpha")),
             3
         );
     }
@@ -285,12 +294,9 @@ mod tests {
         // `**bold**` renders as `bold`, so a search for the rendered word must find it
         // and a search for the asterisks must not — the reduction is what makes the
         // hidden count agree with what expanding the block would show.
+        assert_eq!(hidden_match_count("a **bold** word\n", &literal("bold")), 1);
         assert_eq!(
-            super::hidden_match_count("a **bold** word\n", &literal("bold")),
-            1
-        );
-        assert_eq!(
-            super::hidden_match_count("a **bold** word\n", &literal("**bold**")),
+            hidden_match_count("a **bold** word\n", &literal("**bold**")),
             0
         );
     }

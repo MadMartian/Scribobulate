@@ -166,6 +166,9 @@ fn on_startup(app: &Application) {
     // Keeps a closed menu from taking the next click, as GTK otherwise lets it. Before any
     // window, so every menu is covered.
     crate::hiddenmotion::install();
+    // Keeps an icon GTK has dropped from being finalized on a loader thread, which can crash
+    // a window being shown. Before any window, so every icon a window asks for is covered.
+    crate::iconhold::install();
     // Survives a clipboard owner that answers with nothing, which kills GTK 4.6. Here
     // because no X event has been read yet.
     #[cfg(all(unix, not(target_os = "macos")))]

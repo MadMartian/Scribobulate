@@ -64,7 +64,7 @@ impl LineSources {
 
     /// The source range of `range`, measured from inside at both ends: the byte after a
     /// line's last one belongs to the next line, whose source begins past the marker.
-    fn of(&self, range: &Range<usize>) -> Range<usize> {
+    pub(super) fn of(&self, range: &Range<usize>) -> Range<usize> {
         let start = self.start(range.start);
         start..(self.start(range.end.saturating_sub(1)) + 1).max(start)
     }

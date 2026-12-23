@@ -112,6 +112,7 @@ mod grabrelease;
 mod gtk_log_harness;
 mod hiddenmotion;
 mod htmlclip;
+mod iconhold;
 mod icons;
 mod imagecache;
 mod imagedecode;
@@ -477,7 +478,7 @@ fn run_child(cases: &[&Case], names: &[&str], report: Option<&str>) -> ! {
     focusrelease::install();
     grabrelease::install();
     hiddenmotion::install();
-    held_icons::install();
+    iconhold::install();
 
     let mut all_passed = true;
     for case in resolved {
@@ -485,169 +486,12 @@ fn run_child(cases: &[&Case], names: &[&str], report: Option<&str>) -> ! {
         print!("test {} ... ", case.name);
         flush();
         let passed = run_case(case);
-        reset_icon_cache();
         println!("{}", if passed { "ok" } else { "FAILED" });
         flush();
         record(&mut report, if passed { "ok" } else { "FAILED" }, case.name);
         all_passed &= passed;
     }
     std::process::exit(if all_passed { 0 } else { CHILD_FAILED });
-}
-
-/// Every icon GTK makes, kept alive until its case ends, so that none is ever finalized on
-/// an icon-loader thread.
-///
-/// GTK's icon cache is a weak hash whose entries leave it only when the icon finalizes, and
-/// a ring of 100 slots that each hold a reference. Every lookup and every load takes a
-/// slot, so one window turns the ring over, and the thread that takes a slot drops the
-/// reference the slot held: for a `GtkImage`'s preload, a loader thread. Where that was the
-/// last one, a main-thread lookup of the same icon in that moment refs an object whose
-/// count is already 0 (`object_ref: '!object_already_finalized'`) and dereferences NULL in
-/// `real_choose_icon`: upstream GNOME/gtk#8286, unfixed through 4.24 (read in 4.6.9,
-/// `gtkicontheme.c`). A suite that destroys a window and builds another makes exactly those
-/// lookups. With a reference held here the slot's is never the last.
-///
-/// GTK has no signal for a new icon, so the class's `constructed` is wrapped.
-mod held_icons {
-    use glib::gobject_ffi::{g_object_ref, g_type_class_ref, GObject, GObjectClass};
-    use glib::translate::{from_glib_full, IntoGlib};
-    use gtk::glib;
-    use gtk::prelude::*;
-    use std::sync::{Mutex, OnceLock, PoisonError};
-
-    type Constructed = unsafe extern "C" fn(*mut GObject);
-    static GTKS: OnceLock<Option<Constructed>> = OnceLock::new();
-    /// Addresses of the icons held, each owning one reference.
-    static HELD: Mutex<Vec<usize>> = Mutex::new(Vec::new());
-
-    unsafe extern "C" fn constructed(icon: *mut GObject) {
-        // SAFETY: GObject calls this with the live object it is constructing, and `GTKS` is
-        // the implementation this replaced.
-        unsafe {
-            if let Some(Some(gtks)) = GTKS.get() {
-                gtks(icon);
-            }
-            g_object_ref(icon);
-        }
-        HELD.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(icon as usize);
-    }
-
-    /// Hold every icon made from now on. Once per process, before any window.
-    pub(super) fn install() {
-        // SAFETY: the class reference is never given back, so the class outlives every use;
-        // it is a `GObjectClass` first, and nothing else touches it on this thread.
-        unsafe {
-            let class = g_type_class_ref(gtk::IconPaintable::static_type().into_glib())
-                .cast::<GObjectClass>();
-            if GTKS.set((*class).constructed).is_ok() {
-                (*class).constructed = Some(constructed);
-            }
-        }
-    }
-
-    /// Let go of them all. Only once the cache is empty: an icon still in it could be
-    /// looked up while it goes.
-    pub(super) fn release() {
-        let held = std::mem::take(&mut *HELD.lock().unwrap_or_else(PoisonError::into_inner));
-        for icon in held {
-            // SAFETY: `constructed` took this reference, and taking the list spends it once.
-            drop(unsafe { from_glib_full::<_, glib::Object>(icon as *mut GObject) });
-        }
-    }
-}
-
-/// Empty the display's icon cache between cases, on the main thread, and let go of the icons
-/// held for the case ([`held_icons`]).
-///
-/// Re-setting the resource path to its own value runs GTK's theme change, which clears the
-/// hash and the ring, so nothing can look up an icon that is being released. In-flight loads
-/// are let finish first so their own last references drop here too.
-fn reset_icon_cache() {
-    let Some(display) = gtk::gdk::Display::default() else {
-        return;
-    };
-    let context = glib::MainContext::default();
-    for _ in 0..10_000 {
-        if !context.iteration(false) {
-            break;
-        }
-    }
-    let theme = gtk::IconTheme::for_display(&display);
-    let path = theme.resource_path();
-    let path: Vec<&str> = path.iter().map(glib::GString::as_str).collect();
-    theme.set_resource_path(&path);
-    held_icons::release();
-}
-
-/// An icon nothing uses outlives the cache's own 100 slots, so no loader thread is ever the
-/// one to finalize it, and goes when the case ends.
-#[gtktest::test]
-fn an_unused_icon_is_kept_until_the_case_ends() {
-    let display = gtk::gdk::Display::default().expect("the suite runs with a display");
-    let theme = gtk::IconTheme::for_display(&display);
-    let lookup = |size| {
-        theme.lookup_icon(
-            "image-missing",
-            &[],
-            size,
-            1,
-            gtk::TextDirection::None,
-            gtk::IconLookupFlags::empty(),
-        )
-    };
-    let unused = glib::object::ObjectExt::downgrade(&lookup(16));
-    for size in 1..=127 {
-        if size != 16 {
-            lookup(size);
-        }
-    }
-    assert!(unused.upgrade().is_some(), "evicted, but still held");
-
-    reset_icon_cache();
-    assert!(unused.upgrade().is_none(), "let go with the case");
-}
-
-/// The between-case reset empties the icon cache and keeps the resource path.
-///
-/// A held paintable stays the cache's answer for its key until the reset; after it, the
-/// same key loads afresh. The resource path comes back unchanged, so the app's own
-/// icons still resolve in the next case.
-#[gtktest::test]
-fn the_between_case_reset_empties_the_icon_cache_and_keeps_the_resource_path() {
-    let display = gtk::gdk::Display::default().expect("the suite runs with a display");
-    let theme = gtk::IconTheme::for_display(&display);
-    const PROBE_PATH: &str = "/com/extollit/scribobulate/icon-cache-probe";
-    if !theme.resource_path().iter().any(|p| p == PROBE_PATH) {
-        theme.add_resource_path(PROBE_PATH);
-    }
-    let before = theme.resource_path();
-    let lookup = || {
-        theme.lookup_icon(
-            "image-missing",
-            &[],
-            16,
-            1,
-            gtk::TextDirection::None,
-            gtk::IconLookupFlags::empty(),
-        )
-    };
-    let held = lookup();
-    assert_eq!(
-        held,
-        lookup(),
-        "positive control: a second lookup is a cache hit"
-    );
-
-    reset_icon_cache();
-
-    assert_ne!(held, lookup(), "after the reset the key loads afresh");
-    assert_eq!(
-        theme.resource_path(),
-        before,
-        "the reset keeps the resource path"
-    );
 }
 
 /// Run one body, catching its panic, and return whether it passed.

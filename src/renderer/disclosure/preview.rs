@@ -2,11 +2,13 @@
 //! display-free, so the shortening rule is unit-tested without a live buffer
 //! (`sdd/POLICY.md` § coverage gate: extract the decision core).
 //!
-//! Reuses [`super::body_plain_text`] rather than adding a second reduction of the same
+//! Reuses [`super::BodyTexts`] rather than adding a second reduction of the same
 //! body (POLICY "prefer extending an existing code path over adding a parallel one"),
 //! so the preview and a find match inside the SAME collapsed body always agree about
 //! what the reader would see — both skip raw HTML, both concatenate text/code runs,
 //! neither ever shows a Markdown delimiter byte the reader would not.
+
+use super::BodyTexts;
 
 /// Maximum CHARACTERS a preview carries before its trailing ellipsis.
 ///
@@ -21,12 +23,11 @@ pub(crate) const MAX_PREVIEW_CHARS: usize = 60;
 /// The short, single-line preview a collapsed disclosure's summary shows for its
 /// body's **opening** text (TDD 2.26) — or `None` when there is nothing worth showing.
 ///
-/// `body_src` is the block's own body Markdown source — the range
-/// [`super::DisclosureSpan::body`] names — reduced through [`super::body_plain_text`]
-/// exactly as find reduces it (TDD 11.10), never the raw Markdown, which would show a
-/// `*` in every emphasised word.
+/// `plain` is the body's text as [`BodyTexts`] reads it, exactly as find reads it
+/// (TDD 11.10), never the raw Markdown, which would show a `*` in every emphasised word;
+/// or a front-matter block's own metadata.
 ///
-/// Every run of whitespace `body_plain_text` emits — including the `\n` it inserts
+/// Every run of whitespace the reduction emits — including the `\n` it inserts
 /// between blocks — collapses to a single space, because the destination is ONE buffer
 /// line: a literal newline part-way through would split the summary line in two.
 /// Leading and trailing whitespace is trimmed the same way, which is also what makes an
@@ -40,12 +41,6 @@ pub(crate) const MAX_PREVIEW_CHARS: usize = 60;
 /// Cuts on a `char` boundary, never a byte one, so a multi-byte or multi-codepoint
 /// sequence straddling the cut is never split mid-character (see the unit tests below
 /// for a body engineered to land the cut exactly there).
-pub(crate) fn body_preview(body_src: &str) -> Option<String> {
-    shorten(&super::body_plain_text(body_src))
-}
-
-/// The one shortening both reductions end in: collapse whitespace, cut at the limit,
-/// end in an ellipsis; `None` when nothing is left.
 fn shorten(plain: &str) -> Option<String> {
     let collapsed = collapse_whitespace(plain);
     if collapsed.is_empty() {
@@ -56,7 +51,7 @@ fn shorten(plain: &str) -> Option<String> {
     Some(preview)
 }
 
-/// [`body_preview`], resolved against the whole document string and a body's
+/// [`shorten`], resolved against the whole document string and a body's
 /// (possibly absent) SOURCE range, formatted exactly as the caller writes it to the
 /// buffer — the precise question `Renderer::emit_pending_summary` has to answer for a
 /// collapsed block, pulled out here so it is proven without a live `GtkTextBuffer`
@@ -66,10 +61,14 @@ fn shorten(plain: &str) -> Option<String> {
 ///
 /// `body_range` is [`super::DisclosureSpan::body`] — `None` for an unclosed block,
 /// which this renders as `None` too (nothing to preview when there is no body).
+/// `texts` is the reader for `cleaned`, kept by the caller so that a document of many
+/// quoted blocks is parsed once.
+///
 /// Leading space included, so the caller can `self.insert(&preview_insert_text(...))`
 /// directly onto the summary line right after its label with no punctuation of its
 /// own to remember.
 pub(crate) fn preview_insert_text(
+    texts: &BodyTexts,
     cleaned: &str,
     body_range: Option<std::ops::Range<usize>>,
 ) -> Option<String> {
@@ -83,9 +82,7 @@ pub(crate) fn preview_insert_text(
         .and_then(|body| front_matter_body(cleaned, body));
     let preview = match literal {
         Some(text) => shorten(text)?,
-        None => body_range
-            .and_then(|body| cleaned.get(body))
-            .and_then(body_preview)?,
+        None => shorten(&texts.text(cleaned, &body_range?)?)?,
     };
     Some(format!(" {preview}"))
 }
@@ -100,7 +97,7 @@ fn front_matter_body<'a>(cleaned: &'a str, body: &std::ops::Range<usize>) -> Opt
         .flatten()
 }
 
-/// Collapse every run of whitespace (spaces, tabs, the `\n`s [`super::body_plain_text`]
+/// Collapse every run of whitespace (spaces, tabs, the `\n`s [`BodyTexts`]
 /// inserts between runs) to a single space, and trim the ends — the reduction from
 /// "several block-shaped runs of text" to "one line a summary can carry".
 fn collapse_whitespace(s: &str) -> String {
@@ -130,7 +127,15 @@ fn collapse_whitespace(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{body_preview, preview_insert_text, MAX_PREVIEW_CHARS};
+    use super::{shorten, BodyTexts, MAX_PREVIEW_CHARS};
+
+    fn body_preview(body_src: &str) -> Option<String> {
+        shorten(&super::super::body_plain_text(body_src))
+    }
+
+    fn preview_insert_text(md: &str, body: Option<std::ops::Range<usize>>) -> Option<String> {
+        super::preview_insert_text(&BodyTexts::default(), md, body)
+    }
 
     /// 2.27 — a TOML block's collapsed snippet is the metadata verbatim: no `+++`
     /// fence, and the quotes stay the straight quotes the author typed.

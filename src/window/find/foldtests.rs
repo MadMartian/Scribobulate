@@ -135,3 +135,86 @@ fn expanding_a_fold_above_the_current_match_keeps_find_next_in_place() {
         "Find Next must land on the next match in the document"
     );
 }
+
+/// Closed sections in containers, each holding the word twice in a shape of its own, with
+/// the word once above and once below them.
+const CONTAINED: &str = "note above\n\n\
+    > <details>\n> <summary>Quoted</summary>\n>\n> Quoted **note** body.\n>\n> > its note\n>\n> </details>\n\n\
+    > > <details>\n> > <summary>Deep</summary>\n> >\n> > Deep note body\n> lazy note line\n> >\n> > </details>\n\n\
+    100. > <details>\n     > <summary>Listed</summary>\n     >\n     > Listed note body.\n     >\n     > ```\n     > > note code\n     > ```\n     >\n     > </details>\n\n\
+    > <details><summary>Compact</summary>\n> Compact note body\n> last note line\n> </details>\n\n\
+    note below\n";
+
+/// The preview's line holding `label`.
+fn line_of(view: &crate::codeview::CodePreviewView, label: &str) -> String {
+    let buf = view.buffer();
+    buf.slice(&buf.start_iter(), &buf.end_iter(), true)
+        .lines()
+        .find(|line| line.contains(label))
+        .unwrap_or_else(|| panic!("the preview must render {label:?}"))
+        .to_owned()
+}
+
+/// A closed section inside a quote shows a preview of its text, and find counts and
+/// reaches the matches it hides (TDD 2.26, 2.26c, 11.10; MANUAL-TEST 2.26-contained).
+///
+/// Mutation check: reducing a contained body from its own slice of the source, as it was
+/// before, leaves the first section's line with its label alone.
+#[gtktest::test]
+fn find_reaches_closed_sections_inside_quotes_and_lists() {
+    const PREVIEWS: [(&str, &str); 4] = [
+        ("Quoted", " Quoted Quoted note body. its note…"),
+        ("Deep", " Deep Deep note body lazy note line…"),
+        ("Listed", " Listed Listed note body. > note code…"),
+        ("Compact", " Compact Compact note body last note line…"),
+    ];
+    const CONTAINED_TOTAL: i32 = 10;
+    let _teardown = crate::window::testkit::Teardown::new();
+    let app = test_app("com.extollit.scribobulate.integrationtest.findquotedfold");
+    let win = crate::window::new_window(&app, "IT-findquotedfold", CONTAINED, None);
+    win.change_action_state("view-mode", &"preview".to_variant());
+    crate::testpump::drain_for(
+        crate::testpump::Clock::Frame,
+        std::time::Duration::from_millis(200),
+    );
+    let view = preview_view(&win);
+    for (label, want) in PREVIEWS {
+        let line = line_of(&view, label);
+        assert!(line.ends_with(want), "{label}: {line:?}");
+    }
+
+    search(&win, "note");
+    assert_eq!(readout(&win), format!("{CONTAINED_TOTAL} matches"));
+    // Every match in turn, each marked on the page: the word on screen, not beside it.
+    let mut last = -1;
+    for nth in 1..=CONTAINED_TOTAL {
+        step(&win, SearchDir::Forward);
+        // A step into a closed section lands once the section has opened.
+        crate::testpump::until(crate::testpump::Clock::Idle, "the step to land", || {
+            super::testkit::readout_now(&win) == format!("{nth} of {CONTAINED_TOTAL}")
+        });
+        let view = preview_view(&win);
+        let at = selected_at(&view).expect("the match is on the page");
+        assert!(at > last, "match {nth} comes after the one before it");
+        last = at;
+        let buf = view.buffer();
+        let word = buf.slice(&buf.iter_at_offset(at), &buf.iter_at_offset(at + 4), true);
+        assert_eq!(word, "note", "match {nth}");
+    }
+
+    // Closed again in place, the preview comes back: the splice writes its own.
+    let view = preview_view(&win);
+    let generation = view.render_generation();
+    let toggle = crate::preview::scrib_render_data(&view)
+        .expect("the preview carries render data")
+        .borrow()
+        .disclosure_lines[0]
+        .1
+        .clone();
+    toggle.set_active(false);
+    crate::testpump::until(crate::testpump::Clock::Idle, "the section to close", || {
+        view.render_generation() != generation
+    });
+    let line = line_of(&preview_view(&win), "Quoted");
+    assert!(line.ends_with(PREVIEWS[0].1), "{line:?}");
+}

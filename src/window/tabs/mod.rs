@@ -21,6 +21,8 @@ mod dnd;
 mod documents;
 mod lifecycle;
 mod switch;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod switch_focus_tests;
 
 // Intra-subsystem sibling resolution: each submodule's `use super::*` (super =
 // this module) reaches its siblings' tab-internal `pub(super)` helpers — the

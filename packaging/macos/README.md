@@ -386,6 +386,19 @@ registrations before, the same 20 after. A remedy that no-ops is worse than none
 the reader has no reason to doubt it. `-f` and `-u` are both still present and both still
 work; `-f` was re-verified functionally on the same version.
 
+## Checking a bundle's licences
+
+```bash
+packaging/macos/verify-licenses.sh "/Volumes/Scribobulate <version>/Scribobulate.app"
+```
+
+It works on any Mac and on a finished installer, whatever that Mac's Homebrew holds.
+`stage-licenses.sh` writes `Contents/Resources/licenses/FORMULAE.tsv`, naming the formula
+each library and icon came from, while the building Mac still knows; the check reads that
+and never asks Homebrew. A bundle without the record fails. Installers built before it
+existed have none: check one with the `verify-licenses.sh` of its own release, on a Mac
+with the Homebrew versions it was built from.
+
 ## Verifying a bundle
 
 ```bash

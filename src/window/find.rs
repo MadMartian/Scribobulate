@@ -481,13 +481,15 @@ fn build_preview_hits(
     // not acting.
     if let Some(rd) = crate::preview::scrib_render_data(view) {
         let rd = rd.borrow();
+        let texts = crate::renderer::disclosure::BodyTexts::default();
         for block in &rd.collapsed_blocks {
             // A body range that does not index `md_owned` means the render and the
             // source have diverged. `unwrap_or_default()` turned that into an EMPTY
             // body, which counts zero hidden matches and reports it as "nothing in
             // there" — the confidently wrong answer TDD 11.8 exists to refuse. Say so
             // and skip the block rather than vouching for it.
-            let Some(hidden) = rd.md_owned.get(block.body.clone()) else {
+            let Some(count) = plan::hidden_match_count(&texts, &rd.md_owned, &block.body, matcher)
+            else {
                 log::error!(
                     "preview find: collapsed body range {:?} is outside md_owned ({} bytes); \
                      this block's hidden matches are NOT counted",
@@ -496,7 +498,7 @@ fn build_preview_hits(
                 );
                 continue;
             };
-            for _ in 0..plan::hidden_match_count(hidden, matcher) {
+            for _ in 0..count {
                 keyed.push((
                     block.resume_offset,
                     seq,

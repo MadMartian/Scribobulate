@@ -6,7 +6,9 @@
 # both directions — and the rest are about each row's text. They are separated because
 # they fail for different reasons and a reader needs to know which.
 #
-#   1. Every staged Mach-O and every bundled icon maps to a row. An unattributed binary is the breach itself.
+#   1. Every staged Mach-O and every bundled icon maps to a row, through the formula the
+#      bundle's own record names for it (attribution.sh). An unattributed binary is the
+#      breach itself.
 #   2. Every row maps to a staged Mach-O or icon. Attribution for something not shipped is not
 #      harmless: it is a false statement about the artefact, and it is how a manifest
 #      keeps a row after the binary behind it is dropped.
@@ -20,6 +22,17 @@
 #      that row's own folder, and the file is that licence at that version. Condition 5
 #      cannot see this: lzo shipped electing GPL-3.0 beside the GPL-2.0 text only, which
 #      satisfies "some licence is here".
+#
+# THE ANSWER DEPENDS ON THE BUNDLE ALONE. This runs on finished installers, on Macs whose
+# Homebrew is not the building Mac's, so it never asks Homebrew what a file is. The record
+# is not taken on trust for that: it must account for exactly the files shipped, no more
+# and no fewer, each formula it names must have a row, and each row its licence text. What
+# this cannot tell is a well-formed record naming the WRONG formula; stage-licenses.sh,
+# the only writer, reads that off the building Mac's Cellar, and the bundle's signature
+# seals it. A bundle built before the record existed has none and FAILS, saying so: there
+# is no way back to Homebrew's answer, which would be the wrong Mac's. Check such an
+# installer with the verify-licenses.sh of its own release, on a Mac holding the Homebrew
+# versions it was built from.
 #
 # WHAT THIS GATE DOES NOT CHECK, AND WILL NOT: WHICH LICENCE COVERS WHICH BINARY. That is
 # a determination, it is not derivable, and the manifest marks every row
@@ -60,7 +73,9 @@ elected_phrases() {
         GPL-3.0-or-later)  printf '%s\n' 'GNU GENERAL PUBLIC LICENSE' 'Version 3, 29 June 2007' ;;
         LGPL-2.1-only|LGPL-2.1-or-later) printf '%s\n' 'GNU LESSER GENERAL PUBLIC LICENSE' 'Version 2.1, February 1999' ;;
         FTL)               printf '%s\n' 'The FreeType Project LICENSE' '2006-Jan-27' ;;
-        CC-BY-SA-3.0)      printf '%s\n' 'Creative Commons Legal Code' 'Attribution-ShareAlike 3.0' ;;
+        CC-BY-SA-3.0)      printf '%s\n' 'Creative Commons Legal Code' 'Attribution-ShareAlike 3.0 Unported' ;;
+        # Not on the SPDX list, hence the LicenseRef.
+        LicenseRef-CC-BY-SA-3.0-US) printf '%s\n' 'Creative Commons Legal Code' 'Attribution-ShareAlike 3.0 United States' ;;
         *) return 1 ;;
     esac
 }
@@ -96,19 +111,23 @@ audit_election() {
     done <<< "$phrases"
 }
 
-# formula_of, and Mach-O detection that fails closed (is_macho), each written once.
+# Mach-O detection that fails closed, and the bundle's attribution record. NOT homebrew.sh:
+# see "THE ANSWER DEPENDS ON THE BUNDLE ALONE" above.
 # shellcheck source=rpath.sh
 . "$(dirname "${BASH_SOURCE[0]}")/rpath.sh"
-# shellcheck source=homebrew.sh
-. "$(dirname "${BASH_SOURCE[0]}")/homebrew.sh"
+# shellcheck source=attribution.sh
+. "$(dirname "${BASH_SOURCE[0]}")/attribution.sh"
 
-# Returns the number of problems found, and prints each one.
+# Prints each problem found, leaves their number in PROBLEMS, and returns 1 when there is
+# any. Never the number itself: an exit status is taken modulo 256, so 256 unrecorded icons
+# would read as success.
 #
 # The shipped-formula set is computed ONCE and then consulted, rather than re-walking the
 # bundle inside the per-row loop. The first version did the latter with a nested
 # pipeline-and-break, which was both slower and — measured — able to take the whole script
 # down from inside a `set +e` region, so the self-test aborted before its first case and
 # reported a failure that named nothing.
+PROBLEMS=0
 audit_bundle() {
     # SEPARATE STATEMENTS, not `local app="$1" manifest="$app/..."`. Bash 3.2 — which is
     # what macOS ships — expands every word of a `local` before performing any of its
@@ -117,36 +136,36 @@ audit_bundle() {
     # because the case harness redirects stderr.
     local app="$1"
     local manifest="$app/Contents/Resources/licenses/MANIFEST.tsv"
-    local problems=0 shipped="" name formula objs icons
+    local record="$app/$ATTRIBUTION_RECORD"
+    local problems=0 shipped="" formula listed findings kind detail
+    PROBLEMS=1      # what every early return below reports
     if [ ! -f "$manifest" ]; then
         echo "   NO MANIFEST at $manifest"
         return 1
     fi
-
-    # Listed through rpath.sh, which fails closed, never `< <(find …)`, which loses the
-    # exit status of whatever produced the list.
-    if ! objs="$(bundle_machos "$app/Contents/Frameworks" 2>/dev/null)"; then
-        echo "   UNREADABLE   could not list the Mach-O files in $app/Contents/Frameworks"
+    if [ ! -f "$record" ]; then
+        echo "   NO RECORD    at $record, so nothing says which formula each file came from."
+        echo "                An installer built before the record existed has none; check it with"
+        echo "                the verify-licenses.sh of its own release (see README.md here)."
         return 1
     fi
-    while IFS= read -r obj; do
-        [ -n "$obj" ] || continue
-        name="$(basename "$obj")"
-        if formula="$(formula_of "$name")"; then
-            case " $shipped " in *" $formula "*) ;; *) shipped="$shipped $formula" ;; esac
-        else
-            echo "   UNMAPPABLE   $name has no Homebrew formula"
-            problems=$((problems + 1))
-        fi
-    done <<< "$objs"
 
-    if ! icons="$(icon_formulae "$app" 2>/dev/null)"; then
-        echo "   UNMAPPABLE   a bundled icon has no Homebrew formula, or the icons could not be listed"
-        problems=$((problems + 1))
+    # Listed through attribution.sh, which fails closed, never `< <(find …)`, which loses
+    # the exit status of whatever produced the list.
+    if ! listed="$(attributable_files "$app" 2>/dev/null)"; then
+        echo "   UNREADABLE   could not list the libraries and icons in $app"
+        return 1
     fi
-    for formula in $icons; do
-        case " $shipped " in *" $formula "*) ;; *) shipped="$shipped $formula" ;; esac
-    done
+    if ! findings="$(read_attribution "$record" <<< "$listed")"; then
+        echo "   UNREADABLE   could not read $record"
+        return 1
+    fi
+    while IFS=$'\t' read -r kind detail; do
+        case "$kind" in
+            formula) shipped="$shipped $detail" ;;
+            problem) echo "   $detail"; problems=$((problems + 1)) ;;
+        esac
+    done <<< "$findings"
 
     # Condition 1 — every shipped formula has a row.
     for formula in $shipped; do
@@ -199,7 +218,8 @@ audit_bundle() {
         done
     done < "$manifest"
 
-    return "$problems"
+    PROBLEMS="$problems"
+    [ "$problems" -eq 0 ]
 }
 
 # --- self-test ----------------------------------------------------------------
@@ -212,12 +232,22 @@ audit_bundle() {
 # the same word: the Windows seat had a mutation aimed at their evaluator land on their
 # self-test's own assertion, because both wore one name on identically-shaped lines, and
 # the surviving mutant looked like a blind self-test rather than a disabled check.
+#
+# NOTHING HERE COMES FROM HOMEBREW, and the fixtures are named so that no Homebrew could
+# place them. That is the case the record exists for: `agreeing` passes only if the
+# checking Mac was never asked.
 self_test() {
-    local tmp failures=0 rc
+    local tmp failures=0 rc lib icon record
     tmp="$(mktemp -d)"
-    mk() {  # $1 = case dir; builds a minimal, VALID bundle shape
-        mkdir -p "$tmp/$1/Contents/Frameworks" "$tmp/$1/Contents/Resources/licenses/glib"
-        cp /opt/homebrew/lib/libglib-2.0.0.dylib "$tmp/$1/Contents/Frameworks/libglib-2.0.0.dylib"
+    lib="Frameworks/libzzz-no-homebrew-has-this.dylib"
+    icon="Resources/share/icons/hicolor/zzz-no-homebrew-has-this.svg"
+    mk() {  # $1 = case dir; builds a minimal, VALID bundle shape: one library, one icon
+        mkdir -p "$tmp/$1/Contents/Frameworks" "$tmp/$1/Contents/Resources/licenses/glib" \
+            "$tmp/$1/Contents/$(dirname "$icon")"
+        cp /bin/ls "$tmp/$1/Contents/$lib"      # any Mach-O; every Mac has this one
+        printf 'x\n' > "$tmp/$1/Contents/$icon"
+        printf '%s\n%s\tglib\n%s\tglib\n' "$ATTRIBUTION_HEADER" "$lib" "$icon" \
+            > "$tmp/$1/$ATTRIBUTION_RECORD"
         printf 'formula\tspdx_declared\tdetermination\tstaged_files\n' \
             > "$tmp/$1/Contents/Resources/licenses/MANIFEST.tsv"
         printf 'glib\tLGPL-2.1-or-later\tNOT-GATE-ENFORCED\tCOPYING\n' \
@@ -225,8 +255,14 @@ self_test() {
         printf 'GNU LESSER GENERAL PUBLIC LICENSE\nVersion 2.1\n' \
             > "$tmp/$1/Contents/Resources/licenses/glib/COPYING"
     }
-    check() {  # $1 = name, $2 = expected (ok|fail), $3 = stub dir put first on PATH (optional)
-        set +e; ( [ -z "${3:-}" ] || PATH="$3:$PATH"; audit_bundle "$tmp/$1" >/dev/null 2>&1 ); rc=$?; set -e
+    # $1 = name, $2 = expected (ok|fail), $3 = stub dir put first on PATH, $4 = what the
+    # report must say. $4 is what tells a case that failed for its own reason from one that
+    # failed for another, so a case whose neighbour could also catch it names it.
+    check() {
+        set +e; ( [ -z "${3:-}" ] || PATH="$3:$PATH"; audit_bundle "$tmp/$1" >"$tmp/report" 2>&1 ); rc=$?; set -e
+        if [ -n "${4:-}" ] && ! grep -q "$4" "$tmp/report"; then
+            echo "   FAILED $1 (the report does not say '$4')"; failures=$((failures + 1)); return 0
+        fi
         if { [ "$2" = ok ] && [ "$rc" -eq 0 ]; } || { [ "$2" = fail ] && [ "$rc" -ne 0 ]; }; then
             echo "   ok    $1"
         else
@@ -295,27 +331,67 @@ self_test() {
     rm "$tmp/election-lost/Contents/Resources/licenses/glib/ELECTION.txt"
     check election-lost fail
 
-    # Bundled icons are attributed too: a theme with no row, and an icon nothing maps.
-    mk icon-unattributed
-    mkdir -p "$tmp/icon-unattributed/Contents/Resources/share/icons/hicolor"
-    cp /opt/homebrew/share/icons/hicolor/index.theme \
-        "$tmp/icon-unattributed/Contents/Resources/share/icons/hicolor/"
-    check icon-unattributed fail
-    mk icon-unmappable
-    mkdir -p "$tmp/icon-unmappable/Contents/Resources/share/icons/hicolor"
-    printf 'x\n' > "$tmp/icon-unmappable/Contents/Resources/share/icons/hicolor/zzz-nobody.svg"
-    check icon-unmappable fail
+    # The two Creative Commons 3.0 texts differ in their terms, and each names the other's
+    # version somewhere, so an election of one must refuse the other.
+    cc="$HERE/../windows/licenses"
+    mk elected-cc-us;       elect elected-cc-us LicenseRef-CC-BY-SA-3.0-US COPYING
+    cp "$cc/adwaita-icon-theme/CC-BY-SA-3.0-US.html" "$tmp/elected-cc-us/Contents/Resources/licenses/glib/COPYING"
+    check elected-cc-us ok
+    mk elected-cc-us-wrong; elect elected-cc-us-wrong LicenseRef-CC-BY-SA-3.0-US COPYING
+    cp "$cc/gtksourceview-icons/CC-BY-SA-3.0.txt" "$tmp/elected-cc-us-wrong/Contents/Resources/licenses/glib/COPYING"
+    check elected-cc-us-wrong fail "" "is not the text of LicenseRef"
+    mk elected-cc-wrong;    elect elected-cc-wrong CC-BY-SA-3.0 COPYING
+    cp "$cc/adwaita-icon-theme/CC-BY-SA-3.0-US.html" "$tmp/elected-cc-wrong/Contents/Resources/licenses/glib/COPYING"
+    check elected-cc-wrong fail "" "is not the text of CC-BY-SA-3.0 "
+
+    # THE RECORD. Each case is a valid bundle with one thing wrong in what it says about
+    # itself, and each must be refused for that thing.
+    record() { printf '%s\n' "$tmp/$1/$ATTRIBUTION_RECORD"; }
+    drop() { grep -v "$2" "$(record "$1")" > "$tmp/r"; cat "$tmp/r" > "$(record "$1")"; }
+    mk no-record;           rm "$(record no-record)"
+    check no-record fail "" "NO RECORD"
+    mk record-empty;        : > "$(record record-empty)"
+    check record-empty fail "" "UNRECORDED"
+    mk record-no-header;    drop record-no-header "^file"
+    check record-no-header fail "" "does not start with its header"
+    mk icon-unrecorded;     drop icon-unrecorded "$icon"
+    check icon-unrecorded fail "" "UNRECORDED   $icon"
+    mk library-unrecorded;  drop library-unrecorded "$lib"
+    check library-unrecorded fail "" "UNRECORDED   $lib"
+    mk icon-no-formula;     drop icon-no-formula "$icon"
+    printf '%s\t\n' "$icon" >> "$(record icon-no-formula)"
+    check icon-no-formula fail "" "MALFORMED    record line 3"
+    mk icon-no-column;      drop icon-no-column "$icon"
+    printf '%s\n' "$icon" >> "$(record icon-no-column)"
+    check icon-no-column fail "" "MALFORMED    record line 3"
+    mk formula-is-a-path;   drop formula-is-a-path "$icon"
+    printf '%s\t../glib\n' "$icon" >> "$(record formula-is-a-path)"
+    check formula-is-a-path fail "" "MALFORMED    record line 3"
+    mk recorded-twice;      printf '%s\tpango\n' "$icon" >> "$(record recorded-twice)"
+    check recorded-twice fail "" "is recorded twice"
+    mk recorded-not-shipped; printf 'Frameworks/libgone.dylib\tglib\n' >> "$(record recorded-not-shipped)"
+    check recorded-not-shipped fail "" "NOT SHIPPED  Frameworks/libgone.dylib"
+    # A formula whose licence is not in the bundle: named by the record for an icon alone.
+    mk icon-unattributed;   drop icon-unattributed "$icon"
+    printf '%s\tadwaita-icon-theme\n' "$icon" >> "$(record icon-unattributed)"
+    check icon-unattributed fail "" "UNATTRIBUTED adwaita-icon-theme"
+    # 256 problems, the number an exit status cannot tell from none.
+    mk many-problems
+    i=0; while [ "$i" -lt 256 ]; do
+        printf 'x\n' > "$tmp/many-problems/Contents/Resources/share/icons/hicolor/n$i.svg"; i=$((i + 1))
+    done
+    check many-problems fail "" "UNRECORDED"
 
     # FAIL CLOSED on the Mach-O listing: a Frameworks/ with no Mach-O in it, and a `file`
     # that crashes, are each a bundle that was not read, never one with nothing to attribute.
     mk no-machos;           rm -f "$tmp/no-machos/Contents/Frameworks/"*.dylib
     printf 'text\n' > "$tmp/no-machos/Contents/Frameworks/readme"
-    # Header-only manifest, so nothing ELSE is wrong: only the empty listing can fail it.
-    head -1 "$tmp/no-machos/Contents/Resources/licenses/MANIFEST.tsv" > "$tmp/nm.tsv"
-    mv "$tmp/nm.tsv" "$tmp/no-machos/Contents/Resources/licenses/MANIFEST.tsv"
-    check no-machos fail
+    # The library is out of the record too, so nothing ELSE is wrong: only the empty
+    # listing can fail it.
+    drop no-machos "$lib"
+    check no-machos fail "" UNREADABLE
     stub_tool "$tmp/file-crashes" file 'exit 1'
-    mk file-unreadable;     check file-unreadable fail "$tmp/file-crashes"
+    mk file-unreadable;     check file-unreadable fail "$tmp/file-crashes" UNREADABLE
     check agreeing ok "$tmp/no-stubs"       # the PATH harness itself passes a good bundle
 
     rm -rf "$tmp"
@@ -334,7 +410,7 @@ APP="${1:?usage: verify-licenses.sh <path-to-.app> | --self-test}"
 echo ":: Licence attribution for the redistributed runtime"
 set +e
 audit_bundle "$APP"
-problems=$?
+problems="$PROBLEMS"
 set -e
 rows=$(($(wc -l < "$APP/Contents/Resources/licenses/MANIFEST.tsv" 2>/dev/null || echo 1) - 1))
 if [ "$problems" -ne 0 ]; then

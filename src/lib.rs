@@ -81,6 +81,9 @@ pub(crate) mod gtk_log_harness;
 /// otherwise make that popover take the next click.
 pub(crate) mod hiddenmotion;
 pub(crate) mod htmlclip;
+/// Holds every icon GTK makes until the main thread can let it go, so that none is
+/// finalized on an icon-loader thread while a window being shown looks it up.
+pub(crate) mod iconhold;
 pub(crate) mod icons;
 pub(crate) mod imagecache;
 /// The application's one decode choke point: sniffs

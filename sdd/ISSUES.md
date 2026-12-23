@@ -62,14 +62,10 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 |----|----------|-------|-------|----------|
 | [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Linux | Production | After a live reload in preview mode the preview sometimes shows only the document's last line, the rest blank, until the window is resized or the view mode is switched; the text itself is loaded correctly. Intermittent | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
-| [C](#c-a-closed-collapsible-section-inside-a-block-quote-shows-no-body-preview) | Any | Production | A closed collapsible section inside a block quote shows no preview of its hidden text beside its label; Find may miss that text too, which is not tried | Low |
-| [D](#d-showing-a-window-can-crash-the-app-while-gtk-is-dropping-an-unused-icon) | Any | Upstream | A window shown at the moment GTK's icon cache drops an icon it needs can crash the app; never reported from use, only from the test suite | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
-| [H](#h-the-licence-check-on-a-finished-macos-installer-depends-on-the-checking-macs-homebrew) | Mac | Project | The licence check, run by hand on a finished macOS installer, can fail on a Mac whose Homebrew holds another version of the icon set than the build used; the build's own check is unaffected | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
-| [L](#l-the-icon-sets-licence-text-is-the-unported-version-while-its-notice-names-the-united-states-one) | Mac, Windows | Project | The installers carry the Unported text of CC-BY-SA 3.0 for the Adwaita icons, whose own notice names the United States version | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 
 ## Monitored issues
@@ -304,40 +300,6 @@ evidence must outlive it. Do not restate its figures here; several carry caveats
 survive summarising, and the transferable lessons already have permanent homes in
 `sdd/ANTI-PATTERNS.md`.
 
-## C. A closed collapsible section inside a block quote shows no body preview
-
-**Severity**: Low (the section still opens and shows its text).
-
-**Observed** (2026-12-22, Linux): a closed `<details>` in a quote shows its label with no preview
-of what it hides, unlike one outside a quote.
-
-**Cause** (measured on the reduction, not traced in the running app): the body is reduced from
-the source starting at `<details>`, so the `>` before each later line is read as part of that
-raw HTML and nothing is left. Find reads hidden text through the same reduction, so it probably
-misses matches there; not tried.
-
-**Fix**: strip the container's line markers before reducing the body, and try Find on the shape.
-
-## D. Showing a window can crash the app while GTK is dropping an unused icon
-
-**Severity**: Low (a crash, but never reported from use; unsaved edits are in the
-crash-recovery snapshot).
-
-GTK keeps icons in a weak cache and a ring of 100 slots that each hold a reference. A loader
-thread that takes a slot drops the reference the slot held, and where that was the last one
-the icon finalizes there. A main-thread lookup of the same icon in that moment refs an object
-whose count is 0 and then reads NULL in `real_choose_icon`.
-
-**Evidence**: the GTK suite has died this way on macOS GTK 4.24 and Linux GTK 4.6.9, the macOS
-crash reports holding both threads' stacks; reproduced on Linux GTK 4.6.9 by holding a loader
-thread at `gtk_icon_paintable_finalize` in a debugger. In the app it takes a session that
-opens a window after the ring has turned over. Not seen on Windows, whose GTK has the same code.
-
-**Upstream**: [GNOME/gtk#8286](https://gitlab.gnome.org/GNOME/gtk/-/issues/8286), "NULL deref
-in icon cache", open (checked 2026-12-20); linked by the stacks above. The suite avoids it by
-holding a reference to every icon for the length of a case, which an app running for days
-cannot do without growing.
-
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
 **Severity**: Low (the slider alone, occasionally, and the next scroll brings it back).
@@ -551,19 +513,10 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51291866237 (`bug/release-1.3.1-fixes`, macOS attempt 2): pass
 - run 51299944443 (`master`): pass
 - run 51308118554 (`v1.3.1` release): pass
-
-## H. The licence check on a finished macOS installer depends on the checking Mac's Homebrew
-
-**Severity**: Low (it can only refuse a good installer; nothing a user gets is affected).
-
-**Observed** (2026-12-23, 1.3.1's installer): `packaging/macos/verify-licenses.sh` failed on the Mac
-seat for two icons and passed on GitHub, for the same installer. The seat had
-adwaita-icon-theme 50.0 and the build had bundled 51.0.
-
-**Cause**: the check finds which package an icon came from by looking for it in the local
-Homebrew, so an icon newer than the local package belongs to nobody.
-
-**Fix**: record each icon's package in the bundle when it is staged, and check against that.
+- run 51316289510 (`chore/bump-1.3.2`): pass
+- run 51332782550 (`master`): pass (Windows only; macOS never acquired a runner)
+- run 51433532137 (`bug/issue-batch-6`, packaging): pass (Windows only; macOS never acquired a runner; the run failed on other tests)
+- run 51442058632 (`bug/issue-batch-6`, packaging, macOS attempt 3): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -665,12 +618,11 @@ critical and the same SIGSEGV in `icon_cache_lookup`.
 in four cases over three runs, the last 50592052684, with the same two stacks. All four build
 more than one window, and one window's lookups and loads already fill the ring.
 
-**Candidate fix** (test side, 2026-12-20): `held_icons` in `src/gtk_suite.rs` holds a reference
-to every icon GTK makes until its case ends, so a loader thread never drops the last one.
-Clearing the cache before each further window, the step planned earlier, was dropped on a
-reading of GTK's source: the ring can turn over within one window's life. A count of icons
-finalized off the main thread was too low to compare the two (one in 11 cases without it,
-none with it). The app's own exposure is a separate entry.
+**Candidate fix** (2026-12-20, reworked 2026-12-23): the app's own `src/iconhold.rs`, which the
+suite installs. Every icon gets one more reference, and the main thread returns it once it is the
+last, so no loader thread can finalize one. It replaced a suite-only copy that held icons for a
+whole case. Measured in the app on Linux GTK 4.6.9 over 200 window cycles with icon-theme
+changes: icons finalized off the main thread went from 95 to 0, with as many left alive at the end.
 
 **Trigger**: any pipeline run on CI completes.
 
@@ -681,36 +633,12 @@ completion.
 **Review by**: 2027-02-28.
 
 **Falsified when**: a GTK suite child dies on `object_already_finalized`, or a crash report
-shows `gtk_icon_paintable_finalize` on a loader thread during a case.
+shows `gtk_icon_paintable_finalize` on a loader thread, in a case or in the app.
 
-**Tally**:
-- run 50603901797 (`fix/icon-cache-crash`): pass
-- run 50664555016 (`fix/issue-batch-3`): pass (the run failed on another test, on Windows and macOS)
-- run 50668851401 (`fix/issue-batch-3`): pass
-- run 50673245298 (`master`): pass
-- run 50735490991 (`docs/close-slow-paragraph`): pass
-- run 50740438571 (`master`): pass
-- run 50746508444 (`master`): pass
-- run 50885791710 (`release/1.3.0`): pass
-- run 50893536006 (`release/1.3.0`, packaging): pass
-- run 50929994869 (`bug/release-1.3.0-fixes`): pass
-- run 50946377048 (`bug/release-1.3.0-fixes`, macOS attempt 2): pass
-- run 50958420272 (`release/1.3.0`, macOS attempt 2): pass
-- run 50969093417 (`release/1.3.0`, packaging): pass
-- run 50987617017 (`release/1.3.0`, packaging): pass
-- run 50996644630 (`v1.3.0` release, macOS attempt 2): pass
-- run 51010115818 (`master`): pass
-- run 51011407224 (`chore/bump-1.3.1`): pass
-- run 51035670282 (`bug/issue-batch-4`, macOS attempt 4): pass
-- run 51200920132 (`master`): pass
-- run 51213120788 (`release/1.3.1`): pass (Linux only; macOS never acquired a runner)
-- run 51220979406 (`release/1.3.1`): pass
-- run 51260489914 (`bug/release-1.3.1-fixes`): pass (the macOS job failed on another test)
-- run 51269662856 (`bug/release-1.3.1-fixes`): pass (Linux only; macOS never acquired a runner)
-- run 51277284934 (`bug/release-1.3.1-fixes`, macOS attempt 2): pass
-- run 51291866237 (`bug/release-1.3.1-fixes`, macOS attempt 2): pass
-- run 51299944443 (`master`): pass
-- run 51308118554 (`v1.3.1` release): pass
+**Tally** (restarted 2026-12-23 with the rework; the suite-only copy had passed every qualifying
+run since 50603901797):
+- run 51433532137 (`bug/issue-batch-6`, packaging): pass (Linux only; macOS never acquired a runner; the run failed on the fix's own tests, which were wrong for newer GTK)
+- run 51442058632 (`bug/issue-batch-6`, packaging, macOS attempt 3): pass
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -765,18 +693,6 @@ effects still work. Read the grab holder with a debugger before killing the proc
   4.6.9) since 2026-12-18. On 2026-12-20 the operator tried several times to bring the freeze on
   and could not; nothing logged. Not recorded which running copy was tried: a 1.1.1 without the
   fix was open beside it.
-
-## L. The icon set's licence text is the Unported version while its notice names the United States one
-
-**Severity**: Low (the icons are credited, and redistribution is allowed either way).
-
-**Observed** (2026-12-23, macOS installer of 1.3.1): the Adwaita icon theme's `COPYING` offers
-Creative Commons Attribution-Share Alike 3.0 *United States*, while its link leads to the
-*Unported* licence. The installer carries the Unported text. The Windows installer elects the
-same licence; which text it carries for these icons was not compared.
-
-**Fix**: carry the text the notice names, on both platforms, or note the difference in the
-election.
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 

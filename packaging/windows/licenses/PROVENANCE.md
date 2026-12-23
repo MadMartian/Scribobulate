@@ -44,6 +44,7 @@ once.
 
 | File | SHA-256 | Bytes | Source |
 |---|---|---|---|
+| `adwaita-icon-theme/CC-BY-SA-3.0-US.html` | `0E5F894B…694A54` | 23,473 | Creative Commons' own archive of its legal code, `github.com/creativecommons/cc-legal-tools-data`, `legacy/legalcode/by-sa_3.0_us.html`, fetched 2026-12-23. HTML because Creative Commons published no plain-text form of this version and SPDX does not list it, so a `.txt` would be our transcription. Compared word for word with the page at `creativecommons.org/licenses/by-sa/3.0/us/legalcode`: the same text. |
 | `cairo/COPYING` | `67228A9F…55ABDF` | 1,576 | Copied from the staged GTK prefix, `share/doc/cairo/COPYING`, cairo 1.18.4. This is cairo's own summary of its dual licensing; it is **not** a licence, which is why the elected text below ships with it. |
 | `cairo/COPYING-LGPL-2.1` | `5749785C…EF81D2` | 26,001 | SPDX license-list-data, `text/LGPL-2.1-only.txt`. |
 | `freetype/FTL.TXT` | `5A5EE54C…02967F` | 6,743 | `docs/FTL.TXT` from the FreeType **source tree gvsbuild built**, `C:\gtk-build\build\x64\release\freetype`. Not fetched — see below. |
@@ -75,12 +76,22 @@ accident**. Each is now a choice, made here rather than implied by the tree.
 | Component | Offer, read from upstream's own file | **Elected** | Why |
 |---|---|---|---|
 | **cairo 1.18.4** | `COPYING`: every file in `src/` — the whole of what `cairo-2.dll` is built from — under **either** LGPL-2.1 **or** MPL-1.1 | **`LGPL-2.1-only`** | Every other copyleft component in this installer is LGPL-2.0/2.1. One regime: one §6(b) DLL-replaceability argument, one §4 source-publication process. MPL-1.1 would add a second compliance mechanism for exactly one DLL and buy nothing. |
-| **adwaita-icon-theme 50.0** | `COPYING`: *"either the GNU LGPL v3 or Creative Commons Attribution-Share Alike 3.0"* | **`CC-BY-SA-3.0`** | The licence written for artwork, and it carries **no source-code obligation** where LGPL-3.0 would drag a source-publication duty onto a set of SVGs. Icons ship unmodified, so no Adaptation is created and ShareAlike §4(b) is not engaged. |
+| **adwaita-icon-theme 51.0** (the same `COPYING` as 50.0) | `COPYING`: *"either the GNU LGPL v3 or Creative Commons Attribution-Share Alike 3.0 United States License"* | **`LicenseRef-CC-BY-SA-3.0-US`** | The licence written for artwork, and it carries **no source-code obligation** where LGPL-3.0 would drag a source-publication duty onto a set of SVGs. Icons ship unmodified, so no Derivative Work is created and ShareAlike §4(b) is not engaged. |
 
 **`cairo/COPYING-MPL-1.1` was deliberately REMOVED**, not merely unused: shipping
 both texts states we redistribute under either, which is the ambiguity the election
 exists to remove. Upstream's `COPYING` still ships and still describes the dual
 offer — a true statement about cairo — with our election recorded here beside it.
+
+**Which CC-BY-SA 3.0, for Adwaita: the United States one, because the notice names it.**
+Both `COPYING` and `COPYING_CCBYSA3` say *"3.0 United States License"* and then give
+`http://creativecommons.org/licenses/by-sa/3.0/` as the place to view it, which leads to
+the **Unported** licence. The two are different texts (the United States one speaks of a
+"Derivative Work" where the Unported one says "Adaptation"). This is a judgement, not a
+fact read off the file: the name is taken as the grant and the address as a pointer that
+misses. Redistributing unmodified icons with credit is allowed under either.
+**GtkSourceView's icons stay Unported**: their notice says only *"CC-by-SA 3"* and gives
+that same address for the full text, so nothing in it names another version.
 
 **The adwaita election was already being made, by accident, and that is why it
 needed ruling.** The GTK prefix installs only `COPYING_CCBYSA3` (measured: the sole

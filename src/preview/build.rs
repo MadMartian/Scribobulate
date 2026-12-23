@@ -5570,30 +5570,36 @@ mod gtk_integration_tests {
     /// makes this test fail.
     #[gtktest::test]
     fn copying_a_collapsed_disclosure_never_leaks_the_preview_text_or_its_ellipsis() {
-        let md = "<details>\n<summary>S</summary>\n\nUNIQUEBODYWORD trailing prose.\n\n\
-                  </details>\n\nafter\n";
-        let products = build_render_products(md, None, 1.0, false);
-        let slice = buffer_slice(&products.buf);
-        // Sanity: the preview DID render — this test proves nothing otherwise.
-        assert!(
-            slice.contains("UNIQUEBODYWORD"),
-            "the preview must show the body's opening text: {slice:?}"
-        );
-        assert!(slice.contains('…'), "and end in an ellipsis: {slice:?}");
-
-        let s = char_off(&slice, "S");
-        let copied = crate::sourcemap::resolve(&products.maps.sourcemap, md, s, s + 1);
-        for expected in ["<details>", "</details>", "UNIQUEBODYWORD trailing prose."] {
+        // In a quote too, where the body's lines carry the quote's markers.
+        for md in [
+            "<details>\n<summary>S</summary>\n\nUNIQUEBODYWORD trailing prose.\n\n\
+             </details>\n\nafter\n",
+            "> <details>\n> <summary>S</summary>\n>\n> UNIQUEBODYWORD trailing prose.\n>\n\
+             > </details>\n\nafter\n",
+        ] {
+            let products = build_render_products(md, None, 1.0, false);
+            let slice = buffer_slice(&products.buf);
+            // Sanity: the preview DID render — this test proves nothing otherwise.
             assert!(
-                copied.contains(expected),
-                "a copy over the collapsed block must carry its real Markdown, incl. \
+                slice.contains("UNIQUEBODYWORD"),
+                "the preview must show the body's opening text: {slice:?}"
+            );
+            assert!(slice.contains('…'), "and end in an ellipsis: {slice:?}");
+
+            let s = char_off(&slice, "S");
+            let copied = crate::sourcemap::resolve(&products.maps.sourcemap, md, s, s + 1);
+            for expected in ["<details>", "</details>", "UNIQUEBODYWORD trailing prose."] {
+                assert!(
+                    copied.contains(expected),
+                    "a copy over the collapsed block must carry its real Markdown, incl. \
                  {expected:?}: {copied:?}"
+                );
+            }
+            assert!(
+                !copied.contains('…'),
+                "the copy must never carry the preview's ellipsis: {copied:?}"
             );
         }
-        assert!(
-            !copied.contains('…'),
-            "the copy must never carry the preview's ellipsis: {copied:?}"
-        );
     }
 
     /// TDD 2.26g / item 6 — the body-opening PREVIEW (TDD 2.26) is a preview-pane

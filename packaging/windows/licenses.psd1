@@ -235,8 +235,9 @@
             # icon-theme-cache both claim share\icons\Adwaita\icon-theme.cache, and
             # the file is then attributed twice under two different licences, with
             # which one a reader believes decided by table order. The gate caught it.
-            # ELECTED CC-BY-SA-3.0. Upstream's own COPYING offers this artwork under
-            # "either the GNU LGPL v3 or Creative Commons Attribution-Share Alike 3.0".
+            # ELECTED CC-BY-SA-3.0, UNITED STATES. Upstream's own COPYING offers this artwork under
+            # "either the GNU LGPL v3 or Creative Commons Attribution-Share Alike 3.0
+            # United States License".
             # CC-BY-SA is elected: it is the licence written for artwork, and it carries
             # NO source-code obligation, where LGPL-3.0 would drag a source-publication
             # duty onto a set of SVGs. The prefix installs only COPYING_CCBYSA3, so the
@@ -250,21 +251,25 @@
             # quotes it rather than inventing a credit line the way the GtkSourceView
             # icon row had to (no such statement exists upstream for those).
             #
-            # §4(a) is satisfied by the URI: CC-BY-SA-3.0 requires "a copy of, or the
-            # Uniform Resource Identifier for, this License", and COPYING_CCBYSA3 carries
-            # the URI. The full text ships anyway under the gtksourceview-icons row.
+            # THE THIRD SOURCE IS THE TEXT OF THE VERSION THE NOTICE NAMES. COPYING_CCBYSA3
+            # is a notice, not the licence, and the address in it leads to the UNPORTED
+            # version, a different text. The gtksourceview-icons row carries that one, so
+            # it does not stand in for this. SPDX has no identifier for the United States
+            # version, hence the LicenseRef.
             Match     = '^share\\icons\\Adwaita\\(?!icon-theme\.cache$)'
-            License   = 'CC-BY-SA-3.0'
+            License   = 'LicenseRef-CC-BY-SA-3.0-US'
             Source    = @(
                 'prefix:share\doc\adwaita-icon-theme\COPYING_CCBYSA3',
-                'repo:packaging\windows\licenses\adwaita-icon-theme\CREDITS.txt'
+                'repo:packaging\windows\licenses\adwaita-icon-theme\CREDITS.txt',
+                'repo:packaging\windows\licenses\adwaita-icon-theme\CC-BY-SA-3.0-US.html'
             )
             Expect    = @(
                 'Attribution-Share Alike 3.0',
-                'GNOME Project'
+                'GNOME Project',
+                'Attribution-ShareAlike 3.0 United States'
             )
             Evidence  = 'M'
-            Basis     = 'Staged from share\icons\Adwaita of the prefix that also ships this COPYING_CCBYSA3. Licence ELECTED from the dual offer in the adwaita-icon-theme 50.0 source tree''s COPYING, read there rather than inferred from which text the prefix happened to install.'
+            Basis     = 'Staged from share\icons\Adwaita of the prefix that also ships this COPYING_CCBYSA3. Licence ELECTED from the dual offer in the adwaita-icon-theme 51.0 source tree''s COPYING, read there rather than inferred from which text the prefix happened to install.'
         },
         @{
             Id        = 'hicolor-icon-theme'

@@ -83,7 +83,7 @@ which component, and this table deliberately does not restate its `Match` patter
 | `cairo` | cairo | 1.18.6 | LGPL-2.1-only (elected; offered as LGPL-2.1-only OR MPL-1.1) | Yes — §4 |
 | `fribidi` | GNU FriBidi | 1.0.17 | LGPL-2.1-or-later | Yes — §4 |
 | `gettext-runtime` | GNU gettext (`intl.dll`, libintl) | 0.21 | LGPL-2.1-or-later | Yes — §4. The **runtime**, LGPL-2.1; not the GPL-3.0 tools |
-| `adwaita-icon-theme` | adwaita-icon-theme | 51.0 | CC-BY-SA-3.0 (elected; offered as CC-BY-SA-3.0 OR LGPL-3.0-or-later) | **No.** CC-BY-SA-3.0 carries no source duty |
+| `adwaita-icon-theme` | adwaita-icon-theme | 51.0 | CC-BY-SA-3.0 United States (elected; offered as that OR LGPL-3.0) | **No.** CC-BY-SA-3.0 carries no source duty |
 | `hicolor-icon-theme` | hicolor-icon-theme | 0.18 | GPL-2.0-or-later | **No.** Ruled: `index.theme` is plain text shipped verbatim, so it is already its own source and falls under §1, not §3. Nothing to publish |
 
 Every other row is permissive or proprietary and owes notice only, which
@@ -126,7 +126,7 @@ and their reasons. What each means for source:
 - **cairo: LGPL-2.1-only.** Source is owed under §4, like every other LGPL row. Only
   `cairo/COPYING-LGPL-2.1` is vendored beside cairo's own summary; the MPL-1.1 text was
   removed, because shipping both would say we redistribute under either.
-- **adwaita-icon-theme: CC-BY-SA-3.0.** No source is owed.
+- **adwaita-icon-theme: CC-BY-SA-3.0 United States.** No source is owed.
 
 ## THE UPSTREAM TARBALL IS NOT THE CORRESPONDING SOURCE FOR THREE OF THESE
 

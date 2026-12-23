@@ -141,6 +141,7 @@ src/grabrelease.rs
 src/hiddenmotion.rs
 src/htmlclip.rs
 src/htmlclip/cfhtml.rs
+src/iconhold.rs
 src/icons.rs
 src/imagecache/keys.rs
 src/imagecache/mod.rs
@@ -206,6 +207,7 @@ src/readingpos.rs
 src/renderer/blockquote.rs
 src/renderer/blockspacing.rs
 src/renderer/disclosure.rs
+src/renderer/disclosure/bodytext.rs
 src/renderer/disclosure/claims.rs
 src/renderer/disclosure/identity.rs
 src/renderer/disclosure/preview.rs

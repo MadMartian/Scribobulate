@@ -86,6 +86,7 @@ fn on_active_tab_changed(window: &ApplicationWindow) {
     refresh_tab_surfaces(window);
     replay_background_notifications(window, &st);
     resync_find_bar_for_tab(window, &st);
+    focus_shown_pane(window, &st);
 
     // Restore the default cursor. Setting it now (before the loop turns) is
     // correct: the pending render is done, so the next frame paints the ready
@@ -93,6 +94,35 @@ fn on_active_tab_changed(window: &ApplicationWindow) {
     // (unlike arming the busy cursor, which must beat the synchronous block).
     if materializing {
         clear_busy_cursor(window);
+    }
+}
+
+/// Phase 5 — give the keyboard to the shown document (TDD 15.24).
+///
+/// The page stack moves the focus only when the outgoing page held it, so a switch made
+/// with the focus in the find field, a sidebar or nowhere would leave it there. On a
+/// deferred tab's first activation it runs before the preview exists and settles on the
+/// split's divider, so focus somewhere in the page is not enough: it has to be in a pane.
+/// Focus the stack did restore to a pane (a table cell, the split's other side) stands.
+fn focus_shown_pane(window: &ApplicationWindow, st: &Rc<TabState>) {
+    let preview = st.split.preview_scroller().and_then(|sw| sw.child());
+    let in_pane = gtk::prelude::GtkWindowExt::focus(window).is_some_and(|f| {
+        std::iter::once(st.editor.upcast_ref::<gtk::Widget>())
+            .chain(preview.as_ref())
+            .any(|pane| f == *pane || f.is_ancestor(pane))
+    });
+    if in_pane {
+        return;
+    }
+    // In a split, the pane last worked in: the same rule Find follows (TDD 11.19).
+    match crate::window::find::find_target(window) {
+        crate::window::find::FindTarget::Editor => {
+            st.editor.grab_focus();
+        }
+        crate::window::find::FindTarget::Preview(view) => {
+            view.grab_focus();
+        }
+        crate::window::find::FindTarget::PreviewUnresolved => {}
     }
 }
 

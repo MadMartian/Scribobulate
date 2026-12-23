@@ -345,7 +345,8 @@ Every published artefact carries the notices its dependencies require (POLICY
   `packaging/macos/verify-licenses.sh` and `packaging/windows/verify-licenses.ps1` prove
   the notices are *staged* (the Windows script also takes an installed tree, says which
   kind it judged, and sets aside only the installer's own files, read from
-  `scribobulate.iss`); they do not and cannot prove *which licence covers which
+  `scribobulate.iss`; the macOS script takes any finished installer that carries its
+  record of formulae, on any Mac); they do not and cannot prove *which licence covers which
   binary* — the manifests mark every row NOT-GATE-ENFORCED for that reason. At release a
   person reads each manifest row (`packaging/macos/license-anchors.txt`,
   `packaging/windows/licenses.psd1`) and confirms the election is still right for the

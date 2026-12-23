@@ -1443,9 +1443,9 @@ mod gtk_integration_tests {
     /// **12.29** — the scroll-spy's list reveal, which follows a tab switch, leaves the
     /// outline list where the reader has it while they are typing in its filter box.
     ///
-    /// A tab switch is the reachable route: with an open filter in both tabs the box
-    /// keeps the focus across it (`sync_to_tab` puts the focus back). A view-mode switch
-    /// takes the focus out of the box, so it never reaches the guard.
+    /// The route is a reader who goes back to the box straight after a tab switch, before
+    /// the reveal it queued has run: the switch itself gives the focus to the document
+    /// (TDD 15.24), as a view-mode switch does.
     /// Mutation-checked: dropping the `filter_box_has_focus` guard in `wire_scroll_spy`
     /// scrolls the list to the caret's section and this fails.
     #[gtktest::test]
@@ -1484,10 +1484,11 @@ mod gtk_integration_tests {
             "select-tab",
             &first.to_string().to_variant(),
         );
+        ch.outline_filter.entry.grab_focus();
         drain_for(Clock::Frame, Duration::from_millis(400));
         assert!(
             focus_within(&window, &ch.outline_filter.entry),
-            "precondition: the box kept the focus across the switch"
+            "precondition: the box has the focus while the reveal runs"
         );
         assert_eq!(vadj.value(), 0.0, "the list stays where the reader has it");
         window.destroy();

@@ -42,6 +42,12 @@ use super::rawhtml::{has_attr, RawHtml, RawHtmlElement, RawItem, TagKind};
 mod preview;
 pub(crate) use preview::preview_insert_text;
 
+/// A body's plain text read in place, so a container's line markers are not taken for it.
+mod bodytext;
+#[cfg(test)]
+pub(crate) use bodytext::body_plain_text;
+pub(crate) use bodytext::BodyTexts;
+
 /// What a block is CALLED, so a control built by one render can find it again in a
 /// document that has since moved — the identity half of the fold key.
 mod identity;
@@ -385,15 +391,22 @@ pub(crate) fn scan_document(md: &str, show: Show) -> Vec<DisclosureSpan> {
     // text of its lines. Mirrors the renderer's own `html_acc`/`in_html_block`,
     // because a block's tags are only complete at its `End` event.
     let mut block: Option<(std::ops::Range<usize>, String)> = None;
+    // Where each of those lines came from: inside a container the accumulated text has no
+    // line markers in it, so an offset into it is not an offset from the block's start.
+    let mut lines = LineSources::default();
 
     // `AsDisclosure`, matching the preview walk this scan indexes FOR: front matter
     // renders as a `<details>`, so it must be counted here or the ordinal cross-check
     // in `SpanCursor` would fail on every real disclosure below it.
     for (ev, src) in super::frontmatter::events(md, show) {
         match ev {
-            Event::Start(Tag::HtmlBlock) => block = Some((src, String::new())),
+            Event::Start(Tag::HtmlBlock) => {
+                block = Some((src, String::new()));
+                lines.clear();
+            }
             Event::Html(t) => {
                 if let Some((_, acc)) = &mut block {
+                    lines.push(acc.len(), src);
                     acc.push_str(&t);
                 }
             }
@@ -418,7 +431,7 @@ pub(crate) fn scan_document(md: &str, show: Show) -> Vec<DisclosureSpan> {
                 for tag in scan_disclosure_tags(&html) {
                     match tag {
                         DetailsTag::Text { at, ref text } => {
-                            let run = range.start + at..range.start + at + text.len();
+                            let run = lines.of(&(at..at + text.len()));
                             // Only the innermost: what it holds is handed to the frame
                             // around it when it closes, so that text in many open
                             // frames is not written to each. A frame opened in an
@@ -501,157 +514,6 @@ pub(crate) fn scan_document(md: &str, show: Show) -> Vec<DisclosureSpan> {
         }
     }
     spans
-}
-
-/// The text a disclosure body WOULD render as, for the consumers that must ask a
-/// question about content this render withheld.
-///
-/// Find is the one that needs it (rubric 11.10): a collapsed body is in no buffer and
-/// no label, so "does it contain the query?" can only be asked of the source — and
-/// asking it of the *Markdown* source is wrong in both directions. Searching the raw
-/// text finds `*` in every emphasised word, a match the reader could never see, and
-/// misses `foobar` in `foo*bar*`, a match they can see the moment the block opens.
-///
-/// So the body is parsed and its text and code runs are concatenated: the same
-/// reduction [`crate::outline`] performs to get a heading's display text, and for the
-/// same reason — it is the closest a display-free walk gets to what the page will say.
-/// Run separators are emitted as newlines so a query cannot match ACROSS a gap the
-/// reader will see, claiming a hit the page does not have.
-///
-/// **The residue, stated:** content that renders into a WIDGET rather than into buffer
-/// text — a table cell, an image's alt — is reported here as its source text, which is
-/// not what a cell search would index. A query matching only inside a collapsed
-/// table's cells may therefore be counted here and land, after expansion, on the cell
-/// hit the ordinary widget-tree scan finds; the count is right, the intermediate
-/// position is approximate.
-pub(crate) fn body_plain_text(body_src: &str) -> String {
-    use pulldown_cmark::Event;
-
-    // One document, like every other parse site (`super::normalize`) — and here the
-    // pre-pass genuinely changes the answer: unnormalised, a tab-padded table is one
-    // paragraph whose text carries the `|` separators, so a query spanning two cells
-    // matches text the rendered page never shows.
-    let normalized = super::NormalizedMd::new(body_src);
-    // The tight-construct delimiters (`^`, `~`, `==`, `~~`) are SOURCE, never rendered,
-    // so they must not reach text that find searches — a `^note^` here would otherwise
-    // report matches on a `^` the reader cannot see, and miss a search for the word as
-    // the page shows it. Scanned over the same normalised text the walk below parses, so
-    // the offsets agree; the outline's heading labels go through the same reduction, and
-    // this copy having omitted it is exactly why it is now one function.
-    let scripts = super::BlockScripts::scan(normalized.as_str());
-    let mut plain = String::new();
-    for (ev, src) in normalized.parse_with_ranges() {
-        match ev {
-            Event::Text(t) => scripts.push_rendered_text(src.start, &t, &mut plain),
-            // Inline code is literal by definition — a `^` inside a code span IS shown,
-            // so it must not go through the delimiter reduction.
-            Event::Code(t) => plain.push_str(&t),
-            // A soft break renders as a space (TDD 2.20), so a phrase across one
-            // matches as it does on the page. A hard break or a rule separates two
-            // runs the reader sees apart.
-            Event::SoftBreak => plain.push(' '),
-            Event::HardBreak | Event::Rule => plain.push('\n'),
-            // A BLOCK boundary separates runs; an INLINE one does not. `foo*bar*`
-            // renders as the single word `foobar`, so treating its emphasis boundary
-            // as a separator would make a search for that word miss it — which is one
-            // of the two failures this whole reduction exists to avoid.
-            Event::Start(tag) => {
-                if !super::is_inline_tag(&tag) {
-                    plain.push('\n');
-                }
-            }
-            Event::End(end) => {
-                if !super::is_inline_tag_end(&end) {
-                    plain.push('\n');
-                }
-            }
-            // Raw HTML is sanitised by omission, exactly as the renderer omits it, so
-            // it contributes no searchable text — including a nested disclosure's own
-            // tags, whose body text still arrives above as ordinary events.
-            Event::Html(_) | Event::InlineHtml(_) => {}
-            // A checkbox is drawn, not written.
-            Event::TaskListMarker(_) => {}
-            // Never emitted: `md_options` enables neither the math nor the footnote
-            // extension (TDD 2.25).
-            Event::FootnoteReference(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {}
-        }
-    }
-    plain
-}
-
-#[cfg(test)]
-mod body_text_tests {
-    use super::body_plain_text;
-
-    #[test]
-    fn emphasis_markers_are_stripped_so_a_query_matches_what_the_reader_would_see() {
-        // Both directions of the defect this exists to avoid, in one fixture.
-        let plain = super::body_plain_text("some **bold** and `code` here\n");
-        assert!(plain.contains("bold"), "{plain:?}");
-        assert!(plain.contains("code"), "{plain:?}");
-        assert!(
-            !plain.contains('*'),
-            "a marker the page never shows: {plain:?}"
-        );
-        assert!(
-            !plain.contains('`'),
-            "a marker the page never shows: {plain:?}"
-        );
-    }
-
-    #[test]
-    fn a_query_split_by_markup_still_matches_the_rendered_word() {
-        // `foo*bar*` renders as `foobar`, so searching the SOURCE would miss it.
-        assert!(body_plain_text("foo*bar*\n").contains("foobar"));
-    }
-
-    #[test]
-    fn separate_runs_do_not_run_together() {
-        // Two paragraphs the reader sees apart must not form a match across the gap.
-        let plain = super::body_plain_text("alpha\n\nbeta\n");
-        assert!(!plain.contains("alphabeta"), "{plain:?}");
-        assert!(plain.contains("alpha") && plain.contains("beta"));
-    }
-
-    #[test]
-    fn a_tab_padded_table_reads_as_a_table_and_not_as_its_own_separators() {
-        // The pre-pass case, stated as a behaviour: unnormalised this is ONE
-        // paragraph whose text includes the `|`s, so `a | b` would match text the
-        // rendered page never shows.
-        let plain = super::body_plain_text("| a\t| b\t|\n|---\t|---\t|\n| c\t| d\t|\n");
-        assert!(
-            !plain.contains('|'),
-            "cell separators are not text: {plain:?}"
-        );
-        for cell in ["a", "b", "c", "d"] {
-            assert!(plain.contains(cell), "cell {cell:?} missing from {plain:?}");
-        }
-    }
-
-    #[test]
-    fn raw_html_inside_a_body_contributes_no_text() {
-        let plain = super::body_plain_text("<div>markup</div>\n\nreal text\n");
-        assert!(plain.contains("real text"));
-        assert!(!plain.contains("div"), "{plain:?}");
-    }
-
-    #[test]
-    fn a_soft_break_is_a_space_so_a_phrase_across_it_matches() {
-        // The page shows `one two` (TDD 2.20), so find must too — and a hard break
-        // still separates two lines the reader sees apart.
-        // Under both line endings (a CRLF break is the same event, two bytes wide).
-        for nl in ["\n", "\r\n"] {
-            let soft = body_plain_text(&format!("one{nl}two{nl}"));
-            assert!(soft.contains("one two"), "{soft:?}");
-            let hard = body_plain_text(&format!("one\\{nl}two{nl}"));
-            assert!(!hard.contains("one two"), "{hard:?}");
-        }
-    }
-
-    #[test]
-    fn an_empty_body_is_empty() {
-        assert!(body_plain_text("").is_empty());
-    }
 }
 
 #[cfg(test)]

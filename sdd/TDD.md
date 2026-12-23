@@ -2872,6 +2872,12 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **And** the Keyboard Shortcuts window lists Minimize with ⌘M
 - **And** no menu on any platform has a Minimize item: a Mac application does not offer it from its own menus, and on Linux and Windows the window frame's own button is where it lives, so Minimize has no shortcut there either
 
+### 15.24 Switching tabs gives the keyboard to the document
+- **Given** a window with two or more tabs, and the keyboard focus anywhere in that window (the document, the find field, a sidebar, a toolbar control) or nowhere
+- **When** the user switches to another tab by any means, whether or not that tab has been shown before
+- **Then** the document shown has the keyboard focus, so the arrow and paging keys work on it without a click
+- **And** in a split, it goes to the pane the user last worked in
+
 ## 16. Keyboard-shortcuts help & status surfaces
 
 > These rubrics cover the discoverability surfaces: the keyboard-shortcuts
