@@ -5,6 +5,30 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
+## v1.3.1 — 2026-12-22
+
+A patch release: a crash fixed on Linux, find matches you can read in every theme, and
+collapsible sections that copy, export and show what sits beside them correctly.
+
+### Fixed
+
+- **Linux:** pressing the mouse on a tooltip just as it was closing, then dragging, could
+  crash the app. The press now goes to the page beneath the tooltip.
+- **Find's matches are readable in every theme.** Text on a match takes a colour that reads
+  on it; in the System theme on a dark desktop it was hard to make out. Candy, Terminal,
+  Pixel Quest and Bedtime have new match colours, so a match no longer fades into a
+  heading, a table's header, a collapsible section's summary line or a selection.
+- **Find's matches inside a selection** look the same in a table as in the text around it.
+- **Collapsible sections with no blank line between them** each copy as themselves. Copying
+  the second of two closed ones gave nothing.
+- **An image or link target right beside a closed section** now shows, and can be linked to.
+  It used to vanish until the section was opened. One inside a closed section stays
+  hidden, and an image there is no longer fetched from the web until you open it.
+- **Exporting a section that holds an image** keeps it a section, with what is outside it
+  left outside.
+- **Opening or closing the last section of a document**, or one followed by another list
+  item, no longer redraws the whole page.
+
 ## v1.3.0 — 2026-12-22
 
 A feature release: spell checking in the editor, and a Find that shows you where the
