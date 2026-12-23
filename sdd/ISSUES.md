@@ -66,8 +66,10 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [D](#d-showing-a-window-can-crash-the-app-while-gtk-is-dropping-an-unused-icon) | Any | Upstream | A window shown at the moment GTK's icon cache drops an icon it needs can crash the app; never reported from use, only from the test suite | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
+| [H](#h-the-licence-check-on-a-finished-macos-installer-depends-on-the-checking-macs-homebrew) | Mac | Project | The licence check, run by hand on a finished macOS installer, can fail on a Mac whose Homebrew holds another version of the icon set than the build used; the build's own check is unaffected | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
+| [L](#l-the-icon-sets-licence-text-is-the-unported-version-while-its-notice-names-the-united-states-one) | Mac, Windows | Project | The installers carry the Unported text of CC-BY-SA 3.0 for the Adwaita icons, whose own notice names the United States version | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 
 ## Monitored issues
@@ -541,6 +543,27 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51176532959 (`bug/issue-batch-5`): pass (Windows only; macOS never acquired a runner; the run failed on another test)
 - run 51191297519 (`bug/issue-batch-5`): pass (Windows on CI; macOS run by the Mac seat on its own machine)
 - run 51200920132 (`master`): pass
+- run 51213120788 (`release/1.3.1`): pass (Windows only; macOS never acquired a runner)
+- run 51220979406 (`release/1.3.1`): pass
+- run 51260489914 (`bug/release-1.3.1-fixes`): pass (the macOS job failed on another test)
+- run 51269662856 (`bug/release-1.3.1-fixes`): pass (Windows only; macOS never acquired a runner)
+- run 51277284934 (`bug/release-1.3.1-fixes`, macOS attempt 2): pass
+- run 51291866237 (`bug/release-1.3.1-fixes`, macOS attempt 2): pass
+- run 51299944443 (`master`): pass
+- run 51308118554 (`v1.3.1` release): pass
+
+## H. The licence check on a finished macOS installer depends on the checking Mac's Homebrew
+
+**Severity**: Low (it can only refuse a good installer; nothing a user gets is affected).
+
+**Observed** (2026-12-23, 1.3.1's installer): `packaging/macos/verify-licenses.sh` failed on the Mac
+seat for two icons and passed on GitHub, for the same installer. The seat had
+adwaita-icon-theme 50.0 and the build had bundled 51.0.
+
+**Cause**: the check finds which package an icon came from by looking for it in the local
+Homebrew, so an icon newer than the local package belongs to nobody.
+
+**Fix**: record each icon's package in the bundle when it is staged, and check against that.
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -680,6 +703,14 @@ shows `gtk_icon_paintable_finalize` on a loader thread during a case.
 - run 51011407224 (`chore/bump-1.3.1`): pass
 - run 51035670282 (`bug/issue-batch-4`, macOS attempt 4): pass
 - run 51200920132 (`master`): pass
+- run 51213120788 (`release/1.3.1`): pass (Linux only; macOS never acquired a runner)
+- run 51220979406 (`release/1.3.1`): pass
+- run 51260489914 (`bug/release-1.3.1-fixes`): pass (the macOS job failed on another test)
+- run 51269662856 (`bug/release-1.3.1-fixes`): pass (Linux only; macOS never acquired a runner)
+- run 51277284934 (`bug/release-1.3.1-fixes`, macOS attempt 2): pass
+- run 51291866237 (`bug/release-1.3.1-fixes`, macOS attempt 2): pass
+- run 51299944443 (`master`): pass
+- run 51308118554 (`v1.3.1` release): pass
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -734,6 +765,18 @@ effects still work. Read the grab holder with a debugger before killing the proc
   4.6.9) since 2026-12-18. On 2026-12-20 the operator tried several times to bring the freeze on
   and could not; nothing logged. Not recorded which running copy was tried: a 1.1.1 without the
   fix was open beside it.
+
+## L. The icon set's licence text is the Unported version while its notice names the United States one
+
+**Severity**: Low (the icons are credited, and redistribution is allowed either way).
+
+**Observed** (2026-12-23, macOS installer of 1.3.1): the Adwaita icon theme's `COPYING` offers
+Creative Commons Attribution-Share Alike 3.0 *United States*, while its link leads to the
+*Unported* licence. The installer carries the Unported text. The Windows installer elects the
+same licence; which text it carries for these icons was not compared.
+
+**Fix**: carry the text the notice names, on both platforms, or note the difference in the
+election.
 
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
