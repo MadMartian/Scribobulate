@@ -20,3 +20,24 @@ formula_of() {
     done
     return 1
 }
+
+# Every formula whose files are in the icon themes bundled in $1/Contents/Resources/share/icons,
+# one per line. Icons are artwork under their own licences, and no Mach-O names them, so
+# formula_of never sees them. `hicolor` is shared: three formulae install into it.
+# icon-theme.cache is an index generated on the build machine, not anyone's artwork.
+# A bundle with no icons prints nothing; an icon that maps to no formula fails.
+icon_formulae() {
+    local icons="$1/Contents/Resources/share/icons" list f real out=""
+    [ -d "$icons" ] || return 0
+    list="$(find "$icons" -type f ! -name icon-theme.cache)" \
+        || { echo "homebrew.sh: find failed under $icons" >&2; return 2; }
+    [ -n "$list" ] || return 0
+    while IFS= read -r f; do
+        real="$(/usr/bin/readlink -f "/opt/homebrew/share/icons/${f#"$icons"/}" 2>/dev/null)" || real=""
+        case "$real" in
+            */Cellar/*) real="${real#*/Cellar/}"; out="$out${real%%/*}"$'\n' ;;
+            *) echo "homebrew.sh: no formula maps to bundled icon ${f#"$icons"/}" >&2; return 2 ;;
+        esac
+    done <<< "$list"
+    printf '%s' "$out" | sort -u
+}

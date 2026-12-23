@@ -243,7 +243,8 @@ syntect_theme = "base16-eighties.dark"   # a literal 80s palette for fenced code
 # Neon highlights — the amber/yellow defaults are wrong on a neon-dark page, and an
 # OPAQUE bright highlight would bury the light body text. Washes keep text legible.
 annotation_hl_color = "#ff3caf_4d"   # translucent magenta wash (~30%)
-find_hl_all_color = "#ff3caf_66"   # magenta wash (~40%) — distinct from the gold headings and cyan links
+find_hl_all_color = "#ff3caf_99"   # magenta wash (60%) — distinct from the gold headings and cyan links. As
+                                   # strong as it must be to stand off an annotation's
 find_hl_current_color = "#ff2f92"      # hot pink — the current match
 addition_fg     = "#72f1b8"      # suggested edit, added text — mint
 deletion_fg     = "#fe4450"      # suggested edit, removed text — neon red — the Synthwave '84 pair; its usual green is the ==highlight==
@@ -809,12 +810,12 @@ code_inline_bg = "#3F3F3F"   # lifted above it (ink 5.8:1)
 # 4.5:1 on it, and the page itself is already L 0.0319. So all four live in a narrow
 # value band and are told apart by HUE, not by lightness.
 annotation_hl_color = "#4F4420"   # olive-amber — the annotated-claim overlay (ink 5.3:1)
-find_hl_all_color = "#305076"   # steel blue — the one COOL hue on the page, so a find match can
+find_hl_all_color = "#285083"   # steel blue — the one COOL hue on the page, so a find match can
                               # never be mistaken for an annotation (ink 4.6:1). As bright as
                               # the ceiling allows: it must also show through the selection
                               # band, which is see-through while finding (TDD 11.24), and
                               # stand off the lifted greys of inline code and a table's
-                              # header there. Blue is the channel that buys that distance for
+                              # header and the green of a mark there. Blue is the channel that buys that distance for
                               # the least luminance
 find_hl_current_color = "#E0A040"   # bright amber, undiluted: the current match is a transient pointer,
                               # and every shipped theme treats it as one (5.7:1 on the page)

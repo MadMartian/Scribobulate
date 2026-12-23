@@ -22,8 +22,8 @@ checked to agree — `bin/freetype-6.dll` reports FileVersion **2.14.3** and
 some of those licences additionally oblige us to publish** — that is
 `SOURCE-AVAILABILITY.md`, beside this one, and it is a release-process duty no
 staging step and no condition of `verify-licenses.ps1` can discharge or observe.
-Two dual-licence elections it raises, cairo's and adwaita-icon-theme's, are
-unmade and belong here once ruled, the way FreeType's was.
+The dual-licence elections it depends on, cairo's and adwaita-icon-theme's, are
+ruled below, under "The two licence ELECTIONS, ruled and recorded".
 
 ## Why this file exists at all
 
@@ -407,9 +407,9 @@ we redistribute under either. The row's SPDX expression is therefore `FTL`, not
 the upstream disjunction — it records what we ship under, not what we were
 offered.
 
-Cairo is dual-licensed the same way and is handled the opposite way — **both**
-texts ship — because cairo's own `COPYING` names both and reproducing it without
-them leaves a summary pointing at nothing.
+Cairo is dual-licensed the same way and is handled the same way: LGPL-2.1 is
+elected and only that text ships, beside cairo's own `COPYING`, which describes the
+dual offer.
 
 ### FTL §2 is owed in the installer documentation, and is NOT gate-enforced
 

@@ -240,7 +240,7 @@ fn restore_textview_scroll_to_line(sw: &ScrolledWindow, view: &TextView, line: i
     let settle_or_drop = move |view: &TextView, landed: bool| {
         if current(view) {
             if landed {
-                watch_restore_arrival(view, generation);
+                watch_restore_arrival(view, generation, place);
             } else {
                 RESTORE_IN_FLIGHT.set(view, None);
             }
@@ -320,13 +320,20 @@ pub(crate) fn editor_restore_in_flight(view: &TextView) -> Option<i32> {
 /// state of an animation whose first frame has not run yet. Bounded by
 /// [`RESTORE_AWAIT_ALLOC`] so a target the view can never show (the last lines of a
 /// short document) cannot hold the flag for long.
-fn watch_restore_arrival(view: &TextView, generation: u64) {
+///
+/// A scroll that never starts is issued again. One issued on the frame a view first has a
+/// height can be lost: the adjustment is reconfigured once more and never moves (MEASURED, GTK 4.6.9 on X11, a release build: the first switch
+/// from Preview to Split left both panes at the top in 3 of 8 launches). The reader's own
+/// scroll or caret move ends it, as it does the restore.
+fn watch_restore_arrival(view: &TextView, generation: u64, place: crate::farscroll::ReaderPlace) {
     let target = RESTORE_IN_FLIGHT.get(view).flatten();
     let deadline = gtk::glib::monotonic_time()
         + i64::try_from(RESTORE_AWAIT_ALLOC.as_micros()).unwrap_or(i64::MAX);
     let last = std::cell::Cell::new(view.vadjustment().map(|a| a.value()));
     let moved = std::cell::Cell::new(false);
     let still = std::cell::Cell::new(0u8);
+    let unstarted = std::cell::Cell::new(0u8);
+    let reissues = std::cell::Cell::new(0u8);
     view.add_tick_callback(move |widget, _| {
         let Some(view) = widget.downcast_ref::<TextView>() else {
             return gtk::glib::ControlFlow::Break;
@@ -351,9 +358,28 @@ fn watch_restore_arrival(view: &TextView, generation: u64) {
             RESTORE_IN_FLIGHT.set(view, None);
             return gtk::glib::ControlFlow::Break;
         }
+        if !moved.get() && reissues.get() < MAX_RESTORE_REISSUES && place.still_holds(view) {
+            unstarted.set(unstarted.get() + 1);
+            if unstarted.get() >= FRAMES_TO_START {
+                unstarted.set(0);
+                reissues.set(reissues.get() + 1);
+                let sw = view.parent().and_downcast::<ScrolledWindow>();
+                if let (Some(sw), Some(line)) = (sw, target) {
+                    scroll_textview_to_line(&sw, view, line);
+                }
+            }
+        }
         gtk::glib::ControlFlow::Continue
     });
 }
+
+/// Frames a restore's scroll is given to make its first step before it is issued again.
+/// An animation steps on the first frame after the one it was issued in.
+const FRAMES_TO_START: u8 = 3;
+
+/// How often an unstarted restore is issued again: a FAILURE bound, for a target the view
+/// is already as near to as it can get (the last lines of a document), which never moves.
+const MAX_RESTORE_REISSUES: u8 = 5;
 
 /// How long an editor scroll restore waits for the view's first allocation: a FAILURE
 /// bound, never the expected wait (GTK4Rs/AP-122). Wall clock, because the allocation
@@ -486,7 +512,7 @@ pub(crate) fn restore_preview_scroll_to_line_fresh(sw: &ScrolledWindow, at: Line
     let Some(view) = sw.child().and_then(|c| c.downcast::<TextView>().ok()) else {
         return;
     };
-    restore_textview_scroll_to_line_progressive(sw, &view, at);
+    restore_textview_scroll_to_line_progressive(sw, &view, at, 0, Until::Placed);
 }
 
 /// Restore a scroller to `line` after its view's buffer was **emptied and refilled in
@@ -505,7 +531,11 @@ pub(crate) fn restore_preview_scroll_to_line_fresh(sw: &ScrolledWindow, at: Line
 /// this restore, which it overwrites. So the mark is moved to the reader's line and
 /// scrolled to once, which replaces the stale request with a correct one, and the
 /// progressive restore then carries the view the rest of the way.
-pub(crate) fn restore_refilled_preview_to_line(sw: &ScrolledWindow, line: i32) {
+///
+/// `into` is how many pixels of the line were above the viewport's top edge, for a caller
+/// that read the place off the pane it is refilling: without them the line is put flush
+/// and everything the reader sees moves by up to a row (TDD 2.26i).
+pub(crate) fn restore_refilled_preview_to_line(sw: &ScrolledWindow, line: i32, into: i32) {
     let Some(view) = sw.child().and_then(|c| c.downcast::<TextView>().ok()) else {
         return;
     };
@@ -519,8 +549,9 @@ pub(crate) fn restore_refilled_preview_to_line(sw: &ScrolledWindow, line: i32) {
         #[expect(clippy::disallowed_methods)] // deliberate raw call — see clippy.toml
         view.scroll_to_mark(&mark, 0.0, true, 0.0, 0.0);
     }
-    if line > 0 {
-        restore_textview_scroll_to_line_progressive(sw, &view, LineAnchor::line_start(line));
+    if line > 0 || into > 0 {
+        let at = LineAnchor::line_start(line);
+        restore_textview_scroll_to_line_progressive(sw, &view, at, into, Until::Settled);
     }
 }
 
@@ -550,7 +581,7 @@ pub(crate) fn far_restore_in_flight(view: &impl IsA<TextView>) -> Option<LineAnc
 /// second navigation, hence it is not one of the banned line seams.
 pub(crate) fn rejoin_far_restore(sw: &ScrolledWindow, target: LineAnchor) {
     if let Some(view) = sw.child().and_then(|c| c.downcast::<TextView>().ok()) {
-        restore_textview_scroll_to_line_progressive(sw, &view, target);
+        restore_textview_scroll_to_line_progressive(sw, &view, target, 0, Until::Placed);
     }
 }
 
@@ -625,6 +656,29 @@ impl LandingProbe {
     }
 }
 
+/// How long a progressive restore keeps hold of the viewport.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Until {
+    /// The line is at the top edge, as the heights known so far have it.
+    Placed,
+    /// Nothing has moved the page for a while (`farscroll::after_scroll_settles`); any move
+    /// before that is undone as it happens, before it is painted. For a refill the reader is
+    /// watching: text above the line that is measured later moves the page, and a scroll GTK
+    /// parked before the refill can still run. A restore that let go on being placed showed
+    /// a jump of up to three lines, and so did one that let go when the line heights were
+    /// first reported valid (MEASURED on macOS, GTK 4.24.1; TDD 2.26i).
+    Settled,
+}
+
+/// Whether something newer than a restore to `anchor` now decides where `view` is: the
+/// reader scrolled it (which moves no caret), or a navigation set another target.
+fn viewport_was_taken(view: &TextView, anchor: LineAnchor) -> bool {
+    use gtk::subclass::prelude::*;
+    view.downcast_ref::<CodePreviewView>().is_some_and(|cpv| {
+        cpv.imp().user_scrolling.get() || cpv.imp().restore_target.get() != Some(anchor)
+    })
+}
+
 /// Whether the progressive restore holding `mine` is still the newest one issued
 /// (`newest`). Split out so the rule is testable without a view.
 fn restore_is_current(mine: u64, newest: Option<u64>) -> bool {
@@ -632,11 +686,14 @@ fn restore_is_current(mine: u64, newest: Option<u64>) -> bool {
 }
 
 /// The progressive, `notify::upper`-driven far-restore core (see
-/// [`restore_preview_scroll_to_line_fresh`]).
+/// [`restore_preview_scroll_to_line_fresh`]). `into` is the depth in pixels into the line
+/// that goes at the top edge, bounded by the line's own height.
 fn restore_textview_scroll_to_line_progressive(
     sw: &ScrolledWindow,
     view: &TextView,
     at: LineAnchor,
+    into: i32,
+    until: Until,
 ) {
     let buffer = view.buffer();
     let target = at.line().clamp(0, (buffer.line_count() - 1).max(0));
@@ -686,8 +743,17 @@ fn restore_textview_scroll_to_line_progressive(
     #[cfg(all(test, feature = "gtk-integration-tests"))]
     let probe = LandingProbe::new(view);
     #[cfg(all(test, feature = "gtk-integration-tests"))]
-    let (probe_step, probe_apply, probe_notify, probe_idle) =
-        (probe.clone(), probe.clone(), probe.clone(), probe);
+    let (probe_step, probe_apply, probe_notify, probe_idle, probe_measured) = (
+        probe.clone(),
+        probe.clone(),
+        probe.clone(),
+        probe.clone(),
+        probe,
+    );
+    // Set once GTK has measured the whole document: only then does a position held back by
+    // a missing height mean the document really ends there (see `landed` below).
+    let measured = Rc::new(std::cell::Cell::new(false));
+    let measured_step = Rc::clone(&measured);
     let step = move || -> bool {
         let (Some(view), Some(sw)) = (view_weak.upgrade(), sw_weak.upgrade()) else {
             return true; // widget gone (a later reload replaced it) — stop
@@ -715,11 +781,21 @@ fn restore_textview_scroll_to_line_progressive(
         // In ADJUSTMENT space, which is buffer y plus the view's top margin: writing the
         // line's y itself parks it a margin below the top edge, one line into the
         // section above (`ViewportTopIter::value_for_top_y`).
-        let (y, _) = view.line_yrange(&iter);
+        let (y, height) = view.line_yrange(&iter);
+        let depth_fits = into < height.max(1);
+        let y = y + into.clamp(0, (height - 1).max(0));
         let value = ViewportTopIter::value_for_top_y(&view, y);
         crate::saferizer::scrollpos::jump(&vadj, value.clamp(0.0, max)); // NON-animating
         let (top, _) = view.line_at_y(ViewportTopIter::top_y_for_value(&view, vadj.value()));
-        let landed = top.line() == target || vadj.value() >= max;
+        // Held back at the end of the range, or by the line's own height, is an arrival
+        // only once those are real. Text not yet measured counts as no height, so after a
+        // refill the range can end short of the target and a deep line can look shallow;
+        // stopping there left the page up to 61 px off (TDD 2.26i, macOS).
+        let landed = if measured_step.get() {
+            top.line() == target || vadj.value() >= max
+        } else {
+            until == Until::Placed && top.line() == target && depth_fits
+        };
         #[cfg(all(test, feature = "gtk-integration-tests"))]
         probe_step.last_landed.set(landed);
         landed
@@ -735,7 +811,7 @@ fn restore_textview_scroll_to_line_progressive(
         if !restore_is_current(generation, FAR_RESTORE_GENERATION.get(&view)) {
             return true; // superseded — its successor owns the adjustment now
         }
-        if !place.still_holds(&view) {
+        if viewport_was_taken(&view, anchor) || !place.still_holds(&view) {
             FAR_RESTORE_IN_FLIGHT.set(&view, None);
             return true; // the reader has moved: the viewport is theirs now
         }
@@ -788,6 +864,50 @@ fn restore_textview_scroll_to_line_progressive(
         }
         #[cfg(all(test, feature = "gtk-integration-tests"))]
         probe_idle.part_done();
+    });
+
+    let vadj = sw.vadjustment();
+    if until == Until::Settled {
+        // Every other write to the position is undone in the emission that reports it. The
+        // write that undoes it reports itself too, hence the flag; it also ends a scroll
+        // animation in flight.
+        let writing = std::cell::Cell::new(false);
+        let apply_moved = Rc::clone(&apply);
+        let hold = vadj.connect_value_changed(move |_| {
+            if !writing.replace(true) {
+                apply_moved();
+                writing.set(false);
+            }
+        });
+        crate::farscroll::after_scroll_settles(view, move |view| {
+            measured.set(true);
+            apply();
+            vadj.disconnect(hold);
+            if let Some(hid) = handler.borrow_mut().take() {
+                vadj.disconnect(hid);
+                #[cfg(all(test, feature = "gtk-integration-tests"))]
+                probe_measured.part_done();
+            }
+            if restore_is_current(generation, FAR_RESTORE_GENERATION.get(view)) {
+                FAR_RESTORE_IN_FLIGHT.set(view, None);
+            }
+        });
+        return;
+    }
+    // The last word, for a restore still held back when the measuring ends. A settled one
+    // has disconnected its handler and is left alone.
+    crate::farscroll::after_line_heights_validated(view, move |_| {
+        measured.set(true);
+        if handler.borrow().is_none() {
+            return;
+        }
+        if apply() {
+            if let Some(hid) = handler.borrow_mut().take() {
+                vadj.disconnect(hid);
+                #[cfg(all(test, feature = "gtk-integration-tests"))]
+                probe_measured.part_done();
+            }
+        }
     });
 }
 

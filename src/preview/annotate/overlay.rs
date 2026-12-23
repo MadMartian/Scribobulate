@@ -912,6 +912,8 @@ pub(crate) fn wire_annotation_overlay(
         button.connect_clicked(move |_| show_entry(asked));
     }
 
+    wire_action_card_escape(overlay, view, &pop);
+
     // Escape on the entry bar, or its corner ×, dismisses it and returns focus to the
     // preview (an in-surface overlay child has no popover autohide, so this is wired
     // explicitly).
@@ -995,6 +997,17 @@ pub(crate) fn wire_annotation_overlay(
                 let Some(pop) = pop.upgrade() else { return };
                 let buf_sel = v.buffer().selection_bounds().filter(|(a, b)| a != b);
                 let cell_sel = selected_cell_label(&v);
+                // A selection the app put back is not one the reader made, so the raise
+                // it asked for is not owed (TDD 17.81).
+                let put_back =
+                    &gtk::subclass::prelude::ObjectSubclassIsExt::imp(&v).put_back_selection;
+                if put_back.get().is_some()
+                    && put_back.get() == buf_sel.as_ref().map(|(a, b)| (a.offset(), b.offset()))
+                {
+                    raise_owed.pay();
+                } else {
+                    put_back.set(None);
+                }
 
                 // Dismiss the card only when the user has selected something
                 // ELSE — and CHECK that, rather than infer it from "a selection signal
@@ -1405,6 +1418,46 @@ pub(crate) fn wire_annotation_overlay(
     // `schedule`) supersedes a poll.
 }
 
+/// The widget name of the controller [`wire_action_card_escape`] installs.
+const ACTION_CARD_ESCAPE_NAME: &str = "scrib-action-card-escape";
+
+/// Escape takes the action card down, as it does the editor's formatting bar (TDD 10.8):
+/// a [`FloatingCard`] has no popover's Escape of its own.
+///
+/// On `overlay`, because the focus is in the view, in one of its table cells, or on one of
+/// the card's own buttons, and all three are inside it. Bubble phase, so the comment entry
+/// and a marker's card answer first. It claims the key only when it closed something, so
+/// the next Escape still reaches the find bar's window-level handler.
+fn wire_action_card_escape(overlay: &gtk::Overlay, view: &CodePreviewView, pop: &FloatingCard) {
+    let key = gtk::EventControllerKey::new();
+    key.set_name(Some(ACTION_CARD_ESCAPE_NAME));
+    key.connect_key_pressed(glib::clone!(
+        #[weak]
+        view,
+        #[weak]
+        pop,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
+        move |_, keyval, _code, _mods| {
+            if keyval != gtk::gdk::Key::Escape || !pop.is_visible() {
+                return glib::Propagation::Proceed;
+            }
+            // Hiding the widget that holds the focus leaves GTK to pick a successor, so
+            // hand it back first. Focus in the text or a cell stays where it is.
+            let on_card = pop
+                .root()
+                .and_then(|r| r.focus())
+                .is_some_and(|f| f.is_ancestor(&pop));
+            pop.popdown();
+            if on_card {
+                view.grab_focus();
+            }
+            glib::Propagation::Stop
+        }
+    ));
+    overlay.add_controller(key);
+}
+
 /// Live-display tests for the comment card's dismissal contract. Need a real
 /// display and a real paint; run with `cargo test --features gtk-integration-tests`, under
 /// Xvfb if headless.
@@ -1425,6 +1478,9 @@ mod entryscroll_tests;
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod popover_tests;
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod escape_tests;
 
 /// The action card wired onto `view`, for tests.
 #[cfg(all(test, feature = "gtk-integration-tests"))]

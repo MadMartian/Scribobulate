@@ -29,12 +29,14 @@ const DOC: &str = "alpha█ and alpha█ then some words\n\n\
      ### Heading alpha█ here\n\n\
      > Quoted alpha█ here\n\n\
      Some `code alpha█ here` in a line\n\n\
+     Some ==marked alpha█ here== in a line\n\n\
+     Some {==noted alpha█ here==}{>>why<<} in a line\n\n\
      ```\nfenced alpha█ here\n```\n\n\
      <details open>\n<summary>Fold alpha█ here</summary>\n\nfolded words\n\n</details>\n\n\
      | Note alpha█ here |\n| --- |\n| Cell alpha█ here |\n| [alpha█ link](https://a.invalid) |\n\n\
      closing words\n";
 /// The matches in the order Find steps to them.
-const PLACES: [&str; 12] = [
+const PLACES: [&str; 14] = [
     "prose 1",
     "prose 2",
     "heading 1",
@@ -42,6 +44,8 @@ const PLACES: [&str; 12] = [
     "heading 3",
     "quote",
     "inline code",
+    "mark",
+    "annotation",
     "code block",
     "summary",
     "header cell",
@@ -49,9 +53,9 @@ const PLACES: [&str; 12] = [
     "link cell",
 ];
 const PROSE: usize = 1;
-const HEAD: usize = 9;
-const CELL: usize = 10;
-const LINK: usize = 11;
+const HEAD: usize = 11;
+const CELL: usize = 12;
+const LINK: usize = 13;
 
 /// Text on a match under the selection's tint: WCAG's floor for large text, as
 /// `preview::css` holds the prose beside it to more.

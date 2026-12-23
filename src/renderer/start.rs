@@ -31,7 +31,13 @@ impl Renderer {
         };
         match blockspacing::lead_in(kind, cx) {
             blockspacing::LeadIn::Nothing => {}
-            blockspacing::LeadIn::Newline => self.newline(),
+            // Taken, so that an empty item after the block does not spare the next one its
+            // own line too.
+            blockspacing::LeadIn::Newline => {
+                if self.inter.closed_line_end.take() != Some(self.end_offset()) {
+                    self.newline();
+                }
+            }
             blockspacing::LeadIn::BlockGap => self.block_sep(),
         }
     }
@@ -224,7 +230,10 @@ impl Renderer {
                     }
                 } else {
                     self.inter.link_start = Some((self.end_offset(), dest_url.to_string()));
-                    self.inter.inline_tags.push(crate::tags::TagName::Link);
+                    let on = self.run_surface();
+                    self.inter
+                        .inline_tags
+                        .push(crate::tags::TagName::Link { on });
                 }
             }
             Tag::Image { dest_url, .. } => {
@@ -478,6 +487,7 @@ impl Renderer {
             DetailsTag::DetailsClose => {
                 self.record_disclosure_extent();
                 if let Some(closed) = self.inter.disclosure_stack.pop() {
+                    self.inter.closed_line_end = closed.collapsed.then_some(closed.body_start);
                     cuts.closes(end, self.end_offset(), self.hidden_by());
                     // A region render ends here even when the event does not: what
                     // follows is the next block's, already in the live buffer.

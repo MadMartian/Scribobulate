@@ -2547,6 +2547,65 @@ mod gtk_integration_tests {
         );
     }
 
+    /// TDD 2.4a: what follows a closed disclosure in a list starts on the next line, as it
+    /// does after a paragraph; an empty item between keeps its own line.
+    ///
+    /// Mutation check: dropping `closed_line_end` leaves an empty line in the first three.
+    #[gtktest::test]
+    fn a_closed_disclosure_in_a_list_leaves_no_empty_line_after_it() {
+        const FOLD: &str = "- <details>\n  <summary>Sum</summary>\n\n  Body.\n\n  </details>\n";
+        for (rest, lines) in [
+            ("- two\n", 2),
+            ("\n  more\n", 2),
+            ("\n  - nested\n", 2),
+            ("-\n- three\n", 3),
+        ] {
+            let products = build_render_products(&format!("{FOLD}{rest}"), None, 1.0, false);
+            let text =
+                products
+                    .buf
+                    .slice(&products.buf.start_iter(), &products.buf.end_iter(), true);
+            assert_eq!(text.split('\n').count(), lines, "{rest:?}: {text:?}");
+        }
+    }
+
+    /// TDD 18.23: a link takes the ink of the surface it sits on where the theme's own
+    /// cannot be read there. Pixel Quest's is dark blue, for its pale page.
+    #[gtktest::test]
+    fn a_link_on_a_dark_heading_band_takes_the_headings_ink() {
+        let theme = crate::theme::Themes::builtin().resolve("pixelquest");
+        let md = "### A [link](https://a.invalid)\n\n> A [link](https://a.invalid)\n\n\
+                  A [link](https://a.invalid)\n";
+        let products = super::build_render_products_with_theme(
+            None,
+            md,
+            None,
+            1.0,
+            false,
+            theme.clone().into(),
+            &crate::fold::FoldState::default(),
+        );
+        let buf = &products.buf;
+        let mut inks = Vec::new();
+        let mut from = buf.start_iter();
+        while let Some((at, end)) = from.forward_search("link", gtk::TextSearchFlags::empty(), None)
+        {
+            let ink = at
+                .tags()
+                .iter()
+                .rev()
+                .find_map(|t| t.is_foreground_set().then(|| t.foreground_rgba()).flatten());
+            inks.push(ink);
+            from = end;
+        }
+        let want = [
+            theme.heading_colors[2],
+            theme.blockquote_fg,
+            theme.link_color,
+        ];
+        assert_eq!(inks, want);
+    }
+
     /// An annotation whose claim is (or covers) inline `code` stays VISIBLE. The
     /// `annotation-highlight` tag must be applied to the code text AND outrank the
     /// opaque `code-inline` background — GTK text-tag backgrounds don't composite
@@ -2995,9 +3054,9 @@ mod gtk_integration_tests {
         );
         assert_eq!(
             winning_tag(&products.buf, anchor, "foreground-set").as_deref(),
-            Some("link"),
-            "a link inside the quote keeps its OWN colour — if this says blockquote-ink, \
-             the ink tag was registered after `link` and now outranks it"
+            Some("link-quote"),
+            "a link's own tag decides its colour in a quote (`palette::LinkInks`) — if this \
+             says blockquote-ink, that tag was registered after it and now outranks it"
         );
     }
 

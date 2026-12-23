@@ -2,12 +2,12 @@
 #
 # Does this .app actually ship the notices for the runtime it redistributes? (TDD 26.6)
 #
-# FIVE CONDITIONS. The first two are about the SET — that it matches what is shipped, in
-# both directions — and the last three are about each row's text. They are separated
-# because they fail for different reasons and a reader needs to know which.
+# SIX CONDITIONS. The first two are about the SET — that it matches what is shipped, in
+# both directions — and the rest are about each row's text. They are separated because
+# they fail for different reasons and a reader needs to know which.
 #
-#   1. Every staged Mach-O maps to a row. An unattributed binary is the breach itself.
-#   2. Every row maps to a staged Mach-O. Attribution for something not shipped is not
+#   1. Every staged Mach-O and every bundled icon maps to a row. An unattributed binary is the breach itself.
+#   2. Every row maps to a staged Mach-O or icon. Attribution for something not shipped is not
 #      harmless: it is a false statement about the artefact, and it is how a manifest
 #      keeps a row after the binary behind it is dropped.
 #   3. Every row staged at least one file.
@@ -16,6 +16,10 @@
 #      gvsbuild ships share\doc directories for three projects that are present and empty.)
 #   5. Every row has at least one staged file containing a licence anchor, so what was
 #      shipped IS licence text rather than a README that mentions one.
+#   6. Where we ELECTED a licence (ELECTION.txt), or artwork carries its own (ARTWORK.txt), its `Licence text:` line names a file in
+#      that row's own folder, and the file is that licence at that version. Condition 5
+#      cannot see this: lzo shipped electing GPL-3.0 beside the GPL-2.0 text only, which
+#      satisfies "some licence is here".
 #
 # WHAT THIS GATE DOES NOT CHECK, AND WILL NOT: WHICH LICENCE COVERS WHICH BINARY. That is
 # a determination, it is not derivable, and the manifest marks every row
@@ -48,6 +52,50 @@ has_anchor() {
     return 1
 }
 
+# The phrases, one per line, that together identify the text of licence $1. Every one must
+# occur: a title alone does not tell GPL-2.0 from GPL-3.0. Fails for a licence it does not
+# know, so a new election is refused until its phrases are written here.
+elected_phrases() {
+    case "$1" in
+        GPL-3.0-or-later)  printf '%s\n' 'GNU GENERAL PUBLIC LICENSE' 'Version 3, 29 June 2007' ;;
+        LGPL-2.1-only|LGPL-2.1-or-later) printf '%s\n' 'GNU LESSER GENERAL PUBLIC LICENSE' 'Version 2.1, February 1999' ;;
+        FTL)               printf '%s\n' 'The FreeType Project LICENSE' '2006-Jan-27' ;;
+        CC-BY-SA-3.0)      printf '%s\n' 'Creative Commons Legal Code' 'Attribution-ShareAlike 3.0' ;;
+        *) return 1 ;;
+    esac
+}
+
+# Condition 6 for the notice named $2 in one row's folder $1. Prints what is wrong and returns 1, or returns 0.
+audit_election() {
+    local dir="$1" note="$2" row spdx text phrases phrase body
+    row="$(basename "$dir")"
+    spdx="$(sed -nE 's/^(Elected|Artwork) licence: ([^ ,]*).*/\2/p' "$dir/$note" 2>/dev/null)" || spdx=""
+    text="$(sed -n 's/^Licence text: \([^ ,]*\).*/\1/p' "$dir/$note" 2>/dev/null)" || text=""
+    if [ -z "$spdx" ] || [ -z "$text" ]; then
+        echo "   ELECTION     $row/$note is missing, or does not name a licence and its text"
+        return 1
+    fi
+    if ! phrases="$(elected_phrases "$spdx")"; then
+        echo "   ELECTION     $row elects $spdx, which this gate has no phrases for"
+        return 1
+    fi
+    case "$text" in */*)
+        echo "   ELECTION     $row names $text, which is not a file in its own folder"
+        return 1 ;;
+    esac
+    if [ ! -f "$dir/$text" ]; then
+        echo "   ELECTION     $row elects $spdx but its folder has no $text"
+        return 1
+    fi
+    body="$(cat "$dir/$text")"
+    while IFS= read -r phrase; do
+        case "$body" in *"$phrase"*) ;; *)
+            echo "   ELECTION     $row/$text is not the text of $spdx (no '$phrase')"
+            return 1 ;;
+        esac
+    done <<< "$phrases"
+}
+
 # formula_of, and Mach-O detection that fails closed (is_macho), each written once.
 # shellcheck source=rpath.sh
 . "$(dirname "${BASH_SOURCE[0]}")/rpath.sh"
@@ -69,7 +117,7 @@ audit_bundle() {
     # because the case harness redirects stderr.
     local app="$1"
     local manifest="$app/Contents/Resources/licenses/MANIFEST.tsv"
-    local problems=0 shipped="" name formula objs
+    local problems=0 shipped="" name formula objs icons
     if [ ! -f "$manifest" ]; then
         echo "   NO MANIFEST at $manifest"
         return 1
@@ -92,6 +140,14 @@ audit_bundle() {
         fi
     done <<< "$objs"
 
+    if ! icons="$(icon_formulae "$app" 2>/dev/null)"; then
+        echo "   UNMAPPABLE   a bundled icon has no Homebrew formula, or the icons could not be listed"
+        problems=$((problems + 1))
+    fi
+    for formula in $icons; do
+        case " $shipped " in *" $formula "*) ;; *) shipped="$shipped $formula" ;; esac
+    done
+
     # Condition 1 — every shipped formula has a row.
     for formula in $shipped; do
         if ! tail -n +2 "$manifest" | cut -f1 | grep -qx "$formula"; then
@@ -100,9 +156,9 @@ audit_bundle() {
         fi
     done
 
-    # Conditions 2-5, per row.
-    local row dir f ok
-    while IFS=$'\t' read -r row _spdx _det _files; do
+    # Conditions 2-6, per row.
+    local row files dir f ok note
+    while IFS=$'\t' read -r row _spdx _det files; do
         [ "$row" = "formula" ] && continue
         [ -n "$row" ] || continue
         dir="$app/Contents/Resources/licenses/$row"
@@ -132,6 +188,15 @@ audit_bundle() {
         done
         [ "$ok" -eq 0 ] || { echo "   NOT A LICENCE $row staged files, none containing a known licence anchor"
                              problems=$((problems + 1)); }
+
+        # Asked of the manifest as well as the folder, so a notice that was listed and then
+        # lost is a failure rather than a row with no election.
+        for note in ELECTION.txt ARTWORK.txt; do
+            case ",$files," in *",$note,"*) ok=0 ;; *) ok=1 ;; esac
+            if [ "$ok" -eq 0 ] || [ -f "$dir/$note" ]; then
+                audit_election "$dir" "$note" || problems=$((problems + 1))
+            fi
+        done
     done < "$manifest"
 
     return "$problems"
@@ -197,6 +262,49 @@ self_test() {
 
     mk no-manifest;         rm -f "$tmp/no-manifest/Contents/Resources/licenses/MANIFEST.tsv"
     check no-manifest fail
+
+    # CONDITION 6. `elect` gives the glib row an election of $2, whose text is said to be $3.
+    elect() {
+        printf 'Elected licence: %s, for the case\nLicence text: %s, in this folder\n' "$2" "$3" \
+            > "$tmp/$1/Contents/Resources/licenses/glib/ELECTION.txt"
+        sed -i '' 's/COPYING$/COPYING,ELECTION.txt/' "$tmp/$1/Contents/Resources/licenses/MANIFEST.tsv"
+    }
+    gpl2='GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n'
+    gpl3='GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n'
+    mk elected;             elect elected GPL-3.0-or-later COPYING.GPLv3
+    printf "$gpl3" > "$tmp/elected/Contents/Resources/licenses/glib/COPYING.GPLv3"
+    check elected ok
+    # The defect this condition exists for: GPL-3.0 elected, only GPL-2.0 in the folder.
+    mk elected-text-absent; elect elected-text-absent GPL-3.0-or-later COPYING.GPLv3
+    printf "$gpl2" > "$tmp/elected-text-absent/Contents/Resources/licenses/glib/COPYING"
+    check elected-text-absent fail
+    mk elected-wrong-text;  elect elected-wrong-text GPL-3.0-or-later COPYING
+    printf "$gpl2" > "$tmp/elected-wrong-text/Contents/Resources/licenses/glib/COPYING"
+    check elected-wrong-text fail
+    # The text exists, but in another component's folder.
+    mk elected-elsewhere;   elect elected-elsewhere GPL-3.0-or-later ../other/COPYING
+    mkdir -p "$tmp/elected-elsewhere/Contents/Resources/licenses/other"
+    printf "$gpl3" > "$tmp/elected-elsewhere/Contents/Resources/licenses/other/COPYING"
+    check elected-elsewhere fail
+    mk elected-unnamed;     elect elected-unnamed LGPL-2.1-or-later COPYING
+    sed -i '' '/^Licence text:/d' "$tmp/elected-unnamed/Contents/Resources/licenses/glib/ELECTION.txt"
+    check elected-unnamed fail
+    mk elected-unknown;     elect elected-unknown WTFPL COPYING
+    check elected-unknown fail
+    mk election-lost;       elect election-lost LGPL-2.1-or-later COPYING
+    rm "$tmp/election-lost/Contents/Resources/licenses/glib/ELECTION.txt"
+    check election-lost fail
+
+    # Bundled icons are attributed too: a theme with no row, and an icon nothing maps.
+    mk icon-unattributed
+    mkdir -p "$tmp/icon-unattributed/Contents/Resources/share/icons/hicolor"
+    cp /opt/homebrew/share/icons/hicolor/index.theme \
+        "$tmp/icon-unattributed/Contents/Resources/share/icons/hicolor/"
+    check icon-unattributed fail
+    mk icon-unmappable
+    mkdir -p "$tmp/icon-unmappable/Contents/Resources/share/icons/hicolor"
+    printf 'x\n' > "$tmp/icon-unmappable/Contents/Resources/share/icons/hicolor/zzz-nobody.svg"
+    check icon-unmappable fail
 
     # FAIL CLOSED on the Mach-O listing: a Frameworks/ with no Mach-O in it, and a `file`
     # that crashes, are each a bundle that was not read, never one with nothing to attribute.

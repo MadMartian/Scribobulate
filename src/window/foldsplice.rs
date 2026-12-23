@@ -17,8 +17,7 @@ use crate::preview::SpliceVerdict;
 /// Splice `key`'s fold into the active tab's preview, in place.
 ///
 /// Anything but [`SpliceVerdict::Spliced`] means the toggle was not spliced and the
-/// caller must fall back to [`super::rerender_preview_in_place`] with
-/// [`RenderShape::ChangedContent`]. The verdict distinguishes a refusal made before the
+/// caller must fall back to [`super::rerender_after_toggle`]. The verdict distinguishes a refusal made before the
 /// buffer was touched (the fallback merely makes the toggle visible) from a region write
 /// that failed after the delete (the fallback is what REPAIRS the pane) — see
 /// [`SpliceVerdict`].
@@ -65,16 +64,7 @@ pub(crate) fn splice_disclosure_in_place(
     // hold keeps the preview's settling writes from driving the editor as well, which
     // is the hazard the forced driver existed for. On release the editor follows the
     // preview once (`release_split_sync`).
-    let on_settled = if mode == ViewMode::Split {
-        st.scroll.driver.set(ScrollDriver::Preview);
-        let generation = super::scrollsync::hold_split_sync(&st);
-        let tab = st.id;
-        crate::preview::OnSettled::new(move || {
-            super::scrollsync::release_split_sync(tab, generation);
-        })
-    } else {
-        crate::preview::OnSettled::none()
-    };
+    let on_settled = hold_sync_until_settled(&st, mode);
 
     let verdict = crate::preview::splice_disclosure(
         &view,
@@ -90,4 +80,22 @@ pub(crate) fn splice_disclosure_in_place(
         key,
     );
     verdict
+}
+
+/// Hold the split sync, led by the preview, until the returned callback is dropped: the
+/// reader toggled in the preview, and its own restore is what keeps their place.
+/// Nothing to hold outside split mode.
+pub(super) fn hold_sync_until_settled(
+    st: &std::rc::Rc<TabState>,
+    mode: ViewMode,
+) -> crate::preview::OnSettled {
+    if mode != ViewMode::Split {
+        return crate::preview::OnSettled::none();
+    }
+    st.scroll.driver.set(ScrollDriver::Preview);
+    let generation = super::scrollsync::hold_split_sync(st);
+    let tab = st.id;
+    crate::preview::OnSettled::new(move || {
+        super::scrollsync::release_split_sync(tab, generation);
+    })
 }

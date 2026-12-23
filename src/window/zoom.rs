@@ -1,5 +1,7 @@
 //! Preview zoom: the discrete zoom ladder and the `win.zoom-*` action logic.
 
+use super::find::keepselection::AcrossFolds;
+use super::foldcarry::TextBefore;
 use super::*;
 const ZOOM_LADDER: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
@@ -247,7 +249,12 @@ pub(crate) fn rerender_preview_in_place(
             // `DocPosition` is already the project's answer to "where is the reader,
             // independent of the buffer they are reading it in".
             let pos = content_reading_position(window);
+            let view = get_preview_view(window).map(|v| v.upcast::<gtk::TextView>());
+            let selected = view.as_ref().and_then(AcrossFolds::capture);
             re_render_preview(&st, &preview_sw, mode, zoom, allow_unsafe);
+            if let (Some(view), Some(selected)) = (view, selected) {
+                selected.restore(&view);
+            }
             apply_content_reading_position(window, mode, pos, PreviewState::Refilled);
         }
     }
@@ -271,6 +278,48 @@ pub(crate) fn rerender_preview_in_place(
     //
     // Cheap to call unconditionally: it no-ops with the bar closed or the query empty, and
     // re-entry is impossible — nothing on the find refresh path re-renders.
+    super::refresh_preview_find_highlight(window);
+}
+
+/// Re-render the preview whole for a fold the reader toggled in it, which the splice
+/// refused, and leave everything above the block exactly where it was on the screen
+/// (TDD 2.26i). [`rerender_preview_in_place`] puts the reader's line flush at the top
+/// edge, which is right for a caller about to navigate and moves the page by up to a row
+/// for one who only clicked an arrow.
+pub(crate) fn rerender_after_toggle(window: &ApplicationWindow, mode: ViewMode) {
+    let Some(st) = winstate::state(window) else {
+        return;
+    };
+    let (Some(preview_sw), Some(view)) = (get_preview_sw(window), get_preview_view(window)) else {
+        return;
+    };
+    let pane = view.upcast_ref::<gtk::TextView>();
+    let buf = pane.buffer();
+    let top = crate::saferizer::viewport::ViewportTopIter::of(&view);
+    let into = pane.visible_rect().y() - pane.line_yrange(&top).0;
+    let top = top.offset();
+    let text = TextBefore::of(&buf);
+    let selected = AcrossFolds::capture(pane);
+
+    let zoom = st.chrome().zoom_level.get();
+    re_render_preview(&st, &preview_sw, mode, zoom, st.allow_unsafe_images.get());
+    // After the render, which names the editor as the pane that leads.
+    let on_settled = super::foldsplice::hold_sync_until_settled(&st, mode);
+    if let Some(selected) = selected {
+        selected.restore(pane);
+    }
+    let place = text.changed_into(&buf).carry(top);
+    let line = buf.iter_at_offset(place.at).line();
+    // A reader inside the block that closed goes to its summary line, whole.
+    let into = if place.kept { into } else { 0 };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a reading-position restore: a toggle's full re-render re-applies the reader's place and must not lead (Reading-Position Preservation CAM); the navigating route is panescroll::preview_to_line"
+    )]
+    crate::preview::restore_refilled_preview_to_line(&preview_sw, line, into);
+    // The place a hand-off wrote names lines of the render this replaced.
+    st.scroll.applied_reading.set(None);
+    crate::farscroll::after_scroll_settles(pane, move |_| drop(on_settled));
     super::refresh_preview_find_highlight(window);
 }
 

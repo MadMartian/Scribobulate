@@ -246,6 +246,42 @@ fn code_surface_css(p: &Palette, t: &Theme) -> String {
     css
 }
 
+/// A link's ink on every surface the page's cannot be read on, in the order
+/// [`code_surface_css`] gives and for the same reason. Once any surface changes it, each
+/// one that paints says its own, or a banded heading in a quote would take the quote's.
+fn link_surface_css(p: &Palette, t: &Theme) -> String {
+    use crate::palette::CodeSurface;
+    use crate::theme::HEADING_LEVELS;
+    let mut surfaces = Vec::new();
+    if t.blockquote_panel_decor().is_present() {
+        surfaces.push(("blockquote a".to_string(), CodeSurface::Quote));
+    }
+    for level in 0..HEADING_LEVELS {
+        if t.heading_band_decor(level).paints_a_surface() {
+            // `h6` rides h5's slot.
+            let h6 = if level == HEADING_LEVELS - 1 {
+                ", h6 a"
+            } else {
+                ""
+            };
+            let selector = format!("h{} a{h6}", level + 1);
+            surfaces.push((selector, CodeSurface::Heading(level)));
+        }
+    }
+    surfaces.push(("th a".to_string(), CodeSurface::TableHead));
+    let inks = |on: &CodeSurface| p.link_inks.instead_on(*on);
+    if !surfaces.iter().any(|(_, on)| inks(on).is_some()) {
+        return String::new();
+    }
+    surfaces
+        .iter()
+        .map(|(selector, on)| {
+            let ink = to_hex_rgba(inks(on).unwrap_or(p.link_fg));
+            format!("{selector} {{ color: {ink}; }}\n")
+        })
+        .collect()
+}
+
 /// Block-level constructs: code, quotes, the rule, and tables.
 fn block_rules(p: &Palette, t: &Theme, uris: &SpriteUris) -> String {
     let m = &t.metrics;
@@ -253,7 +289,7 @@ fn block_rules(p: &Palette, t: &Theme, uris: &SpriteUris) -> String {
     let _ = write!(
         css,
         "code {{ background: {code_inline}; border-radius: 3px; padding: 0.1em 0.3em; }}
-{code_surfaces}pre {{ background: {code_block}; padding: 0.6em 0.8em; overflow-x: auto; }}
+{code_surfaces}{link_surfaces}pre {{ background: {code_block}; padding: 0.6em 0.8em; overflow-x: auto; }}
 pre code {{ background: none; padding: 0; }}
 blockquote {{ border-left: {bar_w}px solid {bar}; margin-left: 0;
   padding-left: {bar_gap}px; }}
@@ -273,6 +309,7 @@ td.a-r, th.a-r {{ text-align: right; }}
         // equal-specificity selectors, and equal specificity is decided by source
         // order (`code_surface_css`; ScrAP-356).
         code_surfaces = code_surface_css(p, t),
+        link_surfaces = link_surface_css(p, t),
         code_block = to_hex_rgba(p.code_block_bg),
         bar = to_hex_rgba(p.blockquote_bar),
         bar_w = m.blockquote_bar_width,

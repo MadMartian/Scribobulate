@@ -514,6 +514,28 @@ pub(crate) fn theme_css(theme: &Theme, palette: &Palette) -> String {
              {link_line_style}{link_line_color} }}\n"
         ));
     }
+    // On a surface the link's colour cannot be read on, the ink of the text beside it.
+    // The header last: its fill covers the quote panel's.
+    use crate::palette::CodeSurface;
+    use crate::widgets::table::ON_QUOTE_PANEL;
+    for (on, selectors) in [
+        (
+            CodeSurface::Quote,
+            vec![format!("scribtable.{ON_QUOTE_PANEL} .cell link")],
+        ),
+        (
+            CodeSurface::TableHead,
+            vec![
+                "scribtable .cell-head link".to_string(),
+                format!("scribtable.{ON_QUOTE_PANEL} .cell-head link"),
+            ],
+        ),
+    ] {
+        if let Some(ink) = palette.link_inks.instead_on(on) {
+            let ink = to_hex_opaque(ink);
+            out.push_str(&format!("{} {{ color: {ink}; }}\n", selectors.join(", ")));
+        }
+    }
 
     // ── the horizontal rule ───────────────────────────────────────────────────
     //

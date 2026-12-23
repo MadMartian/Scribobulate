@@ -8,8 +8,8 @@
 # already tells the user the full notices are in the distribution — so the staging is what
 # makes that sentence true rather than a decoration on top of it.
 #
-# THE ROW SET IS DERIVED, THE DETERMINATION IS NOT. Every staged Mach-O is mapped back to
-# its formula through the Cellar, so the set cannot drift from what is shipped and nobody
+# THE ROW SET IS DERIVED, THE DETERMINATION IS NOT. Every staged Mach-O, and every bundled
+# icon, is mapped back to its formula through the Cellar, so the set cannot drift from what is shipped and nobody
 # maintains a list by hand. What is NOT derivable is which licence covers which binary,
 # and the SBOM data says so itself: a third of these formulae declare expressions like
 # `LGPL-2.1-only OR MPL-1.1` or `GPL-3.0-or-later AND LGPL-2.1-or-later`. An OR needs an
@@ -78,6 +78,16 @@ is_history() {
     esac
 }
 
+# The text of a licence we were offered and did not elect. Shipping it beside the elected
+# one would read as redistributing under either (packaging/windows/licenses/PROVENANCE.md
+# rules the same for cairo). $1 = formula, $2 = file name.
+is_declined() {
+    case "$1/$2" in
+        cairo/COPYING-MPL-1.1) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # formula_of, and Mach-O detection that fails closed (is_macho), each written once.
 # shellcheck source=rpath.sh
 . "$(dirname "${BASH_SOURCE[0]}")/rpath.sh"
@@ -99,25 +109,66 @@ election_for() {
     case "$1" in
         lzo) printf '%s\n' \
             "Elected licence: GPL-3.0-or-later" \
+            "Licence text: COPYING.GPLv3, in this folder. The COPYING beside it is the GPL-2.0 text upstream ships, whose 'or any later version' is what permits this election." \
             "Declared by upstream: GPL-2.0-or-later (no LGPL or permissive alternative)" \
             "Why: Scribobulate is Apache-2.0, which is compatible with GPL-3.0 and not with GPL-2.0. liblzo2 is loaded at every launch through Homebrew's libgtk-4 -> libcairo-script-interpreter -> liblzo2; nothing in Scribobulate calls it." \
             "Corresponding Source for lzo $2: https://www.oberhumer.com/opensource/lzo/download/lzo-$2.tar.gz (project page https://www.oberhumer.com/opensource/lzo/), built by Homebrew's formula https://github.com/Homebrew/homebrew-core/blob/HEAD/Formula/l/lzo.rb" ;;
         gettext) printf '%s\n' \
             "Elected licence: LGPL-2.1-or-later, for libintl" \
+            "Licence text: COPYING.LIB, in this folder" \
             "Declared by upstream: GPL-3.0-or-later AND LGPL-2.1-or-later" \
-            "Why: the bundle ships only gettext's runtime library, libintl, which upstream licenses under LGPL-2.1-or-later. The GPL-3.0 COPYING beside this file covers gettext's tools, none of which is shipped. The LGPL-2.1 text is COPYING.LIB." \
+            "Why: the bundle ships only gettext's runtime library, libintl, which upstream licenses under LGPL-2.1-or-later. The GPL-3.0 COPYING beside this file covers gettext's tools, none of which is shipped." \
             "Corresponding Source for gettext $2: https://ftp.gnu.org/pub/gnu/gettext/ (project page https://www.gnu.org/software/gettext/), built by Homebrew's formula https://github.com/Homebrew/homebrew-core/blob/HEAD/Formula/g/gettext.rb" ;;
+        cairo) printf '%s\n' \
+            "Elected licence: LGPL-2.1-only" \
+            "Licence text: COPYING-LGPL-2.1, in this folder" \
+            "Declared by upstream: a choice of LGPL-2.1 or MPL-1.1 (COPYING, beside this file)." \
+            "Why: the other copyleft libraries in this bundle are taken under the GNU licences, so this adds no second set of terms; the Windows bundle elects the same." \
+            "Corresponding Source for cairo $2: https://cairographics.org/releases/cairo-$2.tar.xz (project page https://cairographics.org/), built by Homebrew's formula https://github.com/Homebrew/homebrew-core/blob/HEAD/Formula/c/cairo.rb" ;;
+        freetype) printf '%s\n' \
+            "Elected licence: FTL (the FreeType License)" \
+            "Licence text: FTL.TXT, in this folder" \
+            "Declared by upstream: a choice of FTL or GPL-2.0-or-later (LICENSE.TXT, beside this file)" \
+            "Why: the FTL is the permissive one of the two, and the one the Windows bundle elects. The credit it asks for is in THIRD-PARTY-LICENSES.md." ;;
+        adwaita-icon-theme) printf '%s\n' \
+            "Elected licence: CC-BY-SA-3.0" \
+            "Licence text: CC-BY-SA-3.0.txt, in this folder" \
+            "Declared by upstream: a choice of LGPL-3.0 or CC-BY-SA-3.0 (COPYING, beside this file)" \
+            "Why: it is the licence written for artwork, and the one the Windows bundle elects. The icons are shipped unmodified." \
+            "Credit: Adwaita icon theme $2, by the GNOME Project, https://www.gnome.org (source https://gitlab.gnome.org/GNOME/adwaita-icon-theme)" ;;
         *) return 1 ;;
     esac
 }
 
-# The licence text an election names, where upstream's prefix does not carry it: gettext's
-# prefix holds only the GPL-3.0 of its tools. The text is the one the Windows bundle
-# already vendors for the same library (packaging/windows/licenses/PROVENANCE.md).
+# Artwork a formula ships under a licence of its own, which the texts at its prefix root do
+# not mention: GtkSourceView's completion icons are CC-BY-SA-3.0 while its COPYING is the
+# code's LGPL-2.1, and upstream installs no notice for them
+# (packaging/windows/licenses/gtksourceview-icons/CREDITS.txt). Written as ARTWORK.txt.
+# $1 and $2 as election_for.
+artwork_for() {
+    case "$1" in
+        gtksourceview5) printf '%s\n' \
+            "Artwork licence: CC-BY-SA-3.0, for the completion icons (lang-*-symbolic.svg and completion-*-symbolic.svg)" \
+            "Licence text: CC-BY-SA-3.0.txt, in this folder" \
+            "Credit: GtkSourceView $2 completion icons, by Christian Hergert (source https://gitlab.gnome.org/GNOME/gtksourceview)" \
+            "The icons are shipped unmodified." ;;
+        *) return 1 ;;
+    esac
+}
+
+# The licence text an election or artwork notice names, where upstream's prefix does not carry it: gettext's
+# holds only the GPL-3.0 of its tools, lzo's only the GPL-2.0, and freetype's only a
+# LICENSE.TXT that points at a docs/FTL.TXT Homebrew does not install. The gettext and
+# freetype texts are the ones the Windows bundle already vendors for the same libraries
+# (packaging/windows/licenses/PROVENANCE.md). licenses/COPYING.GPLv3 is
+# https://www.gnu.org/licenses/gpl-3.0.txt, unmodified.
 # $1 = formula. Prints a repo path; returns 1 for a formula that needs none.
 elected_text_for() {
     case "$1" in
         gettext) printf '%s\n' "$(dirname "${BASH_SOURCE[0]}")/../windows/licenses/gettext/COPYING.LIB" ;;
+        freetype) printf '%s\n' "$(dirname "${BASH_SOURCE[0]}")/../windows/licenses/freetype/FTL.TXT" ;;
+        lzo) printf '%s\n' "$(dirname "${BASH_SOURCE[0]}")/licenses/COPYING.GPLv3" ;;
+        adwaita-icon-theme|gtksourceview5) printf '%s\n' "$(dirname "${BASH_SOURCE[0]}")/../windows/licenses/gtksourceview-icons/CC-BY-SA-3.0.txt" ;;
         *) return 1 ;;
     esac
 }
@@ -128,6 +179,9 @@ count=0
 # status of whatever produced the list.
 objs="$(bundle_machos "$APP/Contents/Frameworks")" \
     || { echo "error: could not list the Mach-O files in $APP/Contents/Frameworks" >&2; exit 1; }
+icons="$(icon_formulae "$APP")" \
+    || { echo "error: could not attribute the icons in $APP" >&2; exit 1; }
+formulae=""
 while IFS= read -r obj; do
     [ -n "$obj" ] || continue
     name="$(basename "$obj")"
@@ -137,6 +191,11 @@ while IFS= read -r obj; do
         echo "       produce a manifest that silently omits one." >&2
         exit 1
     fi
+    formulae="$formulae$formula"$'\n'
+done <<< "$objs"
+
+while IFS= read -r formula; do
+    [ -n "$formula" ] || continue
     case " ${SEEN[*]-} " in *" $formula "*) continue ;; esac
     SEEN+=("$formula")
 
@@ -147,6 +206,7 @@ while IFS= read -r obj; do
         [ -f "$entry" ] || continue
         base="$(basename "$entry")"
         is_history "$base" && continue
+        is_declined "$formula" "$base" && continue
         [ "$(stat -f%z "$entry")" -le 1000000 ] || continue
         cp "$entry" "$DEST/$formula/$base"
         staged="${staged:+$staged,}$base"
@@ -158,6 +218,10 @@ while IFS= read -r obj; do
     if election="$(election_for "$formula" "$version")"; then
         printf '%s\n' "$election" > "$DEST/$formula/ELECTION.txt"
         staged="$staged,ELECTION.txt"
+    fi
+    if artwork="$(artwork_for "$formula" "$version")"; then
+        printf '%s\n' "$artwork" > "$DEST/$formula/ARTWORK.txt"
+        staged="$staged,ARTWORK.txt"
     fi
     if text="$(elected_text_for "$formula")"; then
         [ -f "$text" ] || { echo "error: $formula's elected licence text $text is missing" >&2; exit 1; }
@@ -180,6 +244,6 @@ print("NOT-IN-SBOM")' "$root/sbom.spdx.json" "$formula" 2>/dev/null || echo "NO-
 
     printf '%s\t%s\tNOT-GATE-ENFORCED\t%s\n' "$formula" "$spdx" "$staged" >> "$MANIFEST"
     count=$((count + 1))
-done <<< "$objs"
+done <<< "$formulae$icons"
 
 echo "   staged licence texts for $count formulae"

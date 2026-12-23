@@ -209,7 +209,9 @@ pub(crate) fn subscript(t: &Theme) -> Span {
 /// here because it reads the same three keys through the same grammar as its
 /// neighbours, and a second Pango link span written elsewhere would be this module's
 /// whole failure mode returning.
-pub(crate) fn link(t: &Theme) -> Span {
+///
+/// `ink` stands in for the theme's link colour where that cannot be read.
+pub(crate) fn link(t: &Theme, ink: Option<gtk::gdk::RGBA>) -> Span {
     let mut attrs = format!(" underline=\"{}\"", t.link_underline.pango_markup());
     if let Some(c) = t.link_underline_color {
         let _ = write!(
@@ -218,8 +220,8 @@ pub(crate) fn link(t: &Theme) -> Span {
             crate::palette::to_hex_rgba(c)
         );
     }
-    let colour = t
-        .link_color
+    let colour = ink
+        .or(t.link_color)
         .or(t.accent_color)
         .map(crate::palette::to_hex_rgba)
         .unwrap_or_default();
@@ -688,7 +690,7 @@ mod tests {
             ("strike", strike(t)),
             ("superscript", superscript(t)),
             ("subscript", subscript(t)),
-            ("link", link(t)),
+            ("link", link(t, None)),
         ]
     }
 

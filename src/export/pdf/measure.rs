@@ -14,7 +14,7 @@
 //! the decisions out is what made them answerable directly; splitting this out is what
 //! keeps them from drifting back in.
 
-use super::super::markup::{escape_pango, inline_markup};
+use super::super::markup::{escape_pango, inline_markup, RunInks};
 use super::super::paginate::Fragment;
 use super::super::{Block, ExportDoc, ImageRef, ImageSource, Inline, ListItem};
 use super::decide::{
@@ -55,6 +55,7 @@ pub(crate) fn lay_out(
         theme,
         task_boxes: TaskBoxRasters::for_theme(theme, paper.body_fg),
         chips: paper.code_chips,
+        link_inks: paper.link_inks,
         width_pt,
         max_height_pt: height_pt,
         lines: Vec::new(),
@@ -149,6 +150,7 @@ struct Layouter<'a> {
     /// export was prepared with — the same one the drawing pass inks from, handed in
     /// rather than re-derived so the two stages cannot answer differently.
     chips: crate::palette::CodeChips,
+    link_inks: crate::palette::LinkInks,
     width_pt: f64,
     /// The printable height of one page — an image is contained to it, so a tall one
     /// is scaled to fit rather than running off the bottom.
@@ -167,14 +169,17 @@ impl Layouter<'_> {
     /// The inline-code chip for a run at this position — the SAME precedence the
     /// preview's tag choice takes (`palette::surface_at`): a banded heading level wins
     /// over a quote it sits inside, and everything else is the page.
-    fn chip(
-        &self,
-        heading_level: Option<usize>,
-        quote: Option<&QuoteRef>,
-    ) -> Option<gtk::gdk::RGBA> {
+    fn inks(&self, heading_level: Option<usize>, quote: Option<&QuoteRef>) -> RunInks {
         let on =
             crate::palette::surface_at(self.theme, heading_level, usize::from(quote.is_some()));
-        self.chips.on(on.fill())
+        self.inks_on(on.fill())
+    }
+
+    fn inks_on(&self, on: crate::palette::CodeSurface) -> RunInks {
+        RunInks {
+            chip: self.chips.on(on),
+            link: self.link_inks.instead_on(on),
+        }
     }
 
     /// Build a Pango layout for this sink, from the four things that actually vary.
@@ -394,7 +399,7 @@ impl Layouter<'_> {
                         inlines,
                         doc,
                         self.theme,
-                        self.chip(Some(level_index), quote.as_ref())
+                        self.inks(Some(level_index), quote.as_ref())
                     )
                 );
                 // A heading keeps its first body line company where it can — the
@@ -471,7 +476,7 @@ impl Layouter<'_> {
                                 &run,
                                 doc,
                                 self.theme,
-                                self.chip(None, quote.as_ref()),
+                                self.inks(None, quote.as_ref()),
                             );
                             if !markup.trim().is_empty() {
                                 self.paragraph(
@@ -594,7 +599,7 @@ impl Layouter<'_> {
                 let (span_open, span_close) = super::super::markup::disclosure_span(self.theme);
                 let markup = format!(
                     "{span_open}<b>{}</b>{span_close}",
-                    inline_markup(summary, doc, self.theme, self.chip(None, quote.as_ref()))
+                    inline_markup(summary, doc, self.theme, self.inks(None, quote.as_ref()))
                 );
                 let first = self.lines.len();
                 self.paragraph(
@@ -728,7 +733,7 @@ impl Layouter<'_> {
             std::slice::from_ref(&Inline::Image(img.clone())),
             doc,
             self.theme,
-            self.chip(None, quote.as_ref()),
+            self.inks(None, quote.as_ref()),
         );
         self.paragraph(
             &markup,
@@ -889,7 +894,7 @@ impl Layouter<'_> {
                                 inlines,
                                 doc,
                                 self.theme,
-                                self.chip(None, quote.as_ref())
+                                self.inks(None, quote.as_ref())
                             )
                         );
                         self.paragraph(

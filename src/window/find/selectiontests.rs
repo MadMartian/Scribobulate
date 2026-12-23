@@ -318,3 +318,136 @@ fn closing_the_bar_returns_the_keyboard_to_the_preview() {
     assert_eq!(adj.value(), at, "the page did not move");
     assert_eq!(selection(&buf), Some((4, 24)));
 }
+
+/// Letting a captured passage go once its selection is gone leaves nothing to confine to,
+/// so the control goes unavailable with it; ticked again it would say "in selection" of a
+/// search of the whole document (TDD 11.16).
+///
+/// Mutation check: dropping the sensitivity update from the toggle's handler fails here.
+#[gtktest::test]
+fn letting_the_passage_go_with_nothing_selected_makes_the_control_unavailable() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for mode in ["edit", "preview"] {
+        let (win, buf) = window_in(&format!("letgo{mode}"), mode);
+        buf.select_range(&buf.iter_at_offset(4), &buf.iter_at_offset(24));
+        search(&win, "alpha");
+        until_readout(&win, "4 matches", "the count");
+        let name = super::super::findbar::FIND_IN_SELECTION;
+        toggle(&win, name, true);
+        buf.place_cursor(&buf.start_iter());
+        assert!(in_selection_available(&win), "{mode}: a passage is held");
+        toggle(&win, name, false);
+        assert!(!in_selection_available(&win), "{mode}");
+        // Still selected when it is let go: it can be taken again.
+        buf.select_range(&buf.iter_at_offset(4), &buf.iter_at_offset(24));
+        toggle(&win, name, true);
+        toggle(&win, name, false);
+        assert!(in_selection_available(&win), "{mode}: selected");
+    }
+}
+
+/// `flat` above a closed block, twice in its summary's reach (the label, then three times in
+/// the body), and below it.
+const FOLDED: &str = "Alpha flat one.\n\nBeta flat two.\n\n<details>\n\
+    <summary>A flat summary</summary>\n\nFirst flat, second flat, third flat here.\n\n\
+    </details>\n\nGamma flat after.\n";
+
+fn folded_window(suffix: &str) -> (ApplicationWindow, gtk::TextBuffer) {
+    let app = test_app(&format!(
+        "com.extollit.scribobulate.integrationtest.findfold{suffix}"
+    ));
+    let win = crate::window::new_window(&app, "IT-findfold", FOLDED, None);
+    crate::window::change_action_state(&win, "view-mode", &"preview".to_variant());
+    win.set_default_size(900, 600);
+    win.present();
+    let buf = crate::window::zoom::get_preview_view(&win)
+        .expect("a preview")
+        .buffer();
+    (win, buf)
+}
+
+/// What precedes the current match on its line, which names the match in the fixture.
+fn before_current(buf: &gtk::TextBuffer) -> String {
+    let (start, _) = current_match(buf).expect("a match is shown");
+    let end = buf.iter_at_offset(start);
+    let mut from = end;
+    from.set_line_offset(0);
+    buf.slice(&from, &end, true).into()
+}
+
+/// Every match is stepped to once a round, in the order it is read, in both directions,
+/// with the block closed when the round begins (TDD 11.10).
+///
+/// Mutation check: placing hidden matches at the summary line's start passes the label's
+/// match over going forward; resuming at the block's first match going back passes over
+/// "second" and "third".
+#[gtktest::test]
+fn stepping_through_a_closed_block_visits_every_match_in_order() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let order = [
+        "Alpha ",
+        "Beta ",
+        "A ",
+        "First ",
+        "First flat, second ",
+        "First flat, second flat, third ",
+        "Gamma ",
+    ];
+    for back in [false, true] {
+        let (win, buf) = folded_window(if back { "back" } else { "on" });
+        search(&win, "flat");
+        until_readout(&win, "7 matches", "the count");
+        let mut want: Vec<(usize, &str)> = order.iter().copied().enumerate().collect();
+        if back {
+            want.reverse();
+        }
+        for (place, words) in want {
+            act(&win, if back { "find-previous" } else { "find-next" });
+            until_readout(&win, &format!("{} of 7", place + 1), words);
+            let seen = before_current(&buf);
+            // The disclosure's own control is a character at the head of the summary line.
+            assert!(
+                seen.trim_start_matches('\u{FFFC}').trim_start() == words,
+                "match {}: {seen:?} against {words:?}",
+                place + 1
+            );
+        }
+    }
+}
+
+/// Stepping to a match inside a closed block opens it and leaves the reader's selection
+/// on the words they chose, above the block, below it and across it (TDD 11.24).
+///
+/// Mutation check: dropping `AcrossFolds` from the re-render fails every case.
+#[gtktest::test]
+fn opening_a_block_to_reach_a_match_keeps_the_selection() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for (case, from, to) in [
+        ("above", "Alpha", "Beta"),
+        ("below", "Gamma", "after"),
+        ("across", "Beta", "after"),
+    ] {
+        let (win, buf) = folded_window(case);
+        let at = |buf: &gtk::TextBuffer, words: &str| {
+            let found = buf
+                .start_iter()
+                .forward_search(words, gtk::TextSearchFlags::empty(), None)
+                .expect("in the fixture");
+            found.0
+        };
+        buf.select_range(&at(&buf, from), &at(&buf, to));
+        search(&win, "third");
+        until_readout(&win, "1 match", "the count");
+        // Lines, not words: a closed block shows the opening of its body as a preview.
+        let closed = buf.line_count();
+        act(&win, "find-next");
+        until_readout(&win, "1 of 1", "the match inside");
+        assert!(buf.line_count() > closed, "{case}: the block opened");
+        assert_eq!(
+            selection(&buf),
+            Some((at(&buf, from).offset(), at(&buf, to).offset())),
+            "{case}"
+        );
+        assert!(in_selection_available(&win), "{case}");
+    }
+}

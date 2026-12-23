@@ -213,6 +213,10 @@ mod imp {
         /// zoom re-anchors to where the user actually left off rather than a live,
         /// mid-scroll-animation value (GTK4Rs/AP-14).
         pub(crate) user_scrolling: Cell<bool>,
+        /// The selection the app last put back, as sorted buffer offsets: one the reader
+        /// did not make, so it raises no Annotate pop-up (TDD 17.81). Cleared once the
+        /// selection is another.
+        pub(crate) put_back_selection: Cell<Option<(i32, i32)>>,
         /// CriticMarkup comment markers drawn in the right margin.
         pub(crate) markers: RefCell<Vec<MarkerData>>,
         /// List-item markers drawn in the LEFT gutter — a
@@ -431,6 +435,7 @@ mod imp {
                 restore_target_char_unread: Cell::new(false),
                 reading_char_read_queued: Cell::new(false),
                 user_scrolling: Cell::new(false),
+                put_back_selection: Cell::new(None),
                 markers: RefCell::new(Vec::new()),
                 list_markers: RefCell::new(Vec::new()),
                 gutter_zoom: Cell::new(1.0),

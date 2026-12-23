@@ -80,10 +80,10 @@ which component, and this table deliberately does not restate its `Match` patter
 | `pango` | Pango | 1.58.2 | LGPL-2.0-or-later | Yes — §4 |
 | `librsvg` | librsvg | 2.63.2 | LGPL-2.1-or-later | Yes — §4, **and its `Cargo.lock`**; see below |
 | `librsvg-rust` | librsvg's static Rust graph | (with librsvg 2.63.2) | includes MPL-2.0 | Yes, but under **MPL-2.0 §3.2**, not §4; see below |
-| `cairo` | cairo | 1.18.6 | LGPL-2.1-only **OR** MPL-1.1 | Yes either way — §4 on one limb, MPL-1.1 §3.2 on the other. **Election unmade** |
+| `cairo` | cairo | 1.18.6 | LGPL-2.1-only (elected; offered as LGPL-2.1-only OR MPL-1.1) | Yes — §4 |
 | `fribidi` | GNU FriBidi | 1.0.17 | LGPL-2.1-or-later | Yes — §4 |
 | `gettext-runtime` | GNU gettext (`intl.dll`, libintl) | 0.21 | LGPL-2.1-or-later | Yes — §4. The **runtime**, LGPL-2.1; not the GPL-3.0 tools |
-| `adwaita-icon-theme` | adwaita-icon-theme | 51.0 | CC-BY-SA-3.0 **OR** LGPL-3.0-or-later | **Depends on the election** — none under CC-BY-SA, §4 under LGPL. **Election unmade** |
+| `adwaita-icon-theme` | adwaita-icon-theme | 51.0 | CC-BY-SA-3.0 (elected; offered as CC-BY-SA-3.0 OR LGPL-3.0-or-later) | **No.** CC-BY-SA-3.0 carries no source duty |
 | `hicolor-icon-theme` | hicolor-icon-theme | 0.18 | GPL-2.0-or-later | **No.** Ruled: `index.theme` is plain text shipped verbatim, so it is already its own source and falls under §1, not §3. Nothing to publish |
 
 Every other row is permissive or proprietary and owes notice only, which
@@ -117,28 +117,16 @@ satisfied by librsvg's own tarball — that tarball does not vendor its dependen
 sources come from crates.io at the versions the lockfile pins, which is the second reason
 the lockfile is load-bearing rather than a courtesy.
 
-## Two elections that are unmade, and one of them changes this table
+## Two elections, both made
 
-The FreeType row established the rule: **a dual licence is an election the redistributor
-makes, and the failure mode is not making it** — whichever text happens to get vendored
-becomes the answer by accident. Two rows are currently in exactly the state FreeType was
-ruled out of.
+A dual licence is an election the redistributor makes. Two components here are offered that
+way, and `PROVENANCE.md` § "The two licence ELECTIONS, ruled and recorded" holds both rulings
+and their reasons. What each means for source:
 
-- **cairo.** `licenses.psd1` records `LGPL-2.1-only OR MPL-1.1`, and we vendor **both**
-  texts (`cairo/COPYING-LGPL-2.1` and `cairo/COPYING-MPL-1.1`), which states that we
-  redistribute under either. The prefix's own `share/doc/cairo/COPYING` is cairo's summary
-  of the dual offer, not a licence, so it makes no election for us. **The source duty is
-  unaffected** — both limbs owe source — so this does not block the table, only the texts.
-- **adwaita-icon-theme.** `CC-BY-SA-3.0 OR LGPL-3.0-or-later`, and **the election has
-  already been made by accident**: the prefix installs only `COPYING_CCBYSA3` (measured —
-  it is the sole file in `share/doc/adwaita-icon-theme/`), so the row cites it and that is
-  the only text that ships. **This one does change the duty.** Under CC-BY-SA-3.0 no source
-  is owed; under LGPL-3.0-or-later it is. The table above reads "depends on the election"
-  rather than resolving it, because resolving it by pointing at which file upstream happened
-  to install is the precise mechanism the FreeType ruling forbids.
-
-Ratify both in `PROVENANCE.md` beside the files, the way FreeType's was — not here, and not
-by inference from what is present.
+- **cairo: LGPL-2.1-only.** Source is owed under §4, like every other LGPL row. Only
+  `cairo/COPYING-LGPL-2.1` is vendored beside cairo's own summary; the MPL-1.1 text was
+  removed, because shipping both would say we redistribute under either.
+- **adwaita-icon-theme: CC-BY-SA-3.0.** No source is owed.
 
 ## THE UPSTREAM TARBALL IS NOT THE CORRESPONDING SOURCE FOR THREE OF THESE
 
@@ -180,8 +168,8 @@ and still discharges nothing.
 
 The route is chosen — designated place, same page as the installer — but not built.
 
-**The tarballs are 83 MB in total**, measured on the dev box (`C:\gtk-build\src\`): the nine
-LGPL components come to 79 MB, adwaita adds 4.3 MB if its election lands on LGPL. That is
+**The tarballs are 79 MB in total**, measured on the dev box (`C:\gtk-build\src\`) over the
+nine LGPL components; adwaita owes none, by its election. That is
 small against GitHub's 2 GB per-asset limit, so size is not an argument for the fragile
 alternative of publishing upstream URLs and relying on them staying reachable — which §4's
 "from the same place" wording does not obviously permit anyway.

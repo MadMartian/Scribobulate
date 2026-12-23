@@ -380,14 +380,16 @@ enum PreviewHit {
     ///
     /// It is a hit rather than an absence because the alternative is the failure TDD
     /// 11.8 calls worse than not acting — reporting "no matches" for text that is
-    /// plainly in the document. It sorts at the block's summary line, which is where
-    /// the reader can see the block and the only position it owns.
+    /// plainly in the document. It sorts just past the summary's label, where the body
+    /// begins once it is open: at the line's START it came before a match in the label
+    /// itself, so Next opened the block and passed that match over.
     Hidden {
         summary_off: i32,
-        /// Where a search RESUMING inside this block, once it is expanded, must start —
-        /// just past the summary label. See `CollapsedBlock::resume_offset`; passing
-        /// `summary_off` instead re-matched the summary's own text and landed the
-        /// reader back on the line they were already on (F-AP-B-104).
+        /// Its place in document order, and where a search RESUMING inside this block,
+        /// once it is expanded, must start — just past the summary label. See
+        /// `CollapsedBlock::resume_offset`; passing `summary_off` instead re-matched the
+        /// summary's own text and landed the reader back on the line they were already
+        /// on (F-AP-B-104).
         resume_off: i32,
         key: crate::fold::FoldKey,
     },
@@ -496,7 +498,7 @@ fn build_preview_hits(
             };
             for _ in 0..plan::hidden_match_count(hidden, matcher) {
                 keyed.push((
-                    block.summary_offset,
+                    block.resume_offset,
                     seq,
                     PreviewHit::Hidden {
                         summary_off: block.summary_offset,
@@ -1233,7 +1235,7 @@ fn preview_find_step(
         }
     };
     if let Some(landing) = landing {
-        follow_landing(window, &st, view, landing, departure, text);
+        follow_landing(window, &st, view, landing, departure, text, dir);
     }
 }
 
@@ -1265,18 +1267,45 @@ fn follow_landing(
     landing: Landing,
     departure: super::FindDeparture,
     text: &str,
+    dir: SearchDir,
 ) {
     match landing {
         Landing::Arrived(Some(at)) => {
             super::record_find_match_in_preview(window, st, departure, at);
         }
         Landing::Arrived(None) => {}
-        Landing::Hidden(hidden) => reveal_and_resume(window, st, view, hidden, text, departure),
+        Landing::Hidden(hidden) => {
+            reveal_and_resume(window, st, view, hidden, text, departure, dir)
+        }
     }
 }
 
-/// After a collapsed block has been expanded for find, land on the first match at or
-/// after `min_off` and mark it as the current one.
+/// Where a search picks up once the collapsed block it reached is open.
+#[derive(Clone, Copy)]
+enum Resume {
+    /// Going forward: the first match at or after this buffer char offset, just past the
+    /// block's summary label, which the expansion does not move.
+    FirstFrom(i32),
+    /// Going back: the last match before the text that follows the block, counted from
+    /// the END of the buffer, since the expansion moves everything below the block and
+    /// nothing below it changes.
+    LastBeforeTail(i32),
+}
+
+impl Resume {
+    /// The hit in `hits` to land on, in a buffer of `chars` characters.
+    fn pick(self, hits: &[PreviewHit], chars: i32) -> Option<usize> {
+        match self {
+            Self::FirstFrom(min) => hits.iter().position(|h| preview_hit_position(h) >= min),
+            Self::LastBeforeTail(tail) => hits
+                .iter()
+                .rposition(|h| preview_hit_position(h) < chars - tail),
+        }
+    }
+}
+
+/// After a collapsed block has been expanded for find, land on the match `resume` names
+/// and mark it as the current one.
 ///
 /// **Re-entrant on purpose.** A disclosure nested inside a collapsed one renders
 /// nothing at all, so expanding the outer block reveals the inner block's summary and
@@ -1285,14 +1314,14 @@ fn follow_landing(
 /// pass expands a block that was collapsed and so strictly reduces how many collapsed
 /// ancestors stand between the reader and the match.
 ///
-/// `min_off` is the expanded block's summary line, whose offset the expansion does not
-/// move — everything above it is unchanged — so "the first hit at or after it" is the
-/// first match inside the block that just opened.
-fn select_preview_hit_at_or_after(
+/// The direction is carried because the block can hold several matches: stepping back
+/// into it must arrive at the last of them, or the others are passed over.
+fn resume_in_revealed_block(
     window: &ApplicationWindow,
-    min_off: i32,
+    resume: Resume,
     text: &str,
     departure: super::FindDeparture,
+    dir: SearchDir,
 ) {
     let FindTarget::Preview(view) = find_target(window) else {
         // The re-render is asynchronous, so the mode may have changed under it. Not an
@@ -1317,10 +1346,10 @@ fn select_preview_hit_at_or_after(
             // had already stepped through, arriving as though it were the next result. The
             // block IS open now, so the reader can see what is in it; leave the current hit
             // and the count where they are rather than redirecting.
-            let Some(idx) = hits.iter().position(|h| preview_hit_position(h) >= min_off) else {
+            let Some(idx) = resume.pick(hits, view.buffer().char_count()) else {
                 log::debug!(
-                    "preview find: the expanded block at offset {min_off} produced no match at \
-                 or after it; leaving the current hit where it is"
+                    "preview find: the expanded block produced no match where the search \
+                 resumes; leaving the current hit where it is"
                 );
                 return None;
             };
@@ -1333,7 +1362,7 @@ fn select_preview_hit_at_or_after(
     let Some(landing) = reveal.ok().flatten() else {
         return;
     };
-    follow_landing(window, &st, &view, landing, departure, text);
+    follow_landing(window, &st, &view, landing, departure, text, dir);
 }
 
 /// Mark `hits[idx]` (0-based) as the current match — highlights, scroll, cursor and
@@ -1350,7 +1379,7 @@ fn select_preview_hit_at_or_after(
 ///
 /// The ONE definition of "arrive at a match", shared by the entry path
 /// ([`preview_find_step`]) and its recursive resume
-/// ([`select_preview_hit_at_or_after`]) — which differ only in how `idx` is chosen.
+/// ([`resume_in_revealed_block`]) — which differ only in how `idx` is chosen.
 /// Two copies meant a fix applied to the entry path showed up as correct until the
 /// *second* hit inside a nested collapsed block, which is exactly the case TDD 2.26g
 /// added.
@@ -1656,14 +1685,27 @@ fn reveal_and_resume(
     }: HiddenHit,
     text: &str,
     departure: super::FindDeparture,
+    dir: SearchDir,
 ) {
     // Scroll to the LINE, resume from past its LABEL — two offsets because they answer
     // two questions. The reader is shown the block; the search starts below the text
     // they were already on (F-AP-B-104). The preview leads, as for any hit.
     super::panescroll::preview_to_offset(st, view, summary_off);
+    let resume = match dir {
+        SearchDir::Forward => Resume::FirstFrom(resume_off),
+        SearchDir::Backward => {
+            // The summary line's end: a closed block is that one line.
+            let buf = view.buffer();
+            let mut end = buf.iter_at_offset(resume_off);
+            if !end.ends_line() {
+                end.forward_to_line_end();
+            }
+            Resume::LastBeforeTail(buf.char_count() - end.offset())
+        }
+    };
     let text = text.to_string();
     super::foldreveal::reveal_folds(window, &[key], move |window, _tab| {
-        select_preview_hit_at_or_after(window, resume_off, &text, departure);
+        resume_in_revealed_block(window, resume, &text, departure, dir);
     });
 }
 
@@ -1737,7 +1779,7 @@ fn preview_hit_position(hit: &PreviewHit) -> i32 {
     match hit {
         PreviewHit::Body { start, .. } => *start,
         PreviewHit::Cell { anchor_off, .. } => *anchor_off,
-        PreviewHit::Hidden { summary_off, .. } => *summary_off,
+        PreviewHit::Hidden { resume_off, .. } => *resume_off,
     }
 }
 /// Advance to the next or previous match. Dispatches to the preview-buffer path in
@@ -3323,7 +3365,7 @@ mod gtk_integration_tests {
 
     /// **F-AP-B-104: the resume must start BELOW the summary's own text.**
     ///
-    /// `select_preview_hit_at_or_after` was handed the summary line's START, and "at or
+    /// The resume was handed the summary line's START, and "at or
     /// after" includes the summary's own hit — so a query that occurs in the label as
     /// well as in the hidden body expanded the block and then landed the reader back on
     /// the line they were already on, reported as the next result.
