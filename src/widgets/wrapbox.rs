@@ -7,9 +7,8 @@
 //! across every line it lays out, so a later row whose items differ in size
 //! from the row(s) that set that grid gets offset/padded rather than packed
 //! tightly left — reported as odd gaps opening up on the left of a wrapped
-//! row. This widget does the placement itself with a plain greedy
-//! left-to-right, top-to-bottom bin-pack (no shared grid, no per-line
-//! justification), so there is nothing to misalign: `size_allocate` runs the
+//! row. This widget does the placement itself, left to right and top to bottom
+//! (no shared grid, no per-line justification), so there is nothing to misalign: `size_allocate` runs the
 //! exact same arithmetic `measure` used to decide the required height, so the
 //! two can never disagree.
 //!
@@ -17,9 +16,15 @@
 //! child that would overflow the current row moves whole to the next one,
 //! never squeezed to fit. Invisible children (`set_visible(false)`) are
 //! skipped entirely and take no space, exactly like a plain `GtkBox`, so
-//! hiding a toolbar section still costs it nothing here. A popover parented here
-//! (the toolbar's right-click menu) is skipped the same way — it is drawn on its own
-//! surface — and is presented on each allocation so it follows the bar.
+//! hiding a toolbar section still costs it nothing here.
+//! A popover parented here (the toolbar's right-click menu) is skipped the same way: it
+//! is drawn on its own surface, and is presented on each allocation so it follows the bar.
+//!
+//! Where a row ENDS is chosen for the least total height, and only then for the fullest
+//! first row (`row_ends`). Children of one height come out exactly as filling each row in
+//! turn would place them. Children of different heights do not: filling each row in turn
+//! can part two tall children that a narrower box puts side by side, so the wider box needs
+//! MORE height. The find bar did that, and GTK 4.24 warns about any widget that does.
 //!
 //! A child SHORTER than its row is placed by its own `valign`: `Start` at the
 //! row's top, `End` at its bottom, and anything else — including GTK's default
@@ -165,8 +170,8 @@ mod imp {
     }
 
     /// The narrowest width in `widest..=one_row` at which [`pack`] fits in `height`, or
-    /// `one_row` when even a single row does not. Fewer rows never need more height, so
-    /// the fit only improves with width and a binary search finds the edge.
+    /// `one_row` when even a single row does not. [`row_ends`] never needs more height for
+    /// more width, so a binary search finds the edge.
     fn narrowest_fitting(
         children: &[gtk::Widget],
         height: i32,
@@ -191,10 +196,57 @@ mod imp {
         wide_enough
     }
 
-    /// Greedy left-to-right, top-to-bottom pack at `avail_width`: place each
-    /// child at its natural size, starting a new row whenever the next child
-    /// would overflow. Returns each child's allocation (parallel to `children`)
-    /// and the total height used.
+    /// Where each row ends — the index after its last child — for children of `sizes`
+    /// (width, height) in a box `avail` wide: the breaks with the least total height, and
+    /// among those the fullest first row, then the fullest second, and so on. A child wider
+    /// than the box gets a row to itself.
+    ///
+    /// Every set of breaks that fits a width fits a wider one too, so the least height never
+    /// grows with width. That is what makes the box's two measures agree.
+    pub(super) fn row_ends(
+        sizes: &[(i32, i32)],
+        avail: i32,
+        col_spacing: i32,
+        row_spacing: i32,
+    ) -> Vec<usize> {
+        let n = sizes.len();
+        // For the children from `i` on: their least height, and where their first row ends.
+        let mut best = vec![(0, n); n + 1];
+        for i in (0..n).rev() {
+            let (mut x, mut row_h) = (0, 0);
+            let mut chosen: Option<(i32, usize)> = None;
+            for (k, &(w, h)) in sizes.iter().enumerate().skip(i) {
+                let end = if x == 0 { w } else { x + col_spacing + w };
+                if x > 0 && end > avail {
+                    break;
+                }
+                x = end;
+                row_h = row_h.max(h);
+                let below = if k + 1 < n {
+                    row_spacing + best[k + 1].0
+                } else {
+                    0
+                };
+                let total = row_h + below;
+                // `<=`: on a tie the later break, which is the fuller row.
+                if chosen.is_none_or(|(least, _)| total <= least) {
+                    chosen = Some((total, k + 1));
+                }
+            }
+            best[i] = chosen.unwrap_or((0, n));
+        }
+        let mut ends = Vec::new();
+        let mut at = 0;
+        while at < n {
+            at = best[at].1;
+            ends.push(at);
+        }
+        ends
+    }
+
+    /// Place every child at its natural size in the rows [`row_ends`] chooses for
+    /// `avail_width`. Returns each child's allocation (parallel to `children`) and the
+    /// total height used.
     ///
     /// The one seam `measure(Vertical, for_size)` and `size_allocate` share, so
     /// the height `measure` promises and the rows `size_allocate` actually lays
@@ -205,15 +257,6 @@ mod imp {
         col_spacing: i32,
         row_spacing: i32,
     ) -> (Vec<gdk::Rectangle>, i32) {
-        let mut rects: Vec<gdk::Rectangle> = Vec::with_capacity(children.len());
-        let mut x = 0;
-        let mut y = 0;
-        let mut row_h = 0;
-        // Where the row being built starts in `rects`. A row's height is only
-        // known once the row is closed, so the centring is applied then rather
-        // than as each child is placed.
-        let mut row_start = 0usize;
-
         // Place each child of a finished row within the row's height, by its own
         // `valign`. A child exactly as tall as its row does not move whatever it
         // asks for, which is every child of a row of uniform buttons.
@@ -232,24 +275,32 @@ mod imp {
             }
         }
 
-        for child in children {
-            let (_, nat_w, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
-            let (_, nat_h, _, _) = child.measure(gtk::Orientation::Vertical, -1);
-            let would_overflow = x > 0 && x + col_spacing + nat_w > avail_width;
-            if would_overflow {
-                place_row(&mut rects[row_start..], &children[row_start..], row_h);
-                y += row_h + row_spacing;
-                x = 0;
-                row_h = 0;
-                row_start = rects.len();
+        let sizes: Vec<(i32, i32)> = children
+            .iter()
+            .map(|child| {
+                (
+                    child.measure(gtk::Orientation::Horizontal, -1).1,
+                    child.measure(gtk::Orientation::Vertical, -1).1,
+                )
+            })
+            .collect();
+        let mut rects: Vec<gdk::Rectangle> = Vec::with_capacity(children.len());
+        let mut total_h = 0;
+        let mut start = 0;
+        for end in row_ends(&sizes, avail_width, col_spacing, row_spacing) {
+            let y = if start == 0 { 0 } else { total_h + row_spacing };
+            let (mut x, mut row_h) = (0, 0);
+            for &(w, h) in &sizes[start..end] {
+                let cx = if x == 0 { 0 } else { x + col_spacing };
+                rects.push(gdk::Rectangle::new(cx, y, w, h));
+                x = cx + w;
+                row_h = row_h.max(h);
             }
-            let cx = if x == 0 { 0 } else { x + col_spacing };
-            rects.push(gdk::Rectangle::new(cx, y, nat_w, nat_h));
-            x = cx + nat_w;
-            row_h = row_h.max(nat_h);
+            // Only now is the row's height known.
+            place_row(&mut rects[start..], &children[start..end], row_h);
+            total_h = y + row_h;
+            start = end;
         }
-        place_row(&mut rects[row_start..], &children[row_start..], row_h);
-        let total_h = if rects.is_empty() { 0 } else { y + row_h };
         (rects, total_h)
     }
 }
@@ -273,6 +324,57 @@ impl ToolbarWrapBox {
     /// (this widget has no layout manager of its own; see `imp::dispose`).
     pub(crate) fn append(&self, child: &impl IsA<gtk::Widget>) {
         child.set_parent(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::imp::row_ends;
+
+    /// The height of the rows `ends` makes of `sizes`.
+    fn height(sizes: &[(i32, i32)], ends: &[usize], row_spacing: i32) -> i32 {
+        let mut start = 0;
+        let rows = ends.iter().map(|&end| {
+            let tallest = sizes[start..end].iter().map(|s| s.1).max().unwrap_or(0);
+            start = end;
+            tallest
+        });
+        rows.sum::<i32>() + row_spacing * (ends.len() as i32 - 1).max(0)
+    }
+
+    /// Two tall children after a short one: side by side in 100, and kept side by side in
+    /// 120, where filling the first row would part them.
+    #[test]
+    fn a_wider_box_does_not_part_two_tall_children() {
+        let sizes = [(60, 10), (50, 50), (50, 40)];
+        assert_eq!(row_ends(&sizes, 100, 0, 0), [1, 3]);
+        assert_eq!(row_ends(&sizes, 120, 0, 0), [1, 3]);
+        assert_eq!(row_ends(&sizes, 160, 0, 0), [3]);
+    }
+
+    #[test]
+    fn more_width_never_needs_more_height() {
+        let sizes = [(60, 10), (20, 12), (50, 50), (35, 40), (90, 10), (5, 30)];
+        let at = |w| height(&sizes, &row_ends(&sizes, w, 4, 4), 4);
+        for w in 1..300 {
+            assert!(
+                at(w + 1) <= at(w),
+                "{} at {w}, {} one wider",
+                at(w),
+                at(w + 1)
+            );
+        }
+    }
+
+    /// Children of one height are packed as they always were: each row filled in turn.
+    #[test]
+    fn children_of_one_height_fill_each_row_in_turn() {
+        let sizes = [(30, 10), (40, 10), (20, 10), (50, 10), (10, 10)];
+        assert_eq!(row_ends(&sizes, 80, 4, 0), [2, 4, 5]);
+        assert_eq!(row_ends(&sizes, 500, 4, 0), [5]);
+        // One wider than the box still gets a row.
+        assert_eq!(row_ends(&sizes, 25, 4, 0), [1, 2, 3, 4, 5]);
+        assert!(row_ends(&[], 80, 4, 0).is_empty());
     }
 }
 
@@ -366,6 +468,36 @@ mod gtk_integration_tests {
             min_w, widest,
             "room for every row needs only the widest child"
         );
+    }
+
+    /// **The same with children of different heights, at every width.** The find bar's
+    /// shape: a short field, then a tall block and a fairly tall one. Filling each row in
+    /// turn parts the two tall ones as the box widens, so it needed more height at some
+    /// widths than at narrower ones, and GTK 4.24 warned ("Widget reports min width of 335
+    /// for height of 124, but min height of 158 for width of 580").
+    #[gtktest::test]
+    fn the_two_measures_agree_for_children_of_different_heights() {
+        let wrap = ToolbarWrapBox::new(4, 4);
+        for (w, h) in [(200, 30), (180, 90), (150, 66)] {
+            let child = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            child.set_size_request(w, h);
+            wrap.append(&child);
+        }
+        let (widest, one_row, _, _) = wrap.measure(gtk::Orientation::Horizontal, -1);
+        let mut above = i32::MAX;
+        for width in widest..=one_row {
+            let (min_h, _, _, _) = wrap.measure(gtk::Orientation::Vertical, width);
+            assert!(
+                min_h <= above,
+                "height {min_h} at width {width}, but {above} one narrower"
+            );
+            above = min_h;
+            let (min_w, _, _, _) = wrap.measure(gtk::Orientation::Horizontal, min_h);
+            assert!(
+                min_w <= width,
+                "min height {min_h} for width {width}, but min width {min_w} for that height"
+            );
+        }
     }
 
     /// A hidden child is skipped entirely — no gap, no reserved row.

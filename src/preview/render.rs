@@ -1470,11 +1470,7 @@ fn connect_disclosure_toggle(view: &CodePreviewView, toggle: &gtk::ToggleButton)
                         crate::window::refresh_preview_find_highlight(window);
                         return;
                     }
-                    crate::window::rerender_preview_in_place(
-                        window,
-                        mode,
-                        crate::window::RenderShape::ChangedContent,
-                    );
+                    crate::window::rerender_after_toggle(window, mode);
                 },
                 restore,
             );

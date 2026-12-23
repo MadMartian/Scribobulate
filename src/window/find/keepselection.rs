@@ -16,6 +16,7 @@
 //! claiming.
 
 use super::*;
+use crate::window::foldcarry::TextBefore;
 
 /// One pane's selection as a field was about to take PRIMARY, in buffer chars.
 struct Held {
@@ -109,11 +110,67 @@ fn give_back(held: &Held) {
     if buf.has_selection() || caret != held.insert || held.bound > buf.char_count() {
         return;
     }
+    note_put_back(&view, held.insert, held.bound);
+    select_without_claiming(&view, held.insert, held.bound);
+}
+
+/// Tell the preview the selection it is about to get is the reader's old one, so its
+/// Annotate pop-up does not come back over a passage they closed it on (TDD 17.81).
+fn note_put_back(view: &gtk::TextView, insert: i32, bound: i32) {
+    use gtk::subclass::prelude::*;
+    if let Some(preview) = view.downcast_ref::<crate::codeview::CodePreviewView>() {
+        preview
+            .imp()
+            .put_back_selection
+            .set(Some((insert.min(bound), insert.max(bound))));
+    }
+}
+
+/// Select `insert..bound` (buffer chars) in `view` and leave PRIMARY with its owner.
+fn select_without_claiming(view: &gtk::TextView, insert: i32, bound: i32) {
+    let buf = view.buffer();
     let primary = view.primary_clipboard();
     buf.remove_selection_clipboard(&primary);
-    buf.select_range(
-        &buf.iter_at_offset(held.insert),
-        &buf.iter_at_offset(held.bound),
-    );
+    buf.select_range(&buf.iter_at_offset(insert), &buf.iter_at_offset(bound));
     buf.add_selection_clipboard(&primary);
+}
+
+/// The reader's selection in a preview about to be emptied and refilled because folds
+/// opened or closed, which deletes it with the text (TDD 11.24).
+pub(in crate::window) struct AcrossFolds {
+    insert: i32,
+    bound: i32,
+    text: TextBefore,
+    /// Whether PRIMARY had content: if the refill took it away, it was this selection's.
+    offered: bool,
+}
+
+impl AcrossFolds {
+    /// `None` with nothing selected.
+    pub(in crate::window) fn capture(view: &gtk::TextView) -> Option<Self> {
+        let buf = view.buffer();
+        buf.has_selection().then(|| Self {
+            insert: buf.iter_at_mark(&buf.get_insert()).offset(),
+            bound: buf.iter_at_mark(&buf.selection_bound()).offset(),
+            text: TextBefore::of(&buf),
+            offered: view.primary_clipboard().content().is_some(),
+        })
+    }
+
+    /// Select the same text in the refilled `view`. A selection across the fold takes in
+    /// whatever the fold now shows; one that was only in text no longer drawn is let go.
+    pub(in crate::window) fn restore(self, view: &gtk::TextView) {
+        let buf = view.buffer();
+        let moved = self.text.changed_into(&buf);
+        let (insert, bound) = (moved.carry(self.insert).at, moved.carry(self.bound).at);
+        if insert == bound {
+            return;
+        }
+        note_put_back(view, insert, bound);
+        if self.offered && view.primary_clipboard().content().is_none() {
+            buf.select_range(&buf.iter_at_offset(insert), &buf.iter_at_offset(bound));
+        } else {
+            select_without_claiming(view, insert, bound);
+        }
+    }
 }

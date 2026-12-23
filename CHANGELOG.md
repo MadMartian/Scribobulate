@@ -5,6 +5,49 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
+## v1.3.1 — 2026-12-22
+
+A patch release: a crash fixed on Linux, find matches you can read in every theme, and
+collapsible sections that copy, export and show what sits beside them correctly.
+
+### Fixed
+
+- **Linux:** pressing the mouse on a tooltip just as it was closing, then dragging, could
+  crash the app. The press now goes to the page beneath the tooltip.
+- **Find's matches are readable in every theme.** Text on a match takes a colour that reads
+  on it; in the System theme on a dark desktop it was hard to make out. Candy, Terminal,
+  Pixel Quest and Bedtime have new match colours, so a match no longer fades into a
+  heading, a table's header, a collapsible section's summary line or a selection.
+- **Find's matches on marked and annotated text** stand out in Synthwave and Bedtime, whose
+  match colours are stronger.
+- **Find's matches inside a selection** look the same in a table as in the text around it.
+- **Find and collapsible sections.** Next no longer passes over a match in a closed
+  section's summary line, Previous no longer passes over all but the first match inside
+  one, and opening a section to reach a match keeps your selection.
+- **Search in selection** goes unavailable when you untick it with nothing selected. It
+  used to stay available, and ticking it again then searched, and replaced in, the whole
+  document.
+- **Links in Pixel Quest's** headings, quotes and table headers are readable, and in what
+  you export.
+- **Collapsible sections with no blank line between them** each copy as themselves. Copying
+  the second of two closed ones gave nothing.
+- **An image or link target right beside a closed section** now shows, and can be linked to.
+  It used to vanish until the section was opened. One inside a closed section stays
+  hidden, and an image there is no longer fetched from the web until you open it.
+- **Exporting a section that holds an image** keeps it a section, with what is outside it
+  left outside.
+- **Escape closes the Annotate pop-up** over a selection in Preview, as it does in the
+  editor.
+- **Switching from Preview to Split** for the first time could take both sides to the top
+  of the document. It now keeps your place.
+- **The find bar** is a row shorter in a medium-width window.
+- **The word count of a selection** in Preview includes the words of a table inside it.
+- **A closed section in a list** no longer leaves an empty line after it.
+- **Opening or closing a section** keeps the line you clicked where it was in the cases
+  that still redraw the page.
+- **Opening or closing the last section of a document**, or one followed by another list
+  item, no longer redraws the whole page.
+
 ## v1.3.0 — 2026-12-22
 
 A feature release: spell checking in the editor, and a Find that shows you where the

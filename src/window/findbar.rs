@@ -421,6 +421,9 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
             } else {
                 *st.find_scope.borrow_mut() = None;
             }
+            // Letting a passage go with nothing selected leaves nothing to confine to, so
+            // the control goes unavailable here: no selection changed to say so.
+            update_find_scope_sensitivity(window);
             refresh_find(window, &st);
         });
     // Nothing is selected in a freshly built window, so the control starts unavailable

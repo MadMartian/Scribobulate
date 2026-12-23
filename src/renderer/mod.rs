@@ -471,6 +471,9 @@ struct InterBlock {
     link_start: Option<(i32, String)>,
     at_start: bool,
     trailing_newlines: usize,
+    /// Where a closed disclosure left off: its summary line has already ended, so what
+    /// follows it in a list starts there and not a line further down (TDD 2.4a).
+    closed_line_end: Option<i32>,
     /// True immediately after a list marker is emitted; cleared by the first
     /// `Tag::Paragraph` inside the item so that paragraph does not get a
     /// `block_sep()` inserted between the marker and the item text.
@@ -1158,6 +1161,7 @@ impl Renderer {
                 let preview_start = self.end_offset();
                 let mut iter = self.tip();
                 self.buf().insert(&mut iter, &insert);
+                self.drop_inherited_tags(preview_start);
                 let si = self.buf().iter_at_offset(preview_start);
                 let ei = self.tip();
                 self.apply(crate::tags::TagName::DisclosurePreview, &si, &ei);
@@ -1180,10 +1184,22 @@ impl Renderer {
                 self.apply(crate::tags::TagName::DisclosureInk, &si, &ei);
             }
         }
+        let line_end = self.end_offset();
         let mut iter = self.tip();
         self.buf().insert(&mut iter, "\n");
+        self.drop_inherited_tags(line_end);
         self.inter.trailing_newlines = trailing_newlines;
         self.inter.at_start = at_start;
+    }
+
+    /// Clear what the text just written from `start` took from its surroundings. With
+    /// the old region gone the summary's label can touch the next list item, one run of
+    /// that item's tag, and GTK gives text inserted inside a run its tags. What is
+    /// written after this text is then no longer inside one.
+    fn drop_inherited_tags(&self, start: i32) {
+        use gtk::prelude::TextBufferExt;
+        let from = self.buf().iter_at_offset(start);
+        self.buf().remove_all_tags(&from, &self.tip());
     }
 
     /// End a region render: write `separator_newlines` newlines after it, then the tags

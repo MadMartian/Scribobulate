@@ -39,6 +39,7 @@ mod editor_annotate;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod filter_escape_tests;
 mod find;
+mod foldcarry;
 mod foldreveal;
 mod foldsplice;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -149,11 +150,11 @@ pub(crate) use toast::{
     sync_recovery_toast,
 };
 pub(crate) use zoom::rerender_preview_from_live_edit;
-pub(crate) use zoom::rerender_preview_in_place;
 pub(crate) use zoom::rerender_tab_preview_in_place;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use zoom::zoom_css_rule_for_test;
 pub(crate) use zoom::RenderShape;
+pub(crate) use zoom::{rerender_after_toggle, rerender_preview_in_place};
 
 // Decomposed window sub-builders (see TECH.md module map).
 mod backingloss;

@@ -69,6 +69,54 @@ pub(crate) fn install_once() {
     });
 }
 
+thread_local! {
+    /// What this thread's live [`Watch`] has seen; `None` while there is none.
+    static WATCHED: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Keeps the text of every GLib record logged on this thread while it lives, so a test can
+/// assert that GTK did, or did not, complain. The records are still printed as usual.
+#[cfg(feature = "gtk-integration-tests")]
+pub(crate) struct Watch(());
+
+/// Begin watching this thread's GLib records. One at a time: a second watch restarts the
+/// first one's record.
+#[cfg(feature = "gtk-integration-tests")]
+pub(crate) fn watch() -> Watch {
+    WATCHED.with_borrow_mut(|w| *w = Some(Vec::new()));
+    Watch(())
+}
+
+#[cfg(feature = "gtk-integration-tests")]
+impl Watch {
+    /// Whether any record so far contains `needle`.
+    pub(crate) fn saw(&self, needle: &str) -> bool {
+        WATCHED.with_borrow(|w| w.iter().flatten().any(|m| m.contains(needle)))
+    }
+}
+
+/// What GTK says when a widget is allocated while it still owes a measure.
+#[cfg(feature = "gtk-integration-tests")]
+pub(crate) const UNMEASURED: &str = "without calling gtk_widget_measure()";
+
+/// Whether this GTK says [`UNMEASURED`] at all, found by provoking it: only a GTK built
+/// with its debug checks does. Without them a test for its absence proves nothing.
+#[cfg(feature = "gtk-integration-tests")]
+pub(crate) fn checks_for_unmeasured_allocation() -> bool {
+    use gtk::prelude::WidgetExt;
+    let log = watch();
+    gtk::Label::new(Some("control")).size_allocate(&gtk::gdk::Rectangle::new(0, 0, 200, 40), -1);
+    log.saw(UNMEASURED)
+}
+
+#[cfg(feature = "gtk-integration-tests")]
+impl Drop for Watch {
+    fn drop(&mut self) {
+        WATCHED.with_borrow_mut(|w| *w = None);
+    }
+}
+
 /// The installed writer. See the module docs for the design; this function is
 /// deliberately thin — extract, collapse, dispatch — with no logic of its own
 /// beyond the level gate.
@@ -78,6 +126,11 @@ fn writer(level: glib::LogLevel, fields: &[glib::LogField<'_>]) -> glib::LogWrit
     }
 
     let (domain, message) = logrepeat::extract_domain_message(fields);
+    WATCHED.with_borrow_mut(|w| {
+        if let Some(seen) = w {
+            seen.push(message.to_string());
+        }
+    });
     let outcome = COLLAPSE.record(logrepeat::Key::new(level, domain.clone(), message.clone()));
     if let Some(closed) = outcome.closed {
         eprintln!(

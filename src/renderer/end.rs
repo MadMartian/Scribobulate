@@ -253,6 +253,9 @@ impl Renderer {
                     // the live viewport column by CodePreviewView (registered in
                     // `tables`); until then it is 0×0 and grows on the first allocation.
                     let table = ScribTableWidget::new(ts.rows);
+                    if self.run_surface() == crate::palette::CodeRunSurface::Quote {
+                        table.add_css_class(crate::widgets::table::ON_QUOTE_PANEL);
+                    }
                     // A table nested in a list item / blockquote starts at the enclosing
                     // block's indented content margin, not the view's content edge; record
                     // that inset so the view fits it into `content − inset` and it never
@@ -335,7 +338,7 @@ impl Renderer {
                     }
                     self.inter
                         .inline_tags
-                        .retain(|&t| t != crate::tags::TagName::Link);
+                        .retain(|t| !matches!(t, crate::tags::TagName::Link { .. }));
                 }
             }
             TagEnd::Image => {

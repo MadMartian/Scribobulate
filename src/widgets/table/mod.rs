@@ -246,10 +246,19 @@ mod imp {
         // here with the cached size; allocating each cell its identical rect is a
         // no-op in GTK (skipped), so the wrapping labels never re-wrap → never
         // `queue_resize` → `alloc_needed` stays FALSE → the blank cannot re-arm.
+        //
+        // Except that a cell may owe a measure: the repaint a find match or a selection
+        // ink forces (`cellattrs::force_cell_repaint`) resets the label's markup, which
+        // queues its resize, and GTK warns when a widget is allocated in that state. The
+        // answer is not used, since the text is the same and the cached rects stand; asking
+        // is what settles the debt. Unconstrained, so it cannot ask for less than the
+        // cell's minimum, and answered from GTK's cache for a cell that owes nothing.
+        // Measuring queues no resize, so it does not re-arm the blank either.
         fn size_allocate(&self, _width: i32, _height: i32, baseline: i32) {
             let cells = self.cells.borrow();
             let layout = self.layout.borrow();
             for (cell, rect) in cells.iter().zip(layout.rects.iter()) {
+                let _ = cell.widget.measure(gtk::Orientation::Horizontal, -1);
                 cell.widget.size_allocate(rect, baseline);
             }
         }
@@ -258,6 +267,9 @@ mod imp {
 
 /// On a header cell while a body selection spans its table; `preview::css` gives it no fill.
 pub(crate) const HEAD_IN_SELECTION: &str = "in-selection";
+
+/// On a table whose body cells show a blockquote's panel through them.
+pub(crate) const ON_QUOTE_PANEL: &str = "on-quote-panel";
 
 glib::wrapper! {
     pub(crate) struct ScribTableWidget(ObjectSubclass<imp::ScribTableWidget>)
@@ -679,6 +691,74 @@ mod gtk_integration_tests {
             "the header scene's frame never advanced across 10s"
         );
         crate::sprite::clear_cache();
+    }
+
+    /// **Marking a match in a cell does not make GTK warn about its next allocation.** The
+    /// table allocates its cells from cached rectangles, and the repaint a match forces
+    /// leaves the label owing a measure: before the fix, every search of a document with a
+    /// table logged "Allocating size to GtkLabel ... without calling gtk_widget_measure()"
+    /// once per marked cell.
+    ///
+    /// The control allocates a label that owes a measure and expects the warning, because
+    /// only a GTK built with its debug checks makes it; without them there is nothing to
+    /// assert. Mutation: dropping the measure from `size_allocate` fails this.
+    #[gtktest::test]
+    fn a_match_in_a_cell_leaves_no_unmeasured_allocation() {
+        use crate::gtk_log_harness::{checks_for_unmeasured_allocation, watch, UNMEASURED};
+        if !checks_for_unmeasured_allocation() {
+            println!("SKIPPED [unmeasured cell]: this GTK does not check for a missing measure");
+            return;
+        }
+        let cell = |text: &str| gtk::Label::new(Some(text));
+        let (first, second) = (cell("a lamp"), cell("a chair"));
+        let table = ScribTableWidget::new(vec![vec![
+            first.clone().upcast::<gtk::Widget>(),
+            second.upcast(),
+        ]]);
+        table.set_bound_width(400);
+        let win = gtk::Window::new();
+        win.set_child(Some(&table));
+        win.present();
+        crate::testpump::until(
+            crate::testpump::Clock::Frame,
+            "the cells to lay out",
+            || first.width() > 0,
+        );
+
+        let log = watch();
+        let rect = table.imp().layout.borrow().rects[0];
+        cellattrs::set_matches(
+            &first,
+            Some(cellattrs::Matches {
+                found: vec![cellattrs::Match {
+                    bytes: 2..6,
+                    look: crate::palette::MatchLook {
+                        fill: gdk::RGBA::new(1.0, 1.0, 0.0, 1.0),
+                        ink: gdk::RGBA::BLACK,
+                    },
+                }],
+                selection: gdk::RGBA::BLUE,
+            }),
+        );
+        // Straight to the vfunc: a resize of the window's own would do this a frame later.
+        gtk::subclass::prelude::WidgetImpl::size_allocate(
+            table.imp(),
+            table.width(),
+            table.height(),
+            -1,
+        );
+        let warned = log.saw(UNMEASURED);
+        drop(log);
+        assert_eq!(
+            (first.width(), first.height()),
+            (rect.width(), rect.height()),
+            "the marked cell keeps its place in the table"
+        );
+        win.destroy();
+        assert!(
+            !warned,
+            "the marked cell was allocated without being measured"
+        );
     }
 
     /// `set_bound_inset` narrows the fit target: after `set_bound_width(px)` the table's

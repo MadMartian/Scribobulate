@@ -177,6 +177,7 @@ src/outline/filter.rs
 src/outline/mod.rs
 src/outline/tree.rs
 src/palette/codechips.rs
+src/palette/linkinks.rs
 src/palette/matchlook.rs
 src/palette/mod.rs
 src/palette/suggestion.rs

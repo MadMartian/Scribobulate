@@ -4,11 +4,13 @@ use gtk::gdk;
 use gtk::prelude::*;
 
 mod codechips;
+mod linkinks;
 mod matchlook;
 mod suggestion;
 #[cfg(test)]
 pub(crate) use codechips::over;
 pub(crate) use codechips::{surface_at, CodeChips, CodeRunSurface, CodeSurface};
+pub(crate) use linkinks::LinkInks;
 #[cfg(test)]
 pub(crate) use matchlook::{difference, MATCH_FILL_FLOOR};
 pub(crate) use matchlook::{finding_selection, MatchLook, FINDING_SELECTION_ALPHA};
@@ -175,6 +177,8 @@ pub(crate) struct Palette {
     pub(crate) code_chips: CodeChips,
     pub(crate) code_block_bg: gdk::RGBA,
     pub(crate) link_fg: gdk::RGBA,
+    /// What a link takes in its place on a surface it cannot be read on (`linkinks`).
+    pub(crate) link_inks: LinkInks,
     /// Colour of the blockquote's left accent bar (drawn by the preview view, not a
     /// widget — blockquotes live in the buffer as text now, GTK4Rs/AP-23 family).
     pub(crate) blockquote_bar: gdk::RGBA,
@@ -341,7 +345,9 @@ impl Palette {
 
         // The derived link colour is the accent walked up to the legibility floor
         // against the page; a theme that states `link_color` overrides it below.
-        let link_fg = walk_to_contrast(accent, bg);
+        let link_fg = theme
+            .link_color
+            .unwrap_or_else(|| walk_to_contrast(accent, bg));
 
         let code_cfg = &config().code;
         // A theme may name its own syntax theme (a string — which is exactly what
@@ -417,7 +423,8 @@ impl Palette {
             // (`codechips`; ScrAP-356).
             code_chips: CodeChips::resolve(theme, bg, fg, table_head_bg),
             code_block_bg,
-            link_fg: theme.link_color.unwrap_or(link_fg),
+            link_fg,
+            link_inks: LinkInks::resolve(theme, link_fg, bg, fg, table_head_bg),
             blockquote_bar: theme.blockquote_bar_color.unwrap_or(accent),
             selection_bg,
             selection_fg,

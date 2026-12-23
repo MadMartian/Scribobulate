@@ -253,6 +253,9 @@ mod imp {
                         )
                     };
                     first.size_allocate(&frect, baseline);
+                    // `measure` answers the handle's size from HANDLE_SIZE and never asks
+                    // the divider, but GTK warns when a widget is allocated unmeasured.
+                    let _ = self.div().measure(gtk::Orientation::Horizontal, -1);
                     self.div().size_allocate(&drect, baseline);
                     second.size_allocate(&srect, baseline);
                 }
@@ -783,9 +786,10 @@ fn relink_vscrollbar(bar: &gtk::Widget) {
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
-    use super::relink_vscrollbar_after_range_changes;
+    use super::{relink_vscrollbar_after_range_changes, ViewMode};
     use crate::testpump::{drain_for, until, Clock};
     use gtk::prelude::*;
+    use gtk::subclass::prelude::ObjectSubclassIsExt;
     use std::cell::Cell;
     use std::rc::Rc;
     use std::time::Duration;
@@ -823,6 +827,39 @@ mod gtk_integration_tests {
             .vscrollbar()
             .connect_notify_local(Some("visible"), move |_, _| t.set(t.get() + 1));
         (window, scroller, toggles, gate)
+    }
+
+    /// Side by side and stacked, the split lays its divider out without GTK warning that it
+    /// was never measured, as it did in every split window. Mutation: dropping the
+    /// divider's measure from `size_allocate` fails this.
+    #[gtktest::test]
+    fn the_split_lays_out_its_divider_without_a_gtk_warning() {
+        use crate::gtk_log_harness::{checks_for_unmeasured_allocation, watch, UNMEASURED};
+        if !checks_for_unmeasured_allocation() {
+            println!("SKIPPED [unmeasured divider]: this GTK does not check for a missing measure");
+            return;
+        }
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = crate::window::testkit::test_app_suffixed("splitview.divider");
+        let win = crate::window::new_window(&app, "IT-divider", "# Title\n\nbody\n", None);
+        let log = watch();
+        crate::window::change_action_state(&win, "view-mode", &"split".to_variant());
+        win.present();
+        let split = crate::window::state(&win).expect("state").split.clone();
+        for vertical in [false, true] {
+            split.set_layout(ViewMode::Split, vertical, false);
+            crate::testpump::until(
+                crate::testpump::Clock::Frame,
+                "the split to lay out",
+                || {
+                    let divider = split.imp().div().allocation();
+                    divider.width() > 0
+                        && divider.height() > 0
+                        && (divider.width() > divider.height()) == vertical
+                },
+            );
+        }
+        assert!(!log.saw(UNMEASURED), "the divider was allocated unmeasured");
     }
 
     /// TDD 4.14 — the editor's scrollbar is re-laid out after its range changes AND after

@@ -196,7 +196,7 @@ impl Layouter<'_> {
                 } else {
                     crate::palette::surface_at(self.theme, None, usize::from(in_quote)).fill()
                 };
-                let markup = inline_markup(cell, doc, self.theme, self.chips.on(surface));
+                let markup = inline_markup(cell, doc, self.theme, self.inks_on(surface));
                 if head {
                     format!("<span{}>{markup}</span>", self.theme.typography.bold_attr())
                 } else {

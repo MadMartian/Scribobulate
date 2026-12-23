@@ -18,8 +18,8 @@
 | 14 | Show Unsafe Images | 14.1 – 14.10 |
 | 15 | Tabbed documents | 15.1 – 15.23 |
 | 16 | Keyboard-shortcuts help & status surfaces | 16.1 – 16.19 |
-| 17 | Annotation & review (CriticMarkup) | 17.1 – 17.82 |
-| 18 | Preview reading themes | 18.1 – 18.64 |
+| 17 | Annotation & review (CriticMarkup) | 17.1 – 17.83 |
+| 18 | Preview reading themes | 18.1 – 18.65 |
 | 19 | Local document-link navigation | 19.1 – 19.13 |
 | 20 | Annotations viewer | 20.1 – 20.25 |
 | 21 | Crash forensics | 21.1 – 21.12 |
@@ -318,7 +318,7 @@
 - **When** it is rendered
 - **Then** the marker sits alone in a left **gutter** (drawn, not buffer text) and **every** line of the item's text — the first line, every soft wrap, and every hard-broken source line — left-justifies to the item's uniform content margin, never re-outdenting to the marker column or left of it (every content line carries the same `left_margin` with `indent=0`, so no line can outdent — GTK4Rs/AP-95)
 - **And** a **loose** item — paragraphs separated by a blank line — renders its later paragraphs at that same content margin too, not outdented (fixed by the uniform margin; the former per-line-style-cache outdent is gone)
-- **And** a gap separates adjacent items (spacing appears **between** items, not within an item — the item's first line opens the gap above), applied identically to bulleted, ordered, and task lists
+- **And** a gap separates adjacent items (spacing appears **between** items, not within an item — the item's first line opens the gap above, whatever the item before it ends with, a closed disclosure included), applied identically to bulleted, ordered, and task lists
 - **And** an item inside a **container** — a blockquote, or an enclosing list item — indents relative to *that container's* content margin, **marker included**: a quoted list sits wholly inside the quote (never crossing to or left of the quote's accent bar, and never lopsided — indented on one side only), and each nesting level steps in by exactly one level's worth from the level above it, no more (POLICY Document Rendering CAM row 2; GTK4Rs/AP-96)
 - **And** the **marker itself** (bullet dot, ordered number, or task checkbox) stays **top-aligned on the item's first visual line** — level with the first line of the item's text — no matter how many lines the item wraps to, and never drifts toward the vertical middle of a multi-line item; a single-line item is unaffected (the gutter clamps the item's whole-logical-line height, which spans every soft-wrapped display row, down to its first display row before centering the marker — GTK4Rs/AP-145)
 
@@ -515,7 +515,7 @@
 - **When** the reader expands or collapses that block
 - **Then** the view does not visibly travel — the document never drops to its top and glides back — and the line under the reader's eye is still under it when the transition finishes
 - **And** this does not degrade with document length: a longer document must not make the transition more visible
-- **And** it holds wherever the block sits, whatever comes after it and when nothing does
+- **And** it holds wherever the block sits, whatever comes after it and when nothing does, and however its body is written; a summary line that was in view stays at the height it was clicked at
 - **Rationale** 2.26h promises the destination; this promises the journey. They are different failures — a re-render that lands correctly after visibly throwing the reader to the top satisfies 2.26h and is still the thing the reader complains about
 
 ### 2.26j Everything that points into the document survives a toggle
@@ -1679,6 +1679,7 @@
 - **And** a new window with no saved place opens wide enough for the toolbar's default sections (File, Edit, View) to sit on one row with an untitled document — 1435 px, with a margin over the toolbar's one-row width on the Linux default theme, which varies with the fonts installed — no wider than the widest monitor — as a starting size only: the reader can still drag it narrower, and the toolbar then wraps as above
 - **And** the toolbar takes its extra rows' height from the panes below it, which is the accepted trade: on a narrow window the reader gets a reachable toolbar and a shorter document view, rather than an unreachable toolbar and no way back
 - **And** every button on a wrapped row is still reachable by **keyboard** and still reports itself to assistive technology (16.7) — wrapping changes where a control is drawn, never whether it can be reached
+- **And** rows are broken where the bar comes out shortest, so widening the window never makes a bar taller
 - **And** the **find bar** is held to the same rule as the toolbar: both its rows wrap, and both its text fields are width-capped where they are built — an uncapped field's natural width would become its row's minimum and therefore the window's, which on macOS is not merely ugly (a window is not grown to meet a risen minimum there, so the controls past the edge are silently not drawn)
 - *(`MIN_WINDOW_WIDTH` is a sanity backstop only. Raising it back toward a chrome-fitting width re-breaks every clause above and does so invisibly, because the explicit floor wins the `MAX` before a second row can ever appear.)*
 
@@ -2205,6 +2206,7 @@
 - **When** the user searches for that term
 - **Then** the disclosure containing the match expands, and the match is scrolled to and highlighted like any other — a match is never reported at a location the user cannot see
 - **And** the match **counter counts it before it is reached**: what a document contains is not what the viewport shows, and reporting "No matches" for text plainly in the document is the failure 11.8 already names as worse than not acting
+- **And** stepping in either direction visits every match in reading order, the summary's own before the body's and every one in the body, whether the disclosure was open or closed when the step reached it
 - **And** a match inside a disclosure nested in another collapsed disclosure is reached by the same single step — expanding the outer block reveals only the inner block's summary, so one gesture opens as many levels as stand in the way
 
 ### 11.11 Find results never survive the document being reloaded underneath them
@@ -2321,7 +2323,7 @@
 
 ### 11.24 Find never touches the reader's selection
 - **Given** the find bar, in the editor or the preview
-- **When** the reader opens or closes it, types a search, changes a match option, steps to a match, presses Show me, or replaces text outside the selection
+- **When** the reader opens or closes it, types a search, changes a match option, steps to a match, presses Show me, or replaces text outside the selection, including when a step opens a collapsed disclosure to reach its match
 - **Then** whatever they had selected in the document stays selected, nothing becomes selected that they did not select, and the caret does not move; a selection inside a preview table cell is the exception, lost when the find field takes the keyboard
 - **And** *Search in selection* is therefore available exactly while the reader has a selection, or has already confined the search to one
 - **And** the current match is shown by a highlight of its own, which stays visible inside the selection: the selection is drawn see-through while the bar is open
@@ -2937,7 +2939,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **When** the user types, the document reloads, or the user switches tabs
 - **Then** the right side shows the word count of the document's readable text, updated promptly — Markdown syntax, link and image addresses, image descriptions and annotation comments are not words, while the text an annotation highlights is — and its tooltip gives the character count
 - **And given** text is selected in either pane, a table cell included
-- **Then** it shows "N of M words" for the selection
+- **Then** it shows "N of M words" for the selection, the words of any table within it included
 - **And given** several windows are opened at once, **Then** each one counts its own document — no window is left waiting on a count that never arrives
 - **And** a word is what a reader takes for one: `don't` and `well-known` are one word each, while an underscore separates words as a space does (`snake_case` is two); double-clicking in a table cell selects by the same rule, which is also body text's
 
@@ -3499,6 +3501,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **Given** Preview, with the find bar open on a query that matches
 - **When** Find, Enter or Find Next moves to a match in the preview
 - **Then** the Annotate pop-up does not open over the match, and one already open over the reader's selection stays, as the selection does (11.24)
+- **And** a pop-up the reader closed stays closed when opening the find bar, or a step that opens a closed section, puts their selection back
 - **And** a selection the reader then makes still raises the pop-up as in 17.79
 
 ### 17.82 A pop-up over the document is not drawn under an open menu
@@ -3507,6 +3510,12 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **Then** the pop-up is not drawn while the menu is open, so no part of it shows behind or beside the menu
 - **And** when the menu closes, the pop-up is drawn again exactly as it was — its selection, its typed text and its place unchanged — unless the menu's command itself closed it; a comment card whose text scrolled out of view meanwhile stays concealed (17.25)
 - **And** a menu opened from inside the pop-up (the formatting pop-up's heading menu) leaves it drawn
+
+### 17.83 Escape dismisses the Annotate pop-up in the preview
+- **Given** the Annotate pop-up open over a selection in the preview, in prose or in a table cell
+- **When** the reader presses Escape with the keyboard in the document or on the pop-up
+- **Then** the pop-up closes, the selection stays, and the keyboard is in the document
+- **And** that press does nothing else: an open find bar stays until the next one
 
 ## 18. Preview reading themes
 
@@ -3546,7 +3555,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **When** it is rendered under each installed theme
 - **Then** both remain clearly visible against that theme's page — no near-invisible pale wash on a cream page
 - **And** the text of every find match is readable on its highlight, whatever colour that text has elsewhere, on a light and a dark desktop alike; a match in a selection stays visible and readable too
-- **And** a find match stands out from whatever it is drawn on, not only from the page: a heading's band, a table's header, a quote, code, a disclosure's summary
+- **And** a find match stands out from whatever it is drawn on, not only from the page: a heading's band, a table's header, a quote, code, a disclosure's summary, a mark, an annotation
 
 ### 18.6 A highlight looks the same in a table cell as in prose
 - **Given** an annotated or found term appearing both in body prose and inside a table cell
@@ -3959,6 +3968,11 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **Given** a reading theme
 - **When** it defines an addition or deletion fill, or leaves either out
 - **Then** a defined fill is drawn behind that kind's text and an undefined one draws nothing behind it; the inks come from the theme, and on every built-in theme — and on the System page, light or dark — both are legible on the page they are drawn on
+
+### 18.65 A link can be read wherever it sits
+- **Given** a link on a surface a theme fills with its own colour — a heading's band, a quote's panel, a table's header
+- **When** it is rendered or exported under any installed theme
+- **Then** it is readable on that surface and still underlined: it keeps the theme's link colour where that reads there, and takes the colour of the text around it where it does not
 
 ## 19. Local document-link navigation
 

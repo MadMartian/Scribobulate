@@ -100,6 +100,15 @@ impl Renderer {
         }
     }
 
+    /// What is drawn behind a run of text here.
+    pub(super) fn run_surface(&self) -> crate::palette::CodeRunSurface {
+        crate::palette::surface_at(
+            &self.theme,
+            self.heading.map(|l| crate::theme::heading_slot(l as u8)),
+            self.inter.blockquote_depth,
+        )
+    }
+
     /// The left inset (px, at this render's zoom) an anchored block child inherits from
     /// its enclosing list items and/or blockquote — the SAME left-margin the `li-{depth}`
     /// and `blockquote` tags apply in `tags.rs`, expressed relative to the view's content

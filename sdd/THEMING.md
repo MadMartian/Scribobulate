@@ -163,6 +163,10 @@ A heading may also carry a **rule** (`heading_overline`/`heading_underline` +
 
 - A link's underline is a themed style + colour (`link_underline`/`link_underline_color`),
   floored at the single line the app has always drawn rather than at `none`.
+- Its INK is resolved per surface, as the inline-code chip's fill is and from the same
+  surfaces (`palette::LinkInks`): the theme's link colour, except on a band, panel or
+  header row where that cannot be read, which gives the ink of the text there. Every sink
+  reads that one answer.
 - The strike line takes `strikethrough_color`; the body tag, the table-cell span and
   both export sinks read that one key.
 

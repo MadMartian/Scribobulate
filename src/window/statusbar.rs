@@ -420,8 +420,8 @@ impl SelectionText {
 /// What the focused pane has selected, if anything.
 ///
 /// Editor: the source slice, counted as Markdown (approximate where the slice cuts a
-/// construct). Preview: the buffer's rendered text — which omits anchored children
-/// (ScrAP-74) — or, failing that, a table cell's own label selection, which no buffer
+/// construct). Preview: the buffer's rendered text and that of the table cells in it, or,
+/// failing that, a table cell's own label selection, which no buffer
 /// signal reports (GTK4Rs/AP-28) and which the preview's selection driver re-schedules
 /// this count for.
 fn selected_text(window: &ApplicationWindow, st: &TabState) -> Option<SelectionText> {
@@ -429,12 +429,23 @@ fn selected_text(window: &ApplicationWindow, st: &TabState) -> Option<SelectionT
     let is_editor = view == *st.editor.upcast_ref::<TextView>();
     let buffer = view.buffer();
     if let Some((start, end)) = buffer.selection_bounds() {
-        let text = crate::saferizer::BufferText::of_range(&buffer, &start, &end).into_string();
-        return Some(if is_editor {
-            SelectionText::Markdown(text)
-        } else {
-            SelectionText::Rendered(text)
-        });
+        let mut text = crate::saferizer::BufferText::of_range(&buffer, &start, &end).into_string();
+        if is_editor {
+            return Some(SelectionText::Markdown(text));
+        }
+        // A table is one anchored child, so a selection across it holds none of its cells'
+        // words, which the document's total does count.
+        if text.contains('\u{FFFC}') {
+            if let Some(preview) = view.downcast_ref::<crate::codeview::CodePreviewView>() {
+                for (at, cell) in crate::preview::cell_search_targets(preview) {
+                    if (start.offset()..end.offset()).contains(&at) {
+                        text.push('\n');
+                        text.push_str(&cell.text());
+                    }
+                }
+            }
+        }
+        return Some(SelectionText::Rendered(text));
     }
     if is_editor {
         return None;
@@ -1140,6 +1151,50 @@ mod tests {
         assert!(
             pump_until(|| chrome.statusbar.words.text() == "2 words"),
             "the replaced selection's count stayed: {:?}",
+            chrome.statusbar.words.text()
+        );
+        window.destroy();
+    }
+
+    /// TDD 16.11 — a selection across a table counts its cells' words, as the total does:
+    /// with everything selected the two are equal. Mutation: leaving the cells out reads
+    /// "3 of 7 words".
+    #[gtktest::test]
+    fn a_selection_across_a_table_counts_its_cells() {
+        let app = make_app("com.extollit.scribobulate.integrationtest.statusbar.tablesel");
+        let md = "Before it.\n\n| ab | cd |\n|---|---|\n| ef | gh |\n\nAfter.\n";
+        let window = new_window(&app, "w", md, None);
+        window.present();
+        super::super::actions::change_action_state(&window, "view-mode", &"preview".to_variant());
+        let chrome = crate::winstate::chrome(&window).expect("chrome registered");
+        let view = crate::window::zoom::get_preview_view(&window).expect("a preview");
+        view.grab_focus();
+        refresh_status_indicators(&window);
+        assert!(
+            pump_until(|| chrome.statusbar.words.text() == "7 words"),
+            "got {:?}",
+            chrome.statusbar.words.text()
+        );
+        let buf = view.buffer();
+        buf.select_range(&buf.start_iter(), &buf.end_iter());
+        assert!(
+            pump_until(|| chrome.statusbar.words.text() == "7 of 7 words"),
+            "got {:?}",
+            chrome.statusbar.words.text()
+        );
+        // And only the tables it reaches: the last paragraph is one word.
+        let after = buf
+            .iter_at_line(buf.end_iter().line())
+            .expect("a last line");
+        let after = if after.is_end() {
+            buf.iter_at_offset(buf.char_count() - 6)
+        } else {
+            after
+        };
+        buf.select_range(&after, &buf.end_iter());
+        assert!(
+            pump_until(|| chrome.statusbar.words.text() == "1 of 7 words"),
+            "got {:?}",
             chrome.statusbar.words.text()
         );
         window.destroy();

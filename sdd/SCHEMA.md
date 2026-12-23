@@ -615,7 +615,7 @@ Each key here also takes an `_h1` … `_h5` form (see above).
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `link_color` | colour | derived | Link ink. |
+| `link_color` | colour | derived | Link ink, on the page and on any surface it reads at 3:1 or better on. On a heading's band, a quote's panel or a table's header where it does not, a link takes that surface's own ink. |
 | `link_underline` | `"none"` \| `"single"` \| `"double"` \| `"wavy"` | `"single"` | A link's underline style. Defaults to the single line the app has always drawn, not to `"none"`. |
 | `link_underline_color` | colour | the link colour | The link underline's colour, stated independently of the link's ink. Omitted, the line follows the ink. |
 

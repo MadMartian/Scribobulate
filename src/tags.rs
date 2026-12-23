@@ -96,6 +96,11 @@ const CODE_INLINE_H_NAMES: [&str; HEADING_LEVELS] = [
 /// The chip an inline-code run wears inside a quote the theme fills a panel for.
 const CODE_INLINE_QUOTE_NAME: &str = "code-inline-quote";
 
+/// A link inside a banded heading, one tag per level, and inside a filled quote.
+const LINK_H_NAMES: [&str; HEADING_LEVELS] =
+    ["link-h1", "link-h2", "link-h3", "link-h4", "link-h5"];
+const LINK_QUOTE_NAME: &str = "link-quote";
+
 /// **The inline-code chip's whole surface family, in one place.**
 ///
 /// [`setup_tags_with_theme`] registers from this and every test that walks the family
@@ -235,7 +240,11 @@ pub(crate) enum TagName {
     CodeBlockTop,
     /// Bottom-inner-padding tag for a code block's last line.
     CodeBlockBottom,
-    Link,
+    /// A link, on the surface it sits on: its ink is the surrounding text's where the
+    /// theme's link colour cannot be read (`palette::LinkInks`).
+    Link {
+        on: CodeRunSurface,
+    },
     /// Switches ONE paragraph to character wrapping, below GTK 4.7 (see [`wrap`]).
     /// Applied over the paragraph's first character only, because GTK reads a
     /// paragraph's wrap mode from the style at its first visible segment. Registered
@@ -320,7 +329,11 @@ impl TagName {
             },
             TagName::CodeBlockTop => "code-block-top",
             TagName::CodeBlockBottom => "code-block-bottom",
-            TagName::Link => "link",
+            TagName::Link { on } => match on {
+                CodeRunSurface::Page => "link",
+                CodeRunSurface::Heading(level) => LINK_H_NAMES[level.min(HEADING_LEVELS - 1)],
+                CodeRunSurface::Quote => LINK_QUOTE_NAME,
+            },
             TagName::WrapChar => "wrap-char",
             TagName::Blockquote { depth } => {
                 // Same clamp as ListItem's: an over-deep quote lands at the deepest
@@ -700,13 +713,19 @@ pub(crate) fn setup_tags_with_theme(buf: &TextBuffer, palette: &Palette, zoom: f
     // clean, which is what makes the below-side rule colourable.
     let link_underline = theme.link_underline;
     let link_underline_rgba = theme.link_underline_color;
-    add(TagName::Link.name(), &move |t| {
-        t.set_underline(link_underline.underline());
-        if let Some(c) = link_underline_rgba {
-            t.set_underline_rgba(Some(&c));
-        }
-        t.set_foreground(Some(&link_fg));
-    });
+    // One tag per surface, as the inline-code chip has, because its ink can differ on
+    // each (`palette::LinkInks`).
+    for on in CODE_INLINE_SURFACES {
+        let ink = palette.link_inks.instead_on(on.fill());
+        let ink = ink.map_or_else(|| link_fg.clone(), to_hex_opaque);
+        add(TagName::Link { on }.name(), &|t| {
+            t.set_underline(link_underline.underline());
+            if let Some(c) = link_underline_rgba {
+                t.set_underline_rgba(Some(&c));
+            }
+            t.set_foreground(Some(&ink));
+        });
+    }
     // Blockquote: an indent that leaves room on the left for the accent bar + gap
     // (the bar itself is drawn by codeview::CodePreviewView in snapshot_layer, not a
     // widget — blockquotes are buffer text now, so they are selectable and their

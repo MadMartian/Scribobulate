@@ -627,7 +627,7 @@ pub(super) fn apply_content_reading_position(
                         clippy::disallowed_methods,
                         reason = "a reading-position restore: a full re-render re-applies the reader's place and must not lead (Reading-Position Preservation CAM); the navigating route is panescroll::preview_to_line"
                     )]
-                    crate::preview::restore_refilled_preview_to_line(&preview_sw, line);
+                    crate::preview::restore_refilled_preview_to_line(&preview_sw, line, 0);
                 }
             }
         }

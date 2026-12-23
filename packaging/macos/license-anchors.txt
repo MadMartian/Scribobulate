@@ -40,3 +40,4 @@ Permission is hereby granted
 Redistribution and use in source and binary forms
 Permission to use, copy, modify
 This software is provided 'as-is'
+Creative Commons Legal Code

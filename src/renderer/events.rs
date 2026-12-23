@@ -199,11 +199,7 @@ impl Renderer {
                     // one precedence function every sink reads. A run inside a banded
                     // heading takes that level's chip even inside a quote; the band is
                     // the nearer surface (`palette::surface_at`).
-                    let on = crate::palette::surface_at(
-                        &self.theme,
-                        self.heading.map(|l| crate::theme::heading_slot(l as u8)),
-                        self.inter.blockquote_depth,
-                    );
+                    let on = self.run_surface();
                     self.apply(crate::tags::TagName::CodeInline { on }, &si, &ei);
                     // Again, now the code face is on the run: `insert` decided against
                     // the page's face.
