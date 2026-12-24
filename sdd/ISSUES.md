@@ -76,6 +76,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [Q](#q-in-an-export-a-tasks-second-paragraph-lines-up-under-its-box) | Any | Production | In HTML and PDF exports, the second paragraph of a task item starts under the checkbox, not under the text | Low |
 | [R](#r-at-a-large-zoom-in-the-candy-theme-a-title-can-break-inside-a-word) | Any | Production | In the Candy theme at 175%, a long title breaks inside a word ("w-ith") | Low |
 | [S](#s-a-pdf-export-on-macos-can-log-a-failed-poll) | Mac | Production | A PDF export can log `GLib: poll(2) failed`; the PDFs are correct | Low |
+| [T](#t-typing-in-split-with-the-caret-off-screen-can-send-the-preview-to-the-end) | Any | Production | In Split, typing while the caret is scrolled off screen can send the preview to the end of the document, where it stays until the next edit | Medium |
 
 ## Monitored issues
 
@@ -835,6 +836,15 @@ Linux check called the markers level without measuring them.
 **Severity**: Low (a log line; no effect seen).
 
 **Observed** (2026-12-23, macOS), and present in the log of 1.3.0. Not looked into.
+
+## T. Typing in Split with the caret off screen can send the preview to the end
+
+**Severity**: Medium (the text is right and the next edit puts the preview back, but the reader loses the place).
+
+**Observed** (2026-12-24, macOS, v1.3.2): in Split, scroll the editor until the caret is off screen, then type one
+letter. The editor returns to the caret; in 3 of 7 tries the preview went to section 58 of 60 while the editor
+stood at section 11, and stayed there. A Reload just before made no difference. Undo put it right each time. Not
+tried on Linux or Windows; the code is shared. Cause not known.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
