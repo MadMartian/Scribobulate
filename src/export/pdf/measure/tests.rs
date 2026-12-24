@@ -3118,6 +3118,7 @@ fn all_of_a_list_item_begins_where_its_first_line_does() {
 }
 
 /// One line of a layout as it is drawn: its text, its height, and each glyph with its width.
+#[cfg(feature = "gtk-integration-tests")]
 #[derive(Debug, PartialEq)]
 struct DrawnLine {
     start: i32,
@@ -3126,6 +3127,7 @@ struct DrawnLine {
     glyphs: Vec<(u32, i32)>,
 }
 
+#[cfg(feature = "gtk-integration-tests")]
 fn drawn_lines(layout: &gtk::pango::Layout) -> Vec<DrawnLine> {
     layout
         .lines_readonly()
@@ -3156,6 +3158,7 @@ fn drawn_lines(layout: &gtk::pango::Layout) -> Vec<DrawnLine> {
 /// TDD 25.27: the cuts that keep a long run measurable do not show. The same glyphs stand
 /// on the same lines at the same widths, through bold, a raised run, ligatures and
 /// right-to-left text.
+#[cfg(feature = "gtk-integration-tests")]
 #[gtktest::test]
 fn the_cuts_in_a_long_paragraph_change_no_line_and_no_glyph() {
     let layout = |cut: bool| {
@@ -3191,6 +3194,7 @@ fn the_cuts_in_a_long_paragraph_change_no_line_and_no_glyph() {
 
 /// TDD 25.27: a line that is past what Pango can measure even so is reported, not
 /// delivered with its text off the page. An absurd heading scale is what still gets there.
+#[cfg(feature = "gtk-integration-tests")]
 #[gtktest::test]
 fn a_line_still_too_wide_to_measure_is_reported_as_text_left_out() {
     let holds_all_text = |scale: f64| {
@@ -3217,6 +3221,7 @@ fn a_line_still_too_wide_to_measure_is_reported_as_text_left_out() {
 
 /// TDD 25.27: a very long cell's column is as wide as its text asks for, though its one
 /// unwrapped line is wider than Pango can state.
+#[cfg(feature = "gtk-integration-tests")]
 #[gtktest::test]
 fn a_huge_cell_keeps_its_columns_share() {
     let words = "lorem ipsum ".repeat(35_000);
@@ -3248,6 +3253,7 @@ fn a_huge_cell_keeps_its_columns_share() {
 
 /// TDD 25.27: a cell taller than Pango can state a position in is still cut into pieces
 /// that together are as tall as all its lines.
+#[cfg(feature = "gtk-integration-tests")]
 #[gtktest::test]
 fn a_cell_taller_than_pango_can_measure_is_placed_whole() {
     let height = |rows: usize| -> f64 {
