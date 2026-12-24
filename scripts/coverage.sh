@@ -654,7 +654,11 @@ FLOOR_FULL=95
 # How long leg B may take before a wedge is called. The suite is ~2 min uninstrumented
 # and ~4 min under llvm-cov on the reference host; this is a WEDGE bound, not a duration
 # policy (see `scripts/gtk-run.sh`).
-FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-1800}"
+#
+# RAISED 1800 -> 2700, 2026-12-24: MEASURED on GitHub's Linux runner, where the suite runs
+# twice, 799 s + 679 s on one run, and 933 s for the first half on a slower one, which was
+# killed at 1800 s in the last few tests of the second half with nothing failed.
+FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-2700}"
 
 # IGNORE — the scope. Excluded: GTK signal-wiring that cannot be exercised
 # headlessly (including it would make the number meaningless). Included, always:
