@@ -42,10 +42,10 @@ pub(super) fn already_shows(st: &Rc<TabState>, pos: DocPosition, line: i32) -> b
 
 /// Whether `at` is in the row at the top edge of `view`.
 ///
-/// Asked of the character's own row: reading the character at the edge can name the row
-/// above one that is exactly flush, because rows are not whole pixels tall (MEASURED on
-/// GTK 4.6.9). The pixel of slack is that rounding; a row showing no more than it still
-/// counts when the edge reads as `at` itself.
+/// Asked of the character's own row, not by comparing with the character read at the edge:
+/// a kept character can be in the middle of the row. The pixel of slack is for rows that are
+/// not whole pixels tall; a row showing no more than that still counts when the edge reads
+/// as `at` itself.
 fn is_on_top_row(view: &gtk::TextView, at: LineAnchor) -> bool {
     let edge = view.visible_rect().y() + 1;
     let row = view.iter_location(&at.iter_in(&view.buffer()));

@@ -108,7 +108,19 @@ pub(crate) fn viewport_anchor(view: &impl IsA<gtk::TextView>) -> LineAnchor {
     // miss (the edge in the space above the first row) keeps the line's start.
     let x = view.iter_location(&line_start).x();
     match view.iter_at_location(x, top_y) {
-        Some(iter) if iter.line() == line_start.line() => LineAnchor::at(&iter),
+        Some(iter) if iter.line() == line_start.line() => {
+            // Rows are not whole pixels tall, so the pixel a row is said to start on can
+            // still hit the one above it: nearly half the rows put flush with the edge read as
+            // the row before (190 of 400, MEASURED, GTK 4.6.9).
+            let mut next = iter;
+            if view.forward_display_line(&mut next)
+                && next.line() == iter.line()
+                && view.iter_location(&next).y() <= top_y
+            {
+                return LineAnchor::at(&next);
+            }
+            LineAnchor::at(&iter)
+        }
         _ => LineAnchor::at(&line_start),
     }
 }
@@ -142,5 +154,66 @@ mod tests {
         assert!(LineAnchor::line_start(7).is_line_start());
         assert!(!anchor(7, 1).is_line_start());
         assert_eq!(LineAnchor::line_start(7).line(), 7);
+    }
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod gtk_integration_tests {
+    use super::*;
+
+    /// A restore puts a row flush with the top edge, and the place read back is that row, not
+    /// the one above it. Every row of a wrapped paragraph, at several font sizes, because the
+    /// error came from the fraction of a pixel in a row's height.
+    #[gtktest::test]
+    fn a_row_flush_with_the_top_edge_is_the_row_read_there() {
+        let buffer = gtk::TextBuffer::new(None::<&gtk::TextTagTable>);
+        buffer.set_text(&"Some words that wrap. ".repeat(400));
+        let view = gtk::TextView::with_buffer(&buffer);
+        view.set_wrap_mode(gtk::WrapMode::Word);
+        let sw = gtk::ScrolledWindow::builder().child(&view).build();
+        let win = gtk::Window::builder()
+            .default_width(400)
+            .default_height(300)
+            .child(&sw)
+            .build();
+        win.present();
+        let (mut wrong, mut read) = (Vec::new(), 0);
+        const ROWS: usize = 100;
+        for size in [9.0, 10.0, 11.0, 13.0] {
+            let tag = gtk::TextTag::builder().size_points(size).build();
+            buffer.tag_table().add(&tag);
+            buffer.apply_tag(&tag, &buffer.start_iter(), &buffer.end_iter());
+            let height = crate::testpump::until_stable(
+                crate::testpump::Clock::Frame,
+                std::time::Duration::from_secs(8),
+                std::time::Duration::from_millis(200),
+                || sw.vadjustment().upper() as i64,
+            );
+            assert!(height.converged && sw.vadjustment().page_size() > 0.0);
+            let mut row = buffer.start_iter();
+            for _ in 0..ROWS {
+                if !view.forward_display_line(&mut row) {
+                    break;
+                }
+                let y = f64::from(view.iter_location(&row).y());
+                if y > sw.vadjustment().upper() - sw.vadjustment().page_size() {
+                    break;
+                }
+                crate::saferizer::scrollpos::jump(&sw.vadjustment(), y);
+                read += 1;
+                let got = viewport_anchor(&view);
+                if got != LineAnchor::at(&row) {
+                    wrong.push((size, row.line_offset(), got));
+                }
+            }
+        }
+        win.destroy();
+        assert!(read > ROWS, "precondition: only {read} rows were read");
+        assert!(
+            wrong.is_empty(),
+            "{} of {read} rows: {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(4)]
+        );
     }
 }
