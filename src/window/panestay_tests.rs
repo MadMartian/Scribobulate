@@ -137,11 +137,11 @@ fn assert_shown(st: &TabState, before: &[(ScrollDriver, LineAnchor)], or_end: bo
 
 /// Wait until a change that lays the panes out anew has put them back. The hold on the
 /// sync, which is over then, began with the change; the pause is for a build without one,
-/// whose panes move on the next frames.
+/// whose panes move on the next frames. A command on its way goes on once the hold is over.
 fn landed(st: &TabState) {
     drain_for(Clock::Frame, Duration::from_millis(150));
     until(Clock::Frame, "the panes to land", || {
-        st.scroll.held.get().is_none()
+        st.scroll.held.get().is_none() && st.scroll.navigating.get().is_none()
     });
 }
 
