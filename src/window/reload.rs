@@ -6,7 +6,13 @@ use super::*;
 /// (so the window becomes clean), re-render the current view, clear the conflict
 /// toast + suppression, and clear the unsaved indicator (TDD 5.3).
 pub(crate) fn reload_from_disk(window: &ApplicationWindow) {
-    let Some(st) = state(window) else { return };
+    if let Some(st) = state(window) {
+        reload_tab_from_disk(window, &st);
+    }
+}
+
+/// [`reload_from_disk`] for a named tab, which the caller has made the active one.
+fn reload_tab_from_disk(window: &ApplicationWindow, st: &Rc<TabState>) {
     let Some(path) = st.path.borrow().clone() else {
         return;
     };
@@ -450,9 +456,17 @@ pub(super) fn reload_command(window: &ApplicationWindow) {
             ("Reload", gtk::ResponseType::Accept),
         ],
         gtk::ResponseType::Cancel,
-        |w, resp| {
+        move |w, resp| {
             if resp == gtk::ResponseType::Accept {
-                reload_from_disk(w);
+                // The tab the prompt asked about, never the one in front by now: a file
+                // opened from outside can bring another tab forward, whose own unsaved
+                // changes nobody agreed to discard (TDD 5.8). Shown again first, because a
+                // reload is applied to the tab on screen. Not a navigation (TDD 23.9).
+                if let Some(chrome) = winstate::chrome(w) {
+                    let _no_history = winstate::nav_suppress(w);
+                    chrome.tabs.focus_page(&st.content_box);
+                }
+                reload_tab_from_disk(w, &st);
             }
         },
     );

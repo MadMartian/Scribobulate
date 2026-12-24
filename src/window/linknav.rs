@@ -107,7 +107,11 @@ fn show_link_error(tab: &Rc<TabState>, msg: String) {
 /// re-roots at every hop instead of ratcheting outward. `allow_unsafe_images`
 /// (the unrelated image-rendering toggle) DOES carry forward from the window's
 /// active tab, matching the existing glob-open convention in `app/setup.rs`.
-fn open_doc_link_target(window: &ApplicationWindow, path: &Path, fragment: Option<&str>) {
+pub(super) fn open_doc_link_target(
+    window: &ApplicationWindow,
+    path: &Path,
+    fragment: Option<&str>,
+) {
     let Some(app) = window.application() else {
         return;
     };
@@ -148,6 +152,11 @@ fn open_doc_link_target(window: &ApplicationWindow, path: &Path, fragment: Optio
     // strong capture here would keep the whole widget subtree alive past its own
     // teardown and then build a tab into it (GTK4Rs/AP-128 / GTK4Rs/AP-161).
     let win_weak = window.downgrade();
+    // Asked now, of the tab the link is in: by the time the file is read another tab may be
+    // in front, whose consent is not this document's (TDD 14.11).
+    let allow_unsafe_images = crate::winstate::state(window)
+        .map(|st| st.allow_unsafe_images.get())
+        .unwrap_or(false);
     let path = path.to_path_buf();
     let fragment = fragment.map(str::to_owned);
     // Following a link is a gesture with no other feedback until the tab appears, so a
@@ -163,9 +172,6 @@ fn open_doc_link_target(window: &ApplicationWindow, path: &Path, fragment: Optio
         // `doc.title` unused directly — `create_tab_in_window` already relabels the
         // window via `update_window_title` (every tab's filename in the strip,
         // active tab's in the titlebar), same as every other tab-adding call site.
-        let allow_unsafe_images = crate::winstate::state(&window)
-            .map(|st| st.allow_unsafe_images.get())
-            .unwrap_or(false);
         let Some(tab_id) = crate::window::create_tab_in_window(
             &window,
             &doc.source,

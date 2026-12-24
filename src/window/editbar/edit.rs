@@ -54,11 +54,26 @@ pub(crate) fn apply_format(st: &crate::winstate::TabState, cmd: FormatCmd) {
     }
 }
 
-/// Replace the editor's `[start, end)` with `markup` as one undo step (caret at the
+/// Show `st` again if another tab came to the front of `window` while a form about it was
+/// up. Not a navigation (TDD 23.9): the reader never left.
+pub(super) fn bring_forward(window: &ApplicationWindow, st: &Rc<TabState>) {
+    if let Some(chrome) = winstate::chrome(window) {
+        let _no_history = winstate::nav_suppress(window);
+        chrome.tabs.focus_page(&st.content_box);
+    }
+}
+
+/// Replace `st`'s editor's `[start, end)` with `markup` as one undo step (caret at the
 /// end of the inserted text), then defer focus back to the editor. Shared splice for
 /// the Tier-2 dialog insertions.
-pub(super) fn splice_markup(window: &ApplicationWindow, start: usize, end: usize, markup: &str) {
-    let Some(st) = state(window) else { return };
+pub(super) fn splice_markup(
+    window: &ApplicationWindow,
+    st: &Rc<TabState>,
+    start: usize,
+    end: usize,
+    markup: &str,
+) {
+    bring_forward(window, st);
     let caret = start + markup.chars().count();
     let edit = format::Edit {
         start,

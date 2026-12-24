@@ -1,6 +1,10 @@
 //! The Tier-2 Insert commands (Link / Image / Table) and Go To Line — each runs an
 //! [`input_form`](super::input_form) and splices the result via
 //! [`splice_markup`](super::splice_markup).
+//!
+//! Each carries the tab it was opened over into its answer, and never asks again which tab
+//! is in front: a file opened from outside can put another one there while the form is up,
+//! and the text, with its offsets, was for the first (TDD 9.47).
 
 use super::super::*;
 use super::section::SectionSpec;
@@ -50,7 +54,13 @@ pub(crate) fn insert_link(window: &ApplicationWindow) {
         move |w, vals| {
             let caption = vals.first().map(String::as_str).unwrap_or("");
             let url = vals.get(1).map(String::as_str).unwrap_or("");
-            splice_markup(w, start, end, &format::link_markup(caption, url, &title));
+            splice_markup(
+                w,
+                &st,
+                start,
+                end,
+                &format::link_markup(caption, url, &title),
+            );
         },
     );
 }
@@ -91,7 +101,7 @@ pub(crate) fn insert_image(window: &ApplicationWindow) {
             let alt = vals.first().map(String::as_str).unwrap_or("");
             let url = vals.get(1).map(String::as_str).unwrap_or("");
             let title = vals.get(2).map(String::as_str).unwrap_or("");
-            splice_markup(w, start, end, &format::image_markup(alt, url, title));
+            splice_markup(w, &st, start, end, &format::image_markup(alt, url, title));
         },
     );
 }
@@ -99,11 +109,10 @@ pub(crate) fn insert_image(window: &ApplicationWindow) {
 /// Insert Table — a GFM skeleton; the selection pre-fills the first header cell.
 pub(crate) fn insert_table(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
-    let buf = &st.editor_buf;
-    let (start, end, sel) = selection_range_and_text(buf);
+    let (start, end, sel) = selection_range_and_text(&st.editor_buf);
     // A table must begin its own line, so prepend a newline when the insertion point
     // is mid-line — otherwise the GFM table would not parse as a block.
-    let at_line_start = buf.iter_at_offset(start as i32).starts_line();
+    let at_line_start = st.editor_buf.iter_at_offset(start as i32).starts_line();
     input_form(
         window,
         "Insert Table",
@@ -124,7 +133,7 @@ pub(crate) fn insert_table(window: &ApplicationWindow) {
             if !at_line_start {
                 markup.insert(0, '\n');
             }
-            splice_markup(w, start, end, &markup);
+            splice_markup(w, &st, start, end, &markup);
         },
     );
 }
@@ -136,7 +145,7 @@ pub(crate) fn insert_table(window: &ApplicationWindow) {
 /// since placing a caret needs an actual editor to place it in.
 pub(crate) fn go_to_line(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
-    let buf = &st.editor_buf;
+    let buf = st.editor_buf.clone();
     let cursor = buf.iter_at_offset(buf.property::<i32>("cursor-position"));
     let current_line = cursor.line() + 1;
     let line_count = buf.line_count().max(1);
@@ -148,7 +157,7 @@ pub(crate) fn go_to_line(window: &ApplicationWindow) {
         "Go",
         0,
         move |w, vals| {
-            let Some(st) = state(w) else { return };
+            bring_forward(w, &st);
             let requested = vals
                 .first()
                 .and_then(|s| s.trim().parse::<i32>().ok())

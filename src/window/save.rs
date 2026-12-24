@@ -209,9 +209,16 @@ async fn save_window(
     // Save As, `save_and_then` for the close prompt) — a per-caller toast is a rule
     // the next caller can forget, and "a write happened" is exactly this function's
     // own news to report.
-    super::toast::show_saved_toast(window);
+    super::toast::show_saved_toast(&window_now(st, window));
     Ok(SaveOutcome::Written)
 }
+/// The window `st` is in now, for the half of a finished save that is about its window: the
+/// tab can have been moved to another one while the write was out (TDD 4.11). `asked_in`
+/// when it is in none.
+fn window_now(st: &TabState, asked_in: &ApplicationWindow) -> ApplicationWindow {
+    window_of_content_box(&st.content_box).unwrap_or_else(|| asked_in.clone())
+}
+
 /// Run the save, surface any write error (C1), and refresh the unsaved indicator.
 ///
 /// The window is re-resolved weakly after the write: a save that takes real time is
@@ -235,9 +242,11 @@ fn do_save(
         let Some(window) = win_weak.upgrade() else {
             return;
         };
-        match save_window(&window, &st, busy).await {
-            Ok(_) => refresh_dirty_status(&window),
-            Err(e) => show_save_error(&window, &e),
+        let result = save_window(&window, &st, busy).await;
+        let shown_in = window_now(&st, &window);
+        match result {
+            Ok(_) => refresh_dirty_status(&shown_in),
+            Err(e) => show_save_error(&shown_in, &e),
         }
         if let Some(after) = after {
             after(&window);
@@ -481,7 +490,9 @@ pub(super) async fn adopt_and_save(
     // What a write that does not happen gives back: the document keeps the file it has, or
     // stays untitled (TDD 4.7a).
     let previous = st.path.replace(Some(path.clone()));
-    match save_window(window, st, Some(BusyNotice::arm(&st.chrome(), "Saving…"))).await {
+    let result = save_window(window, st, Some(BusyNotice::arm(&st.chrome(), "Saving…"))).await;
+    let window = &window_now(st, window);
+    match result {
         Ok(SaveOutcome::Written) => {
             // The tab is the one Save As was invoked for, carried through rather
             // than re-resolved — see `attach_file_backing`'s doc comment for why
@@ -678,6 +689,13 @@ fn save_all_next(
         update_save_action_state(window);
         return;
     };
+    // Asked again for each: the window works on while a Save As chooser is up, so by its turn
+    // a tab can be saved already, or closed — and changes the user chose to discard must not
+    // then be written (TDD 4.12a).
+    if winstate::tab_by_id(tab.id).is_none() || !tab.needs_close_prompt() {
+        save_all_next(window, remaining, original_active);
+        return;
+    }
     if tab.has_path() {
         let rest = remaining.clone();
         save_with_guard_tab(

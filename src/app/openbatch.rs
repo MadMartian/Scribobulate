@@ -129,6 +129,14 @@ pub(super) fn on_open(app: &Application, files: &[gtk::gio::File], hint: &str) {
     // against that window's own stack and retracted by `Drop` once the reads end, on every
     // path (Status-notice CAM row 6).
     let busy = busy_notice_for(&app, &hint);
+    // Whose consent to unsafe images a file opened from File ▸ Open carries on (TDD 14.11).
+    // Asked now, unlike where the tabs go: by the time a slow read lands another document can
+    // be in front, whose consent was never given for this one.
+    let allow_unsafe = app
+        .active_window()
+        .and_then(|w| w.downcast::<ApplicationWindow>().ok())
+        .and_then(|w| state(&w))
+        .is_some_and(|st| st.allow_unsafe_images.get());
     gtk::glib::MainContext::default().spawn_local(async move {
         let _hold = hold;
         let mut docs = Vec::with_capacity(to_open.len());
@@ -136,11 +144,17 @@ pub(super) fn on_open(app: &Application, files: &[gtk::gio::File], hint: &str) {
             docs.push(crate::docio::read_document(f.path().as_deref()).await);
         }
         drop(busy);
-        build_opened_batch(&app, docs, &hint, cold_start, owes_windows).await;
+        build_opened_batch(&app, docs, &hint, cold_start, owes_windows, allow_unsafe).await;
         report_unmatched(&app, &unmatched);
         #[cfg(test)]
         BATCHES_BUILT.with(|n| n.set(n.get() + 1));
     });
+}
+
+/// File ▸ Open, from the answer its chooser gives.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) fn open_interactively_for_test(app: &Application, file: gtk::gio::File) {
+    on_open(app, &[file], INTERACTIVE_HINT);
 }
 
 /// Say, in the window in front, which file patterns matched nothing (TDD 8.18).
@@ -205,6 +219,7 @@ async fn build_opened_batch(
     hint: &str,
     cold_start: bool,
     owes_windows: bool,
+    allow_unsafe: bool,
 ) {
     // Interactive File ▸ Open (the dialog's response handler passes the
     // "interactive" hint) always targets whichever window is currently
@@ -310,9 +325,6 @@ async fn build_opened_batch(
                 // reuse, so add a genuinely new tab instead of spawning a
                 // separate window (TDD 1.2). Rendered and switched to
                 // eagerly (`defer = false`) — the user explicitly opened it.
-                let allow_unsafe = state(&win)
-                    .map(|st| st.allow_unsafe_images.get())
-                    .unwrap_or(false);
                 crate::window::create_tab_in_window(
                     &win,
                     &source,

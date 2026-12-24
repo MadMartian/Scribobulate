@@ -6,16 +6,16 @@
 | 2 | Rendering fidelity | 2.1 – 2.27 |
 | 3 | Live reload (external edits) | 3.1 – 3.6 |
 | 4 | Editing & saving | 4.1 – 4.14 |
-| 5 | Reconciliation (conflict handling) | 5.1 – 5.4 |
+| 5 | Reconciliation (conflict handling) | 5.1 – 5.8 |
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
 | 8 | Single-instance lifecycle | 8.1 – 8.20 |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.46 |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.47 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
 | 11 | Find & replace | 11.1 – 11.25 |
 | 12 | Document outline | 12.1 – 12.29 |
 | 13 | Preview zoom | 13.1 – 13.12 |
-| 14 | Show Unsafe Images | 14.1 – 14.10 |
+| 14 | Show Unsafe Images | 14.1 – 14.11 |
 | 15 | Tabbed documents | 15.1 – 15.23 |
 | 16 | Keyboard-shortcuts help & status surfaces | 16.1 – 16.19 |
 | 17 | Annotation & review (CriticMarkup) | 17.1 – 17.83 |
@@ -938,6 +938,11 @@
 - **Then** the written file, the cleared unsaved-changes state, and the retired recovery data all belong to the document Save was invoked for — not to whichever document is on screen when the write finishes
 - **And** the same holds for a Save As, and for an "Overwrite" confirmation answered after switching tabs
 
+### 4.11a A save finishes in the window its document is in
+- **Given** a save, or a Save As, that has not finished being written
+- **When** the user moves the document's tab to another window before it finishes
+- **Then** that window stops showing the document as unsaved once the write lands
+
 ### 4.4 Unsaved-changes indicator
 - **Given** the user has made edits not yet written to disk
 - **When** they look at the window
@@ -1002,6 +1007,11 @@
 - **And** a write started for one tab always lands on that tab even if the user switches tabs mid-batch (4.11), and a cancelled Save As / overwrite for one tab does not prevent the rest of the batch from continuing
 - **And** when the batch finishes, the tab the user had focused when they invoked Save All is active again
 
+### 4.12a Save All does not write a document that was closed while it ran
+- **Given** Save All is waiting for a file chooser or a slow write
+- **When** the user closes another of its documents and discards the changes
+- **Then** those changes are not written to the document's file
+
 ---
 
 ### 4.14 The editor keeps its scrollbar while you edit
@@ -1051,6 +1061,11 @@
 - **When** that check comes back carrying the bytes from *before* that write
 - **Then** the file is read again rather than judged against a baseline the read predates — the user is never asked whether to overwrite changes that are their own
 - **And** the re-read is bounded, and a genuine external change found by it still raises the 5.2 warning: nothing is ever written on the assumption that a mismatch must have been self-inflicted
+
+### 5.8 A Reload prompt reloads the document it asks about
+- **Given** the prompt to discard a document's unsaved changes and reload it is open
+- **When** another tab comes to the front, such as for a file opened from outside, and the user then chooses Reload
+- **Then** the document the prompt asked about is reloaded and shown, and the other keeps its unsaved changes
 
 ## 6. Resource footprint (viability gate)
 
@@ -2073,6 +2088,11 @@
 - **When** the reader presses on it
 - **Then** the press acts on what the tooltip covers and the application carries on
 
+### 9.47 An insert form writes to the document it was opened over
+- **Given** the form of Insert Link, Insert Image, Insert Table or Go To Line is open
+- **When** another tab comes to the front, such as for a file opened from outside, and the user then confirms the form
+- **Then** it acts on the document it was opened over, and that document is shown
+
 ## 10. Markdown formatting commands
 
 > The Format menu, its toolbar section, and the caret overlay all drive one
@@ -2875,6 +2895,11 @@
 - **Given** the application is in split (side-by-side) mode and the user has typed a new unsafe image into the editor
 - **When** the "Show Unsafe Images" toggle is changed
 - **Then** the preview re-renders from the **current editor buffer contents**, not from any stored snapshot — the newly-typed image either loads or shows a placeholder depending on the new toggle state
+
+### 14.11 A document that is slow to open takes the unsafe-images setting of the one it was opened from
+- **Given** a document opened by a link or by File ▸ Open, whose file is slow to read
+- **When** the user switches to another tab before it opens
+- **Then** it opens with the unsafe-images setting of the document it was opened from, not of the one now in front
 
 ---
 
