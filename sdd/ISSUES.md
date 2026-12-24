@@ -67,9 +67,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [D](#d-entering-edit-from-a-scrolled-preview-leaves-the-caret-at-the-top) | Any | Production | After scrolling in Preview and switching to Edit, the editor shows the right place but the caret stays on line 1, off screen, so typing goes in there and Page Down jumps back towards the top | Medium |
-| [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back can, rarely, return to a different section. Seen only on a busy machine | Low |
-| [O](#o-returning-to-split-can-leave-the-editor-ten-pixels-lower) | Windows | Production | After leaving Split, scrolled from the editor, and coming back, the editor stands 10 px lower | Low |
 | [C](#c-a-reload-may-close-a-section-the-reader-had-opened) | Any | Production | After a file changes on disk, a collapsible section the reader had opened can be closed again. Seen once | Low |
 | [P](#p-a-collapsible-section-in-a-task-item-is-not-drawn-as-a-section) | Any | Production | In a task item (`- [ ] <details>`), the title of a collapsible section disappears and its body shows as plain text | Low |
 | [Q](#q-a-very-long-paragraph-full-of-underscores-is-slow-to-open) | Any | Production | A paragraph of hundreds of kilobytes made of names with underscores takes minutes of processor time to open | Low |
@@ -83,6 +80,7 @@ and record each qualifying observation in its tally.
 |----|----------|-------|-------|----------|
 | [G](#g-split-mode-live-reload-tests-sometimes-find-the-editor-short-of-where-they-parked-it-on-windows-ci) | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286) | Medium |
+| [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back could return to a different section on a busy machine; a cause that fits is fixed | Low |
 | [N](#n-a-menu-that-goes-away-can-leave-every-window-deaf-to-clicks-on-linux) | Linux | Upstream | A menu that closes while it is still opening, or whose window is closed under it, leaves every window of the process ignoring clicks while hover effects still work. GTK before 4.10.3 (GNOME/gtk#5730, closed); worked around. What closed the menu in the reported freeze is unknown | High |
 
 ## Closed issues
@@ -714,6 +712,28 @@ effects still work. Read the grab holder with a debugger before killing the proc
   and could not; nothing logged. Not recorded which running copy was tried: a 1.1.1 without the
   fix was open beside it.
 
+## L. Going from Preview to Edit and back can return to another place
+
+**Severity**: Low (rare; nothing is lost).
+
+**Symptom**: switching from Preview to Edit and back returned to another section in 5 of 8 runs on a heavily loaded
+Linux machine (2026-12-23), and in 0 of 176 controlled runs.
+
+**Candidate fix**: "Let the reader scroll the editor while a long document is still being laid out" (2026-12-24). A
+scroll made in the editor while it was still being measured was undone, and Preview then opened at the old place: 9
+of 9 before, 0 of 6 after, on a 2.6 MB document. Inferred, not known: that the original runs scrolled in Edit.
+
+**Trigger**: a hand-test pass that runs the view-mode items (MANUAL-TEST 7.31, 7.5d, 7.5e) on any platform.
+
+**Counts**: one line per platform and pass, with the machine's load if it was busy.
+
+**Fixed when**: the next two releases' passes on all three platforms show no wrong place. **Review by**: 2027-03-31.
+
+**Falsified when**: a round trip on a build carrying the fix lands on another section.
+
+**Tally**:
+- none yet.
+
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
 **Severity**: Medium (the setting can still be toggled by clicking the box; the label, the
@@ -758,31 +778,6 @@ outside presses ourselves (more code, loses the popover's grab).
 **Not yet checked**: Linux and Windows.
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
-
-## D. Entering Edit from a scrolled Preview leaves the caret at the top
-
-**Severity**: Medium (text can be typed into a part of the document that is not on screen).
-
-**Observed** (2026-12-24, Linux, v1.3.2): scroll down in Preview, switch to Edit, press Page Down or type:
-the view returns to the top of the document. GTK pages from the caret, and the switch moves the view only.
-Not tried on Windows or macOS; the code is shared.
-
-**Decision wanted**: whether the switch should move the caret to the place shown when it is off screen. It
-must not lose a caret the reader left on purpose.
-
-## L. Going from Preview to Edit and back can return to another place
-
-**Severity**: Low (rare; nothing is lost).
-
-**Observed** (2026-12-23, Linux): 5 of 8 runs on a heavily loaded machine, on builds with and without that day's
-fixes. Then 0 of 176 in controlled runs, so there is no reproduction to work from.
-
-## O. Returning to Split can leave the editor ten pixels lower
-
-**Severity**: Low (less than a line).
-
-**Measured** (2026-12-23, Windows, v1.3.2 candidate): 4 of 4. The Linux and macOS hand checks did not report it,
-but did not measure for it.
 
 ## C. A reload may close a section the reader had opened
 
