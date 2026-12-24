@@ -28,9 +28,12 @@ use gtk::gio;
 use gtk::prelude::*;
 use gtk::{glib, Application};
 use std::fs::File;
+use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Wire-format tag. A version suffix is cheap now and the only thing that lets a
 /// future format change fail loudly instead of misreading a mixed-version pair
@@ -44,6 +47,12 @@ const PROTOCOL_TAG: &str = "scribobulate-open-v1";
 /// finding R1-S01, sub-point (c): a connected peer that never sends a
 /// newline could otherwise grow this process's memory without bound).
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+
+/// How often a launch that finds the lock held but nobody listening asks again, and how long
+/// it waits before each: half a second in all, as `app::handoff` allows on the other
+/// platforms.
+const ELECTION_ATTEMPTS: u32 = 6;
+const ELECTION_WAIT: Duration = Duration::from_millis(100);
 
 /// The outcome of the election. `main` keeps the [`Guard`] alive for the
 /// process's lifetime and exits immediately on [`Launch::Forwarded`].
@@ -100,7 +109,7 @@ pub(crate) fn start_separate_copy() -> Option<File> {
 /// Whether a process holds the lock at `lock_path`.
 ///
 /// Asking takes the lock for an instant when nobody does. A launch electing itself in that
-/// instant would go on alone, so only `--new-instance` launches ask.
+/// instant finds the lock held and nothing listening, and [`elect`] tries again.
 fn is_locked(lock_path: &Path) -> bool {
     File::options()
         .write(true)
@@ -146,33 +155,38 @@ pub(crate) fn elect(app: &Application, args: &[String]) -> Launch {
         }
     };
 
-    match lock.try_lock() {
-        Ok(()) => become_primary(app, lock, sock_path),
-        Err(std::fs::TryLockError::WouldBlock) => {
-            if forward(&sock_path, args) {
-                log::info!(
-                    "single-instance: handed {} argument(s) to the running instance",
-                    args.len()
-                );
-                return Launch::Forwarded;
+    for attempt in 0..ELECTION_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(ELECTION_WAIT);
+        }
+        match lock.try_lock() {
+            Ok(()) => return become_primary(app, lock, sock_path),
+            Err(std::fs::TryLockError::WouldBlock) => {}
+            Err(e) => {
+                log::warn!("single-instance: cannot lock {}: {e}", lock_path.display());
+                return Launch::Primary(Guard::default());
             }
-            // The lock is held but nothing answered. Either the primary is
-            // between taking the lock and binding the socket (the retry inside
-            // `forward` already covers that), or it is shutting down. Launching
-            // independently is the honest fallback: refusing to start would turn
-            // a transient race into a user-visible failure to open a document.
-            log::warn!(
-                "single-instance: a peer holds {} but is not answering {}; launching independently",
-                lock_path.display(),
-                sock_path.display()
+        }
+        if forward(&sock_path, args) {
+            log::info!(
+                "single-instance: handed {} argument(s) to the running instance",
+                args.len()
             );
-            Launch::Primary(Guard::default())
+            return Launch::Forwarded;
         }
-        Err(e) => {
-            log::warn!("single-instance: cannot lock {}: {e}", lock_path.display());
-            Launch::Primary(Guard::default())
-        }
+        // The lock is held and nothing listens: the holder is about to bind the socket, or
+        // is shutting down and about to release the lock, or is a `--new-instance` launch
+        // asking whether the lock is held ([`is_locked`]). Each is over in a moment, so
+        // the whole question is asked again.
     }
+    // Launching independently is the honest fallback: refusing to start would turn a
+    // transient race into a user-visible failure to open a document.
+    log::warn!(
+        "single-instance: a peer holds {} but nothing listens on {}; launching independently",
+        lock_path.display(),
+        sock_path.display()
+    );
+    Launch::Primary(Guard::default())
 }
 
 /// Where the lock file and socket live.
@@ -585,42 +599,18 @@ fn forward(sock_path: &Path, args: &[String]) -> bool {
     }
     line.push('\n');
 
-    // The primary takes the lock a few instructions before it binds the socket,
-    // so a launch landing inside that window sees "locked but nothing
-    // listening". The bound is wall-clock because the thing being waited on is
-    // wall-clock (GTK4Rs/AP-122's shape) — there is no main loop running in this
-    // process to count frames against, and the whole budget is well under the
-    // time a second window would take to appear.
-    let client = gio::SocketClient::new();
-    let address = gio::UnixSocketAddress::new(sock_path);
-    for attempt in 0..6 {
-        // Disambiguated: `ObjectExt::connect` (signal wiring) is in scope too,
-        // and the two have compatible-looking arities.
-        match gio::prelude::SocketClientExt::connect(&client, &address, gio::Cancellable::NONE) {
-            Ok(connection) => {
-                if let Err(e) = connection
-                    .output_stream()
-                    .write_all(line.as_bytes(), gio::Cancellable::NONE)
-                {
-                    log::warn!("single-instance: write to the primary failed: {e}");
-                    return false;
-                }
-                let _ = connection.close(gio::Cancellable::NONE);
-                return true;
-            }
-            Err(e) => {
-                log::debug!("single-instance: connect attempt {attempt} failed: {e}");
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
+    match UnixStream::connect(sock_path).and_then(|mut to| to.write_all(line.as_bytes())) {
+        Ok(()) => true,
+        Err(e) => {
+            log::debug!("single-instance: cannot reach the primary: {e}");
+            false
         }
     }
-    false
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ensure_private_dir;
-    use std::os::unix::fs::PermissionsExt;
+    use super::*;
     use std::sync::{Arc, Barrier};
 
     /// Two launches at once with no rendezvous directory yet (the default instance and a
