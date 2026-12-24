@@ -612,6 +612,12 @@
 - **Then** the controls in that tree name the document the new maps were built from, and act on the click that follows
 - **Rationale** the widget tree and the maps are two halves of one render. A path that refreshes one and not the other leaves controls addressing a document that no longer exists, which is the same defect as 2.26m by a shorter route
 
+### 2.26p A reload keeps the sections the reader opened and closed
+- **Given** a document shown with sections the reader has opened or closed
+- **When** the document is reloaded, on its own or by command, whether or not its file changed
+- **Then** every section that can still be recognised is open or closed as the reader left it, and any other is as the document states it (`<details open>` open, plain `<details>` closed)
+- **Rationale** the reader did not make the change and may not have seen it, so losing their place in the document's sections would be unexplained; typing is their own act and has its own rule (2.26l). A section is recognised by its title and the titles around it, or, where its title changed in place, by its unchanged content. Where two sections could each be the one, neither is taken: opening the wrong section is worse than closing the right one
+
 ### 2.27 A document's front matter reads as metadata, not as content
 - **Given** a document that opens with a front-matter block — YAML between `---` fences, or TOML between `+++` fences
 - **When** it is displayed in the preview

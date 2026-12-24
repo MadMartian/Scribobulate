@@ -729,7 +729,8 @@ FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-2700}"
 #                   count is the one fact about a growing list guaranteed to be wrong by
 #                   the next addition, and this list has grown twice since (F-AP-B-110).
 #                   The enumeration is the claim.
-#                   GATED: `fold.rs` (the display-free fold model),
+#                   GATED: `fold.rs` (the display-free fold model), `fold/carry.rs`
+#                   (pairing its sections across a reload),
 #                   `renderer/disclosure.rs` and `renderer/disclosure/preview.rs` (the
 #                   pre-scan, its cursor, and the plain-text reduction),
 #                   `widgets/disclosure.rs`, and BOTH halves of `preview/splice.rs` /

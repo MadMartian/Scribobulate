@@ -24,9 +24,7 @@
 //!
 //! Collapsed state lives for the session and is deliberately NOT persisted across one.
 //! It is keyed on the source byte offset of a block's opening raw-HTML, which is stable
-//! across zoom, theme, view-mode and live-preview re-renders and is cleared when the
-//! document changes — matching HTML, where a disclosure's state is the `open` attribute
-//! and therefore a property of the document rather than of the reader.
+//! across every re-render of the same text. An edit clears it; a reload re-keys it.
 //!
 //! **There is no GTK4 prior art for this.** Nothing in gtk4-demo, nothing in gtk4-rs,
 //! and GtkSourceView has no code folding at all; every GTK Markdown viewer renders its
@@ -42,15 +40,16 @@
 //!
 //! A [`FoldKey`] is the **source byte offset** of the disclosure's opening raw-HTML
 //! block. It is stable across every re-render that does not change the source — zoom,
-//! theme switch, view-mode switch, live-preview re-render — which is exactly the set of
-//! events a reader expects their folds to survive.
+//! theme switch, view-mode switch, live-preview re-render.
 //!
-//! It is deliberately NOT stable across an edit or a reload, and that matches the
-//! behaviour HTML itself specifies: in a browser, a disclosure's state is the `open`
-//! *attribute*, a property of the document rather than of the session. So a reload
-//! honours `<details open>` afresh and forgets what the reader toggled — which removes
-//! the "key per-fold state to something that survives arbitrary edits" problem rather
-//! than solving it.
+//! It is deliberately NOT stable across an edit, and the map is dropped there (TDD
+//! 2.26l), matching the behaviour HTML itself specifies: in a browser, a disclosure's
+//! state is the `open` *attribute*, a property of the document rather than of the session.
+//!
+//! **A reload is not an edit** (TDD 2.26p). The reader did not make the change and may
+//! not have seen it, so what they opened stays open. The key still does not survive: the
+//! reload takes the map before it replaces the text and puts back one re-keyed to the new
+//! text ([`FoldState::carried`]), leaving out any section it cannot recognise there.
 //!
 //! **Whoever moves the text the PREVIEW renders from clears the map, and nobody else
 //! does.** Which text that is has a mode in it (`TabState::previewed_source`): in split
@@ -86,6 +85,9 @@
 
 use std::cell::Cell;
 use std::collections::HashSet;
+
+/// Re-keying the map across a reload.
+mod carry;
 
 thread_local! {
     /// Set for the dynamic extent of an edit that changes the source without moving a

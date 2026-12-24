@@ -110,9 +110,11 @@ fn land_reload(
 /// - **The read epoch is bumped**: content and baseline both changed, so a read still in
 ///   flight describes a document that no longer exists.
 /// - **A recorded backing loss is cleared**: the buffer is no longer the only copy.
+/// - **The sections the reader opened or closed are carried** into the new text, before
+///   any caller renders it (TDD 2.26p).
 pub(crate) fn adopt_disk_text(window: &ApplicationWindow, st: &Rc<TabState>, content: &str) {
     st.adopt_baseline(content.to_string());
-    write_loaded_text(window, st, content);
+    st.across_reload(|| write_loaded_text(window, st, content));
     crate::window::clear_backing_loss(st);
 }
 
@@ -539,8 +541,7 @@ fn replace_with_disk_text(window: &ApplicationWindow, st: &Rc<TabState>, content
             let zoom = st.chrome().zoom_level.get();
             let allow_unsafe = st.allow_unsafe_images.get();
             let new_widget =
-                // The reader's folds, which a reload has already cleared if the text
-                // moved (`TabState::set_source`) and kept if it did not.
+                // The reader's folds, already re-keyed to this text (`adopt_disk_text`).
                 render_and_wire_preview(
                     st.id,
                     content,
