@@ -613,7 +613,7 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 ## 368. A `dbus-run-session` rig on the operator's desktop — the accessibility bus is per user, not per session bus
 **Symptom**: a rig run under `dbus-run-session` on the operator's machine during the 1.0.0 dry run (2026-11-13) took over the user's at-spi socket.
 **Root cause**: the accessibility bus socket lives in the user's runtime directory (`/run/user/<uid>/at-spi/`), not inside the session bus, so an at-spi launcher started from the rig's private bus can claim the socket the desktop's own screen reader and apps use. (Mechanism inferred from where the socket lives; not measured here.)
-**Resolution**: a rig on a shared desktop keeps accessibility out of its private bus — `GTK_A11Y=none` for the app under test, or its own `XDG_RUNTIME_DIR`.
+**Resolution**: a rig on a shared desktop keeps accessibility out of its private bus — `GTK_A11Y=none` for the app under test, or its own `XDG_RUNTIME_DIR`, which `scripts/gtk-run.sh` now gives every run (2026-12-24).
 **Lesson**: a private session bus isolates the session bus only; per-user sockets in the runtime directory are still shared.
 **Scribobulate**: MANUAL-TEST §1.2 launch rigs; the AT-SPI connection noted in `logging.rs`.
 
