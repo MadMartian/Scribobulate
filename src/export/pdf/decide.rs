@@ -192,22 +192,39 @@ pub(crate) fn list_marker_ink(
     )
 }
 
-/// The most source lines of a code block laid out together.
+/// The source lines of a code block laid out together, more only where [`code_pieces`]
+/// finds no place to cut.
 pub(crate) const CODE_PIECE_LINES: usize = 500;
 
-/// A code block's text in pieces of at most [`CODE_PIECE_LINES`] lines, without the line
-/// break between two pieces.
+/// A code block's text in pieces of [`CODE_PIECE_LINES`] lines, without the line break
+/// between two pieces.
 ///
 /// Pango's time over one layout grows with the square of the number of its paragraphs,
 /// and each line of code is one. Measured on Pango 1.57.1: exporting a block of 30 000
 /// lines as one layout took 18 s, with the window frozen.
+///
+/// Pango gives a line with no direction of its own (`1 + (23)`) that of the lines before
+/// it, which it sees only within one layout. So such a line never begins a piece where
+/// the direction it takes is right to left; left to right is what it gets anyway.
 pub(crate) fn code_pieces(text: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(text);
+    let mut after_rtl = false;
     std::iter::from_fn(move || {
-        let text = rest?;
-        let cut = text.match_indices('\n').nth(CODE_PIECE_LINES - 1);
-        rest = cut.map(|(at, _)| &text[at + 1..]);
-        Some(cut.map_or(text, |(at, _)| &text[..at]))
+        let text = rest.take()?;
+        let mut start = 0;
+        for (n, line) in text.split('\n').enumerate() {
+            let own = gtk::pango::find_base_dir(line);
+            let has_own = own != gtk::pango::Direction::Neutral;
+            if n >= CODE_PIECE_LINES && (has_own || !after_rtl) {
+                rest = Some(&text[start..]);
+                return Some(&text[..start - 1]);
+            }
+            if has_own {
+                after_rtl = own == gtk::pango::Direction::Rtl;
+            }
+            start += line.len() + 1;
+        }
+        Some(text)
     })
 }
 
@@ -250,6 +267,19 @@ mod tests {
                     .all(|piece| piece.split('\n').count() <= CODE_PIECE_LINES));
             }
         }
+    }
+
+    #[test]
+    fn a_code_block_is_not_cut_where_a_line_would_lose_its_right_to_left_direction() {
+        let sizes = |rows: &[&str]| -> Vec<usize> {
+            let text = rows.join("\n");
+            code_pieces(&text).map(|p| p.split('\n').count()).collect()
+        };
+        let mut rows = vec!["x"; CODE_PIECE_LINES - 1];
+        rows.extend(["\u{5d0}", "1", "", "(2)", "y", "3"]);
+        assert_eq!(sizes(&rows), [CODE_PIECE_LINES + 3, 2]);
+        rows[CODE_PIECE_LINES - 1] = "x";
+        assert_eq!(sizes(&rows), [CODE_PIECE_LINES, 5]);
     }
 
     /// TDD 18.24 — a themed glyph stands in for each of the four markers, and the task

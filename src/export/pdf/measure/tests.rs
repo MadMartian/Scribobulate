@@ -3330,3 +3330,48 @@ fn a_long_code_block_is_laid_out_in_pieces_that_do_not_show() {
     }
     assert_eq!(drawn.join("\n"), format!(".{}\n.", rows.join("\n")));
 }
+
+/// A code line with no direction of its own takes the direction of the lines before it,
+/// so one that follows a right-to-left line is drawn as it is in the whole block even
+/// where the block is cut to be laid out.
+#[cfg(feature = "gtk-integration-tests")]
+#[gtktest::test]
+fn a_code_line_without_a_direction_keeps_its_neighbours_where_the_block_is_cut() {
+    use crate::export::pdf::{decide::CODE_PIECE_LINES, LineKind};
+    // Where each character of the line `tail` lines from the end is drawn, and its
+    // line's direction.
+    let drawn = |before: usize, tail: usize| {
+        let mut rows = vec!["x"; before];
+        rows.extend([
+            "\u{5e9}\u{5dc}\u{5d5}\u{5dd}",
+            "1 + (23)",
+            "45, 6",
+            "y",
+            "7 - 8",
+        ]);
+        let doc = doc::build(
+            &format!("```\n{}\n```\n", rows.join("\n")),
+            &RenderOptions::default(),
+        );
+        let laid = lay_out(&doc, &ctx(), 468.0, 700.0, &theme());
+        assert_eq!(laid.lines.len(), rows.len());
+        let LineKind::Text { line, .. } = &laid.lines[rows.len() - tail].kind else {
+            panic!("a code block is lines of text");
+        };
+        let from = line.start_index();
+        let at: Vec<i32> = (0..line.length())
+            .map(|i| line.index_to_x(from + i, false))
+            .collect();
+        (line.resolved_direction(), at)
+    };
+    for tail in 1..=5 {
+        let whole = drawn(1, tail);
+        for before in CODE_PIECE_LINES - 5..=CODE_PIECE_LINES {
+            assert_eq!(
+                drawn(before, tail),
+                whole,
+                "the line {tail} from the end, after {before} lines"
+            );
+        }
+    }
+}
