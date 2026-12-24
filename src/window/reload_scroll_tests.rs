@@ -11,12 +11,14 @@ use std::time::Duration;
 
 /// Enough text that GTK measures for many turns of the loop after the place is back, in
 /// paragraphs of many rows: over those the editor too stands short of the place at first.
+/// No headings: GtkSourceView makes one taller when it has highlighted it, which is not at
+/// the same time before a reload and after it, so the text would not stand at one height.
 const SECTIONS: usize = 400;
 
 fn document() -> String {
     let words = "Some words that wrap. ".repeat(100);
-    (1..=SECTIONS).fold("# Guide\n\n".to_string(), |doc, n| {
-        doc + &format!("## Section {n}\n\n{words}\n\n")
+    (1..=SECTIONS).fold("A guide\n\n".to_string(), |doc, n| {
+        doc + &format!("Section {n}\n\n{words}\n\n")
     })
 }
 
@@ -59,8 +61,12 @@ fn notch_on(widget: &gtk::Widget, target: bool) {
 
 /// Until the pane stands still and GTK has measured all of it.
 fn settle(st: &TabState, mode: &str) {
-    until(Clock::Frame, "the page to be measured", || {
-        !crate::preview::is_place_being_measured(&view(st, mode))
+    let measured = Rc::new(Cell::new(false));
+    let done = Rc::clone(&measured);
+    crate::farscroll::after_scroll_settles(&view(st, mode), move |_| done.set(true));
+    let limit = Duration::from_secs(120);
+    crate::testpump::until_for(Clock::Frame, limit, "the page to be measured", || {
+        measured.get() && !crate::preview::is_place_being_measured(&view(st, mode))
     });
     let still = until_stable(
         Clock::Frame,
@@ -76,9 +82,13 @@ fn settle(st: &TabState, mode: &str) {
 
 /// The document open in `mode` and scrolled to its middle, and where that is.
 fn open(id: &str, mode: &str) -> (ApplicationWindow, Rc<TabState>, f64) {
+    open_tall(id, mode, 600)
+}
+
+fn open_tall(id: &str, mode: &str, height: i32) -> (ApplicationWindow, Rc<TabState>, f64) {
     let app = crate::window::testkit::test_app_suffixed(&format!("reloadscroll{id}{mode}"));
     let window = crate::window::new_window(&app, "IT-reloadscroll", &document(), None);
-    window.set_default_size(900, 600);
+    window.set_default_size(900, height);
     window.present();
     until(Clock::Frame, "the window to map", || window.is_mapped());
     window.change_action_state("view-mode", &mode.to_variant());
@@ -372,19 +382,33 @@ fn a_scroll_that_misses_the_new_page_still_scrolls_it() {
     window.close();
 }
 
-/// Page Down in the pane, which hears of the key before GTK's binding acts on it.
+/// Page Down in the pane.
 fn page_down(st: &TabState, mode: &str) {
+    page(st, mode, 1);
+}
+
+/// Page Down, or Page Up for -1, in the pane, which hears of the key before GTK's binding
+/// acts on it.
+fn page(st: &TabState, mode: &str, count: i32) {
+    let key = if count < 0 {
+        gdk::ffi::GDK_KEY_Page_Up
+    } else {
+        gdk::ffi::GDK_KEY_Page_Down
+    };
+    press(st, mode, key);
+    let step = gtk::MovementStep::Pages;
+    view(st, mode).emit_by_name::<()>("move-cursor", &[&step, &count, &false]);
+}
+
+/// A key where the app listens for keys: in the pane, and in the editor.
+fn press(st: &TabState, mode: &str, key: std::ffi::c_int) {
     for c in pane(st, mode).observe_controllers().iter::<glib::Object>() {
         if let Some(keys) = c.ok().and_downcast::<gtk::EventControllerKey>() {
             let none = gdk::ModifierType::empty();
-            let _: bool = keys.emit_by_name(
-                "key-pressed",
-                &[&gdk::ffi::GDK_KEY_Page_Down.unsigned_abs(), &0u32, &none],
-            );
+            let _: bool = keys.emit_by_name("key-pressed", &[&key.unsigned_abs(), &0u32, &none]);
         }
     }
-    let (step, count) = (gtk::MovementStep::Pages, 1i32);
-    view(st, mode).emit_by_name::<()>("move-cursor", &[&step, &count, &false]);
+    super::typingview::press_for_test(&view(st, mode), key);
 }
 
 /// The caret at the top of what the pane shows, as a reader has it who clicked there.
@@ -395,36 +419,108 @@ fn caret_in_view(st: &TabState, mode: &str) {
     settle(st, mode);
 }
 
+/// How far down the document the caret is, in a pane that shows one.
+fn caret_at(st: &TabState, mode: &str) -> Option<f64> {
+    let view = view(st, mode);
+    let caret = view.buffer().iter_at_mark(&view.buffer().get_insert());
+    let at = f64::from(view.iter_location(&caret).y());
+    view.is_cursor_visible().then_some(at)
+}
+
+/// Three pages lead out of the text that is measured before the place shows, in a window
+/// this tall. The caret then went to the end of the document, and the page stopped short.
 #[gtktest::test]
-fn page_down_while_a_reload_is_measured_goes_on_from_the_place() {
+fn paging_while_a_reload_is_measured_ends_where_the_keys_alone_do() {
     let _teardown = crate::window::testkit::Teardown::new();
     let _motion = crate::testmotion::AnimatedScrolls::pin();
     for mode in ["edit", "split", "preview"] {
-        for (when, presses) in [("coming", 1), ("shown", 1), ("shown", 3)] {
-            let (window, st, _) = open(&format!("page{when}{presses}"), mode);
-            caret_in_view(&st, mode);
-            let place = value(&st, mode);
-            reload(&window);
-            if when == "shown" {
-                until_back(&st, mode);
+        let (window, st, _) = open_tall("page", mode, 720);
+        caret_in_view(&st, mode);
+        // Where the reader goes to first: nowhere, or near the start by the keys.
+        for from_start in [false, true] {
+            if from_start {
+                let step = gtk::MovementStep::BufferEnds;
+                view(&st, mode).emit_by_name::<()>("move-cursor", &[&step, &-1i32, &false]);
+                settle(&st, mode);
+                for _ in 0..5 {
+                    page(&st, mode, 1);
+                    settle(&st, mode);
+                }
             }
-            for _ in 0..presses {
+            for (when, pages) in [("coming", 1i32), ("shown", 3), ("shown", -3)] {
+                let stands = || (value(&st, mode), caret_at(&st, mode));
+                // GTK pages from the height the last page key left the caret at, which is
+                // anywhere in its row, and forgets it when the caret is put somewhere, as a
+                // reload does. Both ways start without one, so they end on the same line.
+                let buffer = view(&st, mode).buffer();
+                let caret = buffer.iter_at_mark(&buffer.get_insert()).offset();
+                // Not `place_cursor`, which does nothing for a caret that is there already.
+                let put_caret = || {
+                    let at = buffer.iter_at_offset(caret);
+                    buffer.move_mark(&buffer.selection_bound(), &at);
+                    buffer.move_mark(&buffer.get_insert(), &at);
+                };
+                put_caret();
+                for _ in 0..pages.abs() {
+                    page(&st, mode, pages.signum());
+                    settle(&st, mode);
+                }
+                let due = stands();
+                for _ in 0..pages.abs() {
+                    page(&st, mode, -pages.signum());
+                    settle(&st, mode);
+                }
+                put_caret();
+                let place = stands();
+                reload(&window);
+                if when == "shown" {
+                    until_back(&st, mode);
+                }
+                for _ in 0..pages.abs() {
+                    assert!(
+                        crate::preview::is_place_being_measured(&view(&st, mode)),
+                        "precondition: {mode}: GTK is still measuring"
+                    );
+                    page(&st, mode, pages.signum());
+                    glib::MainContext::default().iteration(true);
+                }
+                settle(&st, mode);
+                let now = stands();
                 assert!(
-                    crate::preview::is_place_being_measured(&view(&st, mode)),
-                    "precondition: {mode}: GTK is still measuring"
+                    (now.0 - due.0).abs() < 4.0 && now.1 == due.1,
+                    "{mode}, {when}, {pages} pages from {place:?}: due at {due:?}, now {now:?}"
                 );
-                page_down(&st, mode);
-                glib::MainContext::default().iteration(true);
             }
-            settle(&st, mode);
-            let page = pane(&st, mode).vadjustment().page_increment();
-            let (now, due) = (value(&st, mode), place + f64::from(presses) * page);
-            assert!(
-                (now - due).abs() < 4.0,
-                "{mode}, {when}: the place was {place}, due at {due} after {presses}, now {now}"
-            );
-            window.close();
         }
+        window.close();
+    }
+}
+
+/// A letter goes in at the caret, which is on the page: neither moves.
+#[gtktest::test]
+fn typing_while_a_reload_is_measured_keeps_the_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let _motion = crate::testmotion::AnimatedScrolls::pin();
+    for mode in ["edit", "split"] {
+        let (window, st, place) = open_tall("letter", mode, 720);
+        caret_in_view(&st, mode);
+        let caret = caret_at(&st, mode);
+        reload(&window);
+        until_back(&st, mode);
+        for _ in 0..3 {
+            press(&st, mode, gdk::ffi::GDK_KEY_z);
+            st.editor_buf.insert_at_cursor("z");
+            view(&st, mode).scroll_mark_onscreen(&st.editor_buf.get_insert());
+            glib::MainContext::default().iteration(true);
+        }
+        settle(&st, mode);
+        let now = value(&st, mode);
+        assert!(
+            (now - place).abs() < 2.0 && caret_at(&st, mode) == caret,
+            "{mode}: the place was {place}, now {now}; the caret was at {caret:?}, now {:?}",
+            caret_at(&st, mode)
+        );
+        window.close();
     }
 }
 

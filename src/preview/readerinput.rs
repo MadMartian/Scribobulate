@@ -23,7 +23,8 @@ use gtk::{glib, MovementStep, ScrolledWindow, TextView};
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// The movement keys pressed before the restored place was first on screen.
+/// The movement keys pressed before the restored place was first on screen, or before the
+/// text they move over was measured.
 const WAITING: QdataKey<Vec<(MovementStep, i32, bool)>> = QdataKey::new("scrib-keys-waiting");
 
 /// A page that another pane put where it is, for as long as GTK measures it.
@@ -92,23 +93,32 @@ pub(crate) fn wire_keys_during_restore(view: &impl IsA<TextView>) {
     // Where the page's top edge goes, in buffer coordinates, for the key GTK is handling.
     let aim: Rc<Cell<Option<f64>>> = Rc::default();
     let aim_before = Rc::clone(&aim);
+    let caret_aim: Rc<Cell<Option<CaretAim>>> = Rc::default();
+    let caret_aim_before = Rc::clone(&caret_aim);
     view.connect_move_cursor(move |view, step, count, extend| {
         aim_before.set(None);
+        caret_aim_before.set(None);
         // Those go to a place of their own (`farscroll::wire_buffer_ends_scroll`).
         if step == MovementStep::BufferEnds {
             return;
         }
         hold_followed_place(view);
         match scroll::restore_stage(view) {
-            None => {}
-            Some(Stage::Coming) => {
+            // GTK keeps the caret's spot itself again.
+            None => drop(LAST_CARET_AIM.steal(view)),
+            Some(stage)
+                if matches!(stage, Stage::Coming)
+                    || scroll::measure_for_key(view, reach(view, step, count)) =>
+            {
                 let mut waiting = WAITING.steal(view).unwrap_or_default();
                 waiting.push((step, count, extend));
                 WAITING.set(view, waiting);
                 view.stop_signal_emission_by_name("move-cursor");
             }
-            Some(Stage::Shown) => {
+            Some(_) => {
                 if step == MovementStep::Pages {
+                    let by = distance(view, step, count);
+                    caret_aim_before.set(CaretAim::of(view).map(|aim| aim.moved(by)));
                     forget_caret_height(view);
                 }
                 let edge = f64::from(view.visible_rect().y());
@@ -120,8 +130,13 @@ pub(crate) fn wire_keys_during_restore(view: &impl IsA<TextView>) {
         "move-cursor",
         true,
         glib::closure_local!(
-            move |view: TextView, _: MovementStep, _: i32, _: bool| if let Some(y) = aim.take() {
-                hold_page_at(&view, y);
+            move |view: TextView, _: MovementStep, _: i32, extend: bool| {
+                if let Some(aim) = caret_aim.take() {
+                    aim.put_caret(&view, extend);
+                }
+                if let Some(y) = aim.take() {
+                    hold_page_at(&view, y);
+                }
             }
         ),
     );
@@ -134,6 +149,96 @@ fn forget_caret_height(view: &TextView) {
     let buffer = view.buffer();
     let caret = buffer.get_insert();
     buffer.move_mark(&caret, &buffer.iter_at_mark(&caret));
+}
+
+/// The spot in the text a page key takes the caret to: GTK keeps it from key to key, so
+/// that rows of uneven height and short lines do not add up to another line or column.
+/// [`forget_caret_height`] makes GTK forget it, so it is kept here.
+#[derive(Clone, Copy)]
+struct CaretAim {
+    x: i32,
+    y: i32,
+}
+
+/// The caret's offset after the last page key, and how far the spot was from the caret then.
+const LAST_CARET_AIM: QdataKey<(i32, i32, i32)> = QdataKey::new("scrib-caret-aim");
+
+impl CaretAim {
+    /// Where the caret is, or the spot the last page key aimed at if it has not moved since.
+    /// `None` in a page that shows no caret.
+    fn of(view: &TextView) -> Option<Self> {
+        if !view.is_cursor_visible() {
+            return None;
+        }
+        let (offset, x, y) = caret_spot(view);
+        let (dx, dy) = match LAST_CARET_AIM.get(view) {
+            Some((at, dx, dy)) if at == offset => (dx, dy),
+            _ => (0, 0),
+        };
+        Some(Self {
+            x: x + dx,
+            y: y + dy,
+        })
+    }
+
+    /// In whole pixels at every key, as GTK counts, or the two part at the edge of a row.
+    fn moved(self, by: f64) -> Self {
+        Self {
+            y: (f64::from(self.y) + by) as i32,
+            ..self
+        }
+    }
+
+    /// Put the caret here once GTK has moved it, which was from the middle of its row.
+    fn put_caret(self, view: &TextView, extend: bool) {
+        let buffer = view.buffer();
+        let caret = buffer.iter_at_mark(&buffer.get_insert());
+        // GTK went to an end of the document.
+        if caret.is_start() || caret.is_end() {
+            return;
+        }
+        let at = self.text_here(view);
+        if at != caret {
+            if extend {
+                buffer.move_mark(&buffer.get_insert(), &at);
+            } else {
+                buffer.place_cursor(&at);
+            }
+        }
+        let (offset, x, y) = caret_spot(view);
+        LAST_CARET_AIM.set(view, (offset, self.x - x, self.y - y));
+    }
+
+    fn text_here(self, view: &TextView) -> gtk::TextIter {
+        let y = self.y;
+        let (line, _) = view.line_at_y(y);
+        view.iter_at_location(self.x, y).unwrap_or_else(|| {
+            // Beside the row's text: its end, or the start of an empty line.
+            let left = view.iter_location(&line).x();
+            let mut row = view.iter_at_location(left, y).unwrap_or(line);
+            if !row.ends_line() {
+                view.forward_display_line_end(&mut row);
+            }
+            row
+        })
+    }
+}
+
+/// The caret's offset, and the middle of its row at the caret, as GTK takes them.
+fn caret_spot(view: &TextView) -> (i32, i32, i32) {
+    let buffer = view.buffer();
+    let caret = buffer.iter_at_mark(&buffer.get_insert());
+    let (at, _) = view.cursor_locations(Some(&caret));
+    (caret.offset(), at.x(), at.y() + at.height() / 2)
+}
+
+/// How far a key can take the page: the caret's next row may be out of view.
+fn reach(view: &TextView, step: MovementStep, count: i32) -> f64 {
+    let row = view.vadjustment().map_or(0.0, |adj| adj.step_increment());
+    match step {
+        MovementStep::DisplayLines => row * f64::from(count),
+        _ => distance(view, step, count),
+    }
 }
 
 /// How far a key scrolls the page by itself. Any other moves the caret, and the page only
@@ -176,7 +281,7 @@ fn hold_page_at(view: &TextView, y: f64) {
     crate::saferizer::scrollpos::jump(&adj, value);
 }
 
-/// Press the keys that were waiting for the place to be on screen. After the frame that
+/// Press the keys that were waiting for the place, or the text around it. After the frame that
 /// shows it: a key makes GTK lay text out, which must not happen inside a layout.
 pub(super) fn press_waiting_keys(view: &TextView) {
     let Some(waiting) = WAITING.steal(view) else {

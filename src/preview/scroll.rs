@@ -730,11 +730,16 @@ struct PlaceSought {
     shown: bool,
     /// Whether the reader has moved the page here with a key.
     by_key: bool,
+    /// Where text was last measured for a key to move over, and whether that is still to
+    /// be done ([`measure_for_key`]).
+    measured_from: Option<i32>,
+    measuring: bool,
 }
 
 /// How far the restore of the reader's place on a page has come.
 pub(super) enum Stage {
-    /// The page has not been laid out with the place on it yet.
+    /// The page has not been laid out with the place on it yet, or not with the text around
+    /// it that a key needs.
     Coming,
     /// It has, and GTK is still measuring the rest.
     Shown,
@@ -746,11 +751,16 @@ pub(super) fn restore_stage(view: &TextView) -> Option<Stage> {
     if !reader_stays(view, &place) || viewport_was_taken(view, place.at) {
         return None;
     }
-    Some(if place.shown {
+    Some(if place.shown && !place.measuring {
         Stage::Shown
     } else {
         Stage::Coming
     })
+}
+
+/// Whether a restore is under way on `view` with the reader still at its place.
+pub(crate) fn restore_under_way(view: &TextView) -> bool {
+    restore_stage(view).is_some()
 }
 
 /// Whether the reader is still where `place` is: their caret has not moved, or only on the
@@ -792,6 +802,76 @@ pub(super) fn hold_shown_place(sw: &ScrolledWindow, view: &TextView, y: i32) {
     }
 }
 
+/// Have the text measured that a key moving the page by `distance` would show, if it is not
+/// yet. Returns whether the key has to wait for that, until the next frame is laid out
+/// ([`note_place_shown`]).
+///
+/// GTK moves the caret by pixels, over the heights it knows. Where they end short of the
+/// distance it takes the caret to the very end or start of the document, and the page stops
+/// there (MEASURED on GTK 4.6.9 and 4.22.5: at the third Page Down after a reload). GTK means
+/// to measure that text itself, but passes the bounds the wrong way round
+/// (`gtk_text_view_scroll_pages`, the same in 4.6.9 and 4.22.4).
+pub(super) fn measure_for_key(view: &TextView, distance: f64) -> bool {
+    let Some(place) = PLACE_BEING_MEASURED.get(view).flatten() else {
+        return false;
+    };
+    // The same text a second time: it has no height even when measured.
+    let from = unmeasured_within(view, distance).filter(|at| place.measured_from != Some(*at));
+    let Some(from) = from else {
+        return false;
+    };
+    let generation = place.generation;
+    let weak = view.downgrade();
+    let arranged = crate::farscroll::place_before_paint(
+        view,
+        move |view| {
+            let place = PLACE_BEING_MEASURED.get(view).flatten();
+            let ours = place.is_some_and(|place| place.generation == generation);
+            (ours && restore_stage(view).is_some()).then_some(from)
+        },
+        move || {
+            if let Some(view) = weak.upgrade() {
+                // The restore holds the page; this ends the scroll that did the measuring.
+                if let Some(adj) = view.vadjustment() {
+                    crate::saferizer::scrollpos::jump(&adj, adj.value());
+                }
+                note_place_shown(&view, generation);
+            }
+        },
+    );
+    if arranged {
+        let place = PlaceSought {
+            measured_from: Some(from),
+            measuring: true,
+            ..place
+        };
+        PLACE_BEING_MEASURED.set(view, Some(place));
+    }
+    arranged
+}
+
+/// The first text without a height that comes into view when the page moves by `distance`,
+/// as a character offset.
+fn unmeasured_within(view: &TextView, distance: f64) -> Option<i32> {
+    let page = view.visible_rect();
+    let (mut line, _) = view.line_at_y(page.y());
+    let top = f64::from(page.y()) + distance;
+    loop {
+        let (y, height) = view.line_yrange(&line);
+        if height == 0 {
+            return Some(line.offset());
+        }
+        let more = if distance < 0.0 {
+            f64::from(y) > top && line.backward_line()
+        } else {
+            f64::from(y + height) < top + f64::from(page.height()) && line.forward_line()
+        };
+        if !more {
+            return None;
+        }
+    }
+}
+
 /// Move the place being restored on `view`, a page without a size yet, by `distance`. One
 /// that was at the very top has no restore, so it gets one.
 pub(super) fn add_to_place(sw: &ScrolledWindow, view: &CodePreviewView, distance: f64) {
@@ -813,6 +893,7 @@ fn note_place_shown(view: &TextView, generation: u64) {
         Some(place) if place.generation == generation => {
             let place = PlaceSought {
                 shown: true,
+                measuring: false,
                 ..place
             };
             PLACE_BEING_MEASURED.set(view, Some(place));
@@ -1160,6 +1241,8 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
         scrolling_from: None,
         shown: until == Until::Placed,
         by_key: false,
+        measured_from: None,
+        measuring: false,
     };
     PLACE_BEING_MEASURED.set(view, Some(sought));
     if let Some(cpv) = view.downcast_ref::<CodePreviewView>() {

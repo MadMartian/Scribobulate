@@ -220,10 +220,20 @@ pub(super) fn yield_to_navigation(st: &TabState) {
 }
 
 /// `follow` is the pane the reader is scrolling: a restore there that takes their scroll
-/// along goes on, or they would lose their place (`preview::take_over_by_scroll`).
+/// along goes on, or they would lose their place (`preview::take_over_by_scroll`). So does
+/// a reload's while they are still at its place: a key can be waiting for text to be
+/// measured, and what moved the pane may only have been the measuring.
 fn give_up(st: &TabState, follow: Option<ScrollDriver>) {
+    let reload = matches!(
+        current_hold(st).map(|hold| hold.place),
+        Some(HeldPlace::Reload(_))
+    );
+    let goes_on = |view: &gtk::TextView| {
+        crate::preview::restore_follows_reader(view)
+            || (reload && crate::preview::restore_under_way(view))
+    };
     let abandon = |view: &gtk::TextView, pane: ScrollDriver| {
-        if follow != Some(pane) || !crate::preview::restore_follows_reader(view) {
+        if follow != Some(pane) || !goes_on(view) {
             crate::preview::abandon_far_restore(view);
         }
     };
