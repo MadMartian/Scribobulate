@@ -16,6 +16,8 @@ change size, and long paragraphs export to PDF whole.
   another part of it showing for a moment. That includes several quick changes in a row.
 - **A short document in Preview** could show only its last line, the rest blank, after it
   reloaded.
+- **After jumping to a heading, link or search match near the end of a document in Preview**,
+  the page no longer creeps down each time another program adds text to the file.
 - **Scrolling or paging while a document reloads**, or just after, counts. It used to be
   undone, or to lose your place in a long document.
 - **Zooming, changing the theme, resizing the window, dragging the divider or toggling the
