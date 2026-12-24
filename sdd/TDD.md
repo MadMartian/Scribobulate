@@ -1373,7 +1373,7 @@
 - **When** the text is laid out anew, by any change 7.15a names or a change of view that leaves the editor shown, and the user types at once
 - **Then** the editor scrolls so that the caret is in view, as it does when they type later, without another key being needed
 - **And** if the user scrolls away after typing, the editor stays where they scrolled it
-- **And** Page Down and Page Up in a layout at rest move the page by a whole page, wherever on it the caret is
+- **And** Page Down and Page Up in a layout at rest move the page by a whole page, wherever on it the caret is, and so does the first press after Ctrl+Home or Ctrl+End
 
 ### 7.16 Dragging a tab onto the desktop opens a new window (macOS)
 - **Given** a macOS desktop

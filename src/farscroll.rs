@@ -481,6 +481,9 @@ pub(crate) fn wire_buffer_ends_scroll(view: &gtk::TextView) {
     // The emitter is the handler's first argument — never captured, so this
     // closure closes no reference cycle over the view (GTK4Rs/AP-63).
     view.connect_move_cursor(|view, step, count, _extend_selection| {
+        if step == gtk::MovementStep::Pages {
+            retire::disarm(view); // a page key scrolls for itself, from where a travel leads
+        }
         if step != gtk::MovementStep::BufferEnds || REISSUING.with(Cell::get) {
             // Every other step moves within or beside the viewport, which is
             // validated by definition — only the buffer ends can be beyond the
