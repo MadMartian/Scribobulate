@@ -125,6 +125,38 @@ pub(crate) fn viewport_anchor(view: &impl IsA<gtk::TextView>) -> LineAnchor {
     }
 }
 
+/// Whether the character `at` is in the row at the top edge of `view`, so that putting it
+/// there would change nothing a reader sees. Builds a line's display, as
+/// [`viewport_anchor`] does.
+///
+/// Asked of the character's own row, not by comparing with the character read at the edge:
+/// one kept over a change of width can be in the middle of its row. The pixel of slack is
+/// for rows that are not whole pixels tall; a row showing no more than that still counts
+/// when the edge reads as `at` itself, and so does the space above a line's first row.
+pub(crate) fn is_on_top_row(view: &gtk::TextView, at: LineAnchor) -> bool {
+    let edge = view.visible_rect().y() + 1;
+    let row = view.iter_location(&at.iter_in(&view.buffer()));
+    (row.y() <= edge && edge < row.y() + row.height()) || viewport_anchor(view) == at
+}
+
+/// Put the row holding the character `at` at the top edge of `view`, or as near as the
+/// document's end lets it. At once and without an animation, so for a place GTK has laid
+/// out; the text above it may still be measured afterwards.
+pub(crate) fn put_on_top_row(view: &gtk::TextView, at: LineAnchor) {
+    let Some(adj) = view.vadjustment() else {
+        return;
+    };
+    let iter = at.iter_in(&view.buffer());
+    let y = if at.is_line_start() {
+        view.line_yrange(&iter).0
+    } else {
+        view.iter_location(&iter).y()
+    };
+    let value = crate::saferizer::viewport::ViewportTopIter::value_for_top_y(view, y);
+    let max = (adj.upper() - adj.page_size()).max(0.0);
+    crate::saferizer::scrollpos::jump(&adj, value.clamp(0.0, max));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

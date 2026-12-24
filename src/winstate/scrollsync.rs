@@ -2,6 +2,8 @@
 
 use std::cell::{Cell, RefCell};
 
+use crate::preview::lineanchor::LineAnchor;
+
 /// Which split pane is the scroll-sync *source*; the other pane mirrors it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ScrollDriver {
@@ -81,18 +83,29 @@ pub(crate) struct ScrollSync {
     /// the other until the hold is released; the generation keeps an older toggle's
     /// release from ending a newer toggle's hold.
     pub(crate) held: Cell<Option<u64>>,
-    /// The reload whose hold is current, with the places it is putting the panes back to.
+    /// The hold that is putting the panes back where they were, with those places: a
+    /// reload's, or one over a new layout of the same text (`window::panestay`).
     ///
-    /// A second reload that lands meanwhile takes them from here: the panes themselves are
-    /// still on the way. Unlike a toggle's hold, the reader's own scroll ends this one.
-    pub(crate) reload_hold: Cell<Option<ReloadHold>>,
+    /// Another that starts meanwhile takes them from here: the panes themselves are still
+    /// on the way. Unlike a toggle's hold, the reader's own scroll ends this one.
+    pub(crate) place_hold: Cell<Option<PlaceHold>>,
+    /// The text last read at the top of each pane, for a resize to put back
+    /// (`window::panestay`): by the time one is noticed, the old wrap is gone.
+    pub(crate) ed_top: Cell<Option<PaneTop>>,
+    pub(crate) pv_top: Cell<Option<PaneTop>>,
+    /// The command still taking a pane somewhere, `None` once it is there. What the panes
+    /// show until then is not where the reader is going.
+    pub(crate) navigating: Cell<Option<u64>>,
+    /// Whether a read of the panes' tops is already queued.
+    pub(crate) tops_queued: Cell<bool>,
     /// The render the preview is still catching up with the editor after, `None` once it
     /// has settled. Where the preview stands until then is not where the reader had it.
     pub(crate) following_render: Cell<Option<u64>>,
     /// Whether the reader has used the wheel, a button or a key in either pane since the
-    /// reload's hold began, which tells their scroll from the restore's own writes.
+    /// place hold began, which tells their scroll from the restore's own writes.
     pub(crate) input_since_hold: Cell<bool>,
-    /// The last generation issued, to a hold or to a render ([`Self::following_render`]).
+    /// The last generation issued, to a hold or to a render ([`Self::following_render`])
+    /// or to a command ([`Self::navigating`]).
     pub(crate) hold_gen: Cell<u64>,
 }
 
@@ -127,11 +140,37 @@ pub(crate) struct PreviewPlace {
     pub(crate) into: i32,
 }
 
-/// See [`ScrollSync::reload_hold`].
+/// The text at the top of a pane, and the scroll position it was read at: while the pane
+/// is still there, the text is too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PaneTop {
+    pub(crate) at: LineAnchor,
+    pub(crate) value: f64,
+}
+
+/// Where the panes are in text that is only laid out anew: by the character, because a
+/// zoom or another width puts other text at the same pixel. `None` for a pane that has no
+/// place of its own to keep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ReloadHold {
+pub(crate) struct PaneTops {
+    pub(crate) editor: Option<LineAnchor>,
+    pub(crate) preview: Option<LineAnchor>,
+}
+
+/// What a [`PlaceHold`] is putting the panes back to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeldPlace {
+    /// Across a reload, which may change the text.
+    Reload(SplitPlace),
+    /// Across a new layout of the same text.
+    SameText(PaneTops),
+}
+
+/// See [`ScrollSync::place_hold`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlaceHold {
     pub(crate) generation: u64,
-    pub(crate) place: SplitPlace,
+    pub(crate) place: HeldPlace,
 }
 
 impl Default for ScrollSync {
@@ -150,7 +189,11 @@ impl Default for ScrollSync {
             editor_left: Cell::new(None),
             caret_check: RefCell::new(None),
             held: Cell::new(None),
-            reload_hold: Cell::new(None),
+            place_hold: Cell::new(None),
+            ed_top: Cell::new(None),
+            pv_top: Cell::new(None),
+            navigating: Cell::new(None),
+            tops_queued: Cell::new(false),
             following_render: Cell::new(None),
             input_since_hold: Cell::new(false),
             hold_gen: Cell::new(0),

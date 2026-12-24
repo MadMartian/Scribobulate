@@ -9,10 +9,11 @@
 //! panes are where the reader had them, and the next scroll in either brings the other.
 
 use super::*;
+use crate::preview::lineanchor::LineAnchor;
 use crate::preview::{scrib_render_data, OnSettled};
 use crate::readingpos;
 use crate::saferizer::viewport::{has_viewport, ViewportTopIter};
-use crate::winstate::{PreviewPlace, ReloadHold, SplitPlace};
+use crate::winstate::{EditorTop, HeldPlace, PlaceHold, PreviewPlace, SplitPlace};
 
 fn preview_view(st: &TabState) -> Option<crate::codeview::CodePreviewView> {
     st.split.preview_scroller()?.child()?.downcast().ok()
@@ -60,9 +61,11 @@ pub(super) fn capture(window: &ApplicationWindow, st: &TabState) -> Option<Split
     scrollsync::split_scrollers(window)?;
     // The previous reload has not put the panes back yet: they still belong where it is
     // taking them.
-    if let Some(hold) = current_hold(st) {
-        return Some(hold.place);
-    }
+    let kept = match current_hold(st).map(|hold| hold.place) {
+        Some(HeldPlace::Reload(place)) => return Some(place),
+        Some(HeldPlace::SameText(tops)) => Some(tops),
+        None => None,
+    };
     if st.scroll.following_render.get().is_some() {
         return None;
     }
@@ -70,7 +73,20 @@ pub(super) fn capture(window: &ApplicationWindow, st: &TabState) -> Option<Split
     if !has_viewport(view.upcast_ref()) || !has_viewport(st.editor.upcast_ref()) {
         return None;
     }
-    let top = ViewportTopIter::of(&view);
+    // The line at the top and how much of it is above the edge: of the text a zoom or a
+    // resize is still putting back, if one is, and otherwise of what is shown.
+    let stands = |view: &gtk::TextView, kept: Option<LineAnchor>| match kept {
+        Some(at) => {
+            let at = at.iter_in(&view.buffer());
+            (at, view.iter_location(&at).y() - view.line_yrange(&at).0)
+        }
+        None => {
+            let top = ViewportTopIter::of(view);
+            (top, view.visible_rect().y() - view.line_yrange(&top).0)
+        }
+    };
+    let (top, into) = stands(view.upcast_ref(), kept.and_then(|tops| tops.preview));
+    let editor = stands(st.editor.upcast_ref(), kept.and_then(|tops| tops.editor));
     let source_line = {
         let rd = scrib_render_data(&view)?;
         let rd = rd.borrow();
@@ -78,11 +94,14 @@ pub(super) fn capture(window: &ApplicationWindow, st: &TabState) -> Option<Split
         readingpos::source_line(&rd.original_owned, pos)
     };
     Some(SplitPlace {
-        editor: scrollsync::editor_top(st),
+        editor: EditorTop {
+            line: editor.0.line(),
+            into: editor.1.max(0),
+        },
         preview: PreviewPlace {
             source_line,
             lines_below: top.line() - shown_line(&view, source_line)?,
-            into: view.visible_rect().y() - view.line_yrange(&top).0,
+            into,
         },
     })
 }
@@ -93,12 +112,8 @@ pub(super) fn restore(st: &TabState, place: SplitPlace, leader: ScrollDriver) {
     let (Some(view), Some(preview_sw)) = (preview_view(st), st.split.preview_scroller()) else {
         return;
     };
-    let generation = scrollsync::hold_split_sync(st);
+    let generation = hold(st, HeldPlace::Reload(place));
     st.scroll.driver.set(leader);
-    st.scroll.input_since_hold.set(false);
-    st.scroll
-        .reload_hold
-        .set(Some(ReloadHold { generation, place }));
 
     scrollsync::restore_editor_top(st, place.editor);
     let (line, into) = match shown_line(&view, place.preview.source_line) {
@@ -113,19 +128,35 @@ pub(super) fn restore(st: &TabState, place: SplitPlace, leader: ScrollDriver) {
     )]
     crate::preview::restore_refilled_preview_to_line(&preview_sw, line.max(0), into);
 
-    // Released when the last of the two lets go of it, or is dropped with its view.
+    release_when_landed(st, generation);
+}
+
+/// Hold the sync over a move that puts the panes back at `place`.
+pub(super) fn hold(st: &TabState, place: HeldPlace) -> u64 {
+    let generation = scrollsync::hold_split_sync(st);
+    st.scroll.input_since_hold.set(false);
+    st.scroll
+        .place_hold
+        .set(Some(PlaceHold { generation, place }));
+    generation
+}
+
+/// End hold `generation` once no shown pane is moving any more.
+pub(super) fn release_when_landed(st: &TabState, generation: u64) {
+    // Released when the last of them lets go of it, or is dropped with its view.
     let tab = st.id;
     let landed = Rc::new(OnSettled::new(move || release(tab, generation)));
-    for pane in [view.upcast_ref::<gtk::TextView>(), st.editor.upcast_ref()] {
+    let preview = preview_view(st).map(|view| view.upcast::<gtk::TextView>());
+    for pane in preview.iter().chain([st.editor.upcast_ref()]) {
         let landed = Rc::clone(&landed);
         crate::farscroll::after_scroll_settles(pane, move |_| drop(landed));
     }
 }
 
-/// The reload hold in force. Anything that ended or replaced the hold ended this too.
-fn current_hold(st: &TabState) -> Option<ReloadHold> {
+/// The place hold in force. Anything that ended or replaced the hold ended this too.
+pub(super) fn current_hold(st: &TabState) -> Option<PlaceHold> {
     st.scroll
-        .reload_hold
+        .place_hold
         .get()
         .filter(|hold| st.scroll.held.get() == Some(hold.generation))
 }
@@ -138,6 +169,15 @@ fn release(tab: crate::winstate::TabId, generation: u64) {
     if st.scroll.held.get() != Some(generation) {
         return;
     }
+    if let Some(HeldPlace::SameText(tops)) = current_hold(&st).map(|hold| hold.place) {
+        super::panestay::settle(&st, tops);
+        if tops.editor.is_none() || tops.preview.is_none() {
+            // One pane had no place of its own: it was following the other, and still is.
+            st.scroll.place_hold.set(None);
+            scrollsync::release_split_sync(tab, generation);
+            return;
+        }
+    }
     let stand = |sw: &gtk::ScrolledWindow| (sw.vadjustment().value(), sw.vadjustment().upper());
     st.scroll.ed_last.set(stand(&st.split.editor_scroller()));
     if let Some(sw) = st.split.preview_scroller() {
@@ -148,16 +188,27 @@ fn release(tab: crate::winstate::TabId, generation: u64) {
 
 fn end(st: &TabState) {
     st.scroll.held.set(None);
-    st.scroll.reload_hold.set(None);
+    st.scroll.place_hold.set(None);
 }
 
-/// End a reload's hold early because the reader has scrolled the pane that leads: they
+/// End a place hold early because the reader has scrolled the pane that leads: they
 /// have moved on from the place it was keeping, and the other pane has to follow them.
 /// The caller has seen that pane move; no other hold ends this way.
 pub(super) fn yield_to_reader(st: &TabState) {
-    if current_hold(st).is_none() || !st.scroll.input_since_hold.get() {
-        return;
+    if current_hold(st).is_some() && st.scroll.input_since_hold.get() {
+        give_up(st);
     }
+}
+
+/// End a hold over a new layout early because a command is about to go somewhere else.
+pub(super) fn yield_to_navigation(st: &TabState) {
+    let place = current_hold(st).map(|hold| hold.place);
+    if matches!(place, Some(HeldPlace::SameText(_))) {
+        give_up(st);
+    }
+}
+
+fn give_up(st: &TabState) {
     if let Some(view) = preview_view(st) {
         crate::preview::abandon_far_restore(&view);
     }

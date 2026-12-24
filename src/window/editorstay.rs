@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::farscroll::ReaderPlace;
-use crate::preview::lineanchor::{viewport_anchor, LineAnchor};
+use crate::preview::lineanchor::{is_on_top_row, viewport_anchor};
 use crate::readingpos::DocPosition;
 use gtk::glib;
 
@@ -38,18 +38,6 @@ pub(super) fn already_shows(st: &Rc<TabState>, pos: DocPosition, line: i32) -> b
     }
     check_when_laid_out(st);
     true
-}
-
-/// Whether `at` is in the row at the top edge of `view`.
-///
-/// Asked of the character's own row, not by comparing with the character read at the edge:
-/// a kept character can be in the middle of the row. The pixel of slack is for rows that are
-/// not whole pixels tall; a row showing no more than that still counts when the edge reads
-/// as `at` itself.
-fn is_on_top_row(view: &gtk::TextView, at: LineAnchor) -> bool {
-    let edge = view.visible_rect().y() + 1;
-    let row = view.iter_location(&at.iter_in(&view.buffer()));
-    (row.y() <= edge && edge < row.y() + row.height()) || viewport_anchor(view) == at
 }
 
 /// Put the text at the top edge back there if the coming layout wraps it anew.

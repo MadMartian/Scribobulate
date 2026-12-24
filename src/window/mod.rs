@@ -57,6 +57,9 @@ mod panefocus;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod panefocus_tests;
 pub(crate) mod panescroll;
+mod panestay;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod panestay_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod refill_scroll_tests;
 mod reload;

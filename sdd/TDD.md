@@ -1323,6 +1323,13 @@
 - **Then** the preview keeps the same reading line at the top of the viewport: the re-wrapped text does not drift upward toward the start of the document, not even cumulatively across the many resize steps of a drag (parity with §3.2 reload and §13.7 zoom — the reading position is preserved across every re-layout, rebuild *or* re-wrap)
 - **And** this holds when an external reload arrives *during* the resize — the reload re-anchors to the same tracked reading line rather than to a transiently clamped near-top position
 
+### 7.15a A new layout of the same text leaves each pane on the text it was showing
+- **Given** Side by Side with its panes at the same place or at different ones, or Edit, scrolled anywhere in a document, its end included
+- **When** the text is laid out anew: a zoom, a theme change, a resize of the window, a drag of the divider, the sidebar shown or hidden
+- **Then** each pane shows at its top the text it showed there before, within a line, or is scrolled as far as it goes when the document now ends sooner
+- **And** undoing the change, however often the two are repeated, brings back the same text
+- **And** the reader's next scroll, or a command that goes somewhere, is not undone by it, and brings the other pane along
+
 ### 7.16 Dragging a tab onto the desktop opens a new window (macOS)
 - **Given** a macOS desktop
 - **When** the user drags a tab off its window's strip and releases it over empty desktop space

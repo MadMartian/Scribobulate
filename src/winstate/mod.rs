@@ -150,7 +150,8 @@ pub(crate) use registry::{
     tab_placement, tabs_for_window, unregister,
 };
 pub(crate) use scrollsync::{
-    EditorTop, PreviewPlace, ReloadHold, ScrollDriver, ScrollSync, SplitPlace,
+    EditorTop, HeldPlace, PaneTop, PaneTops, PlaceHold, PreviewPlace, ScrollDriver, ScrollSync,
+    SplitPlace,
 };
 pub(crate) use selfdelete::SelfDeleteGuard;
 /// Test-only at this level: the production caller matches on the value inline and never

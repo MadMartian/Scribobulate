@@ -34,7 +34,7 @@ fn note_adj_change(window: &ApplicationWindow, adj: &gtk::Adjustment, is_editor:
         super::reloadplace::yield_to_reader(&st);
     }
     if st.scroll.held.get().is_some() {
-        return; // a toggle or a reload is holding the reader's place
+        return; // a toggle, a reload or a new layout is holding the reader's place
     }
     let cur = (adj.value(), adj.upper());
     let last = if is_editor {
@@ -73,6 +73,9 @@ fn wire_adj_sync(sw: &gtk::ScrolledWindow, is_editor: bool) {
         move |adj| {
             let Some(w) = host_window(&sw) else { return };
             note_adj_change(&w, adj, is_editor);
+            if let Some(st) = state(&w) {
+                super::panestay::note_scrolled(&st);
+            }
         }
     ));
     adj.connect_notify_local(
@@ -384,8 +387,19 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     let key = gtk::EventControllerKey::new();
     key.set_propagation_phase(gtk::PropagationPhase::Capture);
     let f = on_input.clone();
-    key.connect_key_pressed(move |_, _, _, _| {
-        f();
+    let modifier = set_driver.clone();
+    key.connect_key_pressed(move |key, _, _, _| {
+        // Ctrl alone scrolls nothing, and is held down through a burst of zooms, each of
+        // which the panes' own movement is still settling from.
+        let alone = key
+            .current_event()
+            .and_then(|event| event.downcast::<gdk::KeyEvent>().ok())
+            .is_some_and(|event| event.is_modifier());
+        if alone {
+            modifier();
+        } else {
+            f();
+        }
         glib::Propagation::Proceed
     });
     pane.add_controller(key);

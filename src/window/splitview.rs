@@ -114,7 +114,12 @@ mod imp {
         /// overlay terminally blank; the first render after a mount forces one healing
         /// follow-up frame. Steady-state edits never re-arm it.
         pub(super) preview_first_render_pending: Cell<bool>,
+        /// The sizes last given to the editor and the preview, `None` for one not shown.
+        pub(super) pane_sizes: Cell<PaneSizes>,
     }
+
+    /// The width and height of the editor pane and of the preview pane.
+    type PaneSizes = [Option<(i32, i32)>; 2];
 
     impl SplitView {
         pub(super) fn ed(&self) -> gtk::ScrolledWindow {
@@ -154,6 +159,21 @@ mod imp {
                 (pv, ed)
             } else {
                 (ed, pv)
+            }
+        }
+    }
+
+    impl SplitView {
+        /// Before the panes are given `sizes`: a pane shown at another size goes on showing
+        /// the text it shows now (`window::panestay`). A first size changes nothing.
+        fn note_pane_sizes(&self, sizes: PaneSizes) {
+            let was = self.pane_sizes.replace(sizes);
+            let resized = was
+                .iter()
+                .zip(&sizes)
+                .any(|(was, now)| was.is_some_and(|was| was.0 > 0) && was != now);
+            if resized {
+                crate::window::panestay::panes_resize(&self.obj());
             }
         }
     }
@@ -211,7 +231,10 @@ mod imp {
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
             let full = gdk::Rectangle::new(0, 0, width, height);
             match self.mode.get() {
-                ViewMode::Edit => self.edpane().size_allocate(&full, baseline),
+                ViewMode::Edit => {
+                    self.note_pane_sizes([Some((width, height)), None]);
+                    self.edpane().size_allocate(&full, baseline);
+                }
                 ViewMode::Preview => self.holder().size_allocate(&full, baseline),
                 ViewMode::Split => {
                     let vertical = self.vertical.get();
@@ -252,6 +275,12 @@ mod imp {
                             gdk::Rectangle::new(first_len_i + handle_i, 0, second_w, height),
                         )
                     };
+                    let sizes = [&frect, &srect].map(|r| Some((r.width(), r.height())));
+                    self.note_pane_sizes(if self.swapped.get() {
+                        [sizes[1], sizes[0]]
+                    } else {
+                        sizes
+                    });
                     first.size_allocate(&frect, baseline);
                     // `measure` answers the handle's size from HANDLE_SIZE and never asks
                     // the divider, but GTK warns when a widget is allocated unmeasured.
@@ -503,7 +532,10 @@ impl SplitView {
     /// widgets and reparents nothing — pure visibility + relayout.
     pub(crate) fn set_layout(&self, mode: ViewMode, vertical: bool, swapped: bool) {
         let imp = self.imp();
-        imp.mode.set(mode);
+        if imp.mode.replace(mode) != mode {
+            // The panes' next sizes are those of another view, whose hand-off places them.
+            imp.pane_sizes.take();
+        }
         imp.vertical.set(vertical);
         imp.swapped.set(swapped);
         self.apply_layout_state();
