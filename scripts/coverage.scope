@@ -229,6 +229,7 @@ src/renderer/picture.rs
 src/renderer/scan.rs
 src/renderer/segments.rs
 src/renderer/start.rs
+src/renderer/tasksection.rs
 src/renderer/wrapchar.rs
 src/saferizer/buffer_mark.rs
 src/saferizer/buffer_text.rs

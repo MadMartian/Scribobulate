@@ -277,7 +277,7 @@ pub(crate) fn events(md: &str, show: Show) -> impl Iterator<Item = (Event<'_>, R
     // events filtered out, is what makes the omission exact: pulldown reads the closing
     // fence as a setext underline for the lines above it, so those lines are not
     // separable events to drop — the heading IS them.
-    prefix.into_iter().chain(super::read_break_tags(
+    prefix.into_iter().chain(super::read_document_tags(
         Parser::new_ext(&md[body_at..], super::md_options())
             .into_offset_iter()
             .map(move |(ev, r)| (ev, r.start + body_at..r.end + body_at)),

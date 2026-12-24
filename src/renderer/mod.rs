@@ -60,12 +60,13 @@ pub(crate) use htmlmark::rawhtml;
 mod scan;
 pub(crate) mod segments;
 pub(crate) mod start;
+mod tasksection;
 mod wrapchar;
 
 #[cfg(test)]
 pub(crate) use emit::COVER_READS;
 pub(crate) use image::image_placeholder_tooltip;
-pub(crate) use normalize::{md_options, read_break_tags, NormalizedMd};
+pub(crate) use normalize::{md_options, read_document_tags, NormalizedMd};
 pub(crate) use picture::{scan_image_tags, DeclaredSize, ImgTag};
 pub(crate) use scan::Script;
 #[cfg(test)]

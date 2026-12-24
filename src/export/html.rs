@@ -907,6 +907,9 @@ fn blockquote_panel_css(t: &Theme, body_fg: &str, uris: &SpriteUris) -> String {
 ///
 /// As wide as the list's own indent, which is the room there is, or as the box where that is
 /// wider: it then goes into the space left of the list and never over the text.
+///
+/// Ahead of a block, a collapsible section say, there is no line of text for it to stand on:
+/// floated, it stands beside the block's first line, and takes up no width there either.
 fn task_gutter_css(t: &Theme, uris: &SpriteUris) -> String {
     let widths = [MarkerKind::Task, MarkerKind::TaskChecked].map(|kind| {
         let choice = t.marker_decor(kind, 1);
@@ -925,7 +928,8 @@ fn task_gutter_css(t: &Theme, uris: &SpriteUris) -> String {
          width: max({step}px, {open} + {gap}px, {done} + {gap}px); \
          margin-left: min(-{step}px, -{open} - {gap}px, -{done} - {gap}px); \
          padding-right: {gap}px; \
-         text-align: right; white-space: nowrap; }}\n"
+         text-align: right; white-space: nowrap; }}\n\
+         .task-gutter.ahead {{ float: left; }}\n"
     )
 }
 
@@ -1754,6 +1758,28 @@ mod html_sink_tests {
                 ),
                 "{out}"
             );
+        }
+    }
+
+    /// A section begins a line of its own, so its task's box is taken out of the flow; an
+    /// item that holds nothing but its box keeps the line the box stands on.
+    #[test]
+    fn a_section_that_begins_a_task_stands_beside_its_box() {
+        let input = "<input type=\"checkbox\" disabled> </span>";
+        let ahead = format!("<span class=\"task-gutter ahead\">{input}\n");
+        for (md, want) in [
+            (
+                "- [ ] <details><summary>T</summary>\n\n  b\n\n  </details>\n",
+                format!("{ahead}<details>\n<summary>T</summary>\n<p>b</p>\n</details>\n</li>"),
+            ),
+            (
+                "> 1. [ ] <details open>\n>    <summary>T</summary>\n>\n>    b\n>\n>    </details>\n",
+                format!("{ahead}<details open>\n<summary>T</summary>"),
+            ),
+        ] {
+            let out = html_of(md);
+            assert!(out.contains(&want), "{md:?} gives no {want:?}:\n{out}");
+            assert!(out.contains(".task-gutter.ahead { float: left; }"), "{out}");
         }
     }
 

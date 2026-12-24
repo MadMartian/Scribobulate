@@ -1,7 +1,7 @@
 //! The exported file's look: what the active theme and the review apparatus add to the
 //! structure [`super::structure`] writes.
 
-use super::structure::{escape, escape_attr, img_element, Presentation};
+use super::structure::{escape, escape_attr, img_element, AheadOf, Presentation};
 use super::{base64, claim_class, number_room_attr, task_marker_html, SpriteUris};
 use crate::annotate::ClaimStyle;
 use crate::export::{Align, ExportDoc, ImageRef, ImageSource};
@@ -100,8 +100,12 @@ impl Presentation for Themed<'_> {
         task_marker_html(self.theme, checked, self.uris)
     }
 
-    fn task_gutter(&self) -> (&'static str, &'static str) {
-        ("<span class=\"task-gutter\">", "</span>")
+    fn task_gutter(&self, ahead_of: AheadOf) -> (&'static str, &'static str) {
+        let open = match ahead_of {
+            AheadOf::Text => "<span class=\"task-gutter\">",
+            AheadOf::Block => "<span class=\"task-gutter ahead\">",
+        };
+        (open, "</span>")
     }
 
     fn cell_break(&self) -> &'static str {

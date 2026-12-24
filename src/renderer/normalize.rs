@@ -154,7 +154,7 @@ impl<'a> NormalizedMd<'a> {
     pub(crate) fn parse_with_ranges(
         &self,
     ) -> impl Iterator<Item = (pulldown_cmark::Event<'_>, std::ops::Range<usize>)> {
-        read_break_tags(self.parse().into_offset_iter())
+        read_document_tags(self.parse().into_offset_iter())
     }
 
     /// As [`parse`](Self::parse), configured with [`as_written_options`]: the file as
@@ -162,6 +162,17 @@ impl<'a> NormalizedMd<'a> {
     pub(crate) fn parse_as_written(&self) -> Parser<'_> {
         Parser::new_ext(&self.0, as_written_options())
     }
+}
+
+/// `events` with the tags the parser handed over as inline HTML read as what they state: a
+/// section that begins a task item is a block, and a `<br>` is a line break.
+///
+/// The section first, so a `<br>` in its text is still judged by what follows it in the
+/// paragraph it ends up in.
+pub(crate) fn read_document_tags<'a>(
+    events: impl Iterator<Item = (Event<'a>, std::ops::Range<usize>)>,
+) -> impl Iterator<Item = (Event<'a>, std::ops::Range<usize>)> {
+    read_break_tags(super::tasksection::read_task_sections(events))
 }
 
 /// `events` with every inline `<br>` read as the line break it states.
@@ -177,7 +188,7 @@ impl<'a> NormalizedMd<'a> {
 /// - **In a heading it is a space**, and a no-break one. A heading is one line here, and
 ///   GitHub names `# A<br>B` `#ab`: `anchors::slugify` makes a hyphen of an ordinary space
 ///   and drops this one, so a link to the heading keeps working.
-pub(crate) fn read_break_tags<'a>(
+fn read_break_tags<'a>(
     events: impl Iterator<Item = (Event<'a>, std::ops::Range<usize>)>,
 ) -> impl Iterator<Item = (Event<'a>, std::ops::Range<usize>)> {
     let mut events = events.peekable();

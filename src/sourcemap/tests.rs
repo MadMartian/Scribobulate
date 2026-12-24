@@ -409,7 +409,7 @@ fn cell_trees(md: &str) -> Vec<SourceMap> {
     let mut off = 0i32;
     let scripts = std::rc::Rc::new(crate::renderer::BlockScripts::scan(md));
     let events = Parser::new_ext(md, crate::renderer::md_options()).into_offset_iter();
-    for (ev, src) in crate::renderer::read_break_tags(events) {
+    for (ev, src) in crate::renderer::read_document_tags(events) {
         let kind = classify(&ev);
         match &ev {
             Event::Start(Tag::TableCell) => {

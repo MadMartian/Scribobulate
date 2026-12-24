@@ -618,6 +618,13 @@
 - **Then** every section that can still be recognised is open or closed as the reader left it, and any other is as the document states it (`<details open>` open, plain `<details>` closed)
 - **Rationale** the reader did not make the change and may not have seen it, so losing their place in the document's sections would be unexplained; typing is their own act and has its own rule (2.26l). A section is recognised by its title and the titles around it, or, where its title changed in place, by its unchanged content. Where two sections could each be the one, neither is taken: opening the wrong section is worse than closing the right one
 
+### 2.26q A task that begins with a disclosure shows one
+- **Given** a task, in a bulleted or a numbered list, at any depth or in a quote, whose content begins with a `<details>` tag
+- **When** it is rendered or exported
+- **Then** it reads as a bullet that begins with one does: its box, then the arrow and the caption on the same line, then the body, which folds; and ticking the box still changes that task alone
+- **And** a body written with no blank line before it is read as Markdown there, as GitHub reads it
+- **And** a tag that comes after other text on the task's line begins no section, as in a bullet or a paragraph
+
 ### 2.27 A document's front matter reads as metadata, not as content
 - **Given** a document that opens with a front-matter block — YAML between `---` fences, or TOML between `+++` fences
 - **When** it is displayed in the preview
