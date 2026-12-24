@@ -625,6 +625,11 @@
 - **And** a body written with no blank line before it is read as Markdown there, as GitHub reads it
 - **And** a tag that comes after other text on the task's line begins no section, as in a bullet or a paragraph
 
+### 2.26r Ticking a box leaves every disclosure as the reader set it
+- **Given** a document in Preview or Split with disclosures the reader has opened or closed
+- **When** the reader ticks or unticks any task's box, one inside an open disclosure included
+- **Then** every disclosure stays open or closed as the reader left it
+
 ### 2.27 A document's front matter reads as metadata, not as content
 - **Given** a document that opens with a front-matter block — YAML between `---` fences, or TOML between `+++` fences
 - **When** it is displayed in the preview

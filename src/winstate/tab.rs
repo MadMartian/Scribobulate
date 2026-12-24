@@ -679,7 +679,8 @@ impl TabState {
         // construction: the delimiters are extracted before the walk that mints the key.
         let moved_fold_keys = self.view_mode.get() != crate::winstate::ViewMode::Split && {
             let before = cleaned_of(&self.source.borrow());
-            before != cleaned_of(&next)
+            // A ticked box changes a character in place and moves nothing.
+            !crate::tasklist::differ_only_in_boxes(&before, &cleaned_of(&next))
         };
         *self.source.borrow_mut() = next.into_owned();
         // Fold keys are byte offsets into that cleaned text, so once it has moved a key

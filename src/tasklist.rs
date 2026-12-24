@@ -76,9 +76,31 @@ pub(crate) fn toggle_task_marker(source: &str, span: Range<usize>) -> Option<Str
     Some(out)
 }
 
+/// Whether `a` and `b` are the same text but for the state of its task boxes, so that every
+/// position in one is the same position in the other.
+pub(crate) fn differ_only_in_boxes(a: &str, b: &str) -> bool {
+    let is_state = |bytes: &[u8], at: usize| {
+        matches!(bytes[at], b' ' | b'x' | b'X')
+            && at.checked_sub(1).is_some_and(|open| bytes[open] == b'[')
+            && bytes.get(at + 1) == Some(&b']')
+    };
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    a.len() == b.len()
+        && (0..a.len()).all(|at| a[at] == b[at] || (is_state(a, at) && is_state(b, at)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_ticked_or_unticked_box_leaves_every_position_where_it_was() {
+        let of = "- [ ] a\n- [x] b\n";
+        assert!(differ_only_in_boxes(of, "- [X] a\n- [ ] b\n"));
+        assert!(!differ_only_in_boxes(of, "- [ ] c\n- [x] b\n"));
+        assert!(!differ_only_in_boxes(of, "- [-] a\n- [x] b\n"));
+        assert!(!differ_only_in_boxes(of, "- [ ] a\n- [x] b"));
+    }
 
     #[test]
     fn locates_and_flips_unchecked_to_checked() {

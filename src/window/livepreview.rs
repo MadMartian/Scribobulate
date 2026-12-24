@@ -642,6 +642,36 @@ mod gtk_integration_tests {
             .and_then(|rd| rd.borrow().disclosure_lines.first().map(|(_, t)| t.clone()))
     }
 
+    /// TDD 2.26r: ticking a box, in a section or anywhere else, moves nothing a fold is
+    /// keyed on; any other change to the text does.
+    #[gtktest::test]
+    fn ticking_a_box_in_the_preview_keeps_the_reader_s_folds() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = gtk::Application::new(
+            Some("com.extollit.scribobulate.integrationtest.foldacrosstick"),
+            gtk::gio::ApplicationFlags::NON_UNIQUE,
+        );
+        app.register(gtk::gio::Cancellable::NONE)
+            .expect("register (emits startup) before building any window");
+        let doc = "- <details><summary>One</summary>\n\n  - [ ] a\n\n  </details>\n";
+        let window = crate::window::new_window(&app, "IT-foldtick", doc, None);
+        let st = state(&window).expect("state registered after new_window");
+        let key = crate::renderer::disclosure::scan_document(
+            doc,
+            crate::renderer::frontmatter::Show::AsDisclosure,
+        )[0]
+        .fold_key();
+        st.folds.borrow_mut().toggle(key);
+        let is_closed = || st.folds.borrow().is_collapsed(key, false);
+        assert!(!is_closed(), "precondition: the reader opened the section");
+
+        let ticked = doc.replace("[ ]", "[x]");
+        st.set_source(&ticked);
+        assert!(!is_closed(), "a ticked box closed the section it is in");
+        st.set_source(&ticked.replace(" a", " b"));
+        assert!(is_closed(), "an edit forgets the folds (TDD 2.26l)");
+    }
+
     /// **F-AP-B-101: a VIEW-MODE switch is not an edit, and must not forget the folds.**
     ///
     /// The other half of 2.26l's contract, and the one it did not have. `set_source`
