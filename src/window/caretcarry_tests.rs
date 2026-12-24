@@ -242,3 +242,56 @@ fn a_selection_in_the_editor_is_kept() {
         .map(|(a, b)| (a.offset(), b.offset()));
     assert_eq!(kept, Some((3, 10)));
 }
+
+/// A caret on the last line shown stays there in a font whose metrics say its rows are
+/// taller than they are, as wherever the reader's language takes a second face (TDD 7.34).
+/// The editor is given such a language.
+///
+/// Mutation: with a row's height read off `PangoFontMetrics` alone, the caret goes to line 1.
+#[gtktest::test]
+fn a_caret_on_the_last_line_shown_stays_whatever_the_fonts_metrics_say() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let app = crate::window::testkit::test_app_suffixed("caretcarryrows");
+    let window = crate::window::new_window(&app, "IT-caretcarry", &"H  \n".repeat(400), None);
+    window.set_default_size(1000, 700);
+    let st = state(&window).expect("a tab");
+    let context = st.editor.pango_context();
+    let row = |language: &str| {
+        context.set_language(Some(&gtk::pango::Language::from_string(language)));
+        let metrics = context.metrics(None, None);
+        let (_, drawn) = st.editor.create_pango_layout(Some("H")).size();
+        (metrics.ascent() + metrics.descent(), drawn)
+    };
+    let languages = [
+        "ja", "zh-cn", "ko", "th", "ar", "hi", "my", "km", "bo", "ur",
+    ];
+    let most = languages.into_iter().max_by_key(|language| {
+        let (said, drawn) = row(language);
+        said - drawn
+    });
+    let (said, drawn) = row(most.expect("there are languages"));
+    if said < drawn + drawn / 5 {
+        println!("SKIPPED [TDD 7.34 second face]: no installed face has far taller rows");
+        return;
+    }
+    window.present();
+    set_mode(&window, "edit");
+    until(Clock::Frame, "the editor to be laid out", || {
+        st.scroll.caret_check.borrow().is_none() && st.editor.visible_rect().height() > 0
+    });
+    let range = crate::saferizer::viewport::ViewportRange::of(&st.editor);
+    let mut last = range.bottom.line();
+    put_caret(&st, last);
+    while !caret_on_screen(&st) {
+        last -= 1;
+        put_caret(&st, last);
+    }
+    set_mode(&window, "preview");
+    // Not a straight return, which judges no caret.
+    st.scroll.editor_left.set(None);
+    set_mode(&window, "edit");
+    until(Clock::Frame, "the caret to be judged", || {
+        st.scroll.caret_check.borrow().is_none()
+    });
+    assert_eq!(caret(&st).line(), last);
+}

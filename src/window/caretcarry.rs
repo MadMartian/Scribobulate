@@ -81,10 +81,14 @@ fn place_at_line(st: &TabState, line: i32) {
 
 /// The most rows of text the editor can show, from the height of the whole split, which is
 /// laid out in every mode. `None` before the window's first layout.
+///
+/// By the lower of the font's metrics and a row it draws: where the reader's language takes a
+/// second face the metrics cover both, and a row of text is only as tall as its own.
 fn most_rows(st: &TabState) -> Option<i32> {
     let height = st.split.height();
     let metrics = st.editor.pango_context().metrics(None, None);
-    let row = (metrics.ascent() + metrics.descent()) / gtk::pango::SCALE;
+    let (_, drawn) = st.editor.create_pango_layout(Some("H")).size();
+    let row = drawn.min(metrics.ascent() + metrics.descent()) / gtk::pango::SCALE;
     (height > 0 && row > 0).then(|| height / row + 1)
 }
 
