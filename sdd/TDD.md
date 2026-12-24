@@ -1487,9 +1487,10 @@
 - **Then** it starts normally and becomes the new primary, taking over and discarding the abandoned state rather than refusing to launch, hanging, or silently starting a second process that later rubrics in this section would then fail on
 - **And given** the running instance holds the primary role but is not yet, or no longer, able to answer a handoff (mid-startup, or shutting down)
 - **Then** a launch that cannot complete the handoff still opens the user's document — an independent process is the correct fallback, because failing to open a file is a worse outcome than a duplicate one
-- **And given** the running instance is frozen, on Linux or Windows
+- **And given** the running instance is frozen
 - **When** a file is opened with a second launch
-- **Then** the file opens in a process of its own once the running instance has not answered for about 25 seconds, and that process neither restores nor saves over the windows of the frozen instance, which works as before if it runs again
+- **Then** the file opens in a process of its own once the running instance has not answered for about 25 seconds, and that process neither restores nor saves over the windows of the frozen instance, which works as before if it runs again and does not open the file a second time
+- **And** an instance that is only shutting down is never taken for a frozen one: a launch made meanwhile takes its place, saved windows included
 - *(This rubric exists because a hand-rolled rendezvous can strand state in a way GIO's D-Bus registration cannot: a bus name vanishes with its process, whereas a lock file and socket outlive theirs. It is numbered 8.7 rather than 8.6 because `tests/MANUAL-TEST.md` already uses 8.6 for the per-window memory-reclamation gate.)*
 
 ---

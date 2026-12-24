@@ -28,7 +28,7 @@ use gtk::gio;
 use gtk::prelude::*;
 use gtk::{glib, Application};
 use std::fs::File;
-use std::io::Write;
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
@@ -53,6 +53,10 @@ const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 /// platforms.
 const ELECTION_ATTEMPTS: u32 = 6;
 const ELECTION_WAIT: Duration = Duration::from_millis(100);
+
+/// How long a running instance may take to answer, as GLib has it on the other platforms
+/// (`app::handoff` says why it is not shortened: one still starting up answers late too).
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// The outcome of the election. `main` keeps the [`Guard`] alive for the
 /// process's lifetime and exits immediately on [`Launch::Forwarded`].
@@ -167,17 +171,25 @@ pub(crate) fn elect(app: &Application, args: &[String]) -> Launch {
                 return Launch::Primary(Guard::default());
             }
         }
-        if forward(&sock_path, args) {
-            log::info!(
-                "single-instance: handed {} argument(s) to the running instance",
-                args.len()
-            );
-            return Launch::Forwarded;
+        match ask(&sock_path, ANSWER_TIMEOUT) {
+            Answer::Given if forward(&sock_path, args) => {
+                log::info!(
+                    "single-instance: handed {} argument(s) to the running instance",
+                    args.len()
+                );
+                return Launch::Forwarded;
+            }
+            Answer::Withheld => {
+                log::warn!("single-instance: the running instance does not answer; continuing in a process of its own");
+                crate::session::leave_to_running_instance();
+                return Launch::Primary(Guard::default());
+            }
+            // The lock is held and nothing listens: the holder is about to bind the socket,
+            // or is shutting down and about to release the lock, or is a `--new-instance`
+            // launch asking whether the lock is held ([`is_locked`]). Each is over in a
+            // moment, so the whole question is asked again.
+            Answer::Given | Answer::NobodyThere => {}
         }
-        // The lock is held and nothing listens: the holder is about to bind the socket, or
-        // is shutting down and about to release the lock, or is a `--new-instance` launch
-        // asking whether the lock is held ([`is_locked`]). Each is over in a moment, so
-        // the whole question is asked again.
     }
     // Launching independently is the honest fallback: refusing to start would turn a
     // transient race into a user-visible failure to open a document.
@@ -583,6 +595,40 @@ fn is_local_file_uri(uri: &str) -> bool {
 
 // ── secondary side ───────────────────────────────────────────────────────────
 
+/// What came of asking the primary whether it is there to take a hand-over.
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    Given,
+    /// Connected, and silent for the whole time allowed: frozen. The kernel accepts
+    /// connections for a stopped process, so connecting says nothing.
+    Withheld,
+    /// Not listening, or ended while it was being asked. A primary that is shutting down
+    /// gives this and never [`Answer::Withheld`]: its socket closes when it ends.
+    NobodyThere,
+}
+
+/// Ask the primary behind `sock_path` to answer, sending nothing it could act on later.
+///
+/// The question is a connection that ends without a message. Every version of the app drops
+/// one from its main loop by closing it, and that is the answer.
+fn ask(sock_path: &Path, timeout: Duration) -> Answer {
+    let answered = UnixStream::connect(sock_path).and_then(|mut primary| {
+        primary.set_read_timeout(Some(timeout))?;
+        primary.shutdown(std::net::Shutdown::Write)?;
+        primary.read(&mut [0])
+    });
+    match answered {
+        Ok(_) => Answer::Given,
+        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+            Answer::Withheld
+        }
+        Err(e) => {
+            log::debug!("single-instance: no primary to ask: {e}");
+            Answer::NobodyThere
+        }
+    }
+}
+
 /// Hand `args` to the running primary. Returns `false` if nothing answered.
 fn forward(sock_path: &Path, args: &[String]) -> bool {
     let mut line = String::from(PROTOCOL_TAG);
@@ -611,6 +657,7 @@ fn forward(sock_path: &Path, args: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::net::UnixListener;
     use std::sync::{Arc, Barrier};
 
     /// Two launches at once with no rendezvous directory yet (the default instance and a
@@ -671,6 +718,39 @@ mod tests {
         assert!(is_locked(&path), "the second one still runs");
         drop(second);
         assert!(!is_locked(&path));
+    }
+
+    /// TDD 8.7: a frozen primary withholds its answer; one that ends, or has ended leaving
+    /// its socket behind, does not, so the next launch is not taken for its guest.
+    #[test]
+    fn only_a_primary_that_stays_silent_is_taken_for_frozen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("handoff.sock");
+        let short = Duration::from_millis(200);
+        let long = Duration::from_secs(20);
+        assert_eq!(ask(&path, long), Answer::NobodyThere, "no socket");
+
+        let listener = UnixListener::bind(&path).unwrap();
+        assert_eq!(ask(&path, short), Answer::Withheld, "never accepts");
+
+        let primary = std::thread::spawn(move || {
+            // The connection asked above is still queued; both are closed unanswered to.
+            for _ in 0..2 {
+                let (mut connection, _) = listener.accept().unwrap();
+                assert_eq!(connection.read(&mut [0]).unwrap(), 0, "nothing was sent");
+            }
+            listener
+        });
+        assert_eq!(ask(&path, long), Answer::Given);
+        let listener = primary.join().unwrap();
+
+        let ends = std::thread::spawn(move || {
+            std::thread::sleep(short);
+            drop(listener);
+        });
+        assert_ne!(ask(&path, long), Answer::Withheld, "ends while asked");
+        ends.join().unwrap();
+        assert_eq!(ask(&path, long), Answer::NobodyThere, "a leftover socket");
     }
 
     /// The race fix must not relax the check: an existing directory that others can
