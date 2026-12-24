@@ -191,8 +191,7 @@ fn words_stay_whole_where_they_fit(id: &str, theme: crate::theme::Theme) {
         "How every {LONG_WORD} of these headings lines up with the bars that stand beside \
          them in all of the themes"
     );
-    let _sheet = crate::window::testkit::ThemeSheet::install(&theme);
-    let _active = crate::theme::activate_for_test(theme);
+    let _in_force = crate::window::testkit::ThemeInForce::new(theme);
     let md = format!("# {text}\n\n## {text}\n\n{text}\n\n- {text}\n\n> {text}\n");
     let pane = crate::preview::render(
         None,
@@ -249,14 +248,28 @@ fn words_stay_whole_where_they_fit(id: &str, theme: crate::theme::Theme) {
         broken
     };
 
-    for width in [900, 700] {
-        resize(&window, &view, width);
-        assert_eq!(
-            broken(),
-            0,
-            "{id}: every word fits a line of a {width}px pane"
-        );
-    }
+    resize(&window, &view, 900);
+    assert_eq!(broken(), 0, "{id}: every word fits a line of a 900px pane");
+    // A pane with little more than the room the first heading's longest word takes in the
+    // face this machine has: where only DejaVu is installed, some words need over 680px.
+    let (word, word_end) = buf
+        .start_iter()
+        .forward_search(LONG_WORD, gtk::TextSearchFlags::empty(), None)
+        .expect("the first heading holds the long word");
+    let margin = view.iter_location(&buf.start_iter()).x();
+    let word_px = view.iter_location(&word_end).x() - view.iter_location(&word).x();
+    // 40 for what `resize` allows a scrollbar, 20 for advances rounded up below GTK 4.7.
+    let snug = 2 * margin + word_px + 40 + 20;
+    assert!(
+        snug < 900,
+        "precondition: {id} is narrowed, not to {snug}px"
+    );
+    resize(&window, &view, snug);
+    assert_eq!(
+        broken(),
+        0,
+        "{id}: every word fits a line of a {snug}px pane"
+    );
     let floor = crate::window::MIN_WINDOW_WIDTH;
     resize(&window, &view, floor);
     assert!(

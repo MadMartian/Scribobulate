@@ -5,13 +5,13 @@
 //! lays its selection over a tag's background, and a label lays a background over its
 //! selection and draws it twice.
 
-use super::super::testkit::{test_app, ThemeSheet};
+use super::super::testkit::{test_app, ThemeInForce, ThemeSheet};
 use super::testkit::{search, until_readout};
 use crate::codeview::painttest::framebuffer_of;
 use crate::codeview::CodePreviewView;
 use crate::palette::{contrast, difference, MATCH_FILL_FLOOR};
 use crate::testpump::{until, Clock};
-use crate::theme::{activate_for_test, ActiveThemeGuard, ChooserEntry, Theme, Themes};
+use crate::theme::{ChooserEntry, Theme, Themes};
 use gtk::prelude::*;
 use gtk::{gdk, pango, ApplicationWindow, Label};
 use std::cell::Cell;
@@ -82,23 +82,6 @@ impl PreferDark {
 impl Drop for PreferDark {
     fn drop(&mut self) {
         self.0.set_gtk_application_prefer_dark_theme(self.1);
-    }
-}
-
-/// A theme in force as the app puts it there, through its own sheet: another test in this
-/// process may have left that sheet stating a theme, and System's says nothing over it.
-struct InForce(Option<ActiveThemeGuard>);
-impl InForce {
-    fn new(theme: Theme) -> Self {
-        let active = activate_for_test(theme);
-        crate::app::reload_theme_css();
-        Self(Some(active))
-    }
-}
-impl Drop for InForce {
-    fn drop(&mut self) {
-        self.0 = None;
-        crate::app::reload_theme_css();
     }
 }
 
@@ -319,7 +302,7 @@ fn in_every_theme(mut check: impl FnMut(&str, &Theme)) {
                 continue;
             }
             let _app = ThemeSheet::of_the_app();
-            let _theme = InForce::new(themes.resolve(&id));
+            let _theme = ThemeInForce::new(themes.resolve(&id));
             check(&format!("{id}{}", if dark { "-dark" } else { "" }), &theme);
         }
     }

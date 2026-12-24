@@ -72,6 +72,28 @@ impl Drop for ThemeSheet {
     }
 }
 
+/// A theme in force as the app puts it there, through its own sheet: another test in this
+/// process may have left that sheet stating a theme, and System's says nothing over it.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) struct ThemeInForce(Option<crate::theme::ActiveThemeGuard>);
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl ThemeInForce {
+    pub(crate) fn new(theme: crate::theme::Theme) -> Self {
+        let active = crate::theme::activate_for_test(theme);
+        crate::app::reload_theme_css();
+        Self(Some(active))
+    }
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl Drop for ThemeInForce {
+    fn drop(&mut self) {
+        self.0 = None;
+        crate::app::reload_theme_css();
+    }
+}
+
 /// As [`test_app`], applying this suite's application-id convention to `suffix`.
 ///
 /// The convention was previously spelled out at one call site and implied at the others,
