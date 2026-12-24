@@ -153,7 +153,7 @@ fn measure_when_laid_out(st: &Rc<TabState>, top: i32) {
 /// way there; `iter_location` lays a line out at the view's width whether or not GTK has
 /// validated it, and only differences within one line are used. At most a viewport's worth
 /// of lines is laid out.
-fn caret_is_shown(view: &gtk::TextView, top: i32, height: i32) -> bool {
+pub(super) fn caret_is_shown(view: &gtk::TextView, top: i32, height: i32) -> bool {
     let buf = view.buffer();
     let caret = buf.iter_at_mark(&buf.get_insert());
     let spacing = view.pixels_above_lines() + view.pixels_below_lines();

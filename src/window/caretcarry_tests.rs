@@ -122,6 +122,32 @@ fn a_caret_left_off_screen_goes_to_the_first_line_shown() {
     }
 }
 
+/// Typing before the editor has reached the reader's line does not leave it short of that:
+/// the caret is on the line, and the line goes to the top all the same.
+#[gtktest::test]
+fn typing_straight_after_the_switch_leaves_the_line_at_the_top() {
+    let _motion = crate::testmotion::AnimatedScrolls::pin();
+    let _teardown = crate::window::testkit::Teardown::new();
+    for mode in ["edit", "split"] {
+        // At once, and at some frames on the way there.
+        for frames in [0, 1, 3, 6] {
+            let (window, st) = open(&format!("typing{mode}{frames}"));
+            scroll_preview(&st, 0.5);
+            set_mode(&window, mode);
+            for _ in 0..frames {
+                crate::testpump::drain_for(Clock::Frame, Duration::from_millis(16));
+            }
+            for _ in 0..3 {
+                super::typingview::type_for_test(&st.editor);
+                glib::MainContext::default().iteration(true);
+            }
+            let line = caret(&st).line();
+            landed(&st);
+            assert_eq!(editor_top(&st), line, "{mode}, {frames} frames on");
+        }
+    }
+}
+
 /// A few lines below the top, but further than the wrapped paragraphs leave room for: only
 /// the laid-out text can say so. And one really on screen stays.
 #[gtktest::test]

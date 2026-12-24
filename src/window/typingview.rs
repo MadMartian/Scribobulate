@@ -80,6 +80,26 @@ fn follow(split: &SplitView) {
         return;
     };
     let view: gtk::TextView = st.editor.clone().upcast();
+    // A change of view is still taking the editor to the reader's line. The key has ended
+    // that, and GTK's own scroll would put the caret at the bottom edge instead.
+    if let Some(top) = crate::preview::editor_restore_in_flight(&view) {
+        let shown = if has_viewport(&view) {
+            super::caretcarry::caret_is_shown(&view, top, view.visible_rect().height())
+        } else {
+            view.buffer()
+                .iter_at_mark(&view.buffer().get_insert())
+                .line()
+                == top
+        };
+        if shown {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a reading-position restore: the same one the mode switch issued, for the caret a key has just moved (Reading-Position Preservation CAM)"
+            )]
+            crate::preview::restore_preview_scroll_to_line(&st.split.editor_scroller(), top);
+            return;
+        }
+    }
     if !has_viewport(&view) || caret_shown(&view) {
         return;
     }

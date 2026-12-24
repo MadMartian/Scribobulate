@@ -1473,6 +1473,7 @@
 - **When** the user changes to Edit or Side by Side, and the editor's caret would be out of view there
 - **Then** the caret is on the line put at the top of the editor, so typing and Page Down act on what is shown
 - **And** a caret that is in view does not move, nor does any caret when the user came from the editor and did not scroll in Preview
+- **And** that line stays at the top of the editor however soon after the change the user types
 
 ## 8. Single-instance lifecycle
 
