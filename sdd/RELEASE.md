@@ -238,10 +238,22 @@ decision the operator records, not one an agent makes.
 - **Proof:** the two `gh api` outputs and the advisory check's output, and for each
   waiver its ISSUES.md letter and justification.
 
-### 3. Open issues: every entry resolved or explicitly deferred
+### 3. Open issues: the register is paid down, and what is left is explicitly deferred
 
-- Read [ISSUES.md](ISSUES.md)'s table of contents on the target commit. Every open
-  entry ends in one of two states:
+- **Every release pays the register down.** Before the target commit is chosen (gate 4),
+  work the open entries of [ISSUES.md](ISSUES.md), of every severity, highest first. Fixing
+  is the default and deferring is the exception. An entry may be left only when no fix is
+  within reach (an `Upstream` defect with no safe workaround, a fault nobody can reproduce)
+  or when its fix would slow the release significantly. Monitored entries are not worked:
+  their fix has landed, and they wait on observations.
+- **An issue found during the release is fixed in the same release**, by the batch rule of
+  [the release branch](#the-release-branch), unless its fix would slow the release
+  significantly. It then goes into the register and is among the first work of the next one.
+- **"Significantly"** is judged on what the fix costs the release (research with no end in
+  sight, a change of architecture, hand passes that would have to be repeated on every
+  platform), never on the entry being small. The seat records the reason beside the entry.
+- Read the register's table of contents on the target commit. Every open entry ends in one
+  of two states:
   - **resolved** — fixed on the target commit and removed from the register (its removal
     is part of the fix, per the register's lifecycle);
   - **deferred** — carried into the release with a justification recorded against the
@@ -249,9 +261,10 @@ decision the operator records, not one an agent makes.
     hit, the workaround). A deferred entry that a user can hit is a line in Known
     issues, in the user's terms.
 - **Decided by default.** The release seat classifies every finding and entry as it
-  arrives. A cosmetic one, a Low one, and a rubric that drifted from the behaviour are
-  filed in ISSUES.md or reworded in TDD.md and MANUAL-TEST.md with no decision asked
-  for. The operator decides the rest, one 👨‍✈️ item each: a High entry, anything that
+  arrives. A cosmetic or Low one is fixed, or deferred under the rules above, and a rubric
+  that drifted from the behaviour is reworded in TDD.md and MANUAL-TEST.md, with no
+  decision asked for. The operator decides whether any of the rest may be deferred, one
+  👨‍✈️ item each: a High entry, anything that
   loses data, a security defect, and a reader-facing defect seen on more than one
   platform. Severity is where the classification starts, not where it ends — a Low
   entry in a headline feature goes to the operator, and the seat says why.
@@ -264,8 +277,8 @@ decision the operator records, not one an agent makes.
 - An entry filed from a CI flake records the runner's toolchain (the macOS runner's
   Homebrew GTK is not pinned); a local 0-of-N measured on a different version is weaker
   evidence than it reads, and the same version makes it like-for-like.
-- **Proof:** the list of deferred letters with their justifications, in the release
-  record.
+- **Proof:** the number of open entries at the previous release and at this one, and the
+  list of deferred letters with their justifications, in the release record.
 
 ### 3b. Documentation, written before the gates that test it
 
@@ -395,8 +408,8 @@ Every published artefact carries the notices its dependencies require (POLICY
   its own tests cover the mechanism it changed.
 - **NOT-RUN with a reason** is a legitimate verdict (MANUAL-TEST § header) and is
   listed, not hidden. A **FAIL** is either fixed — in the batch the release branch's
-  rule sets, which moves the target commit and restarts at gate 4 — or becomes an
-  ISSUES.md entry or a reworded rubric, classified as gate 3 says.
+  rule sets, which moves the target commit and restarts at gate 4 — or, where gate 3
+  allows it, becomes an ISSUES.md entry or a reworded rubric.
 - Only `windows` and `mac` can run their own platform's pass; `linux` dictates the
   target commit and collects the three reports for the operator.
 - **Proof:** the operator's 👍 on the three reports. Each report carries the commit
