@@ -5,6 +5,67 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
+## v1.3.3 — unreleased
+
+A patch release: the page stays where you are reading while documents reload and windows
+change size, and long paragraphs export to PDF whole.
+
+### Fixed
+
+- **A document that reloads** stays exactly where you were reading, in every view, without
+  another part of it showing for a moment. That includes several quick changes in a row.
+- **A short document in Preview** could show only its last line, the rest blank, after it
+  reloaded.
+- **Scrolling or paging while a document reloads**, or just after, counts. It used to be
+  undone, or to lose your place in a long document.
+- **Zooming, changing the theme, resizing the window, dragging the divider or toggling the
+  sidebar** keeps you on the text you were reading, near the end of a document too.
+- **Typing in Side by Side** no longer makes the preview flash another section each time you
+  pause, or leaves it at the end of the document, and scrolling the preview straight after
+  typing no longer throws it elsewhere.
+- **Typing straight after resizing the window or changing the view** brings the cursor into
+  view at once. After leaving Preview, typing and Page Down go on from what is on screen.
+- **Changing the view mode** no longer shifts the editor's text by part of a line, and a
+  scroll made straight afterwards in a very long document is no longer undone.
+- **Collapsible sections you opened or closed** stay that way when the document reloads and
+  when you tick a box in the preview.
+- **A collapsible section written in a task** shows its title and folds, in the preview and in
+  exports.
+- **A collapsible section's arrow, and the bullet or number beside it,** are level with its
+  title.
+- **The end of a document just opened in Preview** no longer sometimes has extra empty space
+  below it.
+- **Exporting a very long paragraph to PDF** keeps all of its text. A paragraph, table cell or
+  code line of several hundred thousand characters lost everything after its first words,
+  with no warning.
+- **Exporting a very long code block or paragraph to PDF** no longer freezes the window for
+  many seconds.
+- **Exported pages and PDFs** line up a list item's later lines and paragraphs with its text,
+  and stand ticked and empty boxes level in Candy.
+- **Copying part of a task list** keeps every checkbox.
+- **Names with underscores**, such as `my_long_name`, are no longer shown as emphasis in the
+  editor, and a very long line of them opens in seconds instead of minutes.
+- **A frozen copy** keeps its windows and unsaved work when another copy has to stand in for
+  it.
+- **A copy started with `--new-instance`** no longer replaces the windows and documents that
+  your everyday copy brings back, whichever starts or closes first, and unsaved text in
+  either survives a crash. While such a copy runs, opening a file the usual way also brings
+  back your saved windows.
+
+### Linux
+
+- **Titles and other text** no longer break in the middle of a word that would fit on the next
+  line, in any theme and at any zoom (GTK older than 4.7).
+
+### macOS
+
+- **Exporting a PDF** no longer logs a false error.
+
+### Linux and macOS
+
+- **A file opened while the running copy is frozen** opens in a copy of its own after about
+  25 seconds, instead of being lost or waiting.
+
 ## v1.3.2 — 2026-12-24
 
 A patch release: switching tabs always puts the keyboard in the document, and a rare crash
