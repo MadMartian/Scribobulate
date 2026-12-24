@@ -752,8 +752,14 @@ fn preview_top_doc_index(window: &ApplicationWindow) -> Option<usize> {
         .child()
         .and_then(|c| c.downcast::<CodePreviewView>().ok())?;
 
-    // GTK4Rs/AP-15: top-of-viewport iter via visible_rect + line_at_y (the seam).
-    let top_offset = crate::saferizer::viewport::ViewportTopIter::top_offset(&view);
+    // A page still being put back to the reader's line is read as being there: the steps
+    // on the way show other sections, usually the last one.
+    // GTK4Rs/AP-15: otherwise the top-of-viewport iter via visible_rect + line_at_y (the
+    // seam).
+    let top_offset = crate::preview::line_being_restored(&view)
+        .and_then(|line| view.buffer().iter_at_line(line))
+        .map(|it| it.offset())
+        .unwrap_or_else(|| crate::saferizer::viewport::ViewportTopIter::top_offset(&view));
 
     let rd = scrib_render_data(&view)?;
     let rd = rd.borrow();

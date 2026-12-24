@@ -302,6 +302,7 @@ src/window/find/options.rs
 src/window/find/plan.rs
 src/window/find/scope.rs
 src/window/outline_rerender_tests.rs
+src/window/tabs/background_place_tests.rs
 src/winstate/baseline.rs
 src/winstate/busynotice.rs
 src/winstate/chrome.rs

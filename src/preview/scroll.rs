@@ -579,6 +579,31 @@ pub(crate) fn far_restore_in_flight(view: &impl IsA<TextView>) -> Option<LineAnc
         .flatten()
 }
 
+/// The place the newest progressive restore on a view is for, until GTK has measured the
+/// whole page. It outlasts [`FAR_RESTORE_IN_FLIGHT`]: a restore first counts as landed as
+/// soon as the line is at the top, and GTK can still move the page off it and the restore
+/// put it back (MEASURED on GTK 4.6.9: 11662 px, then 1528, then 11662 again).
+const PLACE_BEING_MEASURED: crate::saferizer::qdata_key::QdataKey<Option<(u64, LineAnchor)>> =
+    crate::saferizer::qdata_key::QdataKey::new("scrib-place-being-measured");
+
+/// The line the reader is being put back to on a page GTK is still measuring, unless they
+/// have moved it since. What the viewport shows meanwhile is a step on the way, read
+/// against heights that are not there yet: often the document's last line.
+pub(crate) fn line_being_restored(view: &CodePreviewView) -> Option<i32> {
+    PLACE_BEING_MEASURED
+        .get(view.upcast_ref::<TextView>())
+        .flatten()
+        .filter(|(_, at)| !viewport_was_taken(view.upcast_ref(), *at))
+        .map(|(_, at)| at.line())
+}
+
+/// The page `generation`'s restore was issued on is measured.
+fn note_place_measured(view: &TextView, generation: u64) {
+    if PLACE_BEING_MEASURED.get(view).flatten().map(|(g, _)| g) == Some(generation) {
+        PLACE_BEING_MEASURED.set(view, None);
+    }
+}
+
 /// Re-issue the progressive restore still travelling to `target` on `sw`'s view, so it
 /// re-reads heights a geometry change has just invalidated. The caller learned `target`
 /// from [`far_restore_in_flight`]; this is the same restore under a new generation, not a
@@ -738,6 +763,7 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
         .wrapping_add(1);
     FAR_RESTORE_GENERATION.set(view, generation);
     FAR_RESTORE_IN_FLIGHT.set(view, Some(anchor));
+    PLACE_BEING_MEASURED.set(view, Some((generation, anchor)));
     if let Some(cpv) = view.downcast_ref::<CodePreviewView>() {
         cpv.adopt_programmatic_target(anchor);
     }
@@ -916,6 +942,7 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
         crate::farscroll::after_scroll_settles(view, move |view| {
             measured.set(true);
             apply();
+            note_place_measured(view, generation);
             vadj.disconnect(hold);
             if let Some(hid) = handler.borrow_mut().take() {
                 vadj.disconnect(hid);
@@ -930,8 +957,9 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
     }
     // The last word, for a restore still held back when the measuring ends. A settled one
     // has disconnected its handler and is left alone.
-    crate::farscroll::after_line_heights_validated(view, move |_| {
+    crate::farscroll::after_line_heights_validated(view, move |view| {
         measured.set(true);
+        note_place_measured(view, generation);
         if handler.borrow().is_none() {
             return;
         }

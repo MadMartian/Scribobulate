@@ -32,7 +32,8 @@ on opening a window is fixed.
   quote stand beside their own text, and a quote inside a list item has its bar beside the
   quoted text instead of at the page's left edge, in a PDF too.
 - **Changing the theme**, or switching the desktop between light and dark, no longer clears
-  the highlighted section in the Outline.
+  the highlighted section in the Outline, nor sends documents in other tabs back to the top.
+- **The Outline** no longer shows a second highlighted section after a file is reloaded.
 
 ### macOS
 

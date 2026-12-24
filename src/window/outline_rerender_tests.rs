@@ -13,6 +13,8 @@ use super::outline_reload_tests::{
 };
 use super::*;
 use crate::testpump::{until, Clock};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// Where the reader is when the outline is rebuilt.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -133,4 +135,45 @@ fn the_page_overrules_the_held_section_once_it_is_laid_out() {
     let view = split_preview_and_heading_line(&window).0;
     layout_valid(view.upcast_ref(), "the page's layout to be valid");
     assert_eq!(selected_title(&window).as_deref(), Some(TARGET));
+}
+
+/// Every row the outline selects from now on, in order.
+fn selections(window: &ApplicationWindow) -> Rc<RefCell<Vec<Option<String>>>> {
+    let st = state(window).expect("tab");
+    let sel = super::sidebar::list_view_of(&st.chrome().outline_scroller)
+        .and_then(|lv| lv.model())
+        .and_downcast::<gtk::SingleSelection>()
+        .expect("the outline's selection");
+    let seen = Rc::new(RefCell::new(vec![selected_title(window)]));
+    let (log, window) = (Rc::clone(&seen), window.downgrade());
+    sel.connect_selected_notify(move |_| {
+        if let Some(window) = window.upgrade() {
+            log.borrow_mut().push(selected_title(&window));
+        }
+    });
+    seen
+}
+
+/// A live reload puts the reader back in steps while GTK measures the new page, and the
+/// highlight never names a section read off one of those steps. It used to pass through the
+/// document's LAST section, whose row then stayed drawn as selected beside the right one.
+#[gtktest::test]
+fn a_live_reload_in_preview_never_highlights_another_section() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let doc = document();
+    let window = open("outline_rerender.reload", "preview", &doc);
+    Place::Target.go(&window, "preview", &doc);
+
+    super::reload::apply_external_reload(&window, &format!("{doc}\nappended\n"));
+    let seen = selections(&window);
+    let view = split_preview_and_heading_line(&window).0;
+    until(Clock::Frame, "the reader to be put back", || {
+        crate::preview::restore_generation(&view) > 0
+    });
+    layout_valid(view.upcast_ref(), "the page's layout to be valid");
+    let seen = seen.borrow();
+    assert!(
+        seen.iter().all(|s| s.as_deref() == Some(TARGET)),
+        "the outline went through {seen:?}"
+    );
 }
