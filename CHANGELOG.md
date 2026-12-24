@@ -16,6 +16,9 @@ on opening a window is fixed.
   arrow keys work without a click. It used to stay in the find field or the sidebar if that
   is where you were, and a tab shown for the first time could get no keyboard at all. In a
   split, it goes to the pane you last worked in.
+- **Changing the view mode, or hiding the outline or the annotations list,** does the same.
+  Going back to Preview by shortcut or toolbar button left Page Down widening the sidebar,
+  or doing nothing.
 - **Opening a window** could, very rarely, crash the app when GTK was discarding an unused
   icon at the same moment.
 - **A closed collapsible section inside a quote or a list** shows a preview of its hidden

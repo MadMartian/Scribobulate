@@ -1,0 +1,298 @@
+//! Which widget holds the keyboard after a change of view mode (TDD 7.31) and after a
+//! sidebar section is hidden (TDD 7.32). The tab switch's own cases are in
+//! `tabs/switch_focus_tests.rs`.
+
+use super::*;
+use crate::testpump::{drain_for, until, Clock};
+use std::time::Duration;
+
+const MODES: [&str; 3] = ["preview", "edit", "split"];
+
+fn long_doc() -> String {
+    (1..=60).fold("# Guide\n\n".to_string(), |doc, n| {
+        doc + &format!("## Section {n}\n\nOne paragraph.\n\nAnother paragraph.\n\n")
+    })
+}
+
+/// A mapped window on a long document, in `mode`, with the outline shown.
+fn open(id: &str, mode: &str) -> (ApplicationWindow, Rc<TabState>) {
+    let app = crate::window::testkit::test_app_suffixed(&format!("panefocus{id}"));
+    let window = crate::window::new_window(&app, "IT-panefocus", &long_doc(), None);
+    window.set_default_size(1000, 700);
+    window.present();
+    window.change_action_state("outline", &true.to_variant());
+    until(
+        Clock::Idle,
+        "the window to map with its outline built",
+        || window.is_mapped() && super::outline_nav::outline_tree_model(&window).is_some(),
+    );
+    set_mode(&window, mode);
+    settle();
+    let st = state(&window).expect("a tab");
+    (window, st)
+}
+
+fn set_mode(window: &ApplicationWindow, mode: &str) {
+    window.change_action_state("view-mode", &mode.to_variant());
+}
+
+/// Past the frame after which GTK moves the focus off a hidden widget by itself.
+fn settle() {
+    drain_for(Clock::Frame, Duration::from_millis(300));
+}
+
+fn preview_of(st: &Rc<TabState>) -> gtk::Widget {
+    st.split
+        .preview_scroller()
+        .and_then(|s| s.child())
+        .expect("a built preview")
+}
+
+/// The pane that `mode` must leave the keyboard in, entered from another mode.
+fn pane_for(st: &Rc<TabState>, mode: &str) -> gtk::Widget {
+    if mode == "preview" {
+        preview_of(st)
+    } else {
+        st.editor.clone().upcast()
+    }
+}
+
+fn assert_focus(window: &ApplicationWindow, want: &gtk::Widget, when: &str) {
+    settle();
+    let got = GtkWindowExt::focus(window);
+    assert!(
+        got.as_ref() == Some(want),
+        "{when}: the keyboard belongs to the {}, got {:?}",
+        want.type_().name(),
+        got.map(|w| w.type_().name())
+    );
+}
+
+fn pairs() -> impl Iterator<Item = (&'static str, &'static str)> {
+    MODES
+        .into_iter()
+        .flat_map(|from| MODES.into_iter().map(move |to| (from, to)))
+        .filter(|(from, to)| from != to)
+}
+
+/// Every ordered pair of modes, with the keyboard in the document. Leaving the editor for
+/// Preview is the reported case: GTK gave the focus to the sidebar's divider.
+#[gtktest::test]
+fn every_mode_change_from_the_document_focuses_the_shown_pane() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open("doc", "preview");
+    for (from, to) in pairs() {
+        set_mode(&window, from);
+        settle();
+        pane_for(&st, from).grab_focus();
+        set_mode(&window, to);
+        assert_focus(&window, &pane_for(&st, to), &format!("{from} -> {to}"));
+    }
+}
+
+/// The same from a toolbar button, which takes the focus when it is clicked, from the
+/// find or replace field, from the outline's filter box, and with nothing focused.
+#[gtktest::test]
+fn every_mode_change_from_outside_the_document_focuses_the_shown_pane() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open("chrome", "preview");
+    for (from, to) in pairs() {
+        let ch = st.chrome();
+        for place in ["toolbar", "find", "replace", "filter", "nowhere"] {
+            set_mode(&window, from);
+            settle();
+            let holder = match place {
+                "toolbar" => Some(toggle_button(&window, "win.view-mode", Some(to))),
+                "find" => {
+                    ch.find_bar_revealer.set_reveal_child(true);
+                    Some(ch.find_entry.clone().upcast())
+                }
+                "replace" => {
+                    ch.find_bar_revealer.set_reveal_child(true);
+                    ch.replace_row.set_visible(true);
+                    Some(ch.replace_entry.clone().upcast())
+                }
+                "filter" => {
+                    window
+                        .lookup_action("filter-outline")
+                        .expect("win.filter-outline")
+                        .activate(None);
+                    Some(ch.outline_filter.entry.clone().upcast())
+                }
+                _ => None,
+            };
+            match &holder {
+                Some(w) => {
+                    until(Clock::Frame, "the control to map", || w.is_mapped());
+                    settle();
+                    w.grab_focus();
+                    assert!(
+                        super::panefocus::focus_is_within(&window, w),
+                        "precondition: the {place} has the focus"
+                    );
+                }
+                None => GtkWindowExt::set_focus(&window, gtk::Widget::NONE),
+            }
+            set_mode(&window, to);
+            assert_focus(
+                &window,
+                &pane_for(&st, to),
+                &format!("{from} -> {to}, focus in the {place}"),
+            );
+        }
+    }
+}
+
+/// The toolbar's toggle for `action`, and `target` if it is a radio one.
+fn toggle_button(window: &ApplicationWindow, action: &str, target: Option<&str>) -> gtk::Widget {
+    fn walk(w: &gtk::Widget, action: &str, target: Option<&str>) -> Option<gtk::Widget> {
+        if let Some(b) = w.downcast_ref::<gtk::ToggleButton>() {
+            let to = b.action_target_value();
+            if b.action_name().as_deref() == Some(action)
+                && to.as_ref().and_then(|v| v.str()) == target
+            {
+                return Some(w.clone());
+            }
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            if let Some(found) = walk(&c, action, target) {
+                return Some(found);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
+    walk(window.upcast_ref(), action, target).expect("the toolbar's toggle")
+}
+
+/// A deep reading place and the caret come through the round trip, and the focus given at
+/// the end moves neither: the caret is at the top of the document, far off screen, which
+/// is where a grab that scrolled to it would go.
+#[gtktest::test]
+fn giving_the_keyboard_to_a_pane_scrolls_nothing() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open("scroll", "preview");
+    for (from, to) in pairs() {
+        set_mode(&window, from);
+        settle();
+        let buffer = st.editor.buffer();
+        buffer.place_cursor(&buffer.start_iter());
+        pane_for(&st, from).grab_focus();
+        // Section 30, by the routes a navigation takes: its heading is the 31st, and each
+        // section is six source lines after the first two.
+        if from == "preview" {
+            super::panescroll::preview_to_heading(&st, 30);
+        } else {
+            super::panescroll::editor_to_line(&st, 2 + 29 * 6);
+        }
+        let line = |mode: &str| {
+            let v = pane_for(&st, mode)
+                .downcast::<gtk::TextView>()
+                .expect("a text view");
+            let top = crate::saferizer::viewport::ViewportTopIter::top_offset(&v);
+            let mut it = v.buffer().iter_at_offset(top);
+            // The heading at or above the top edge: comparable between the two panes.
+            loop {
+                let mut end = it;
+                end.forward_to_line_end();
+                let text = v.buffer().slice(&it, &end, false);
+                if let Some(at) = text.find("Section ") {
+                    return text[at + 8..].trim().parse::<i32>().expect("a number");
+                }
+                if !it.backward_line() {
+                    return 0;
+                }
+                it.set_line_offset(0);
+            }
+        };
+        until(
+            Clock::Frame,
+            &format!("precondition: section 30 at the top of {from}"),
+            || (line(from) - 30).abs() <= 1,
+        );
+        settle();
+        set_mode(&window, to);
+        // The mode change restores the place over several frames, on its own clock.
+        until(
+            Clock::Frame,
+            &format!("{from} -> {to}: section 30 to come back to the top"),
+            || (line(to) - 30).abs() <= 1,
+        );
+        assert_focus(&window, &pane_for(&st, to), &format!("{from} -> {to}"));
+        assert!(
+            (line(to) - 30).abs() <= 1,
+            "{from} -> {to}: section 30 did not stay at the top"
+        );
+        assert_eq!(buffer.cursor_position(), 0, "{from} -> {to}: the caret");
+    }
+}
+
+/// Hiding a sidebar section that holds the keyboard gives it to the document, from the
+/// list, from the filter box, and from the toolbar button that hides it.
+#[gtktest::test]
+fn hiding_the_sidebar_section_in_use_focuses_the_document() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open("hide", "preview");
+    let ch = st.chrome();
+    let preview = preview_of(&st);
+    for (action, scroller) in [
+        ("outline", &ch.outline_scroller),
+        ("annotations", &ch.annotations_scroller),
+    ] {
+        let section = scroller.parent().expect("the scroller's section");
+        let button = toggle_button(&window, &format!("win.{action}"), None);
+        for place in ["section", "toolbar"] {
+            window.change_action_state(action, &true.to_variant());
+            settle();
+            let taken = match place {
+                // Whatever in the section takes the focus first: its × or a list.
+                "section" => section.child_focus(gtk::DirectionType::TabForward),
+                _ => button.grab_focus(),
+            };
+            assert!(taken, "precondition: the {action} {place} takes the focus");
+            window.change_action_state(action, &false.to_variant());
+            assert_focus(
+                &window,
+                &preview,
+                &format!("{action} hidden with the focus in the {place}"),
+            );
+        }
+    }
+}
+
+/// Hiding a section the keyboard is not in moves nothing.
+#[gtktest::test]
+fn hiding_a_sidebar_section_leaves_focus_elsewhere_alone() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open("hideelsewhere", "preview");
+    let ch = st.chrome();
+    ch.find_bar_revealer.set_reveal_child(true);
+    until(Clock::Frame, "the find field to map", || {
+        ch.find_entry.is_mapped()
+    });
+    settle();
+    ch.find_entry.grab_focus();
+    window.change_action_state("outline", &false.to_variant());
+    settle();
+    assert!(
+        super::panefocus::focus_is_within(&window, ch.find_entry.upcast_ref()),
+        "the find field keeps the keyboard, got {:?}",
+        GtkWindowExt::focus(&window).map(|w| w.type_().name())
+    );
+}
+
+/// The preview of a tab that has never been shown in Preview is built by the mode change
+/// itself, and still ends up with the keyboard.
+#[gtktest::test]
+fn a_preview_built_by_the_mode_change_gets_the_keyboard() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open("firstbuild", "edit");
+    assert!(
+        st.split.preview_scroller().is_none(),
+        "precondition: Edit holds no preview"
+    );
+    st.editor.grab_focus();
+    set_mode(&window, "preview");
+    assert_focus(&window, &preview_of(&st), "first preview");
+}

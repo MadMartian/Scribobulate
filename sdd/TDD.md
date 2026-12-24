@@ -1336,6 +1336,19 @@
 - **Then** the window leaves full screen and returns to the size it had before, and choosing it again puts the window back in full screen
 - **And** the View menu shows whether the window is in full screen at that moment, whichever way it entered or left, and holds no second full-screen item beside it
 
+### 7.31 Changing the view mode gives the keyboard to the document
+- **Given** a document in any view mode, and the keyboard focus anywhere in its window (the document, the find or replace field, a sidebar's list or filter box, a toolbar button) or nowhere
+- **When** the user changes to another view mode by shortcut, toolbar button or View menu, whether or not that pane has been shown before
+- **Then** the document has the keyboard, so the paging and arrow keys act on it without a click: the pane shown, or the editor on entering a split
+- **And** giving it the keyboard moves neither the caret nor the reading position (7.5)
+
+### 7.32 Hiding a sidebar section gives the keyboard back to the document
+- **Given** the outline or the annotations list is shown, and the keyboard is in it (its list, its filter box, its × button)
+- **When** the user hides it by any means
+- **Then** the document has the keyboard, never the sidebar's divider: Page Down pages the document
+- **And** hiding it with its toolbar button does the same wherever the keyboard was
+- **And** hiding it by shortcut while the keyboard is elsewhere (the document, the find field) leaves the keyboard there
+
 ## 8. Single-instance lifecycle
 
 > One process, many windows. Launching the app repeatedly must not spawn
