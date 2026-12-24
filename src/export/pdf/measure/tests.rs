@@ -3116,3 +3116,162 @@ fn all_of_a_list_item_begins_where_its_first_line_does() {
         }
     }
 }
+
+/// One line of a layout as it is drawn: its text, its height, and each glyph with its width.
+#[derive(Debug, PartialEq)]
+struct DrawnLine {
+    start: i32,
+    length: i32,
+    height: i32,
+    glyphs: Vec<(u32, i32)>,
+}
+
+fn drawn_lines(layout: &gtk::pango::Layout) -> Vec<DrawnLine> {
+    layout
+        .lines_readonly()
+        .iter()
+        .map(|line| {
+            let glyphs = line
+                .runs()
+                .iter()
+                .flat_map(|run| {
+                    let glyphs = run.glyph_string();
+                    glyphs
+                        .glyph_info()
+                        .iter()
+                        .map(|g| (g.glyph(), g.geometry().width()))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            DrawnLine {
+                start: line.start_index(),
+                length: line.length(),
+                height: line.extents().1.height(),
+                glyphs,
+            }
+        })
+        .collect()
+}
+
+/// TDD 25.27: the cuts that keep a long run measurable do not show. The same glyphs stand
+/// on the same lines at the same widths, through bold, a raised run, ligatures and
+/// right-to-left text.
+#[gtktest::test]
+fn the_cuts_in_a_long_paragraph_change_no_line_and_no_glyph() {
+    let layout = |cut: bool| {
+        let layout = gtk::pango::Layout::new(&ctx());
+        layout.set_width(400 * gtk::pango::SCALE);
+        layout.set_wrap(gtk::pango::WrapMode::WordChar);
+        layout.set_markup(
+            &"office fluffy <b>bold affine</b> x<span rise=\"4096\">raised words here</span> \
+              \u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e2}\u{5d5}\u{5dc}\u{5dd} \
+              \u{633}\u{644}\u{627}\u{645} plain "
+                .repeat(600),
+        );
+        let runs = |l: &gtk::pango::Layout| -> usize {
+            l.lines_readonly()
+                .iter()
+                .map(|line| line.runs().len())
+                .sum()
+        };
+        let before = runs(&layout);
+        if cut {
+            crate::renderer::itemsplit::split_layout_items(&layout);
+            assert!(runs(&layout) > before, "the layout was not cut at all");
+        }
+        layout
+    };
+    let (whole, cut) = (drawn_lines(&layout(false)), drawn_lines(&layout(true)));
+    assert!(whole.len() > 100, "the paragraph must wrap");
+    assert_eq!(whole.len(), cut.len());
+    for (n, (whole, cut)) in whole.iter().zip(&cut).enumerate() {
+        assert_eq!(whole, cut, "line {n} differs");
+    }
+}
+
+/// TDD 25.27: a line that is past what Pango can measure even so is reported, not
+/// delivered with its text off the page. An absurd heading scale is what still gets there.
+#[gtktest::test]
+fn a_line_still_too_wide_to_measure_is_reported_as_text_left_out() {
+    let holds_all_text = |scale: f64| {
+        let mut theme = theme();
+        theme.typography.heading_scale[0] = scale;
+        let md = format!("# {}\n", "W".repeat(4000));
+        let doc = crate::export::doc::build(&md, &crate::export::RenderOptions::default());
+        crate::export::pdf::Paged::prepare(
+            &doc,
+            &ctx(),
+            468.0,
+            700.0,
+            std::rc::Rc::new(theme),
+            54.0,
+        )
+        .holds_all_text()
+    };
+    assert!(holds_all_text(2.0), "an ordinary heading is whole");
+    assert!(
+        !holds_all_text(60.0),
+        "the text off the page went unreported"
+    );
+}
+
+/// TDD 25.27: a very long cell's column is as wide as its text asks for, though its one
+/// unwrapped line is wider than Pango can state.
+#[gtktest::test]
+fn a_huge_cell_keeps_its_columns_share() {
+    let words = "lorem ipsum ".repeat(35_000);
+    let doc = crate::export::doc::build(
+        &format!(
+            "| a | b |\n|---|---|\n| {words} | {} |\n",
+            "short ".repeat(60)
+        ),
+        &crate::export::RenderOptions::default(),
+    );
+    let t = theme();
+    let laid = lay_out(&doc, &ctx(), 468.0, 700.0, &t);
+    assert!(!laid.text_overflows);
+    let widths = laid
+        .lines
+        .iter()
+        .find_map(|line| match &line.kind {
+            crate::export::pdf::LineKind::TableRow { columns, .. } => {
+                Some(columns.iter().map(|c| c.text_width).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .expect("a table row");
+    assert!(
+        widths[0] > widths[1],
+        "the long cell got the narrow column: {widths:?}"
+    );
+}
+
+/// TDD 25.27: a cell taller than Pango can state a position in is still cut into pieces
+/// that together are as tall as all its lines.
+#[gtktest::test]
+fn a_cell_taller_than_pango_can_measure_is_placed_whole() {
+    let height = |rows: usize| -> f64 {
+        let doc = doc::build(
+            &format!("| a |\n|---|\n| {} |\n", vec!["x"; rows].join("<br>")),
+            &RenderOptions::default(),
+        );
+        let laid = lay_out(&doc, &ctx(), 468.0, 700.0, &theme());
+        laid.lines
+            .iter()
+            .filter(|line| {
+                matches!(
+                    line.kind,
+                    crate::export::pdf::LineKind::TableRow { is_head: false, .. }
+                )
+            })
+            .map(|line| line.height)
+            .sum()
+    };
+    let line = (height(1_100) - height(100)) / 1_000.0;
+    let rows = (f64::from(i32::MAX / gtk::pango::SCALE) / line) as usize + 20_000;
+    let (tall, expected) = (height(rows), height(100) + line * (rows - 100) as f64);
+    assert!(
+        (tall - expected).abs() < line,
+        "{rows} lines take {expected} pt and were given {tall}"
+    );
+}

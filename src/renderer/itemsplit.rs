@@ -28,8 +28,13 @@
 //! vocabulary TDD 18.2 holds byte-identical is unchanged for every ordinary document.
 //! It carries no family, foreground or margin, so nothing that reads a run's tags for
 //! those (the wide-run wrap decision, the mark cover's family) sees a difference.
+//!
+//! **The PDF export has the same limit and the same remedy**, on a `pango::Layout` it
+//! builds itself: [`split_layout_items`], with [`line_overflows`] to tell when a line is
+//! past the limit all the same.
 
 use super::Renderer;
+use gtk::pango;
 use gtk::prelude::*;
 
 /// The tag that bounds a long line's Pango items.
@@ -106,6 +111,77 @@ pub(crate) fn cuts(chars: &[char]) -> Vec<usize> {
 pub(crate) fn tagged_ranges(len: usize, cuts: &[usize]) -> Vec<(usize, usize)> {
     let ends = cuts.iter().copied().chain(std::iter::once(len));
     cuts.iter().copied().zip(ends.skip(1)).step_by(2).collect()
+}
+
+/// Bound the Pango items of a layout whose text and attributes are already set, the way
+/// [`Renderer::split_long_lines`] bounds a buffer's. The text stays one paragraph in one
+/// layout, so it wraps, justifies and reorders as it would without the cuts.
+///
+/// The attribute is `fallback = true`, Pango's default, so it changes nothing it covers.
+/// Pango ends an item where it starts all the same (measured, 1.50.6); GTK would not emit
+/// it, which is why the buffer uses `rise`. Not `rise` here: an attribute that starts
+/// inside a superscript overrides the superscript's own. Not letter spacing: Pango drops
+/// ligatures under it whatever its value (measured: `office fluffy affine` goes from 14
+/// glyphs to 20 at spacing 0).
+pub(crate) fn split_layout_items(layout: &pango::Layout) {
+    let text = layout.text();
+    if text.len() <= CHUNK_CHARS {
+        return;
+    }
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut line_start = 0;
+    for line in text.split_inclusive('\n') {
+        if line.len() > CHUNK_CHARS {
+            let (bytes, chars): (Vec<usize>, Vec<char>) = line.char_indices().unzip();
+            let byte = |at: usize| line_start + bytes.get(at).copied().unwrap_or(line.len());
+            ranges.extend(
+                tagged_ranges(chars.len(), &cuts(&chars))
+                    .into_iter()
+                    .map(|(a, b)| (byte(a), byte(b))),
+            );
+        }
+        line_start += line.len();
+    }
+    if ranges.is_empty() {
+        return;
+    }
+    // A copy: `set_attributes` with the layout's own list keeps the stale items.
+    let attrs = layout
+        .attributes()
+        .and_then(|own| own.copy())
+        .unwrap_or_default();
+    for (start, end) in ranges {
+        let (Ok(start), Ok(end)) = (u32::try_from(start), u32::try_from(end)) else {
+            continue;
+        };
+        let mut split = pango::AttrInt::new_fallback(true);
+        split.set_start_index(start);
+        split.set_end_index(end);
+        attrs.insert(split);
+    }
+    layout.set_attributes(Some(&attrs));
+}
+
+/// A line's width in Pango units, added up in 64 bits: Pango's own total is a 32-bit
+/// number, and past about 2.1 million pixels it reports a wrong one.
+pub(crate) fn line_width(line: &pango::LayoutLine) -> i64 {
+    line.runs()
+        .iter()
+        .flat_map(|run| {
+            let glyphs = run.glyph_string();
+            glyphs
+                .glyph_info()
+                .iter()
+                .map(|glyph| i64::from(glyph.geometry().width()))
+                .collect::<Vec<_>>()
+        })
+        .sum()
+}
+
+/// Whether a line is wider than Pango can measure. It was then broken by a wrong width,
+/// so some of its text lies beyond the edge it was meant to wrap at.
+pub(crate) fn line_overflows(line: &pango::LayoutLine) -> bool {
+    line_width(line) > i64::from(i32::MAX)
 }
 
 impl Renderer {

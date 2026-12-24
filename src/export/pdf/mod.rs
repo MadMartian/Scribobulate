@@ -528,6 +528,9 @@ pub(crate) struct Laid {
     /// drawing pass can span a horizontal rule across the column it sits in rather than
     /// guessing at a fixed length.
     pub(crate) printable_width_pt: f64,
+    /// Whether a line of text came out wider than Pango can measure
+    /// (`renderer::itemsplit`), so that part of it lies off the page.
+    pub(crate) text_overflows: bool,
 }
 
 /// Proof that one page reached the surface.
@@ -655,6 +658,12 @@ impl Paged {
         }
     }
 
+    /// Whether every line fits the page. `false` where a line is past the width Pango can
+    /// measure: text of it then lies off the page, and the file must not be delivered.
+    pub(crate) fn holds_all_text(&self) -> bool {
+        !self.laid.text_overflows
+    }
+
     /// How many pages this document occupies. Always at least one.
     pub(crate) fn page_count(&self) -> usize {
         self.pages.len()
@@ -710,14 +719,18 @@ pub(crate) enum Outcome {
 /// its own render loop without cancelling gets `Ok(Apply)` for a run that drew two of
 /// five pages. So the page count is checked too, from the application's own tally —
 /// and a cancel is a *clean* outcome that discards without reporting a failure, since
-/// the reader asked for it.
+/// the reader asked for it. A run that drew every page of a layout whose text runs off
+/// them ([`Paged::holds_all_text`]) is incomplete in the same way, and as invisibly.
 pub(crate) fn finish(
     result: Result<PrintOperationResult, gtk::glib::Error>,
     drawn: usize,
     expected: usize,
+    holds_all_text: bool,
 ) -> Outcome {
     match result {
-        Ok(PrintOperationResult::Apply) if drawn == expected && expected > 0 => Outcome::Promote,
+        Ok(PrintOperationResult::Apply) if drawn == expected && expected > 0 && holds_all_text => {
+            Outcome::Promote
+        }
         // Applied but short: a silently-incomplete run. Discarded and reported,
         // because a partial PDF is structurally valid and a reader cannot tell.
         Ok(PrintOperationResult::Apply) => Outcome::Discard { report_error: true },
@@ -736,7 +749,7 @@ mod promote_gate_tests {
     #[test]
     fn a_complete_run_promotes() {
         assert_eq!(
-            finish(Ok(PrintOperationResult::Apply), 5, 5),
+            finish(Ok(PrintOperationResult::Apply), 5, 5, true),
             Outcome::Promote
         );
     }
@@ -747,7 +760,16 @@ mod promote_gate_tests {
         // pages and reported success. The partial it leaves is a structurally valid,
         // cleanly-extracting PDF, so nothing downstream could tell.
         assert_eq!(
-            finish(Ok(PrintOperationResult::Apply), 2, 5),
+            finish(Ok(PrintOperationResult::Apply), 2, 5, true),
+            Outcome::Discard { report_error: true }
+        );
+    }
+
+    /// TDD 25.27: every page drawn, and text off the edge of one of them.
+    #[test]
+    fn a_layout_with_text_off_the_page_is_discarded_and_reported() {
+        assert_eq!(
+            finish(Ok(PrintOperationResult::Apply), 5, 5, false),
             Outcome::Discard { report_error: true }
         );
     }
@@ -757,7 +779,7 @@ mod promote_gate_tests {
         // The reader asked for it, so it is not an error — but the destination is
         // still left byte-identical, which is the point of staging (TDD 25.21).
         assert_eq!(
-            finish(Ok(PrintOperationResult::Cancel), 2, 5),
+            finish(Ok(PrintOperationResult::Cancel), 2, 5, true),
             Outcome::Discard {
                 report_error: false
             }
@@ -768,7 +790,7 @@ mod promote_gate_tests {
     fn an_error_return_never_promotes() {
         let err = gtk::glib::Error::new(gtk::glib::FileError::Io, "no");
         assert_eq!(
-            finish(Err(err), 5, 5),
+            finish(Err(err), 5, 5, true),
             Outcome::Discard { report_error: true }
         );
     }
@@ -778,7 +800,7 @@ mod promote_gate_tests {
         // Zero drawn and zero expected must not satisfy `drawn == expected`; an empty
         // file is not a successful export.
         assert_eq!(
-            finish(Ok(PrintOperationResult::Apply), 0, 0),
+            finish(Ok(PrintOperationResult::Apply), 0, 0, true),
             Outcome::Discard { report_error: true }
         );
     }

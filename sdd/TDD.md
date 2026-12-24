@@ -4980,6 +4980,12 @@ up doing.
 - **Then** it reports a **named** failure telling the reader to close the file, never a generic write error, since the remedy is the reader's and a generic message describes neither the cause nor it
 - **And** the same export on Linux and macOS succeeds — the check targets **local disk**, the stricter case, a network destination succeeding where local NTFS does not
 
+### 25.27 A very long line of text exports whole
+- **Given** a paragraph, heading, list item, quote, table cell or code line of several hundred thousand characters on one line
+- **When** the document is exported to PDF
+- **Then** every word of it is in the file, once and in order, wrapped to the page's width and carried over as many pages as it needs, with nothing to show where it was divided for measuring
+- **And** if a line still cannot be fitted to the page, the export fails with a message saying so and leaves the destination as it was, rather than delivering a file with text missing
+
 ### 25.26 An export shows suggested edits as the page does
 - **Given** a document with suggested edits
 - **When** it is exported to HTML or PDF

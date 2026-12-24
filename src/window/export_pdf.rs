@@ -146,7 +146,11 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
     super::export::update_export_action_state(window);
 
     let expected = op.n_pages().max(0) as usize;
-    let outcome = finish(result, drawn.count(), expected);
+    let holds_all_text = paged
+        .borrow()
+        .as_ref()
+        .is_none_or(export::pdf::Paged::holds_all_text);
+    let outcome = finish(result, drawn.count(), expected, holds_all_text);
     let chrome = st.chrome();
     match outcome {
         Outcome::Promote => match publish.publish_external() {
@@ -164,12 +168,17 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
             // it was, because GTK never had it (TDD 25.21).
             publish.abandon();
             if report_error {
-                log::warn!("export to {} did not complete", path.display());
+                let why = if holds_all_text {
+                    "the export did not complete"
+                } else {
+                    "a line of the document is too long to fit on a page"
+                };
+                log::warn!("export to {} abandoned: {why}", path.display());
                 super::export::report(
                     &chrome,
                     Some(window),
                     &path,
-                    Err(std::io::Error::other("the export did not complete")),
+                    Err(std::io::Error::other(why)),
                 );
             } else {
                 log::info!("export to {} cancelled", path.display());
@@ -302,7 +311,7 @@ mod export_destination_tests {
             "nothing was drawn, so nothing may be tallied"
         );
         assert_eq!(
-            finish(result, drawn.count(), expected),
+            finish(result, drawn.count(), expected, true),
             Outcome::Discard { report_error: true },
             "a run that drew no pages must never promote over the reader's file"
         );
@@ -635,6 +644,52 @@ mod export_destination_tests {
         (glyphs as usize) < word.chars().count()
     }
 
+    /// **TDD 25.27**: every word of a block far past the width Pango can measure is in the
+    /// PDF, once and in order, whatever kind of block it is. Before the fix each of these
+    /// came out as one line running off the first page.
+    #[gtktest::test]
+    fn a_very_long_line_exports_every_word_whatever_block_holds_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let Some(pdftotext) = pdftotext() else {
+            println!("SKIPPED [TDD 25.27]: no `pdftotext` on this host to read the text layer");
+            return;
+        };
+        let dir = tempfile::tempdir().expect("temp dir");
+        let words: Vec<String> = (0..60_000).map(|i| format!("w{i:05}")).collect();
+        let line = words.join(" ");
+        for (kind, md) in [
+            ("paragraph", format!("{line}\n")),
+            ("heading", format!("# {line}\n")),
+            ("list item", format!("- {line}\n")),
+            ("quote", format!("> {line}\n")),
+            (
+                "table cell",
+                format!("| h | k |\n|---|---|\n| {line} | z |\n"),
+            ),
+            ("code line", format!("```\n{line}\n```\n")),
+        ] {
+            let path = dir.path().join("long.pdf");
+            let pages = export_markdown(&md, &path);
+            let out = std::process::Command::new(pdftotext)
+                .args(["-enc", "UTF-8", "-raw"])
+                .arg(&path)
+                .arg("-")
+                .output()
+                .expect("run pdftotext");
+            let text = String::from_utf8_lossy(&out.stdout);
+            let found: Vec<&str> = text
+                .split_whitespace()
+                .filter(|w| w.len() == 6 && w.starts_with('w'))
+                .collect();
+            assert!(
+                found == words,
+                "{kind}: {} of {} words in order on {pages} pages",
+                found.iter().zip(&words).take_while(|(a, b)| a == b).count(),
+                words.len()
+            );
+        }
+    }
+
     /// `pdftotext`, where the host has it.
     ///
     /// The probe must have RUN, not merely spawned: under Valgrind, glibc's
@@ -703,7 +758,15 @@ mod export_destination_tests {
         let result = op.run(PrintOperationAction::Export, None::<&gtk::Window>);
         let expected = op.n_pages().max(0) as usize;
         assert_eq!(
-            finish(result, drawn.count(), expected),
+            finish(
+                result,
+                drawn.count(),
+                expected,
+                paged
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(crate::export::pdf::Paged::holds_all_text),
+            ),
             Outcome::Promote,
             "the export must complete"
         );
@@ -749,7 +812,7 @@ mod export_destination_tests {
         });
         let result = op.run(PrintOperationAction::Export, None::<&gtk::Window>);
         let expected = op.n_pages().max(0) as usize;
-        let outcome = finish(result, drawn.get(), expected);
+        let outcome = finish(result, drawn.get(), expected, true);
         if cancel_after.is_some() {
             assert_eq!(
                 outcome,

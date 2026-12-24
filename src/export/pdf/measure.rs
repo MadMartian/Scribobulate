@@ -30,6 +30,7 @@ use super::{
     QuoteRef, BASE_PT, BLOCK_GAP_PT, PANGO_WEIGHT_NORMAL,
 };
 use crate::pangospan::{family_with_fallback, MONOSPACE};
+use crate::renderer::itemsplit::{line_overflows, split_layout_items};
 use crate::theme::{CssSafeFontStack, Theme};
 use gtk::pango;
 
@@ -61,6 +62,7 @@ pub(crate) fn lay_out(
         lines: Vec::new(),
         fragments: Vec::new(),
         quote_seq: 0,
+        text_overflows: false,
         script_fallback: crate::platform::script_fallback_family(),
     };
     for block in &doc.blocks {
@@ -70,6 +72,7 @@ pub(crate) fn lay_out(
         lines: b.lines,
         fragments: b.fragments,
         printable_width_pt: width_pt,
+        text_overflows: b.text_overflows,
     }
 }
 
@@ -159,6 +162,8 @@ struct Layouter<'a> {
     fragments: Vec<Fragment>,
     /// Hands out one [`QuoteRef::id`] per blockquote met, in document order.
     quote_seq: u32,
+    /// See [`Laid::text_overflows`].
+    text_overflows: bool,
     /// The face a run falls back to for a character its own faces cannot draw, where
     /// the platform's font map needs telling (`platform::script_fallback_family`). Read
     /// once per export: it is the desktop's face, which does not change mid-layout.
@@ -243,6 +248,9 @@ impl Layouter<'_> {
         // text is not touched, so it still extracts byte-exact (TDD 25.18). Nothing
         // happens off Windows or in a layout without a mark (`pangospan::mark_cover`).
         crate::pangospan::cover_marks_in_layout(&layout);
+        // A paragraph, a cell or a code line past Pango's limit on one run would come
+        // back as a single unwrapped line running off the page.
+        split_layout_items(&layout);
         layout
     }
 
@@ -789,6 +797,7 @@ impl Layouter<'_> {
             let Some(line) = layout.line_readonly(index) else {
                 continue;
             };
+            self.text_overflows |= line_overflows(&line);
             let (_ink, logical) = line.extents();
             let height = pango_to_pt(logical.height());
             self.push_line(
