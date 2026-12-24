@@ -440,3 +440,103 @@ fn the_split_follows_the_reader_again_after_a_reload() {
         }
     }
 }
+
+/// The line GTK draws at `view`'s top edge, and how far into it the view begins. Read from
+/// the view, not the scroll position: the two differ while GTK is still measuring, and the
+/// view is what the reader sees.
+fn drawn_at_top(view: &gtk::TextView) -> (i32, i32) {
+    let y = view.visible_rect().y();
+    let (iter, line_y) = view.line_at_y(y);
+    (iter.line(), y - line_y)
+}
+
+/// TDD 3.2f: a reload paints no frame anywhere but at the reader's place, in either pane.
+#[gtktest::test]
+fn no_frame_after_a_reload_is_painted_away_from_the_readers_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for mode in ["preview", "split"] {
+        let o = open(&format!("frames{mode}"), mode, 8);
+        let shown = move |st: &Rc<TabState>| {
+            let editor = (mode == "split").then(|| drawn_at_top(st.editor.upcast_ref()));
+            (drawn_at_top(preview(st).upcast_ref()), editor)
+        };
+        let before = shown(&o.st);
+        assert!(before.0 .0 > 50, "precondition: well down the page");
+        let old = preview(&o.st);
+        let painted = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let clock = o.window.frame_clock().expect("a realized window");
+        // Connected after GTK's own handler, so it reads what that has just painted.
+        let watch = clock.connect_paint(glib::clone!(
+            #[strong]
+            painted,
+            #[strong(rename_to = st)]
+            o.st,
+            move |_| painted.borrow_mut().push(shown(&st))
+        ));
+        super::reload::apply_external_reload(&o.window, &format!("{}more\n", document()));
+        assert_eq!(
+            old != preview(&o.st),
+            mode == "preview",
+            "precondition: only Preview replaces the page's widget"
+        );
+        settle();
+        settle();
+        clock.disconnect(watch);
+        let painted = painted.borrow();
+        assert!(!painted.is_empty(), "precondition: frames were painted");
+        let astray: Vec<_> = painted.iter().filter(|at| **at != before).collect();
+        assert!(
+            astray.is_empty(),
+            "{mode}: from {before:?}, also {astray:?}"
+        );
+        o.window.close();
+    }
+}
+
+/// TDD 3.2f: a page that fits its pane is still shown whole after a live reload, whatever
+/// heading the reader last went to in the outline. The place was written to the new page
+/// before it had a height, which left it drawn from that heading, or its last line, down.
+#[gtktest::test]
+fn a_reload_shows_the_whole_of_a_page_that_fits() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("fits", "preview", 0);
+    let short = "# Guide\n\nOne.\n\n## Middle\n\nTwo.\n\n## Last\n\nThree.\n";
+    super::reload::apply_external_reload(&o.window, short);
+    settle();
+    super::panescroll::preview_to_heading(&o.st, 2);
+    settle();
+    let whole = drawn_at_top(preview(&o.st).upcast_ref());
+    assert_eq!(whole.0, 0, "the page fits, so its first line shows");
+    for n in 1..=3 {
+        super::reload::apply_external_reload(&o.window, &format!("{short}\nMore {n}.\n"));
+        settle();
+        settle();
+        let now = drawn_at_top(preview(&o.st).upcast_ref());
+        assert_eq!(now, whole, "reload {n}");
+    }
+}
+
+/// A reader who scrolls before the first frame of a restore keeps their place: making GTK
+/// measure the lines around the restored one scrolls to it as well.
+#[gtktest::test]
+fn a_scroll_before_a_restores_first_frame_is_not_undone() {
+    use gtk::subclass::prelude::ObjectSubclassIsExt;
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("beforeframe", "preview", 0);
+    let sw = o.st.split.preview_scroller().expect("a preview");
+    let to = sw.vadjustment().value() + 5.0;
+    let line = preview_top(&o.st);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "drives the reading-position restore itself, which must not lead"
+    )]
+    crate::preview::restore_preview_scroll_to_line_fresh(
+        &sw,
+        crate::preview::lineanchor::LineAnchor::line_start(line),
+    );
+    preview(&o.st).imp().user_scrolling.set(true);
+    crate::saferizer::scrollpos::jump(&sw.vadjustment(), to);
+    settle();
+    settle();
+    assert_eq!(sw.vadjustment().value(), to);
+}

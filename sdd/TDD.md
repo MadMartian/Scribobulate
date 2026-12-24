@@ -826,6 +826,12 @@
 - **And** when the file is now shorter than a pane's place, that pane shows the end of the document
 - **And** the next scroll in either pane, during the reload or after it, brings the other along
 
+### 3.2f Nothing else flashes up during a reload
+- **Given** a document open in Preview or Side by Side, long and scrolled partway down, or short enough to fit its pane
+- **When** the document reloads, whether the reader asked for it or not
+- **Then** no other part of the document is shown on the way, not even for a moment
+- **And** a page that fits is shown whole, never just its last lines with the rest blank
+
 ### 3.3 Rapid successive external edits
 - **Given** an external agent writes the file many times in quick succession
 - **When** the changes arrive

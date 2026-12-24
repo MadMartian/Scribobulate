@@ -546,60 +546,41 @@ pub(super) fn rerender_split_preview_driven_by_editor(window: &ApplicationWindow
 /// A refill leaves every line unmeasured, and GTK measures them from the top, some 2000 px
 /// a pass. Projecting onto a line not measured yet writes the end of what has been, so each
 /// frame until the measuring reached the edited place painted some other part of the
-/// document (MEASURED on GTK 4.6.9 and 4.22.5: 1 to 9 frames after every edit). So the
-/// first frame's layout does this, before its paint:
-///
-/// 1. GTK's own layout, which measures the line of every embedded table and image wherever
-///    it is. The view is still at the top then. Scrolled in, it would be moved once for each
-///    of those above it: slow in a long document, and short by its top margin each time on
-///    GTK 4.6 (GTK4Rs/AP-321).
-/// 2. A second layout, which measures the lines around the edited place
-///    ([`crate::farscroll::measure_around`]): a few screens, however long the document is.
-/// 3. [`project_scroll`], which until then leaves an unmeasured line alone.
-///
-/// The frame clock repeats its layout phase for as long as a layout asks for another (up to
-/// four times), so all of it happens in the one frame.
+/// document (MEASURED on GTK 4.6.9 and 4.22.5: 1 to 9 frames after every edit). So GTK
+/// measures the edited place first ([`crate::farscroll::place_before_paint`]), and until it
+/// has, [`project_scroll`] leaves an unmeasured line alone.
 pub(super) fn rerender_split_preview_after_edit(window: &ApplicationWindow, md: &str) {
     rerender_split_preview_driven_by_editor(window, md);
     let Some(st) = state(window) else { return };
     let Some((_, view, _)) = follower_target(window, &st) else {
         return;
     };
-    let Some(clock) = view.frame_clock() else {
-        return;
-    };
-    st.scroll.awaits_measuring.set(true);
-    view.queue_resize();
     let tab = st.id;
-    let measuring = std::cell::Cell::new(false);
-    let handler = std::rc::Rc::new(std::cell::Cell::new(None));
-    let id = clock.connect_layout(glib::clone!(
-        #[strong]
-        handler,
-        #[weak]
-        window,
-        move |clock| {
-            // A reader who has taken the preview since leads the sync.
-            let target = state(&window)
-                .filter(|st| st.id == tab && st.scroll.driver.get() == ScrollDriver::Editor)
-                .and_then(|st| follower_target(&window, &st));
-            if let (Some((_, view, offset)), false) = (&target, measuring.replace(true)) {
-                crate::farscroll::measure_around(view, *offset);
-                view.queue_resize();
-                return;
-            }
-            if let Some(id) = handler.take() {
-                clock.disconnect(id);
-            }
+    // A reader who has taken the preview since leads the sync.
+    let target = {
+        let window = window.downgrade();
+        move || {
+            let window = window.upgrade()?;
+            let st = state(&window)?;
+            (st.id == tab && st.scroll.driver.get() == ScrollDriver::Editor)
+                .then(|| follower_target(&window, &st))?
+                .map(|(_, _, offset)| (window, offset))
+        }
+    };
+    let offset = target.clone();
+    let placed = crate::farscroll::place_before_paint(
+        &view,
+        move |_| offset().map(|(_, offset)| offset),
+        move || {
             if let Some(st) = crate::winstate::tab_by_id(tab) {
                 st.scroll.awaits_measuring.set(false);
             }
-            if target.is_some() {
+            if let Some((window, _)) = target() {
                 project_scroll(&window);
             }
-        }
-    ));
-    handler.set(Some(id));
+        },
+    );
+    st.scroll.awaits_measuring.set(placed);
 }
 
 /// Project the editor onto a just refilled preview once more, when GTK has measured all of

@@ -623,6 +623,61 @@ pub(crate) fn scroll_to_mark_when_ready(
     });
 }
 
+/// Put `view`, whose text was just replaced, at a place in it before the next frame is
+/// painted, so that no frame shows another. `target` names the place by its character
+/// offset, and `None` when it no longer matters; `place` then writes the position, and runs
+/// whether or not there still is a target. Returns `false`, having arranged nothing, for a
+/// view that is not on screen.
+///
+/// GTK has measured none of the new lines, and a position written over them lands wherever
+/// the measuring has got to. So the frame's layout does this:
+///
+/// 1. GTK's own layout, which measures the line of every embedded table and image wherever
+///    it is. The view is still at the top then. Scrolled in, it would be moved once for each
+///    of those above it: slow in a long document, and short by its top margin each time on
+///    GTK 4.6 (GTK4Rs/AP-321).
+/// 2. A second layout, which measures the lines around the place ([`measure_around`]): a few
+///    screens, however long the document is.
+/// 3. `place`.
+///
+/// The frame clock repeats its layout phase for as long as a layout asks for another (up to
+/// four times), so all of it happens in the one frame. Lines above the place are measured
+/// afterwards, and the caller has to hold the position while they are.
+pub(crate) fn place_before_paint(
+    view: &gtk::TextView,
+    target: impl Fn(&gtk::TextView) -> Option<i32> + 'static,
+    place: impl FnOnce() + 'static,
+) -> bool {
+    let Some(clock) = view.frame_clock() else {
+        return false;
+    };
+    view.queue_resize();
+    let view = view.downgrade();
+    let measuring = Cell::new(false);
+    let place = Cell::new(Some(place));
+    let handler = Rc::new(Cell::new(None));
+    let this = Rc::clone(&handler);
+    let id = clock.connect_layout(move |clock| {
+        if !measuring.replace(true) {
+            if let Some(view) = view.upgrade() {
+                if let Some(offset) = target(&view) {
+                    measure_around(&view, offset);
+                    view.queue_resize();
+                    return;
+                }
+            }
+        }
+        if let Some(id) = this.take() {
+            clock.disconnect(id);
+        }
+        if let Some(place) = place.take() {
+            place();
+        }
+    });
+    handler.set(Some(id));
+    true
+}
+
 /// The mark, and the tag, [`measure_around`] uses.
 const MEASURE_AROUND: &str = "scrib-measure-around";
 
@@ -637,7 +692,7 @@ const MEASURE_AROUND: &str = "scrib-measure-around";
 ///
 /// The scroll GTK goes on to animate is not wanted: the caller must follow with a plain
 /// write of the position, which ends it (GTK4Rs/AP-260).
-pub(crate) fn measure_around(view: &gtk::TextView, offset: i32) {
+fn measure_around(view: &gtk::TextView, offset: i32) {
     let buffer = view.buffer();
     let mut start = buffer.iter_at_offset(offset);
     let mark = crate::codeview::move_or_create_mark(&buffer, MEASURE_AROUND, &start);

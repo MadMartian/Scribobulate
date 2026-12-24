@@ -328,6 +328,7 @@ pub(crate) fn editor_restore_in_flight(view: &TextView) -> Option<i32> {
 /// scrolled to, and a view-mode switch in the meantime handed on the place the restore was
 /// for instead of theirs.
 pub(crate) fn reader_scrolled_editor(view: &TextView) {
+    abandon_far_restore(view);
     if editor_restore_in_flight(view).is_some() {
         let next = RESTORE_GENERATION.get(view).unwrap_or(0).wrapping_add(1);
         RESTORE_GENERATION.set(view, next);
@@ -535,7 +536,7 @@ pub(crate) fn restore_preview_scroll_to_line_fresh(sw: &ScrolledWindow, at: Line
         return;
     };
     let into = Within::Pixels(0);
-    restore_textview_scroll_to_line_progressive(sw, &view, at, into, Until::Placed);
+    restore_textview_scroll_to_line_progressive(sw, &view, at, into, Until::Settled);
 }
 
 /// Put the editor back on `line` after a reload replaced its text, with `into` pixels of
@@ -548,7 +549,7 @@ pub(crate) fn restore_reloaded_editor_to_line(sw: &ScrolledWindow, line: i32, in
     if line > 0 || into > 0 {
         let at = LineAnchor::line_start(line);
         let into = Within::Pixels(into);
-        restore_textview_scroll_to_line_progressive(sw, &view, at, into, Until::Placed);
+        restore_textview_scroll_to_line_progressive(sw, &view, at, into, Until::Settled);
     }
 }
 
@@ -827,7 +828,10 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
     // Pair the persisted mark with its owning buffer: this closure fires across many
     // `notify::upper` passes and a `re_render` (`set_buffer`) in between can orphan the
     // mark, so resolution must be membership-gated (GTK4Rs/AP-89) via the one safe path.
-    let bmark = crate::saferizer::buffer_mark::BufferMark::new(mark, &buffer);
+    let bmark = Rc::new(crate::saferizer::buffer_mark::BufferMark::new(
+        mark, &buffer,
+    ));
+    let bmark_step = Rc::clone(&bmark);
     // The reader stands it down too: it re-applies on every validation step for as long
     // as the layout takes, and a reader who clicks or presses a key meanwhile must not be
     // dragged on to the line it was issued for.
@@ -863,9 +867,15 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
             return false; // not on screen yet — wait for the first allocation
         }
         let vadj = sw.vadjustment();
+        // Mapped is not allocated: a fresh view can be measured before it has a height, and
+        // a position written then puts the page on its last line. When the whole document
+        // fits, nothing afterwards moves it back (MEASURED on GTK 4.22.5; TDD 3.2f).
+        if vadj.page_size() <= 0.0 {
+            return false;
+        }
         let max = (vadj.upper() - vadj.page_size()).max(0.0);
         if max <= 0.0 {
-            return false; // range not established yet (page_size 0 pre-allocate)
+            return false; // it all fits, as far as it has been measured
         }
         // Cross-buffer guard (GTK4Rs/AP-89). The mark was created on the buffer
         // that was live when this restore was scheduled; this closure fires across
@@ -876,7 +886,7 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
         // the fatal `gtk_text_btree_line_number couldn't find line`. The seam returns
         // `None` unless the mark still belongs to the live buffer; bail then (return
         // `true` = settled → disconnects); a fresh render installs its own restore.
-        let Some(iter) = bmark.resolve(&view.buffer()) else {
+        let Some(iter) = bmark_step.resolve(&view.buffer()) else {
             return true;
         };
         // In ADJUSTMENT space, which is buffer y plus the view's top margin: writing the
@@ -982,6 +992,21 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
 
     let vadj = sw.vadjustment();
     if until == Until::Settled {
+        let apply_first = Rc::clone(&apply);
+        crate::farscroll::place_before_paint(
+            view,
+            move |view| {
+                // Not for a reader who has moved before the frame: the measuring scrolls too.
+                let ours = restore_is_current(generation, FAR_RESTORE_GENERATION.get(view))
+                    && !viewport_was_taken(view, anchor)
+                    && place.still_holds(view);
+                ours.then(|| bmark.resolve(&view.buffer()))?
+                    .map(|iter| iter.offset())
+            },
+            move || {
+                apply_first();
+            },
+        );
         // Every other write to the position is undone in the emission that reports it. The
         // write that undoes it reports itself too, hence the flag; it also ends a scroll
         // animation in flight.
