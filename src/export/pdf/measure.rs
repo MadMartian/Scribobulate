@@ -797,18 +797,16 @@ impl Layouter<'_> {
             },
         );
 
-        let count = layout.line_count();
-        for index in 0..count {
-            let Some(line) = layout.line_readonly(index) else {
-                continue;
-            };
+        let lines = layout.lines_readonly();
+        let count = lines.len();
+        for (index, line) in lines.into_iter().enumerate() {
             self.text_overflows |= line_overflows(&line);
             let (_ink, logical) = line.extents();
             let height = pango_to_pt(logical.height());
             self.push_line(
                 LineKind::Text {
                     layout: layout.clone(),
-                    index,
+                    line,
                 },
                 Fragment {
                     height,

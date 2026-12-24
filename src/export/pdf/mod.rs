@@ -229,8 +229,15 @@ enum MarkerInk {
 /// images made that a choice between a second magic number and a type — POLICY has an
 /// opinion about which (§ Code style, "no magic numbers").
 enum LineKind {
-    /// One line of a Pango layout.
-    Text { layout: pango::Layout, index: i32 },
+    /// One line of a Pango layout, beside the layout it needs alive to be drawn with its
+    /// text ([`TableCell::layout`]). The line and not its number: fetching one by number
+    /// walks the layout's list from the start, which is most of the time a paragraph of
+    /// tens of thousands of lines takes.
+    Text {
+        #[allow(dead_code, reason = "held to keep the lines' text alive")]
+        layout: pango::Layout,
+        line: pango::LayoutLine,
+    },
     /// A horizontal rule.
     Rule,
     /// A decoded raster, already scaled to the size it will occupy on the page.
@@ -290,17 +297,17 @@ struct LayoutSpec {
 /// One cell of a laid-out table row — or of the PIECE of one a page draws, when the row
 /// was too tall for a page and [`pdftable::split_row`] cut it.
 struct TableCell {
-    /// The whole cell's layout, which the ink pass asks for each of [`TableCell::lines`]
-    /// at draw time.
+    /// The whole cell's layout, which each of [`TableCell::lines`] needs alive when it is
+    /// drawn.
     ///
     /// **Load-bearing for the text layer, not a convenience.** A `pango::LayoutLine` held
     /// on its own does not keep its layout alive, and Pango NULLs `line->layout` when
     /// the layout is finalized. `pango_renderer_draw_layout_line` then has no text to
     /// hand cairo and draws bare glyphs: the page looks right, Linux still extracts
     /// (cairo's FreeType backend reverse-maps glyphs through the cmap, except ligatures),
-    /// and on macOS every cell character extracted as U+FFFD (TDD 25.18). Holding the
-    /// layout and an index — the shape [`LineKind::Text`] has always had — makes a line
-    /// without its layout unrepresentable here.
+    /// and on macOS every cell character extracted as U+FFFD (TDD 25.18). So a
+    /// line is only ever held beside its layout, here as in [`LineKind::Text`].
+    #[allow(dead_code, reason = "held to keep the lines' text alive")]
     layout: pango::Layout,
     /// Which column of the row's grid this cell occupies.
     column: usize,
@@ -314,8 +321,8 @@ struct TableCell {
 
 /// One line of a cell, ready for `show_layout_line`.
 struct CellInkLine {
-    /// The line's index in its cell's [`TableCell::layout`].
-    index: i32,
+    /// A line of its cell's [`TableCell::layout`].
+    line: pango::LayoutLine,
     /// Left edge of the line within the cell's text box, in points — non-zero for a
     /// centred or right-aligned column, which `show_layout_line` does not apply itself.
     x: f64,
@@ -365,9 +372,7 @@ impl Line {
     #[cfg(test)]
     fn layout_width_for_test(&self) -> Option<f64> {
         match &self.kind {
-            LineKind::Text { layout, index } => layout
-                .line_readonly(*index)
-                .map(|l| geometry::pango_to_pt(l.extents().1.width())),
+            LineKind::Text { line, .. } => Some(geometry::pango_to_pt(line.extents().1.width())),
             _ => None,
         }
     }
@@ -403,10 +408,7 @@ impl Line {
     #[cfg(all(test, feature = "gtk-integration-tests"))]
     pub(crate) fn runs_for_test(&self) -> Vec<(String, String, usize)> {
         use gtk::pango::prelude::FontExt;
-        let LineKind::Text { layout, index } = &self.kind else {
-            return Vec::new();
-        };
-        let Some(line) = layout.line_readonly(*index) else {
+        let LineKind::Text { layout, line } = &self.kind else {
             return Vec::new();
         };
         let text = layout.text();
@@ -477,9 +479,10 @@ impl Line {
         }
 
         let kind = match &self.kind {
-            LineKind::Text { layout, index } => format!(
-                "T:{:?}:{index}:{:?}",
+            LineKind::Text { layout, line } => format!(
+                "T:{:?}:{}:{:?}",
                 layout.text(),
+                line.start_index(),
                 layout.font_description().map(|d| d.to_str().to_string())
             ),
             LineKind::Rule => "R".to_string(),

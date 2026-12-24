@@ -303,7 +303,7 @@ impl Layouter<'_> {
                     lines: lines[range.clone()]
                         .iter()
                         .map(|l| CellInkLine {
-                            index: l.index,
+                            line: l.line.clone(),
                             x: l.x,
                             baseline: pad_top + l.baseline - slice.top,
                         })
@@ -345,13 +345,11 @@ impl Layouter<'_> {
     }
 }
 
-/// One measured line of a cell: where it sits, and which line of the layout draws it.
-///
-/// An index, never a `pango::LayoutLine`: a line outlives nothing — its layout must be
-/// alive when it is drawn or it reaches cairo without its text (see `TableCell::layout`).
+/// One measured line of a cell and where it sits. Its layout must be alive when it is
+/// drawn, or it reaches cairo without its text (see `TableCell::layout`).
 struct MeasuredLine {
     span: pdftable::CellLine,
-    index: i32,
+    line: pango::LayoutLine,
     x: f64,
     baseline: f64,
 }
@@ -379,23 +377,23 @@ fn cell_lines(layout: &pango::Layout) -> (Vec<MeasuredLine>, bool) {
     let mut overflows = false;
     let mut top = 0.0;
     let mut iter = layout.iter();
-    let mut index = 0_i32;
     loop {
         let (_ink, logical) = iter.line_extents();
-        overflows |= iter.line_readonly().is_some_and(|l| line_overflows(&l));
         let bottom = top + pango_to_pt(logical.height());
-        lines.push(MeasuredLine {
-            span: pdftable::CellLine { top, bottom },
-            index,
-            x: pango_to_pt(logical.x()),
-            // Both wrapped the same number of times, so their difference is right.
-            baseline: top + pango_to_pt(iter.baseline().wrapping_sub(logical.y())),
-        });
+        if let Some(line) = iter.line_readonly() {
+            overflows |= line_overflows(&line);
+            lines.push(MeasuredLine {
+                span: pdftable::CellLine { top, bottom },
+                line,
+                x: pango_to_pt(logical.x()),
+                // Both wrapped the same number of times, so their difference is right.
+                baseline: top + pango_to_pt(iter.baseline().wrapping_sub(logical.y())),
+            });
+        }
         top = bottom;
         if !iter.next_line() {
             break;
         }
-        index += 1;
     }
     (lines, overflows)
 }

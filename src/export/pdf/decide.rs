@@ -198,9 +198,9 @@ pub(crate) const CODE_PIECE_LINES: usize = 500;
 /// A code block's text in pieces of at most [`CODE_PIECE_LINES`] lines, without the line
 /// break between two pieces.
 ///
-/// Pango's time over one layout grows with the square of its line count, and so does the
-/// time to fetch its lines by number. Measured on Pango 1.57.1: exporting a block of
-/// 30 000 lines as one layout took 18 s, with the window frozen.
+/// Pango's time over one layout grows with the square of the number of its paragraphs,
+/// and each line of code is one. Measured on Pango 1.57.1: exporting a block of 30 000
+/// lines as one layout took 18 s, with the window frozen.
 pub(crate) fn code_pieces(text: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(text);
     std::iter::from_fn(move || {

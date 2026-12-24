@@ -1171,7 +1171,7 @@ fn a_table_row_taller_than_a_page_is_cut_at_lines_and_draws_every_word_once() {
             for cell in cells.iter().filter(|c| c.column == 1) {
                 let text = cell.layout.text();
                 for ink in &cell.lines {
-                    let line = cell.layout.line_readonly(ink.index).expect("cell line");
+                    let line = &ink.line;
                     let start = line.start_index() as usize;
                     let end = start + line.length() as usize;
                     drawn.extend(text[start..end].split_whitespace().map(str::to_owned));
@@ -3314,7 +3314,7 @@ fn a_long_code_block_is_laid_out_in_pieces_that_do_not_show() {
 
     let mut drawn = Vec::new();
     for (line, fragment) in laid.lines.iter().zip(&laid.fragments) {
-        let LineKind::Text { layout, index } = &line.kind else {
+        let LineKind::Text { layout, line: at } = &line.kind else {
             panic!("a code block is lines of text");
         };
         assert!(
@@ -3322,7 +3322,6 @@ fn a_long_code_block_is_laid_out_in_pieces_that_do_not_show() {
             "{} lines in one layout",
             layout.line_count()
         );
-        let at = layout.line_readonly(*index).expect("the line it draws");
         let (from, len) = (at.start_index() as usize, at.length() as usize);
         assert_eq!(fragment.space_before > 0.0, drawn.is_empty());
         assert_eq!(fragment.space_after, 0.0);
