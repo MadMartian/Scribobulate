@@ -801,6 +801,13 @@
 - **And** a reload the reader did not ask for (3.1) leaves the keyboard where it was: in the page when the page had it, elsewhere when it was elsewhere
 - **And** after either, Page Down pages the pane that has the keyboard, the preview of a split included
 
+### 3.2c A reload keeps each pane of Side by Side where it was
+- **Given** Side by Side, with the two panes at different places because one is scrolled as far as it goes, or with a line partly above an editor's top edge in Side by Side or Edit
+- **When** the document reloads, whether the reader asked for it or not
+- **Then** each pane shows what it showed before, within a line, and the text at the top of the editor does not shift
+- **And** when the file is now shorter than a pane's place, that pane shows the end of the document
+- **And** the next scroll in either pane, during the reload or after it, brings the other along
+
 ### 3.3 Rapid successive external edits
 - **Given** an external agent writes the file many times in quick succession
 - **When** the changes arrive

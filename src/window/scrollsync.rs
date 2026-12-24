@@ -3,6 +3,7 @@
 use super::*;
 use crate::preview::scrib_render_data;
 use crate::readingpos::{self, DocPosition};
+use crate::winstate::EditorTop;
 /// The `(editor_sw, preview_sw)` scrollers of the split `SplitView`, when in
 /// split mode. Both are distinct persistent widgets on the SplitView (the editor
 /// scroller is permanent; the preview scroller is rebuilt per mode switch), so
@@ -28,8 +29,12 @@ fn note_adj_change(window: &ApplicationWindow, adj: &gtk::Adjustment, is_editor:
     if st.scroll.guard.get() {
         return; // echo from our own projection's set_value — not a real change
     }
+    let leads = is_editor == (st.scroll.driver.get() == ScrollDriver::Editor);
+    if leads {
+        super::reloadplace::yield_to_reader(&st);
+    }
     if st.scroll.held.get().is_some() {
-        return; // a toggle is holding the reader's place; its release re-projects
+        return; // a toggle or a reload is holding the reader's place
     }
     let cur = (adj.value(), adj.upper());
     let last = if is_editor {
@@ -265,9 +270,15 @@ fn project_scroll(window: &ApplicationWindow) {
 ///
 /// See `ScrollSync::held` for why a disclosure toggle needs this.
 pub(super) fn hold_split_sync(st: &TabState) -> u64 {
+    let generation = next_generation(st);
+    st.scroll.held.set(Some(generation));
+    generation
+}
+
+/// A number no earlier hold, or render the preview had to catch up after, was given.
+pub(super) fn next_generation(st: &TabState) -> u64 {
     let generation = st.scroll.hold_gen.get().wrapping_add(1);
     st.scroll.hold_gen.set(generation);
-    st.scroll.held.set(Some(generation));
     generation
 }
 
@@ -326,8 +337,22 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
         }
     );
 
+    // The same for input that can scroll the pane, which focus arriving alone cannot.
+    let on_input = glib::clone!(
+        #[weak(rename_to = sw)]
+        pane,
+        #[strong]
+        set_driver,
+        move || {
+            set_driver();
+            if let Some(st) = host_window(&sw).and_then(|w| state(&w)) {
+                st.scroll.input_since_hold.set(true);
+            }
+        }
+    );
+
     let scroll_ctrl = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
-    let f = set_driver.clone();
+    let f = on_input.clone();
     scroll_ctrl.connect_scroll(move |_, _, _| {
         f();
         glib::Propagation::Proceed
@@ -339,7 +364,7 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     let click = gtk::GestureClick::new();
     click.set_button(0); // any button
     click.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let f = set_driver.clone();
+    let f = on_input.clone();
     click.connect_pressed(move |_, _, _, _| f());
     pane.add_controller(click);
 
@@ -348,7 +373,7 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     // then pulled straight back (TDD 3.2b).
     let key = gtk::EventControllerKey::new();
     key.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let f = set_driver.clone();
+    let f = on_input.clone();
     key.connect_key_pressed(move |_, _, _, _| {
         f();
         glib::Propagation::Proceed
@@ -448,6 +473,7 @@ pub(super) fn rerender_split_preview_driven_by_editor(window: &ApplicationWindow
             arm_first_content_repaint(&overlay);
         }
     }
+    super::reloadplace::note_following(&st);
     queue_scroll_sync(window);
 }
 
@@ -659,7 +685,7 @@ pub(super) fn apply_content_reading_position(
 /// bargain — a drifted line mis-positions, it never acts on the wrong text).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct EditorPlace {
-    top_line: i32,
+    top: EditorTop,
     caret_line: i32,
     caret_col: i32,
 }
@@ -667,10 +693,7 @@ pub(super) struct EditorPlace {
 pub(super) fn capture_editor_place(st: &TabState) -> EditorPlace {
     let caret = st.editor_buf.iter_at_mark(&st.editor_buf.get_insert());
     EditorPlace {
-        top_line: st
-            .editor_buf
-            .iter_at_offset(view_top_offset(&st.editor))
-            .line(),
+        top: editor_top(st),
         caret_line: caret.line(),
         caret_col: caret.line_offset(),
     }
@@ -700,13 +723,29 @@ pub(super) fn restore_editor_place(st: &TabState, place: EditorPlace) {
         })
         .unwrap_or_else(|| buf.end_iter());
     buf.place_cursor(&caret);
+    restore_editor_top(st, place.top);
+}
+
+/// What the top of the editor's viewport shows now.
+pub(super) fn editor_top(st: &TabState) -> EditorTop {
+    let top = crate::saferizer::viewport::ViewportTopIter::of(&st.editor);
+    EditorTop {
+        line: top.line(),
+        into: (st.editor.visible_rect().y() - st.editor.line_yrange(&top).0).max(0),
+    }
+}
+
+/// Put the editor's viewport back at `top`, over text whose line heights are not known
+/// yet.
+pub(super) fn restore_editor_top(st: &TabState, top: EditorTop) {
     #[expect(
         clippy::disallowed_methods,
         reason = "a reading-position restore: the editor's own place re-applied over its rebuilt buffer preserves where the reader was and must not lead (Reading-Position Preservation CAM)"
     )]
-    restore_preview_scroll_to_line_fresh(
+    crate::preview::restore_reloaded_editor_to_line(
         &st.split.editor_scroller(),
-        crate::preview::lineanchor::LineAnchor::line_start(place.top_line),
+        top.line,
+        top.into,
     );
 }
 

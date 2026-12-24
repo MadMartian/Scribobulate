@@ -79,9 +79,10 @@ pub(crate) use render::{re_render, refresh_annotations_in_place, render};
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use scroll::restore_generation;
 pub(crate) use scroll::{
-    editor_restore_in_flight, far_restore_in_flight, line_being_restored, preview_heading_line,
-    preview_heading_slugs, preview_reading_anchor, preview_top_line, rejoin_far_restore,
-    restore_preview_scroll_to_line, restore_preview_scroll_to_line_fresh,
-    restore_refilled_preview_to_line, scroll_preview_to_fragment, scroll_preview_to_heading,
+    abandon_far_restore, editor_restore_in_flight, far_restore_in_flight, line_being_restored,
+    preview_heading_line, preview_heading_slugs, preview_reading_anchor, preview_top_line,
+    rejoin_far_restore, restore_preview_scroll_to_line, restore_preview_scroll_to_line_fresh,
+    restore_refilled_preview_to_line, restore_reloaded_editor_to_line, scroll_preview_to_fragment,
+    scroll_preview_to_heading,
 };
 pub(crate) use splice::install::{splice_disclosure, OnSettled, SpliceInputs, SpliceVerdict};

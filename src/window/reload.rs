@@ -500,6 +500,7 @@ fn replace_with_disk_text(window: &ApplicationWindow, st: &Rc<TabState>, content
     let editor_place = current_mode(window)
         .is_editor_visible()
         .then(|| super::scrollsync::capture_editor_place(st));
+    let split_place = super::reloadplace::capture(window, st);
     adopt_disk_text(window, st, content);
     if let Some(place) = editor_place {
         super::scrollsync::restore_editor_place(st, place);
@@ -604,9 +605,14 @@ fn replace_with_disk_text(window: &ApplicationWindow, st: &Rc<TabState>, content
             rewire_copy_action(window);
         }
         ViewMode::Split => {
-            // Editor drives; let the coalesced tick re-project editor→preview
-            // as the rebuilt preview's height settles (GTK4Rs/AP-16).
+            // Each pane goes back to its own place, with the sync held until both have
+            // landed: near the end the editor cannot scroll as far as the preview, so
+            // projecting its top line moved the preview back (TDD 3.2c).
+            let leader = st.scroll.driver.get();
             rerender_split_preview_driven_by_editor(window, content);
+            if let Some(place) = split_place {
+                super::reloadplace::restore(st, place, leader);
+            }
             rewire_copy_action(window);
         }
         ViewMode::Edit => { /* editor buffer already updated; nothing more to render */ }

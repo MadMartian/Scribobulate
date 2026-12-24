@@ -235,3 +235,208 @@ fn a_live_reload_in_preview_keeps_the_keyboard_where_it_was() {
         "a reload the reader did not ask for leaves the find field alone"
     );
 }
+
+/// Scroll one pane of the split as the wheel does: the input marks it as the one that
+/// leads, then its position changes.
+fn wheel_to(st: &Rc<TabState>, leads: ScrollDriver, value: f64) {
+    let pane = match leads {
+        ScrollDriver::Editor => st.split.editor_scroller(),
+        ScrollDriver::Preview => st.split.preview_scroller().expect("a preview"),
+    };
+    for controller in pane.observe_controllers().into_iter().flatten() {
+        if let Ok(scroll) = controller.downcast::<gtk::EventControllerScroll>() {
+            scroll.emit_by_name::<bool>("scroll", &[&0.0f64, &1.0f64]);
+        }
+    }
+    assert_eq!(st.scroll.driver.get(), leads, "the input was taken");
+    crate::saferizer::scrollpos::jump(&pane.vadjustment(), value);
+    settle();
+}
+
+fn furthest(pane: &gtk::ScrolledWindow) -> f64 {
+    pane.vadjustment().upper() - pane.vadjustment().page_size()
+}
+
+/// Both panes' positions, in pixels.
+fn stand(st: &Rc<TabState>) -> (f64, f64) {
+    let preview = st.split.preview_scroller().expect("a preview");
+    (
+        st.split.editor_scroller().vadjustment().value(),
+        preview.vadjustment().value(),
+    )
+}
+
+/// Less than one line of either pane.
+fn same_place(a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 - b.0).abs() < 16.0 && (a.1 - b.1).abs() < 16.0
+}
+
+/// Near the end the editor is at its furthest scroll while the preview still has some way
+/// to go, so the panes are not at the same place. A reload placed the preview from the
+/// editor's top line and moved it back by as much.
+#[gtktest::test]
+fn a_reload_keeps_each_split_pane_where_it_was_near_the_end() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("end", "split", 0);
+    let preview_pane = o.st.split.preview_scroller().expect("a preview");
+    for back_from_the_end in [0.0, 10.0] {
+        wheel_to(&o.st, ScrollDriver::Preview, 0.0);
+        wheel_to(
+            &o.st,
+            ScrollDriver::Preview,
+            furthest(&preview_pane) - back_from_the_end,
+        );
+        let before = stand(&o.st);
+        // Precondition: the editor's top line is not the preview's.
+        let from_editor = {
+            wheel_to(&o.st, ScrollDriver::Editor, before.0 - 1.0);
+            stand(&o.st).1
+        };
+        assert!(
+            before.1 - from_editor > 20.0,
+            "precondition: the preview is ahead, at {} against {from_editor}",
+            before.1
+        );
+        wheel_to(&o.st, ScrollDriver::Preview, before.1 - 1.0);
+        wheel_to(&o.st, ScrollDriver::Preview, before.1);
+        let before = stand(&o.st);
+
+        reload(&o);
+        assert!(
+            same_place(before, stand(&o.st)),
+            "{back_from_the_end} from the end, Reload: {before:?}, now {:?}",
+            stand(&o.st)
+        );
+        super::reload::apply_external_reload(&o.window, &format!("{}A last line.\n", document()));
+        settle();
+        settle();
+        assert!(
+            same_place(before, stand(&o.st)),
+            "{back_from_the_end} from the end, a live reload: {before:?}, now {:?}",
+            stand(&o.st)
+        );
+        super::reload::apply_external_reload(&o.window, &document());
+        settle();
+        settle();
+    }
+}
+
+/// The top line is rarely flush with the edge. A reload put it flush, so the text moved by
+/// the part that had been hidden.
+#[gtktest::test]
+fn a_reload_keeps_the_part_of_the_editors_top_line_above_the_edge() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for mode in ["edit", "split"] {
+        let o = open(&format!("partway{mode}"), mode, 0);
+        let pane = o.st.split.editor_scroller().vadjustment();
+        wheel_to(&o.st, ScrollDriver::Editor, pane.value() + 9.0);
+        let before = pane.value();
+        assert!(
+            super::scrollsync::editor_top(&o.st).into >= 5,
+            "{mode}, precondition: parked part-way into a line, at {:?}",
+            super::scrollsync::editor_top(&o.st)
+        );
+        reload(&o);
+        assert!(
+            (pane.value() - before).abs() < 2.0,
+            "{mode}, Reload: from {before} to {}",
+            pane.value()
+        );
+        let text = format!("{}A last line.\n", document());
+        super::reload::apply_external_reload(&o.window, &text);
+        settle();
+        settle();
+        assert!(
+            (pane.value() - before).abs() < 2.0,
+            "{mode}, a live reload: from {before} to {}",
+            pane.value()
+        );
+        o.window.close();
+    }
+}
+
+/// A page not scrolled at all shows its top margin, which a refill leaves above the edge.
+#[gtktest::test]
+fn a_reload_at_the_top_of_a_split_keeps_the_pages_margin() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("top", "split", 0);
+    wheel_to(&o.st, ScrollDriver::Preview, 200.0);
+    wheel_to(&o.st, ScrollDriver::Preview, 0.0);
+    assert_eq!(stand(&o.st), (0.0, 0.0), "precondition");
+    reload(&o);
+    assert_eq!(stand(&o.st), (0.0, 0.0), "after Reload");
+}
+
+/// Typing renders the preview again, and until that settles the preview is on its way back
+/// to the editor's place. A reload arriving meanwhile must not take where it is for where
+/// the reader had it.
+#[gtktest::test]
+fn a_reload_while_the_split_preview_follows_an_edit_keeps_the_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("typed", "split", 0);
+    let before = stand(&o.st);
+    let mut end = o.st.editor_buf.end_iter();
+    o.st.editor_buf.insert(&mut end, "typed, never saved\n");
+    super::scrollsync::rerender_split_preview_driven_by_editor(&o.window, &o.st.editor_text());
+    super::reload::apply_external_reload(&o.window, &document());
+    settle();
+    settle();
+    assert!(
+        same_place(before, stand(&o.st)),
+        "{before:?}, now {:?}",
+        stand(&o.st)
+    );
+}
+
+/// A program that writes twice in a row: the second reload finds the panes still on their
+/// way back, and must not take that for the reader's place.
+#[gtktest::test]
+fn a_second_reload_before_the_first_has_landed_keeps_the_split_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("twice", "split", 0);
+    let preview_pane = o.st.split.preview_scroller().expect("a preview");
+    wheel_to(&o.st, ScrollDriver::Preview, furthest(&preview_pane) - 40.0);
+    let before = stand(&o.st);
+    for n in 0..3 {
+        let text = format!("{}Line {n}.\n", document());
+        super::reload::apply_external_reload(&o.window, &text);
+        assert!(o.st.scroll.held.get().is_some(), "{n}: still on its way");
+    }
+    settle();
+    settle();
+    assert!(
+        same_place(before, stand(&o.st)),
+        "{before:?}, now {:?}",
+        stand(&o.st)
+    );
+}
+
+/// The hold the reload puts on the split's sync ends, by itself or at the reader's first
+/// scroll, and then each pane brings the other along again.
+#[gtktest::test]
+fn the_split_follows_the_reader_again_after_a_reload() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("follow", "split", 0);
+    let preview_pane = o.st.split.preview_scroller().expect("a preview");
+    for at_once in [false, true] {
+        for leads in [ScrollDriver::Preview, ScrollDriver::Editor] {
+            wheel_to(&o.st, ScrollDriver::Preview, furthest(&preview_pane));
+            let before = stand(&o.st);
+            super::reload::apply_external_reload(&o.window, &document());
+            if at_once {
+                assert!(o.st.scroll.held.get().is_some(), "precondition: held");
+            } else {
+                until(Clock::Frame, "the panes to land", || {
+                    o.st.scroll.held.get().is_none()
+                });
+            }
+            wheel_to(&o.st, leads, 600.0);
+            let now = stand(&o.st);
+            assert!(o.st.scroll.held.get().is_none(), "the hold is over");
+            assert!(
+                now.0 < before.0 - 600.0 && now.1 < before.1 - 600.0,
+                "at once {at_once}, {leads:?} led: from {before:?} to {now:?}"
+            );
+        }
+    }
+}

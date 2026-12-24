@@ -63,8 +63,57 @@ pub(crate) struct ScrollSync {
     /// the other until the hold is released; the generation keeps an older toggle's
     /// release from ending a newer toggle's hold.
     pub(crate) held: Cell<Option<u64>>,
-    /// The last hold generation issued.
+    /// The reload whose hold is current, with the places it is putting the panes back to.
+    ///
+    /// A second reload that lands meanwhile takes them from here: the panes themselves are
+    /// still on the way. Unlike a toggle's hold, the reader's own scroll ends this one.
+    pub(crate) reload_hold: Cell<Option<ReloadHold>>,
+    /// The render the preview is still catching up with the editor after, `None` once it
+    /// has settled. Where the preview stands until then is not where the reader had it.
+    pub(crate) following_render: Cell<Option<u64>>,
+    /// Whether the reader has used the wheel, a button or a key in either pane since the
+    /// reload's hold began, which tells their scroll from the restore's own writes.
+    pub(crate) input_since_hold: Cell<bool>,
+    /// The last generation issued, to a hold or to a render ([`Self::following_render`]).
     pub(crate) hold_gen: Cell<u64>,
+}
+
+/// The line at the top of the editor's viewport, and how many pixels of it are above the
+/// edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EditorTop {
+    pub(crate) line: i32,
+    pub(crate) into: i32,
+}
+
+/// Where both panes of a split were when a reload replaced the text under them.
+///
+/// Each pane has its own: the two are not at the same place whenever the leading one is
+/// nearer the end of the document than the other can scroll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SplitPlace {
+    pub(crate) editor: EditorTop,
+    pub(crate) preview: PreviewPlace,
+}
+
+/// The preview's place, held against the source so that it means the same in the new
+/// render, whose buffer lines may be others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PreviewPlace {
+    /// The source line the top of the viewport belongs to.
+    pub(crate) source_line: usize,
+    /// How many buffer lines below that source line's own the top one is.
+    pub(crate) lines_below: i32,
+    /// How many pixels of the top line are above the viewport's edge; negative when the
+    /// page's top margin shows instead.
+    pub(crate) into: i32,
+}
+
+/// See [`ScrollSync::reload_hold`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReloadHold {
+    pub(crate) generation: u64,
+    pub(crate) place: SplitPlace,
 }
 
 impl Default for ScrollSync {
@@ -77,6 +126,9 @@ impl Default for ScrollSync {
             pv_last: Cell::new((-1.0, -1.0)),
             applied_reading: Cell::new(None),
             held: Cell::new(None),
+            reload_hold: Cell::new(None),
+            following_render: Cell::new(None),
+            input_since_hold: Cell::new(false),
             hold_gen: Cell::new(0),
         }
     }

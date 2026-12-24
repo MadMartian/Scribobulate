@@ -517,6 +517,20 @@ pub(crate) fn restore_preview_scroll_to_line_fresh(sw: &ScrolledWindow, at: Line
     restore_textview_scroll_to_line_progressive(sw, &view, at, into, Until::Placed);
 }
 
+/// Put the editor back on `line` after a reload replaced its text, with `into` pixels of
+/// the line above the viewport's top edge, as they were. The line heights are unvalidated,
+/// as in a fresh view.
+pub(crate) fn restore_reloaded_editor_to_line(sw: &ScrolledWindow, line: i32, into: i32) {
+    let Some(view) = sw.child().and_then(|c| c.downcast::<TextView>().ok()) else {
+        return;
+    };
+    if line > 0 || into > 0 {
+        let at = LineAnchor::line_start(line);
+        let into = Within::Pixels(into);
+        restore_textview_scroll_to_line_progressive(sw, &view, at, into, Until::Placed);
+    }
+}
+
 /// Restore a scroller to `line` after its view's buffer was **emptied and refilled in
 /// place** — the full re-render of a disclosure toggle the fold splice refused (TDD
 /// 2.26h). Neither restore above fits that shape alone: the widget and its adjustment
@@ -536,7 +550,9 @@ pub(crate) fn restore_preview_scroll_to_line_fresh(sw: &ScrolledWindow, at: Line
 ///
 /// `into` is how many pixels of the line were above the viewport's top edge, for a caller
 /// that read the place off the pane it is refilling: without them the line is put flush
-/// and everything the reader sees moves by up to a row (TDD 2.26i).
+/// and everything the reader sees moves by up to a row (TDD 2.26i). Negative on the first
+/// line when some of the page's top margin was showing, which is where a page not scrolled
+/// at all stands; the refill leaves the margin above the edge.
 pub(crate) fn restore_refilled_preview_to_line(sw: &ScrolledWindow, line: i32, into: i32) {
     let Some(view) = sw.child().and_then(|c| c.downcast::<TextView>().ok()) else {
         return;
@@ -552,7 +568,7 @@ pub(crate) fn restore_refilled_preview_to_line(sw: &ScrolledWindow, line: i32, i
         #[expect(clippy::disallowed_methods)] // deliberate raw call — see clippy.toml
         view.scroll_to_mark(&mark, 0.0, true, 0.0, 0.0);
     }
-    if line > 0 || into > 0 {
+    if line > 0 || into != 0 {
         let at = LineAnchor::line_start(line);
         let into = Within::Pixels(into);
         restore_textview_scroll_to_line_progressive(sw, &view, at, into, Until::Settled);
@@ -577,6 +593,19 @@ pub(crate) fn far_restore_in_flight(view: &impl IsA<TextView>) -> Option<LineAnc
     FAR_RESTORE_IN_FLIGHT
         .get(view.upcast_ref::<TextView>())
         .flatten()
+}
+
+/// Give up the progressive restore still under way on `view`, if any: the reader has
+/// scrolled the other pane of a split, which this one now follows.
+pub(crate) fn abandon_far_restore(view: &impl IsA<TextView>) {
+    let view = view.upcast_ref::<TextView>();
+    let newer = FAR_RESTORE_GENERATION
+        .get(view)
+        .unwrap_or(0)
+        .wrapping_add(1);
+    FAR_RESTORE_GENERATION.set(view, newer);
+    FAR_RESTORE_IN_FLIGHT.set(view, None);
+    PLACE_BEING_MEASURED.set(view, None);
 }
 
 /// The place the newest progressive restore on a view is for, until GTK has measured the
@@ -833,9 +862,13 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
         // line's y itself parks it a margin below the top edge, one line into the
         // section above (`ViewportTopIter::value_for_top_y`).
         let (y, height) = view.line_yrange(&iter);
+        let margin = if target == 0 { view.top_margin() } else { 0 };
         let (value, depth_fits) = match &into {
             Within::Pixels(into) => (
-                ViewportTopIter::value_for_top_y(&view, y + (*into).clamp(0, (height - 1).max(0))),
+                ViewportTopIter::value_for_top_y(
+                    &view,
+                    y + (*into).clamp(-margin, (height - 1).max(0)),
+                ),
                 *into < height.max(1),
             ),
             Within::CellRow { table, cell } => (

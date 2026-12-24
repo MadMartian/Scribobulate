@@ -62,6 +62,7 @@ mod refill_scroll_tests;
 mod reload;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod reload_place_tests;
+mod reloadplace;
 mod rename;
 mod save;
 mod scrollsync;
