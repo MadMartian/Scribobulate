@@ -106,3 +106,25 @@ fn no_mixture_of_neighbouring_formats_shows_a_mark() {
         assert_eq!(squeezed(&shown), squeezed(&words), "{html} as {source}");
     }
 }
+
+/// An exported page holds a task's box in an element of its own, and is read as tasks still.
+#[test]
+fn a_task_in_an_exported_page_is_read_as_a_task() {
+    let source = "- [x] done\n\n  more\n- [ ] open";
+    let themes = crate::theme::Themes::builtin();
+    let model = crate::export::doc::build(source, &crate::export::RenderOptions::default());
+    let theme = themes.resolve("system");
+    let palette = crate::palette::Palette::from_base(
+        gtk::gdk::RGBA::WHITE,
+        gtk::gdk::RGBA::BLACK,
+        gtk::gdk::RGBA::BLACK,
+        gtk::gdk::RGBA::BLUE,
+        &theme,
+    );
+    let html = crate::export::html::render(&model, &palette, &theme);
+    let read = markdown(&html);
+    assert!(
+        read.contains("- [x] done") && read.contains("- [ ] open"),
+        "{read}"
+    );
+}

@@ -513,8 +513,10 @@ impl Line {
     /// "the marker image is built" and "the marker image is drawn" were both
     /// unassertable.
     #[cfg(test)]
-    fn has_marker_for_test(&self) -> bool {
-        !self.markers.is_empty()
+    fn has_picture_marker_for_test(&self) -> bool {
+        self.markers
+            .iter()
+            .any(|marker| matches!(marker.ink, MarkerInk::Image(_)))
     }
 }
 

@@ -51,6 +51,12 @@ pub(super) trait Presentation {
         Some(if checked { TASK_DONE } else { TASK_OPEN }.to_string())
     }
 
+    /// The element a task's box stands in, as its opening and closing tags. Plain output has
+    /// no sheet to place one by, so its box is part of the text.
+    fn task_gutter(&self) -> (&'static str, &'static str) {
+        ("", "")
+    }
+
     /// A line break inside a table cell. Excel takes a bare `<br>` there as the start of
     /// another row, which would put every later row one out; this property is its own way
     /// of saying the text stays in the cell, and everything else ignores it.
@@ -187,19 +193,20 @@ fn task_box(task: Option<bool>, look: &dyn Presentation, out: &mut String) {
     let Some(checked) = task else {
         return;
     };
+    let (open, close) = look.task_gutter();
+    out.push_str(open);
     match look.task_marker(checked) {
-        Some(marker) => {
-            out.push_str(&marker);
-            out.push(' ');
-        }
+        Some(marker) => out.push_str(&marker),
         // Disabled: the artefact is a record, and a checkbox a reader could
         // toggle would imply an edit that goes nowhere.
         None => out.push_str(if checked {
-            "<input type=\"checkbox\" checked disabled> "
+            "<input type=\"checkbox\" checked disabled>"
         } else {
-            "<input type=\"checkbox\" disabled> "
+            "<input type=\"checkbox\" disabled>"
         }),
     }
+    out.push(' ');
+    out.push_str(close);
 }
 
 fn list_html(start: Option<u64>, items: &[ListItem], look: &dyn Presentation, out: &mut String) {

@@ -379,11 +379,12 @@ fn list_rules(p: &Palette, t: &Theme, uris: &SpriteUris) -> String {
 li {{ margin-bottom: {li_gap}px; }}
 li::marker {{ color: {marker}; }}
 {marker_depths}li.task-list-item {{ list-style: none; }}
-{task_marker_css}{list_marker_css}",
+{task_gutter_css}{task_marker_css}{list_marker_css}",
         step = m.list_step,
         li_gap = m.list_item_gap,
         marker = list_marker,
         marker_depths = list_marker_depth_css(t, &list_marker),
+        task_gutter_css = task_gutter_css(t, uris),
         task_marker_css = task_marker_css(t, uris),
         list_marker_css = list_marker_css(t),
     );
@@ -900,6 +901,37 @@ fn blockquote_panel_css(t: &Theme, body_fg: &str, uris: &SpriteUris) -> String {
     format!("blockquote {{{bg}{fg} }}\n{nested_bg}{claim}")
 }
 
+/// Stands a task's box to the left of the item's text, where a bullet stands, so that the
+/// whole item begins at one edge: its first line, a wrapped one and a second paragraph alike
+/// (TDD 25.3c).
+///
+/// As wide as the list's own indent, which is the room there is, or as the box where that is
+/// wider: it then goes into the space left of the list and never over the text.
+fn task_gutter_css(t: &Theme, uris: &SpriteUris) -> String {
+    let widths = [MarkerKind::Task, MarkerKind::TaskChecked].map(|kind| {
+        let choice = t.marker_decor(kind, 1);
+        match (choice.sprite.and_then(|s| uris.get(s)), choice.glyph) {
+            (Some((_, w, _)), _) => format!("{w}px"),
+            // A character of a glyph may be a wide one, an emoji say.
+            (None, Some(g)) => format!("{}ch", 2 * g.as_plain().chars().count()),
+            (None, None) => format!("{NATIVE_CHECKBOX_PX}px"),
+        }
+    });
+    let [open, done] = widths;
+    let step = t.metrics.list_step;
+    let gap = MARKER_TEXT_GAP_PX;
+    format!(
+        ".task-gutter {{ display: inline-block; box-sizing: border-box; \
+         width: max({step}px, {open} + {gap}px, {done} + {gap}px); \
+         margin-left: min(-{step}px, -{open} - {gap}px, -{done} - {gap}px); \
+         padding-right: {gap}px; \
+         text-align: right; white-space: nowrap; }}\n"
+    )
+}
+
+/// The width a browser gives a checkbox, its margins with it.
+const NATIVE_CHECKBOX_PX: i32 = 20;
+
 /// The task marker's own colour (TDD 18.27), for both the themed glyph and the
 /// `<input type="checkbox">` this sink falls back to. Empty unless the theme resolves one.
 ///
@@ -1105,19 +1137,21 @@ const BULLET_TIER_SELECTORS: [&str; crate::theme::BULLET_TIERS] =
 
 /// Takes a themed list marker away from a task item, whose own box is its sole marker (TDD
 /// 2.4). The sheet's `list-style: none` does not: a `::marker` with a `content` is drawn all
-/// the same, and a sprite is the item's background, with padding to make room for it. The
-/// class outranks [`BULLET_TIER_SELECTORS`] at every depth.
-const TASK_ITEM_UNMARKED: &str = "li.task-list-item { background: none; padding-left: 0; }
+/// the same, and a sprite is the item's background. The padding that makes room for the sprite
+/// stays: a task's text stands in line with that of the items around it. The class outranks
+/// [`BULLET_TIER_SELECTORS`] at every depth.
+const TASK_ITEM_UNMARKED: &str = "li.task-list-item { background: none; }
 li.task-list-item::marker { content: none; }
 ";
 
-/// The gap, in px, between a sprite marker's right edge and the item's text.
+/// The gap, in px, between the item's text and the right edge of a sprite marker or a task's
+/// box.
 ///
 /// The preview derives its equivalent from the marker's own size (half a side); this
 /// sink cannot, because the browser lays the item out and only a fixed `padding-left`
 /// is expressible against a `background` at `left center`. A small constant reads the
 /// same at every plausible tile size in the vocabulary (8-64 px).
-const SPRITE_MARKER_TEXT_GAP_PX: i32 = 6;
+const MARKER_TEXT_GAP_PX: i32 = 6;
 
 /// One list-item rule: the sprite background if the theme states one for this marker,
 /// else the glyph's `::marker` content, else nothing. `item` is the ITEM selector (the
@@ -1135,7 +1169,7 @@ fn emit_marker_rule(css: &mut String, item: &str, choice: crate::theme::MarkerCh
             css,
             "{item} {{ list-style: none; background: url({uri}) no-repeat left \
              center / {w}px {h}px; padding-left: {pad}px; }}",
-            pad = w + SPRITE_MARKER_TEXT_GAP_PX
+            pad = w + MARKER_TEXT_GAP_PX
         );
         return;
     }
@@ -1685,7 +1719,7 @@ mod html_sink_tests {
                     "{css}"
                 );
                 assert!(
-                    css.contains("li.task-list-item { background: none; padding-left: 0; }"),
+                    css.contains("li.task-list-item { background: none; }"),
                     "{css}"
                 );
             }
@@ -1697,7 +1731,7 @@ mod html_sink_tests {
     /// A task's box and its text share a line, whatever else the item holds (TDD 2.4f).
     #[test]
     fn a_tasks_text_stands_beside_its_box_whatever_follows_it() {
-        let boxed = "<input type=\"checkbox\" disabled> ";
+        let boxed = "<span class=\"task-gutter\"><input type=\"checkbox\" disabled> </span>";
         for (md, want) in [
             ("- [ ] a\n", format!("{boxed}a</li>")),
             ("- [ ] a\n  - b\n", format!("<p>{boxed}a</p>\n<ul>\n<li>b")),
@@ -1712,6 +1746,14 @@ mod html_sink_tests {
         ] {
             let out = html_of(md);
             assert!(out.contains(&want), "{md:?} gives no {want:?}:\n{out}");
+            // What the box takes up is taken back, so the text begins at the item's edge.
+            assert!(
+                out.contains(
+                    "width: max(28px, 20px + 6px, 20px + 6px); \
+                     margin-left: min(-28px, -20px - 6px, -20px - 6px);"
+                ),
+                "{out}"
+            );
         }
     }
 
@@ -1966,7 +2008,8 @@ mod html_sink_tests {
         let out = html_of("- [x] outer\n  - inner\n");
         assert!(
             out.contains(
-                "<li class=\"task-list-item\">\n<p><input type=\"checkbox\" checked disabled> outer"
+                "<li class=\"task-list-item\">\n<p><span class=\"task-gutter\">\
+                 <input type=\"checkbox\" checked disabled> </span>outer"
             ),
             "{out}"
         );

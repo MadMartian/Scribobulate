@@ -1512,10 +1512,7 @@ fn a_nested_bullet_reaches_its_own_depth_tier_through_the_layout_walk() {
     let colours: Vec<String> = laid
         .lines
         .iter()
-        .filter_map(|l| match &l.kind {
-            crate::export::pdf::LineKind::Text { layout, .. } => Some(layout.clone()),
-            _ => None,
-        })
+        .flat_map(text_markers)
         .filter_map(|layout| {
             let attrs = layout.attributes()?;
             attrs
@@ -1894,12 +1891,24 @@ fn a_heading_band_reaches_the_page_and_a_sprite_replaces_its_fill() {
     crate::sprite::clear_cache();
 }
 
-/// Every laid-out line's text, joined — the page's own words, for an assertion about
-/// what a text run does or does not carry.
+/// The layouts of a line's text markers, which stand beside its own text.
+fn text_markers(line: &crate::export::pdf::Line) -> impl Iterator<Item = &gtk::pango::Layout> {
+    line.markers.iter().filter_map(|marker| match &marker.ink {
+        crate::export::pdf::MarkerInk::Text(layout) => Some(layout),
+        crate::export::pdf::MarkerInk::Image(_) => None,
+    })
+}
+
+/// Every laid-out line's text, joined, with the text markers beside it — the page's own
+/// words, for an assertion about what is and is not written there.
 fn page_text(laid: &crate::export::pdf::Laid) -> String {
     laid.lines
         .iter()
-        .filter_map(|l| l.layout_text_for_test())
+        .flat_map(|l| {
+            text_markers(l)
+                .map(|marker| marker.text().to_string())
+                .chain(l.layout_text_for_test())
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -1912,13 +1921,13 @@ fn page_text(laid: &crate::export::pdf::Laid) -> String {
 /// suppression in `measure.rs` put a bullet *and* a picture on the page with the suite
 /// green.
 /// TDD 18.63 — a themed tick makes the PDF task box a drawn picture in the gutter, for
-/// both states, and removes the `☐`/`☑` characters from the item's text run.
+/// both states, and removes the `☐`/`☑` characters from the page's text.
 #[test]
 fn a_themed_tick_draws_the_task_boxes_as_pictures_instead_of_characters() {
     let md = "- [ ] open item\n- [x] done item\n";
     let d = doc::build(md, &RenderOptions::default());
     let plain = lay_out(&d, &ctx(), PAGE_WIDTH_PT, PAGE_HEIGHT_PT, &theme());
-    assert!(plain.lines.iter().all(|l| !l.has_marker_for_test()));
+    assert!(plain.lines.iter().all(|l| !l.has_picture_marker_for_test()));
     assert!(page_text(&plain).contains('\u{2611}'));
 
     let mut themes = crate::theme::Themes::builtin();
@@ -1929,13 +1938,13 @@ fn a_themed_tick_draws_the_task_boxes_as_pictures_instead_of_characters() {
     let pictured = laid
         .lines
         .iter()
-        .filter(|l| l.has_marker_for_test())
+        .filter(|l| l.has_picture_marker_for_test())
         .count();
     assert_eq!(pictured, 2, "one drawn box per task item");
     let text = page_text(&laid);
     assert!(
         !text.contains('\u{2610}') && !text.contains('\u{2611}'),
-        "the text run must lose its box character when the box is drawn: {text}"
+        "the page must lose its box character when the box is drawn: {text}"
     );
 }
 
@@ -1945,16 +1954,16 @@ fn a_list_marker_sprite_is_drawn_in_the_gutter_and_suppresses_the_text_marker() 
     let md = "- first item\n- second item\n";
     let p = palette(&theme());
 
-    // The control: with no sprite the item text carries the bullet prefix.
+    // The control: with no sprite the bullet is a character.
     let d = doc::build(md, &RenderOptions::default());
     let plain = lay_out(&d, &ctx(), PAGE_WIDTH_PT, PAGE_HEIGHT_PT, &theme());
     assert!(
-        plain.lines.iter().all(|l| !l.has_marker_for_test()),
+        plain.lines.iter().all(|l| !l.has_picture_marker_for_test()),
         "a theme stating no marker sprite must hang no picture on any line"
     );
     assert!(
         page_text(&plain).contains('\u{2022}'),
-        "the unsprited control must carry the bullet in its own text run"
+        "the unsprited control must write its bullet"
     );
 
     let dir = tempfile::tempdir().unwrap();
@@ -1968,7 +1977,7 @@ fn a_list_marker_sprite_is_drawn_in_the_gutter_and_suppresses_the_text_marker() 
     let with_marker = laid
         .lines
         .iter()
-        .filter(|l| l.has_marker_for_test())
+        .filter(|l| l.has_picture_marker_for_test())
         .count();
     assert_eq!(
         with_marker, 2,
@@ -3056,5 +3065,54 @@ fn an_inline_code_chip_reaches_the_pdf_on_the_surface_it_sits_on() {
                 .any(|(text, hex)| text.contains(word) && *hex == want),
             "`{word}` must carry {want} on the page; saw {seen:?}"
         );
+    }
+}
+
+/// An item begins at one edge, whatever its marker: a wrapped line of its text, its second
+/// paragraph and a block of its own stand where its first line does, and so do those of the
+/// items around it (TDD 25.3c). The marker ends left of that edge, on the page.
+///
+/// Mutation: laying a text marker out in the paragraph's own run fails every kind but the
+/// pictured one.
+#[test]
+fn all_of_a_list_item_begins_where_its_first_line_does() {
+    let mut themes = crate::theme::Themes::builtin();
+    themes.merge_over_for_test("[themes.tick]\nlist_task_tick_glyph = \"X\"\n");
+    let mut pictured = theme();
+    pictured.list_glyphs = themes.resolve("tick").list_glyphs;
+    let long = "word ".repeat(60);
+    for (look, t) in [("a character", theme()), ("a picture", pictured)] {
+        for marker in ["-", "1.", "- [ ]", "- [x]", "1. [ ]", "1000."] {
+            let step = " ".repeat(marker.find(' ').unwrap_or(marker.len()) + 1);
+            let md = format!(
+                "{marker} {long}\n\n{step}second\n\n{step}```\n{step}code\n{step}```\n\n\
+                 {marker} next\n"
+            );
+            let d = doc::build(&md, &RenderOptions::default());
+            let laid = lay_out(&d, &ctx(), PAGE_WIDTH_PT, PAGE_HEIGHT_PT, &t);
+            assert!(laid.lines.len() > 4, "{md:?} did not wrap");
+            let edge = laid.lines[0].indent;
+            for line in &laid.lines {
+                assert_eq!(
+                    line.indent, edge,
+                    "{marker:?} as {look}: a line is off the edge"
+                );
+                for beside in &line.markers {
+                    let width = match &beside.ink {
+                        crate::export::pdf::MarkerInk::Text(layout) => {
+                            super::pango_to_pt(layout.extents().1.width())
+                        }
+                        crate::export::pdf::MarkerInk::Image(image) => image.size,
+                    };
+                    assert!(
+                        beside.x >= 0.0 && beside.x + width < edge,
+                        "{marker:?} as {look}: {} and {width} wide, with text at {edge}",
+                        beside.x
+                    );
+                }
+            }
+            let marked = laid.lines.iter().filter(|l| !l.markers.is_empty()).count();
+            assert_eq!(marked, 2, "{marker:?} as {look}: one marker an item");
+        }
     }
 }

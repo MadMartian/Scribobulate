@@ -100,6 +100,10 @@ impl Presentation for Themed<'_> {
         task_marker_html(self.theme, checked, self.uris)
     }
 
+    fn task_gutter(&self) -> (&'static str, &'static str) {
+        ("<span class=\"task-gutter\">", "</span>")
+    }
+
     fn cell_break(&self) -> &'static str {
         super::structure::BREAK
     }
