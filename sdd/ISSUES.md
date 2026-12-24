@@ -67,7 +67,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [Q](#q-a-very-long-paragraph-full-of-underscores-is-slow-to-open) | Any | Production | A paragraph of hundreds of kilobytes made of names with underscores takes minutes of processor time to open | Low |
+| [C](#c-a-pdf-export-drops-most-of-a-very-long-paragraph-without-a-word) | Any | Production | A PDF export of a one-line paragraph of 400 KB holds only its first hundred or so characters, and nothing says so | High |
 
 ## Monitored issues
 
@@ -777,13 +777,14 @@ outside presses ourselves (more code, loses the popover's grab).
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
 
-## Q. A very long paragraph full of underscores is slow to open
+## C. A PDF export drops most of a very long paragraph without a word
 
-**Severity**: Low (no ordinary document has such a paragraph).
+**Severity**: High (text is missing from the exported file and nothing says so; only a paragraph of hundreds of
+kilobytes on one source line is affected).
 
-**Measured** (2026-12-24, Linux): 105 s of processor time for a 1 MB paragraph in v1.3.2. The time goes into GLib
-counting characters. **Inferred**: the underscores split the text into many pieces, as formatting does in CLSD-09;
-that a character count is repeated for each piece may make this one fixable.
+**Measured** (2026-12-24, Linux): a one-line paragraph of 400 KB exports as one page holding about its first 95
+characters, with no error; one of 200 KB exports whole, on 65 pages. **Inferred**: Pango's limit on one line, as in
+CLSD-10, which counts the PDF export among the places not measured. The code is shared; Windows and macOS not tried.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
