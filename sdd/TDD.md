@@ -4082,6 +4082,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **When** it is rendered, and separately exported to HTML and PDF
 - **Then** the preview draws its usual task box for both states, in the task marker's ink and with its hover border, and the checked box holds the glyph in place of the checkmark, centred on the glyph's ink and scaled to fit the box at every zoom
 - **And** the HTML export draws both boxes itself instead of an `<input type="checkbox">`, with the glyph HTML-escaped inside the checked one, and the PDF export draws both boxes as pictures in the gutter instead of the `☐`/`☑` characters
+- **And** in the HTML export a ticked box and an empty one stand at one height beside their text, whatever the glyph
 - **And** a task state whose own `list_task_glyph`/`list_task_checked_glyph` or sprite is stated keeps replacing that state's box outright; the tick applies only inside a drawn box
 - **And** a glyph with no ink (a space) falls back to the default checkmark, so the checked state is never an empty box
 - **And** omitted, every surface draws exactly what it drew before (TDD 18.2)

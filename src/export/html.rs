@@ -1011,6 +1011,10 @@ fn task_marker_css(t: &Theme, uris: &SpriteUris) -> String {
 /// so the box tracks the item's text size as the preview's tracks zoom. The ink is
 /// `currentColor`, which `.task-marker`'s colour rule above sets where the theme states
 /// one — the same fallback to body ink the preview's box has.
+///
+/// The tick is laid over the box and is no part of its flow. A box with content stands on
+/// that content's baseline and an empty one on its own lower edge, so a tick in the flow
+/// stood a ticked box lower than an empty one, by as much as the theme's glyph decides.
 fn task_box_css(t: &Theme) -> String {
     use crate::taskbox::{DESIGN_RADIUS, DESIGN_SIDE, DESIGN_STROKE, TICK_FILL};
     if t.list_glyphs.task_tick.is_none() {
@@ -1022,11 +1026,13 @@ fn task_box_css(t: &Theme) -> String {
     let radius = SIDE_EM * DESIGN_RADIUS / DESIGN_SIDE;
     let tick = SIDE_EM * TICK_FILL;
     format!(
-        ".task-marker.boxed {{ display: inline-flex; align-items: center; \
-         justify-content: center; box-sizing: border-box; width: {SIDE_EM}em; \
+        ".task-marker.boxed {{ display: inline-block; position: relative; \
+         box-sizing: border-box; width: {SIDE_EM}em; \
          height: {SIDE_EM}em; border: {stroke:.3}em solid currentColor; \
          border-radius: {radius:.3}em; vertical-align: -0.1em; }}\n\
-         .task-marker.boxed .tick {{ font-size: {tick:.3}em; line-height: 1; }}\n\
+         .task-marker.boxed .tick {{ position: absolute; top: 0; right: 0; bottom: 0; \
+         left: 0; display: flex; align-items: center; justify-content: center; \
+         font-size: {tick:.3}em; line-height: 1; }}\n\
          .task-marker.boxed svg.tick {{ width: 100%; height: 100%; }}\n"
     )
 }
@@ -2407,7 +2413,12 @@ mod html_sink_tests {
             css.contains("border:") && css.contains("solid currentColor"),
             "{css}"
         );
-        assert!(css.contains(".task-marker.boxed .tick {"), "{css}");
+        // The box is the same box with a tick or without: nothing in its flow to stand on.
+        assert!(
+            css.contains(".task-marker.boxed .tick { position: absolute;"),
+            "{css}"
+        );
+        assert!(!css.contains("inline-flex"), "{css}");
     }
 
     /// TDD 18.24 / 25.3 — a themed glyph reaches the artefact, HTML-ESCAPED, in both of
