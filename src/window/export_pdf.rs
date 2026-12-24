@@ -415,11 +415,8 @@ mod export_destination_tests {
             .expect("run pdftotext");
         let text = String::from_utf8_lossy(&out.stdout);
         let want = CELL.replace(" | ", " ");
-        // poppler 26.08 (Homebrew) appends the page-break form feed to the page's LAST
-        // text line rather than on a line of its own, so the cell row carries a trailing
-        // `\u{c}` when it ends the page; strip it, it is page structure, not cell text.
         assert!(
-            text.lines().any(|l| l.trim_end_matches('\u{c}') == want),
+            text_lines(&text).any(|l| l == want),
             "the cell row must extract byte-exact as {want:?}; got:\n{text:?}"
         );
     }
@@ -481,10 +478,8 @@ mod export_destination_tests {
             .output()
             .expect("run pdftotext");
         let text = String::from_utf8_lossy(&out.stdout);
-        let got: Vec<&str> = text
-            .lines()
-            .map(|line| line.trim_matches('\u{c}'))
-            .filter(|line| !line.is_empty() && !line.contains("More"))
+        let got: Vec<&str> = text_lines(&text)
+            .filter(|line| !line.contains("More"))
             .collect();
         assert_eq!(got, want);
     }
@@ -576,7 +571,7 @@ mod export_destination_tests {
             .expect("run pdftotext");
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(
-            text.lines().any(|l| l.trim_end_matches('\u{c}') == KOREAN),
+            text_lines(&text).any(|l| l == KOREAN),
             "the Korean line must extract byte-exact as {KOREAN:?}; got:\n{text:?}"
         );
     }
@@ -667,7 +662,7 @@ mod export_destination_tests {
             .expect("run pdftotext");
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(
-            text.lines().any(|l| l.trim_end_matches('\u{c}') == LINE),
+            text_lines(&text).any(|l| l == LINE),
             "the line must extract byte-exact as {LINE:?}, uncomposed; got:\n{text:?}"
         );
     }
@@ -757,6 +752,20 @@ mod export_destination_tests {
                 words.len()
             );
         }
+    }
+
+    /// The lines of a `pdftotext` text layer, empty ones dropped. A page end is a line end:
+    /// poppler 26.08 (Homebrew) writes its form feed with no newline before it, whether at
+    /// the end of the last line or between two lines. `\r` is for a Windows extractor.
+    fn text_lines(text: &str) -> impl Iterator<Item = &str> {
+        text.split(['\n', '\r', '\u{c}'])
+            .filter(|line| !line.is_empty())
+    }
+
+    #[test]
+    fn a_page_end_splits_lines_with_or_without_a_newline() {
+        let got: Vec<&str> = text_lines("a\nb\n\u{c}c\u{c}d\u{c}\ne\r\n\u{c}").collect();
+        assert_eq!(got, ["a", "b", "c", "d", "e"]);
     }
 
     /// `pdftotext`, where the host has it.
