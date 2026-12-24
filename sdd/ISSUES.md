@@ -67,7 +67,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [P](#p-a-collapsible-section-in-a-task-item-is-not-drawn-as-a-section) | Any | Production | In a task item (`- [ ] <details>`), the title of a collapsible section disappears and its body shows as plain text | Low |
 | [Q](#q-a-very-long-paragraph-full-of-underscores-is-slow-to-open) | Any | Production | A paragraph of hundreds of kilobytes made of names with underscores takes minutes of processor time to open | Low |
 
 ## Monitored issues
@@ -777,12 +776,6 @@ outside presses ourselves (more code, loses the popover's grab).
 **Not yet checked**: Linux and Windows.
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
-
-## P. A collapsible section in a task item is not drawn as a section
-
-**Severity**: Low (the body can be read; the title cannot).
-
-**Observed** (2026-12-24, Linux): `- [ ] <details>` in the preview. A bullet or a number in the same place is right.
 
 ## Q. A very long paragraph full of underscores is slow to open
 
