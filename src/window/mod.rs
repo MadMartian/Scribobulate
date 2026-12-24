@@ -856,6 +856,7 @@ fn build_window_chrome_state(
         focus_menu_pending: Cell::new(crate::app::FOCUS_HERE[0].label),
         focus_menu_refresh_scheduled: Cell::new(false),
         menubar: chrome.menubar.clone(),
+        #[cfg(all(test, feature = "memory-gates"))]
         menu_model: chrome.menu_model.clone(),
         format_menu_kind: Cell::new(None),
         format_menu_pending: Cell::new(None),

@@ -11,7 +11,7 @@ mod suggestion;
 pub(crate) use codechips::over;
 pub(crate) use codechips::{surface_at, CodeChips, CodeRunSurface, CodeSurface};
 pub(crate) use linkinks::LinkInks;
-#[cfg(test)]
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use matchlook::{difference, MATCH_FILL_FLOOR};
 pub(crate) use matchlook::{finding_selection, MatchLook, FINDING_SELECTION_ALPHA};
 pub(crate) use suggestion::{SuggestionInks, SuggestionStyle};

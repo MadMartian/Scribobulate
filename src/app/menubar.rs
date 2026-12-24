@@ -171,16 +171,15 @@ pub(crate) struct BuiltMenubar {
     /// menus inside the window.
     ///
     /// `None` on macOS, where the menus belong in the *system* menu bar
-    /// (`platform::mac::menubar` exports [`model`](Self::model) there). This is
+    /// (`platform::mac::menubar` exports its own model there). This is
     /// not merely a style choice: the system reveals a fullscreen window's title
     /// bar whenever the pointer nears the top edge, and that overlay lands
     /// exactly on the window's own first row — so an in-window menu bar there is
     /// unreachable by the gesture that reaches for it (TDD 9.35).
     pub bar: Option<gtk::PopoverMenuBar>,
     /// The assembled menu model itself — the top-level File/Edit/Format/View/Help
-    /// submenus. Handed back so a platform that renders menus outside the window
-    /// can export the *same* model the in-window bar would have shown, rather
-    /// than assembling a second one that could drift from it.
+    /// submenus, as the in-window bar shows them. Handed back to the tests only.
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
     pub model: Menu,
     /// `View ▸ Documents` — starts empty; `window/tabs/refresh_documents_menu`
     /// fills it (in visual strip order) once the window's first tab is registered.
@@ -977,6 +976,7 @@ pub(crate) fn build_menubar() -> BuiltMenubar {
     };
     BuiltMenubar {
         bar,
+        #[cfg(all(test, feature = "gtk-integration-tests"))]
         model: menubar,
         documents_menu,
         format_insert_menu,

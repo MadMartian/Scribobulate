@@ -63,7 +63,7 @@ pub(crate) mod start;
 mod tasksection;
 mod wrapchar;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use emit::COVER_READS;
 pub(crate) use image::image_placeholder_tooltip;
 pub(crate) use normalize::{md_options, read_document_tags, NormalizedMd};

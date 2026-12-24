@@ -258,7 +258,7 @@ pub(crate) fn comment_text(field: &sourceview::View) -> String {
 ///
 /// Not `set_text`: GTK records that as an irreversible step and leaves the buffer
 /// unmodified, so it would not be a draft. A plain delete and insert is what typing is.
-#[cfg(test)]
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) fn set_comment_text(field: &sourceview::View, text: &str) {
     let buffer = field.buffer();
     let (mut start, mut end) = buffer.bounds();
@@ -270,7 +270,7 @@ pub(crate) fn set_comment_text(field: &sourceview::View, text: &str) {
 /// one, at the caret otherwise — the delete-then-insert `GtkTextView` performs for typed
 /// text. Unlike [`set_comment_text`] it depends on where the field put the caret, which is
 /// what a test of how a field OPENS needs.
-#[cfg(test)]
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) fn type_as_reader(field: &sourceview::View, text: &str) {
     let buffer = field.buffer();
     buffer.delete_selection(true, true);
@@ -280,7 +280,7 @@ pub(crate) fn type_as_reader(field: &sourceview::View, text: &str) {
 /// Assert `field` holds the caret and selection [`focus_field`] gives `at`: the whole
 /// text selected for [`OpenAt::SelectAll`], nothing selected and the caret at the end for
 /// [`OpenAt::End`].
-#[cfg(test)]
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) fn assert_opened_at(field: &sourceview::View, at: OpenAt) {
     let buffer = field.buffer();
     let len = buffer.char_count();

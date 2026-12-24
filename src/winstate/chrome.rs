@@ -262,15 +262,9 @@ pub(crate) struct WindowChrome {
     /// the workaround above has nothing to walk and correctly does nothing.
     pub(crate) menubar: Option<gtk::PopoverMenuBar>,
     /// This window's whole menu model — the File/Edit/Format/View/Help submenus the
-    /// in-window bar renders.
-    ///
-    /// No product code reads it any more. `platform::mac::menubar` used to export it on
-    /// every activation, which made GTK's Quartz backend build, and never free, a whole
-    /// `NSMenu` tree per activation (~0.8 MB; BV); the system menu bar now has ONE model
-    /// for the process and copies in this window's `documents_menu` and
-    /// `format_insert_menu` instead. Kept for the memory gate's check that windows share
-    /// their File/Edit/Help submenus (`memgate::window`).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// in-window bar renders. Held for the memory gate's check that windows share their
+    /// File/Edit/Help submenus (`memgate::window`), so only that build has it.
+    #[cfg(all(test, feature = "memory-gates"))]
     pub(crate) menu_model: gtk::gio::Menu,
     /// Last edit-kind applied to [`format_insert_menu`](Self::format_insert_menu),
     /// to skip redundant remove/insert churn (was a process-global thread-local

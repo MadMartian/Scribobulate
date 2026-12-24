@@ -45,9 +45,11 @@ pub(crate) use preview::preview_insert_text;
 /// A body's plain text read in place, so neither a container's line markers nor the tags it
 /// shares a line with are taken for it.
 mod bodytext;
-pub(crate) use bodytext::BodyTexts;
 #[cfg(test)]
-pub(crate) use bodytext::{body_plain_text, READS};
+pub(crate) use bodytext::body_plain_text;
+pub(crate) use bodytext::BodyTexts;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) use bodytext::READS;
 
 /// What a block is CALLED, so a control built by one render can find it again in a
 /// document that has since moved — the identity half of the fold key.

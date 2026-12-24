@@ -400,7 +400,7 @@ impl Line {
     /// reader sees: a run that resolved to a face lacking its script still extracts
     /// correctly from the text layer, so only this count says it was drawn as boxes
     /// (TDD 25.18a: an extraction result is never evidence about appearance).
-    #[cfg(test)]
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
     pub(crate) fn runs_for_test(&self) -> Vec<(String, String, usize)> {
         use gtk::pango::prelude::FontExt;
         let LineKind::Text { layout, index } = &self.kind else {
