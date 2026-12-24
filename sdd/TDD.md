@@ -969,6 +969,11 @@
 - **When** the user invokes Save As and picks a different file
 - **Then** the content is written there and the window switches to backing the new file — the live-reload watcher now monitors the new file and no longer reacts to changes on the previous one
 
+### 4.7a A Save As that fails changes nothing about the document
+- **Given** a document that has a file, with or without unsaved changes
+- **When** Save As cannot write the place the user chose
+- **Then** the failure is reported, and the document still belongs to the file it had, with its changes still unsaved
+
 ### 4.8 Save stays available in preview-only mode when there are unsaved changes
 - **Given** the window is in preview-only mode and the document has unsaved changes
 - **When** the user looks at the Save command (menu bar / toolbar) and invokes it
@@ -1249,6 +1254,11 @@
 - **Given** a prompt to save the unsaved changes of a tab that is closing, while another tab is in front
 - **When** the user chooses Save
 - **Then** the closing tab's changes are saved, and then it closes
+
+### 7.4b Text typed while a close is saving is asked about
+- **Given** the user chose Save in a close prompt, and the Save As chooser is still open or the file is still being written
+- **When** they type in any document that is closing
+- **Then** that text is asked about before its tab or window closes
 
 ### 7.5 Reading position survives a mode switch; split panes are line-accurately synced
 - **Given** the user has scrolled partway through a document in one view mode

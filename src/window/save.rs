@@ -478,7 +478,9 @@ pub(super) async fn adopt_and_save(
     path: std::path::PathBuf,
 ) -> bool {
     let previous_dir = st.doc_dir();
-    *st.path.borrow_mut() = Some(path.clone());
+    // What a write that does not happen gives back: the document keeps the file it has, or
+    // stays untitled (TDD 4.7a).
+    let previous = st.path.replace(Some(path.clone()));
     match save_window(window, st, Some(BusyNotice::arm(&st.chrome(), "Saving…"))).await {
         Ok(SaveOutcome::Written) => {
             // The tab is the one Save As was invoked for, carried through rather
@@ -511,12 +513,12 @@ pub(super) async fn adopt_and_save(
         // the document claiming a file it never wrote to. Falls through to the
         // error arm's undo below by sharing it.
         Ok(_) => {
-            *st.path.borrow_mut() = None;
+            st.path.replace(previous);
             false
         }
         Err(e) => {
-            // The write failed: undo the adoption so the window stays untitled.
-            *st.path.borrow_mut() = None;
+            // The write failed: undo the adoption.
+            st.path.replace(previous);
             show_save_error(window, &e);
             false
         }
@@ -744,56 +746,64 @@ pub(super) fn save_and_then(
         save_as_tab(window, Rc::clone(tab), after);
     }
 }
-/// Present the modal Save / Discard / Cancel dialog for a window with unsaved
-/// changes, entry point for [`wire_close_request`](super::lifecycle). Prompts
-/// **sequentially, once per dirty tab** (a window
-/// with several dirty tabs must not silently discard every tab but the active
-/// one, which closing straight through `state(window)` would do): switches to
-/// each dirty tab in turn before its prompt, so the dialog — and any Save As it
-/// triggers — is visibly about that tab, then recurses via
-/// [`confirm_close_tabs`] until none remain, at which point the window is
-/// actually closed. Any single Cancel (or backing out of a Save As) aborts the
-/// whole close, leaving the window open with whichever tabs are still dirty.
-/// `force_close` is set right before the final `close()` so the close-request
-/// handler lets that second close through without re-prompting.
-pub(super) fn confirm_close(window: &ApplicationWindow, force_close: &Rc<Cell<bool>>) {
-    // Remembered so the tab-switching this sweep does to display each prompt
-    // (below) doesn't leak into "which tab is active" once the window actually
-    // closes — that matters beyond just visual tidiness: the session
-    // persists "which tab was active" per window, and it should reflect the
-    // user's real last focus, not whichever dirty tab this sweep displayed a
-    // prompt for last.
-    let original_active = state(window).map(|st| st.id);
-    let dirty: Vec<Rc<TabState>> = winstate::tabs_for_window(window)
-        .into_iter()
-        .filter(|t| t.needs_close_prompt())
-        .collect();
-    confirm_close_tabs(window, Rc::clone(force_close), dirty, original_active);
+/// One window's close, from its first question to its last (TDD 7.4, 7.4b).
+struct CloseSweep {
+    /// Set right before the final `close()`, so the close-request handler lets that second
+    /// close through without asking again.
+    force_close: Rc<Cell<bool>>,
+    /// The tabs the user chose to discard, each at the edit it was discarded at: text typed
+    /// into one of them afterwards is work nobody has been asked about.
+    discarded: std::cell::RefCell<Vec<(winstate::TabId, u64)>>,
+    /// The tab in front when the close began. The sweep brings each tab it asks about
+    /// forward, and the session persists "which tab was active" per window: it should be the
+    /// user's own last choice, not whichever tab was asked about last.
+    original_active: Option<winstate::TabId>,
 }
 
-/// See [`confirm_close`]. `dirty` is consumed one tab at a time (order doesn't
-/// matter — every one must be resolved before the window can close).
-fn confirm_close_tabs(
-    window: &ApplicationWindow,
-    force_close: Rc<Cell<bool>>,
-    mut dirty: Vec<Rc<TabState>>,
-    original_active: Option<winstate::TabId>,
-) {
-    let Some(tab) = dirty.pop() else {
-        // Every dirty tab resolved (or none ever were): restore the tab the
+/// Present the modal Save / Discard / Cancel dialog for a window with unsaved
+/// changes, entry point for [`wire_close_request`](super::lifecycle). Prompts
+/// **sequentially, once per tab that needs it** (a window
+/// with several dirty tabs must not silently discard every tab but the active
+/// one, which closing straight through `state(window)` would do): switches to
+/// each in turn before its prompt, so the dialog — and any Save As it
+/// triggers — is visibly about that tab, until none remain, at which point the window is
+/// actually closed. Any single Cancel (or backing out of a Save As) aborts the
+/// whole close, leaving the window open with whichever tabs are still dirty.
+pub(super) fn confirm_close(window: &ApplicationWindow, force_close: &Rc<Cell<bool>>) {
+    let sweep = CloseSweep {
+        force_close: Rc::clone(force_close),
+        discarded: std::cell::RefCell::default(),
+        original_active: state(window).map(|st| st.id),
+    };
+    confirm_next_tab(window, Rc::new(sweep));
+}
+
+/// See [`confirm_close`]. Which tab is next is asked of the window each time, never of a
+/// list drawn up when the close began: the window goes on working while a Save As chooser is
+/// up or a slow write is out, so a tab can gain edits, or arrive, or leave, between two
+/// questions — and the window must not close over edits nobody was asked about (TDD 7.4b).
+fn confirm_next_tab(window: &ApplicationWindow, sweep: Rc<CloseSweep>) {
+    let next = winstate::tabs_for_window(window)
+        .into_iter()
+        .rev()
+        .find(|t| {
+            let answered = (t.id, t.text_generation.get());
+            t.needs_close_prompt() && !sweep.discarded.borrow().contains(&answered)
+        });
+    let Some(tab) = next else {
+        // Every tab resolved (or none ever needed it): restore the tab the
         // user actually had focused before this sweep started switching pages
         // to display each prompt, then actually close.
-        if let Some(id) = original_active {
-            if let Some(chrome) = winstate::chrome(window) {
-                if let Some(t) = winstate::tab_by_id(id) {
-                    // Not a navigation (TDD 23.9), like the per-prompt switches
-                    // below it — and the window is closing regardless.
-                    let _no_history = winstate::nav_suppress(window);
-                    chrome.tabs.focus_page(&t.content_box);
-                }
-            }
+        if let (Some(chrome), Some(t)) = (
+            winstate::chrome(window),
+            sweep.original_active.and_then(winstate::tab_by_id),
+        ) {
+            // Not a navigation (TDD 23.9), like the per-prompt switches
+            // below it — and the window is closing regardless.
+            let _no_history = winstate::nav_suppress(window);
+            chrome.tabs.focus_page(&t.content_box);
         }
-        force_close.set(true);
+        sweep.force_close.set(true);
         window.close();
         return;
     };
@@ -816,11 +826,10 @@ fn confirm_close_tabs(
         gtk::ResponseType::Accept,
         move |w, resp| match resp {
             gtk::ResponseType::Accept => {
-                let fc = force_close.clone();
-                let remaining = dirty.clone();
+                let sweep = Rc::clone(&sweep);
                 save_and_then(w, &tab, move |w2, saved| {
                     if saved {
-                        confirm_close_tabs(w2, fc.clone(), remaining.clone(), original_active);
+                        confirm_next_tab(w2, Rc::clone(&sweep));
                     } else {
                         // Not saved (e.g. a Save As the user backed out of): abort —
                         // leave the window open with this tab (and any others) still
@@ -840,7 +849,9 @@ fn confirm_close_tabs(
                 // may itself be cancelled. Without this, the next launch resurrects
                 // exactly the work the user chose to discard.
                 crate::window::discard_tab_swap(&tab);
-                confirm_close_tabs(w, force_close.clone(), dirty.clone(), original_active);
+                let answered = (tab.id, tab.text_generation.get());
+                sweep.discarded.borrow_mut().push(answered);
+                confirm_next_tab(w, Rc::clone(&sweep));
             }
             // Cancel / dismissed: abort the whole close. Thaw session persistence in
             // case this Cancel aborted a coordinated quit (`quit_all_windows` froze

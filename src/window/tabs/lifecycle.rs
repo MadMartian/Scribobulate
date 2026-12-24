@@ -494,9 +494,9 @@ pub(super) fn confirm_close_tab(window: &ApplicationWindow, tab: Rc<TabState>) {
         move |w, resp| match resp {
             gtk::ResponseType::Accept => {
                 let t = tab.clone();
-                save_and_then(w, &tab, move |w2, saved| {
+                save_and_then(w, &tab, move |_, saved| {
                     if saved {
-                        close_tab_now(w2, &t);
+                        close_saved_tab(&t);
                     }
                 });
             }
@@ -504,6 +504,19 @@ pub(super) fn confirm_close_tab(window: &ApplicationWindow, tab: Rc<TabState>) {
             _ => {}
         },
     );
+}
+
+/// Close `tab` now that its save has landed, asking everything again: the window goes on
+/// working while a Save As chooser is up or a slow write is out, so by now the tab may hold
+/// newer edits (which prompt afresh, TDD 7.4b), sit in another window, be the last one of its
+/// window, or be gone.
+fn close_saved_tab(tab: &Rc<TabState>) {
+    if winstate::tab_by_id(tab.id).is_none() {
+        return;
+    }
+    if let Some(window) = window_of_content_box(&tab.content_box) {
+        close_specific_tab(&window, Rc::clone(tab));
+    }
 }
 
 /// Physically remove `tab` from `window`'s tab strip and registry (the shared
@@ -587,17 +600,24 @@ pub(in crate::window) fn close_other_tabs(window: &ApplicationWindow, keep: Rc<T
     close_other_dirty_tabs(window, keep, dirty);
 }
 
-/// See [`close_other_tabs`]. Consumes `dirty` one tab per prompt, recursing to
-/// the next only after this one is Saved or Discarded. Any terminal path (queue
-/// drained, Cancel, or backed-out Save As) restores focus to `keep` — the
-/// per-prompt page switches below leave it on the last dirty tab otherwise, and
+/// See [`close_other_tabs`]. Works through `dirty` one tab per prompt, recursing to
+/// the next only after this one is Saved or Discarded. A tab leaves the list by being
+/// closed, so one edited again while its save was out is asked about again (TDD 7.4b). Any
+/// terminal path (queue drained, Cancel, or backed-out Save As) restores focus to `keep` —
+/// the per-prompt page switches below leave it on the last dirty tab otherwise, and
 /// `keep` is the tab the user chose to preserve.
 fn close_other_dirty_tabs(
     window: &ApplicationWindow,
     keep: Rc<TabState>,
     mut dirty: Vec<Rc<TabState>>,
 ) {
-    let Some(tab) = dirty.pop() else {
+    let here = winstate::tabs_for_window(window);
+    dirty.retain(|t| here.iter().any(|h| h.id == t.id));
+    while let Some(saved) = dirty.pop_if(|t| !t.needs_close_prompt()) {
+        // The last tab takes the window with it; `keep` can have been closed meanwhile.
+        close_specific_tab(window, saved);
+    }
+    let Some(tab) = dirty.last().cloned() else {
         // Batch complete or aborted: return focus to the kept tab.
         if let Some(chrome) = winstate::chrome(window) {
             let _no_history = winstate::nav_suppress(window);
@@ -627,12 +647,10 @@ fn close_other_dirty_tabs(
         gtk::ResponseType::Accept,
         move |w, resp| match resp {
             gtk::ResponseType::Accept => {
-                let t = tab.clone();
                 let keep = keep.clone();
                 let remaining = dirty.clone();
                 save_and_then(w, &tab, move |w2, saved| {
                     if saved {
-                        close_tab_now(w2, &t);
                         close_other_dirty_tabs(w2, keep.clone(), remaining.clone());
                     } else {
                         // Backed-out Save As: abort the batch, like Cancel. Recurse

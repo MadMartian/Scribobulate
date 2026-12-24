@@ -822,3 +822,133 @@ fn save_in_a_close_prompt_writes_the_prompts_own_tab() {
         });
     }
 }
+
+/// Two saved documents in one window: `first`, with `after` typed over it, and `second`,
+/// in front and unedited.
+fn edited_behind_another(
+    app: &str,
+    dir: &std::path::Path,
+) -> (ApplicationWindow, Rc<TabState>, Rc<TabState>) {
+    let app = test_app(app);
+    let (first, second) = (dir.join("first.md"), dir.join("second.md"));
+    for path in [&first, &second] {
+        std::fs::write(path, "before\n").unwrap();
+    }
+    let window = crate::window::new_window(&app, "IT", "before\n", Some(&first));
+    let edited = state(&window).expect("state");
+    let other =
+        crate::window::create_tab_in_window(&window, "before\n", Some(&second), false, false)
+            .and_then(winstate::tab_by_id)
+            .expect("tab");
+    edited.editor_buf.set_text("after\n");
+    (window, edited, other)
+}
+
+fn a_prompt_is_up(window: &ApplicationWindow) -> bool {
+    modal_transients_of(window)
+        .iter()
+        .any(|w| w.is::<gtk::MessageDialog>())
+}
+
+/// **Text typed while a close is saving is asked about, not lost (TDD 7.4b)**, whichever
+/// tab it is typed into. The window goes on working while a slow write, or the Save As
+/// chooser, is out. The write is slowed in-process, so the typing is certain to fall
+/// inside it. Mutations: closing on the write's success alone loses the closing tab's
+/// text on every route; working from the tabs that needed a prompt when the close began
+/// loses the other tab's.
+#[gtktest::test]
+fn text_typed_while_a_close_is_saving_is_asked_about() {
+    type Close = fn(&ApplicationWindow, &Rc<TabState>, &Rc<TabState>);
+    let window_close: Close = |w, _, _| w.close();
+    let tab_close: Close =
+        |w, edited, _| crate::window::tabs::close_specific_tab(w, Rc::clone(edited));
+    let others_close: Close =
+        |w, _, other| crate::window::tabs::close_other_tabs(w, Rc::clone(other));
+    for (route, close, type_in_other) in [
+        ("window", window_close, false),
+        ("windowother", window_close, true),
+        ("tab", tab_close, false),
+        ("others", others_close, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
+            let (window, edited, other) =
+                edited_behind_another(&format!("typedwhilesaving{route}"), dir.path());
+            close(&window, &edited, &other);
+            let slow = crate::docio::slow_io(std::time::Duration::from_millis(300));
+            answer_prompt(&window, gtk::ResponseType::Accept);
+            // The write takes its text on its first turn, and is then out for the delay.
+            assert!(crate::docio::settle(|| edited.write_gate.claim().is_none()));
+            let typed = if type_in_other { &other } else { &edited };
+            typed.editor_buf.set_text("typed meanwhile\n");
+            assert!(
+                crate::docio::settle(|| a_prompt_is_up(&window)),
+                "{route}: the new text is asked about"
+            );
+            assert!(typed.is_dirty(), "{route}: and is still there");
+            drop(slow);
+            answer_prompt(&window, gtk::ResponseType::Cancel);
+            assert!(
+                winstate::tab_by_id(typed.id).is_some() && window.application().is_some(),
+                "{route}: Cancel leaves it open"
+            );
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("first.md")).unwrap(),
+                "after\n",
+                "{route}: what Save was answered about is on disk"
+            );
+        });
+    }
+}
+
+/// **A tab that changed window while its close was saving is closed where it is (TDD 7.4b)**,
+/// not merely forgotten by the window it left, which kept it on screen with nothing behind
+/// it. Mutation: closing it through the window the prompt was over fails.
+#[gtktest::test]
+fn a_tab_moved_while_its_close_is_saving_closes_in_its_new_window() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (window, edited, _other) = edited_behind_another("movedwhilesaving", dir.path());
+        crate::window::tabs::close_specific_tab(&window, Rc::clone(&edited));
+        let _slow = crate::docio::slow_io(std::time::Duration::from_millis(300));
+        answer_prompt(&window, gtk::ResponseType::Accept);
+        assert!(crate::docio::settle(|| edited.write_gate.claim().is_none()));
+        winstate::chrome(&window)
+            .expect("chrome")
+            .tabs
+            .focus_page(&edited.content_box);
+        gtk::prelude::ActionGroupExt::activate_action(&window, "move-tab-new-window", None);
+        let moved_to = crate::window::tabs::window_of_content_box(&edited.content_box)
+            .filter(|w| *w != window)
+            .expect("precondition: the tab has a window of its own");
+        assert!(
+            crate::docio::settle(|| moved_to.application().is_none()),
+            "the tab's new window closes with its only tab"
+        );
+        assert_eq!(winstate::tab_count(&window), 1, "and the other stays");
+    });
+}
+
+/// **A Save As that fails changes nothing about the document (TDD 4.7a)**: it keeps the file
+/// it had, so the next Save writes there. Mutation: restoring "untitled" leaves it no path.
+#[gtktest::test]
+fn a_failed_save_as_keeps_the_documents_own_file() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_window, edited, _other) = edited_behind_another("failedsaveas", dir.path());
+        let window = crate::window::tabs::window_of_content_box(&edited.content_box).unwrap();
+        let missing = dir.path().join("no-such-folder").join("copy.md");
+        assert!(
+            !drive_save_as(&window, &edited, missing),
+            "precondition: it fails"
+        );
+        assert_eq!(
+            edited.path.borrow().as_deref(),
+            Some(&*dir.path().join("first.md"))
+        );
+        assert!(edited.is_dirty(), "the edits are still unsaved, and say so");
+    });
+}
