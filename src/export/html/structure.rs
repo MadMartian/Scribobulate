@@ -176,6 +176,26 @@ fn block_html(block: &Block, look: &dyn Presentation, out: &mut String) {
     }
 }
 
+/// What stands for a task item's state, ahead of its text; nothing for any other item.
+fn task_box(task: Option<bool>, look: &dyn Presentation, out: &mut String) {
+    let Some(checked) = task else {
+        return;
+    };
+    match look.task_marker(checked) {
+        Some(marker) => {
+            out.push_str(&marker);
+            out.push(' ');
+        }
+        // Disabled: the artefact is a record, and a checkbox a reader could
+        // toggle would imply an edit that goes nowhere.
+        None => out.push_str(if checked {
+            "<input type=\"checkbox\" checked disabled> "
+        } else {
+            "<input type=\"checkbox\" disabled> "
+        }),
+    }
+}
+
 fn list_html(start: Option<u64>, items: &[ListItem], look: &dyn Presentation, out: &mut String) {
     let attrs = look.list_attrs(items.iter().any(|i| i.task.is_some()));
     match start {
@@ -191,26 +211,25 @@ fn list_html(start: Option<u64>, items: &[ListItem], look: &dyn Presentation, ou
     }
     for item in items {
         let _ = write!(out, "<li{}>", look.item_attrs(item.task.is_some()));
-        if let Some(checked) = item.task {
-            match look.task_marker(checked) {
-                Some(marker) => {
-                    out.push_str(&marker);
-                    out.push(' ');
-                }
-                // Disabled: the artefact is a record, and a checkbox a reader could
-                // toggle would imply an edit that goes nowhere.
-                None => out.push_str(if checked {
-                    "<input type=\"checkbox\" checked disabled> "
-                } else {
-                    "<input type=\"checkbox\" disabled> "
-                }),
-            }
-        }
         // A single-paragraph item is emitted tight, as a Markdown "tight list" is
         // shown on screen — a `<p>` per item would space every list out.
+        //
+        // In an item holding more, a task's box goes INTO the paragraph it begins with: a
+        // paragraph starts a line of its own, so a box before it would stand alone.
         match item.blocks.as_slice() {
-            [Block::Paragraph(inlines)] => inlines_html(inlines, look, out),
+            [Block::Paragraph(inlines)] => {
+                task_box(item.task, look, out);
+                inlines_html(inlines, look, out);
+            }
+            [Block::Paragraph(inlines), rest @ ..] => {
+                out.push_str("\n<p>");
+                task_box(item.task, look, out);
+                inlines_html(inlines, look, out);
+                out.push_str("</p>\n");
+                blocks(rest, look, out);
+            }
             several => {
+                task_box(item.task, look, out);
                 out.push('\n');
                 blocks(several, look, out);
             }

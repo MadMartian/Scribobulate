@@ -1668,6 +1668,27 @@ mod html_sink_tests {
         assert!(marked >= 5, "only {marked} themes state a marker");
     }
 
+    /// A task's box and its text share a line, whatever else the item holds (TDD 2.4f).
+    #[test]
+    fn a_tasks_text_stands_beside_its_box_whatever_follows_it() {
+        let boxed = "<input type=\"checkbox\" disabled> ";
+        for (md, want) in [
+            ("- [ ] a\n", format!("{boxed}a</li>")),
+            ("- [ ] a\n  - b\n", format!("<p>{boxed}a</p>\n<ul>\n<li>b")),
+            (
+                "- [ ] a\n\n  b\n",
+                format!("<p>{boxed}a</p>\n<p>b</p>\n</li>"),
+            ),
+            (
+                "1. [ ] a\n   ```\n   b\n   ```\n",
+                format!("<p>{boxed}a</p>\n<pre>"),
+            ),
+        ] {
+            let out = html_of(md);
+            assert!(out.contains(&want), "{md:?} gives no {want:?}:\n{out}");
+        }
+    }
+
     /// **A plain item inside a task list keeps its marker** (TDD 25.3 parity).
     ///
     /// The defect this pins had NO on-screen symptom: the preview draws markers per
@@ -1883,7 +1904,9 @@ mod html_sink_tests {
     fn a_task_item_with_a_nested_list_exports_its_checkbox() {
         let out = html_of("- [x] outer\n  - inner\n");
         assert!(
-            out.contains("<li class=\"task-list-item\"><input type=\"checkbox\" checked disabled>"),
+            out.contains(
+                "<li class=\"task-list-item\">\n<p><input type=\"checkbox\" checked disabled> outer"
+            ),
             "{out}"
         );
     }
