@@ -143,30 +143,18 @@ pub(crate) fn write_loaded_text(window: &ApplicationWindow, st: &Rc<TabState>, c
 fn apply_reload_from_disk(window: &ApplicationWindow, st: &Rc<TabState>, content: String) {
     st.suppress_conflict.set(false);
     st.chrome().conflict_toast.set_visible(false);
-    let mode = current_mode(window);
-    // An explicit reload accepts whatever the file holds — even a blank one (TDD 3.5).
-    if mode.is_editor_visible() {
-        // The live reload's own route, which keeps the reader's place and caret
-        // (TDD 3.2b). Re-issuing the view mode cannot keep them here: it takes the
-        // place from the editor, and the new text has already sent that to the top.
-        log::info!("tab {}: applying a reload the user asked for", st.id);
-        // A toolbar button or the conflict prompt may hold the keyboard (TDD 7.33). Given
-        // back BEFORE the text is replaced: focus makes a pane lead the split's scroll
-        // sync, and a preview not yet placed would pull both panes to the top.
-        super::panefocus::focus_shown_pane(window, st);
-        replace_with_disk_text(window, st, &content);
-        return;
-    }
-    // Preview reads the place from the page itself, so its content is rebuilt by
-    // re-issuing the current view-mode (the change_state handler does the swap). The
-    // write is `loading`-guarded, so the live-preview debounce does not follow it with a
-    // `set_buffer` on the view just built, whose stale line displays abort GTK's next
-    // paint (SIGSEGV; GTK4Rs/AP-89).
-    adopt_disk_text(window, st, &content);
-    change_action_state(window, "view-mode", &mode.as_str().to_variant());
-    refresh_dirty_status(window);
-    // Confirm the explicit/conflict reload completed (TDD §5.4).
-    super::toast::show_reload_toast(window);
+    // An explicit reload accepts whatever the file holds — even a blank one (TDD 3.5). It
+    // takes the live reload's own route in every mode, which keeps the reader's place and
+    // caret (TDD 3.2b, 3.2e). Re-issuing the view mode cannot: beside the editor it takes
+    // the place from the editor, which the new text has already sent to the top, and in
+    // Preview it knows the place by its line only, so a reader inside a long paragraph went
+    // back to its first row.
+    log::info!("tab {}: applying a reload the user asked for", st.id);
+    // A toolbar button or the conflict prompt may hold the keyboard (TDD 7.33). Given back
+    // BEFORE the text is replaced: focus makes a pane lead the split's scroll sync, and a
+    // preview not yet placed would pull both panes to the top.
+    super::panefocus::focus_shown_pane(window, st);
+    replace_with_disk_text(window, st, &content);
 }
 
 /// Surface an explicit-Reload read failure to the user (QA M2) — mirrors
@@ -530,14 +518,14 @@ fn replace_with_disk_text(window: &ApplicationWindow, st: &Rc<TabState>, content
             // With the character in that line at the top edge (`preview::lineanchor`): a
             // paragraph is one buffer line however many screens it fills, so the line
             // alone sent a reader deep inside one back to its first row — the top, for a
-            // one-paragraph document (TDD 3.2).
-            let top_line = st
+            // one-paragraph document (TDD 3.2). And with the pixels of the line above the
+            // edge, which put the page back exactly where it was (TDD 3.2d).
+            let top = st
                 .split
                 .preview_scroller()
                 .and_then(|sw| sw.child())
                 .and_then(|c| c.downcast::<crate::codeview::CodePreviewView>().ok())
-                .map(|v| v.reading_anchor())
-                .unwrap_or(crate::preview::lineanchor::LineAnchor::line_start(0));
+                .map(|v| crate::preview::PageTop::of(&v));
             let zoom = st.chrome().zoom_level.get();
             let allow_unsafe = st.allow_unsafe_images.get();
             let new_widget =
@@ -592,13 +580,13 @@ fn replace_with_disk_text(window: &ApplicationWindow, st: &Rc<TabState>, content
             // the Overlay silently no-oped and the reading position was NOT restored
             // on reload. The parameter is now `&ScrolledWindow`, so that mistake no
             // longer builds (POLICY § Typed GTK seams, the encapsulation rung).
-            if let Some(sw) = st.split.preview_scroller() {
+            if let (Some(sw), Some(top)) = (st.split.preview_scroller(), top) {
                 #[expect(
                     clippy::disallowed_methods,
                     reason = "a reading-position restore: a reload re-applies the reader's place on the rebuilt preview and must not lead (Reading-Position Preservation CAM)"
                 )]
-                restore_preview_scroll_to_line_fresh(&sw, top_line);
-                log_preview_reload_settle(st.id, &sw, top_line);
+                crate::preview::restore_reloaded_preview(&sw, top);
+                log_preview_reload_settle(st.id, &sw, top.at);
             }
             if had_keyboard {
                 super::panefocus::focus_shown_pane(window, st);

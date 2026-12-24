@@ -563,6 +563,49 @@ pub(crate) fn restore_rerendered_preview(sw: &ScrolledWindow, at: LineAnchor) {
     restore_textview_scroll_to_line_progressive(sw, view.upcast_ref(), at, into, Until::Settled);
 }
 
+/// What a reload in Preview puts back: the line at the top of the page with the character
+/// there, and how many of the line's pixels are above the edge.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PageTop {
+    pub(crate) at: LineAnchor,
+    into: i32,
+}
+
+impl PageTop {
+    pub(crate) fn of(view: &CodePreviewView) -> Self {
+        let at = view.reading_anchor();
+        let top = ViewportTopIter::of(view);
+        // The page can stand elsewhere than the recorded line while a resize wraps it anew;
+        // the character is then all there is to go by.
+        let into = if top.line() == at.line() {
+            view.visible_rect().y() - view.line_yrange(&top).0
+        } else {
+            0
+        };
+        Self {
+            at,
+            into: into.max(0),
+        }
+    }
+}
+
+/// [`restore_preview_scroll_to_line_fresh`] for a page that a reload has built again at the
+/// width it had: to the pixel. By the character alone its row went flush with the edge, and
+/// the page moved by the part of that row which had been out of view.
+///
+/// It holds on until the page is measured. Let go once the line was in place, GTK moved the
+/// page off it in the same layout, and a long document showed another part of itself until
+/// the measuring ended (MEASURED on GTK 4.6.9: 105438 px, then 1775 for about two seconds).
+pub(crate) fn restore_reloaded_preview(sw: &ScrolledWindow, top: PageTop) {
+    let Some(view) = sw.child().and_then(|c| c.downcast::<TextView>().ok()) else {
+        return;
+    };
+    if top.at.line() > 0 || top.into > 0 {
+        let into = Within::Pixels(top.into);
+        restore_textview_scroll_to_line_progressive(sw, &view, top.at, into, Until::Settled);
+    }
+}
+
 /// Put the editor back on `line` after a reload replaced its text, with `into` pixels of
 /// the line above the viewport's top edge, as they were. The line heights are unvalidated,
 /// as in a fresh view.
@@ -888,6 +931,8 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
     let row = Rc::new(std::cell::Cell::new(None));
     let row_step = Rc::clone(&row);
     let row_apply = Rc::clone(&row);
+    // How far down the line is known in pixels, so its character has nothing to add.
+    let to_the_pixel = matches!(into, Within::Pixels(into) if into > 0);
     let step = move || -> bool {
         let (Some(view), Some(sw)) = (view_weak.upgrade(), sw_weak.upgrade()) else {
             return true; // widget gone (a later reload replaced it) — stop
@@ -979,7 +1024,7 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
             // makes exactly at any width. On its idle, not here: this runs inside
             // `size_allocate`, where finding the character's row builds the line's
             // display (GTK4Rs/AP-22).
-            if !anchor.is_line_start() && row_apply.get().is_none() {
+            if !anchor.is_line_start() && !to_the_pixel && row_apply.get().is_none() {
                 if let Some(cpv) = view.downcast_ref::<CodePreviewView>() {
                     cpv.scroll_to_reading_anchor(anchor);
                 }
@@ -1033,7 +1078,7 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
                 && place.still_holds(view)
         };
         let read_row = move |view: &TextView| {
-            (!anchor.is_line_start() && ours(view)).then(|| {
+            (!anchor.is_line_start() && !to_the_pixel && ours(view)).then(|| {
                 let at = anchor.iter_in(&view.buffer());
                 view.iter_location(&at).y() - view.line_yrange(&at).0
             })

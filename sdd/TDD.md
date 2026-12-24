@@ -826,6 +826,11 @@
 - **And** when the file is now shorter than a pane's place, that pane shows the end of the document
 - **And** the next scroll in either pane, during the reload or after it, brings the other along
 
+### 3.2d A reload in Preview leaves the page where it was
+- **Given** a document in Preview, scrolled anywhere: with a row partly out of view at the top, inside a long paragraph, at the top or at the end
+- **When** it reloads, whether the reader asked for it or not, once or many times
+- **Then** the text at the top of the page has not moved, unless the change is above it or in that paragraph
+
 ### 3.2f Nothing else flashes up during a reload
 - **Given** a document open in Preview or Side by Side, long and scrolled partway down, or short enough to fit its pane
 - **When** the document reloads, whether the reader asked for it or not

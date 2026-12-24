@@ -561,3 +561,130 @@ fn a_scroll_before_a_restores_first_frame_is_not_undone() {
     settle();
     assert_eq!(sw.vadjustment().value(), to);
 }
+
+/// TDD 3.2d: in Preview a reload moves nothing on the page, live or asked for, however many
+/// there are: with the top row partly out of view, inside a paragraph of many rows, at the
+/// very top and at the end.
+#[gtktest::test]
+fn reloads_in_preview_leave_the_page_on_the_same_pixel() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let words = "Some words that wrap. ".repeat(30);
+    let text = (1..=60).fold("# Guide\n\n".to_string(), |doc, n| {
+        doc + &format!("## Section {n}\n\nNumber {n}. {words}\n\nShort.\n\n")
+    });
+    let o = open("pixel", "preview", 0);
+    std::fs::write(&o.path, &text).expect("rewrite");
+    reload(&o);
+    let pane = || o.st.split.preview_scroller().expect("a preview");
+    // The first wrapped paragraph after line 40, once GTK has measured it.
+    let paragraph = || {
+        let view = preview(&o.st);
+        let buffer = view.buffer();
+        (40..buffer.line_count())
+            .filter_map(|n| buffer.iter_at_line(n))
+            .map(|at| view.line_yrange(&at))
+            .find(|(_, height)| *height > 50)
+            .map(|(y, _)| f64::from(y))
+    };
+    until(Clock::Frame, "a wrapped paragraph", || {
+        paragraph().is_some()
+    });
+    let paragraph = paragraph().expect("a wrapped paragraph");
+    for (what, to) in [
+        ("part-way into a row", paragraph + 7.0),
+        ("deep in a paragraph", paragraph + 47.0),
+        ("the end", f64::MAX),
+        ("the top", 0.0),
+    ] {
+        {
+            use gtk::subclass::prelude::*;
+            preview(&o.st).imp().user_scrolling.set(true); // a scroll by the reader
+        }
+        wheel_to(&o.st, ScrollDriver::Preview, to.min(furthest(&pane())));
+        settle();
+        let before = pane().vadjustment().value();
+        for n in 0..3 {
+            let last = if n % 2 == 0 { "Changed.\n" } else { "" };
+            super::reload::apply_external_reload(&o.window, &format!("{text}{last}"));
+            settle();
+            settle();
+            let now = pane().vadjustment().value();
+            assert!(
+                (now - before).abs() < 2.0,
+                "{what}, live reload {n}: from {before} to {now}"
+            );
+            reload(&o);
+            let now = pane().vadjustment().value();
+            assert!(
+                (now - before).abs() < 2.0,
+                "{what}, Reload {n}: from {before} to {now}"
+            );
+        }
+    }
+}
+
+/// TDD 3.2f on a document GTK takes many turns to measure: what is painted is the place all
+/// the while, not another part of the page until the measuring ends. Read as each frame is
+/// about to be painted.
+#[gtktest::test]
+fn a_live_reload_in_preview_paints_no_other_place_while_the_page_is_measured() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("painted", "preview", 0);
+    let words = "Some words that wrap. ".repeat(100);
+    let text = (1..=400).fold("# Guide\n\n".to_string(), |doc, n| {
+        doc + &format!("## Section {n}\n\n{words}\n\n")
+    });
+    super::reload::apply_external_reload(&o.window, &text);
+    settle();
+    let measured = |st: &Rc<TabState>| {
+        let done = Rc::new(std::cell::Cell::new(false));
+        let when = done.clone();
+        crate::farscroll::after_line_heights_validated(preview(st).upcast_ref(), move |_| {
+            when.set(true);
+        });
+        done
+    };
+    let done = measured(&o.st);
+    until(Clock::Frame, "the page to be measured", || done.get());
+    {
+        use gtk::subclass::prelude::*;
+        preview(&o.st).imp().user_scrolling.set(true); // a scroll by the reader
+    }
+    let pane = o.st.split.preview_scroller().expect("a preview");
+    wheel_to(&o.st, ScrollDriver::Preview, furthest(&pane) / 2.0);
+    settle();
+    let before = pane.vadjustment().value();
+
+    super::reload::apply_external_reload(&o.window, &format!("{text}Changed.\n"));
+    let done = measured(&o.st);
+    let painted: Rc<std::cell::RefCell<Vec<i64>>> = Rc::default();
+    let clock = o.window.frame_clock().expect("a frame clock");
+    let handler = clock.connect_after_paint(glib::clone!(
+        #[strong(rename_to = st)]
+        o.st,
+        #[strong]
+        painted,
+        move |_| {
+            if preview(&st).is_mapped() {
+                let at = st
+                    .split
+                    .preview_scroller()
+                    .expect("a preview")
+                    .vadjustment();
+                painted.borrow_mut().push(at.value() as i64);
+            }
+        }
+    ));
+    until(Clock::Frame, "the page to be measured again", || done.get());
+    settle();
+    clock.disconnect(handler);
+    let painted = painted.borrow();
+    let elsewhere = painted
+        .iter()
+        .filter(|v| (**v as f64 - before).abs() >= 2.0);
+    // A first frame or two can come before GTK has measured down to the place.
+    assert!(
+        painted.len() > 10 && elsewhere.count() <= 3,
+        "the place is {before}, painted {painted:?}"
+    );
+}
