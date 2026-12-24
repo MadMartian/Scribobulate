@@ -528,7 +528,10 @@ mod gtk_integration_tests {
         );
         app.register(gtk::gio::Cancellable::NONE)
             .expect("register (emits startup) before building any window");
-        crate::theme::set_active("system");
+        // Puts back the theme and its sheet, which this test changes for the whole process.
+        let _system = crate::window::testkit::ThemeInForce::new(
+            crate::theme::themes().resolve(crate::theme::SYSTEM_ID),
+        );
         let window = crate::window::new_window(&app, "IT", "# A\n\nbody prose", None);
         let tab_a = winstate::state(&window).expect("tab A");
         let b_id =
