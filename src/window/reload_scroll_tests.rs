@@ -245,11 +245,19 @@ fn a_page_still_coasting_when_a_reload_arrives_does_not_lose_the_place() {
         let (window, st, _) = open("coast", mode);
         let coast = || {
             let from = value(&st, mode);
+            let wheels = || {
+                let all = pane(&st, mode).observe_controllers();
+                let all: Vec<_> = all.iter::<glib::Object>().flatten().collect();
+                all.into_iter()
+                    .filter_map(|c| c.downcast::<gtk::EventControllerScroll>().ok())
+            };
+            // Newer GTK lets only a scroll that was begun coast.
+            for wheel in wheels() {
+                wheel.emit_by_name::<()>("scroll-begin", &[]);
+            }
             notch(&st, mode);
-            for c in pane(&st, mode).observe_controllers().iter::<glib::Object>() {
-                if let Some(wheel) = c.ok().and_downcast::<gtk::EventControllerScroll>() {
-                    wheel.emit_by_name::<()>("decelerate", &[&0.0f64, &20.0f64]);
-                }
+            for wheel in wheels() {
+                wheel.emit_by_name::<()>("decelerate", &[&0.0f64, &20.0f64]);
             }
             until(Clock::Frame, "the page to coast", || {
                 value(&st, mode) > from + 150.0
