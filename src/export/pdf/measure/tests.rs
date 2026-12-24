@@ -3256,12 +3256,16 @@ fn a_huge_cell_keeps_its_columns_share() {
 #[cfg(feature = "gtk-integration-tests")]
 #[gtktest::test]
 fn a_cell_taller_than_pango_can_measure_is_placed_whole() {
+    // Tall lines, so that a few thousand pass the limit: the time Pango takes over a
+    // layout grows with the square of its line count (measured, 1.57.1).
+    let mut theme = theme();
+    theme.typography.supsub_scale = 50.0;
     let height = |rows: usize| -> f64 {
         let doc = doc::build(
-            &format!("| a |\n|---|\n| {} |\n", vec!["x"; rows].join("<br>")),
+            &format!("| a |\n|---|\n| {} |\n", vec!["^x^"; rows].join("<br>")),
             &RenderOptions::default(),
         );
-        let laid = lay_out(&doc, &ctx(), 468.0, 700.0, &theme());
+        let laid = lay_out(&doc, &ctx(), 4_680.0, 7_000.0, &theme);
         laid.lines
             .iter()
             .filter(|line| {
@@ -3273,8 +3277,12 @@ fn a_cell_taller_than_pango_can_measure_is_placed_whole() {
             .map(|line| line.height)
             .sum()
     };
-    let line = (height(1_100) - height(100)) / 1_000.0;
-    let rows = (f64::from(i32::MAX / gtk::pango::SCALE) / line) as usize + 20_000;
+    let line = (height(200) - height(100)) / 100.0;
+    let rows = (f64::from(i32::MAX / gtk::pango::SCALE) / line) as usize + 500;
+    assert!(
+        rows < 10_000,
+        "precondition: a line is tall enough to pass the limit in few of them, not {line} pt"
+    );
     let (tall, expected) = (height(rows), height(100) + line * (rows - 100) as f64);
     assert!(
         (tall - expected).abs() < line,
