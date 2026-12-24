@@ -69,6 +69,8 @@ change size, and long paragraphs export to PDF whole.
 
 ### macOS
 
+- **Quit** ends the application at once; it could stay running with no window. Opening it
+  again, or opening a file, straight after quitting now works.
 - **Exporting a PDF** no longer logs a false error.
 
 ### Linux and macOS

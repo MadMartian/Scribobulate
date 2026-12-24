@@ -1509,7 +1509,7 @@
 ### 8.3 Independent window lifecycle
 - **Given** multiple document windows are open in the one process
 - **When** the user closes one window
-- **Then** the remaining windows stay open and the process keeps running; closing the last window exits the process
+- **Then** the remaining windows stay open and the process keeps running; closing the last window exits the process at once, however long it has been open and whichever way the window was closed, Quit included
 
 ### 8.4 Footprint does not scale per process
 - **Given** several documents opened as several windows in the single process
@@ -1535,7 +1535,7 @@
 - **And given** the running instance is frozen
 - **When** a file is opened with a second launch
 - **Then** the file opens in a process of its own once the running instance has not answered for about 25 seconds, and that process neither restores nor saves over the windows of the frozen instance, which works as before if it runs again and does not open the file a second time
-- **And** an instance that is only shutting down is never taken for a frozen one: a launch made meanwhile takes its place, saved windows included
+- **And** an instance that is only shutting down is never taken for a frozen one: a launch made meanwhile takes its place: without a file it brings the saved windows back, with one it opens that file, once; no launch is reported as handed over unless the running instance took it
 - *(This rubric exists because a hand-rolled rendezvous can strand state in a way GIO's D-Bus registration cannot: a bus name vanishes with its process, whereas a lock file and socket outlive theirs. It is numbered 8.7 rather than 8.6 because `tests/MANUAL-TEST.md` already uses 8.6 for the per-window memory-reclamation gate.)*
 
 ---
