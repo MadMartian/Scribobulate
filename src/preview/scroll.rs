@@ -573,6 +573,9 @@ pub(crate) struct PageTop {
 
 impl PageTop {
     pub(crate) fn of(view: &CodePreviewView) -> Self {
+        if let Some((at, into)) = place_still_to_come(view) {
+            return Self { at, into };
+        }
         let top = ViewportTopIter::of(view);
         let at = if restore_follows_reader(view) {
             LineAnchor::line_start(top.line())
@@ -748,8 +751,8 @@ pub(crate) fn is_place_being_measured(view: &impl IsA<TextView>) -> bool {
 
 /// The reader's place on a refilled page that does not show it yet, as the line and the
 /// pixels of it above the edge. `None` once it is at the top edge, and when no restore is
-/// under way. Until then the page stands wherever the heights known so far let it, and a
-/// scroll would start from there.
+/// under way. Until then the page stands wherever the heights known so far let it: a scroll
+/// would start from there, and a second reload must not take that for the reader's place.
 pub(crate) fn place_still_to_come(view: &impl IsA<TextView>) -> Option<(LineAnchor, i32)> {
     let view = view.upcast_ref::<TextView>();
     let place = PLACE_BEING_MEASURED.get(view).flatten()?;

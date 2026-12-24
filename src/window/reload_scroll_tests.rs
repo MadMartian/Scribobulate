@@ -262,3 +262,30 @@ fn a_page_still_coasting_when_a_reload_arrives_does_not_lose_the_place() {
         window.close();
     }
 }
+
+/// A program that writes several times in a row: a later reload finds the page still short
+/// of the place, and must not take where it stands for where the reader had it. (Split has
+/// its own test, beside the hold that keeps both its panes.)
+#[gtktest::test]
+fn a_second_reload_before_the_first_has_landed_keeps_the_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for mode in ["edit", "preview"] {
+        let (window, st, place) = open("twice", mode);
+        for n in 0..4 {
+            let text = format!("{}Line {n}.\n", document());
+            super::reload::apply_external_reload(&window, &text);
+            // Far enough for the page to stand somewhere short of it.
+            let deadline = std::time::Instant::now() + Duration::from_secs(1);
+            while value(&st, mode) > place - 60.0 && std::time::Instant::now() < deadline {
+                glib::MainContext::default().iteration(true);
+            }
+        }
+        settle(&st, mode);
+        let now = value(&st, mode);
+        assert!(
+            (now - place).abs() < 2.0,
+            "{mode}: the place was {place}, now {now}"
+        );
+        window.close();
+    }
+}

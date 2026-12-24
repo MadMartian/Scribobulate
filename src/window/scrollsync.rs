@@ -863,8 +863,16 @@ pub(super) struct EditorPlace {
 
 pub(super) fn capture_editor_place(st: &TabState) -> EditorPlace {
     let caret = st.editor_buf.iter_at_mark(&st.editor_buf.get_insert());
+    // A reload before the last one has put the editor back: the place is still that one.
+    let top = match crate::preview::place_still_to_come(&st.editor) {
+        Some((at, into)) => EditorTop {
+            line: at.line(),
+            into,
+        },
+        None => editor_top(st),
+    };
     EditorPlace {
-        top: editor_top(st),
+        top,
         caret_line: caret.line(),
         caret_col: caret.line_offset(),
     }
