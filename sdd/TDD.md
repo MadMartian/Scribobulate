@@ -2721,6 +2721,11 @@
 - **Then** the viewport stays approximately at the same relative position in the document rather than jumping to the top
 - **And** this holds for **repeated, rapid** zoom steps (and a zoom taken immediately after a scroll), not only a single well-spaced step — successive zooms do not accumulate an upward drift toward the top
 
+### 13.7a Nothing else flashes up during a zoom or a theme change
+- **Given** a document in Preview or Side by Side, scrolled partway down
+- **When** the user changes the zoom level or the theme
+- **Then** the page changes where it stands: no other part of the document is shown on the way, not even for a moment
+
 ### 13.8 Zoom is isolated per window (multi-window)
 - **Given** two or more windows are open in the same process, each showing a preview
 - **When** the user zooms one window (or opens a new window)

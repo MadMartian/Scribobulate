@@ -450,45 +450,66 @@ fn drawn_at_top(view: &gtk::TextView) -> (i32, i32) {
     (iter.line(), y - line_y)
 }
 
+/// Every place the shown panes are drawn at while `act` runs and settles, other than the
+/// one they were at before it.
+fn drawn_astray(o: &Opened, mode: &'static str, act: impl FnOnce()) -> Vec<String> {
+    let shown = move |st: &Rc<TabState>| {
+        let editor = (mode == "split").then(|| drawn_at_top(st.editor.upcast_ref()));
+        (drawn_at_top(preview(st).upcast_ref()), editor)
+    };
+    let before = shown(&o.st);
+    assert!(before.0 .0 > 50, "precondition: well down the page");
+    let painted = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let clock = o.window.frame_clock().expect("a realized window");
+    // Connected after GTK's own handler, so it reads what that has just painted.
+    let watch = clock.connect_paint(glib::clone!(
+        #[strong]
+        painted,
+        #[strong(rename_to = st)]
+        o.st,
+        move |_| painted.borrow_mut().push(shown(&st))
+    ));
+    act();
+    settle();
+    settle();
+    clock.disconnect(watch);
+    let painted = painted.borrow();
+    assert!(!painted.is_empty(), "precondition: frames were painted");
+    let astray = painted.iter().filter(|at| **at != before);
+    astray.map(|at| format!("{before:?} -> {at:?}")).collect()
+}
+
 /// TDD 3.2f: a reload paints no frame anywhere but at the reader's place, in either pane.
 #[gtktest::test]
 fn no_frame_after_a_reload_is_painted_away_from_the_readers_place() {
     let _teardown = crate::window::testkit::Teardown::new();
     for mode in ["preview", "split"] {
         let o = open(&format!("frames{mode}"), mode, 8);
-        let shown = move |st: &Rc<TabState>| {
-            let editor = (mode == "split").then(|| drawn_at_top(st.editor.upcast_ref()));
-            (drawn_at_top(preview(st).upcast_ref()), editor)
-        };
-        let before = shown(&o.st);
-        assert!(before.0 .0 > 50, "precondition: well down the page");
         let old = preview(&o.st);
-        let painted = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let clock = o.window.frame_clock().expect("a realized window");
-        // Connected after GTK's own handler, so it reads what that has just painted.
-        let watch = clock.connect_paint(glib::clone!(
-            #[strong]
-            painted,
-            #[strong(rename_to = st)]
-            o.st,
-            move |_| painted.borrow_mut().push(shown(&st))
-        ));
-        super::reload::apply_external_reload(&o.window, &format!("{}more\n", document()));
+        let astray = drawn_astray(&o, mode, || {
+            super::reload::apply_external_reload(&o.window, &format!("{}more\n", document()));
+        });
         assert_eq!(
             old != preview(&o.st),
             mode == "preview",
             "precondition: only Preview replaces the page's widget"
         );
-        settle();
-        settle();
-        clock.disconnect(watch);
-        let painted = painted.borrow();
-        assert!(!painted.is_empty(), "precondition: frames were painted");
-        let astray: Vec<_> = painted.iter().filter(|at| **at != before).collect();
-        assert!(
-            astray.is_empty(),
-            "{mode}: from {before:?}, also {astray:?}"
-        );
+        assert!(astray.is_empty(), "{mode}: {astray:?}");
+        o.window.close();
+    }
+}
+
+/// TDD 13.7a: nor does a zoom or a theme change.
+#[gtktest::test]
+fn no_frame_after_a_zoom_or_a_theme_change_is_painted_away_from_the_readers_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for mode in ["preview", "split"] {
+        let o = open(&format!("zoomframes{mode}"), mode, 8);
+        let astray = drawn_astray(&o, mode, || super::zoom::apply_zoom(&o.window, 1.5));
+        assert!(astray.is_empty(), "{mode}, zoom: {astray:?}");
+        let app = o.window.application().expect("an application");
+        let astray = drawn_astray(&o, mode, || crate::app::re_render_all_windows(&app));
+        assert!(astray.is_empty(), "{mode}, theme: {astray:?}");
         o.window.close();
     }
 }

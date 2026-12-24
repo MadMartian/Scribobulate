@@ -159,17 +159,11 @@ fn rerender_and_restore_scroll(
         .or_else(|| crate::preview::preview_reading_anchor(preview_sw))
         .unwrap_or(crate::preview::lineanchor::LineAnchor::line_start(0));
     re_render_preview(tab, preview_sw, mode, zoom, allow_unsafe);
-    // Restore to the captured line — validation-safe and input-wedge-proof. The
-    // sole validation force is `scroll_to_mark`'s internal `flush_scroll` inside
-    // the restore idle (`gtk_text_view_get_line_yrange` validates nothing on any
-    // GTK 4.6.9 path — the former pre-read primer was vestigial and is gone;
-    // ANTI-PATTERNS deferred-work meta-pattern, myth-bust #1)
-    // (ScrAP-14/GTK4Rs/AP-15/GTK4Rs/AP-14).
     #[expect(
         clippy::disallowed_methods,
         reason = "a reading-position restore: a re-render preserves the reader's place and must not lead (Reading-Position Preservation CAM); the navigating route is panescroll::preview_to_line"
     )]
-    restore_preview_scroll_to_line(preview_sw, top_line);
+    crate::preview::restore_rerendered_preview(preview_sw, top_line);
     match kept {
         Some(HeldPlace::SameText(tops)) => super::panestay::keep_over_render(tab, tops, leader),
         // A reload still putting the panes back starts again over the new render.

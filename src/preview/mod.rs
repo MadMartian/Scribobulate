@@ -83,6 +83,7 @@ pub(crate) use scroll::{
     preview_heading_line, preview_heading_slugs, preview_reading_anchor, preview_top_line,
     reader_scrolled_editor, rejoin_far_restore, restore_preview_scroll_to_line,
     restore_preview_scroll_to_line_fresh, restore_refilled_preview_to_line,
-    restore_reloaded_editor_to_line, scroll_preview_to_fragment, scroll_preview_to_heading,
+    restore_reloaded_editor_to_line, restore_rerendered_preview, scroll_preview_to_fragment,
+    scroll_preview_to_heading,
 };
 pub(crate) use splice::install::{splice_disclosure, OnSettled, SpliceInputs, SpliceVerdict};

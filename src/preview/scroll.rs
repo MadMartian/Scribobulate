@@ -539,6 +539,30 @@ pub(crate) fn restore_preview_scroll_to_line_fresh(sw: &ScrolledWindow, at: Line
     restore_textview_scroll_to_line_progressive(sw, &view, at, into, Until::Settled);
 }
 
+/// Put the preview back at `at` after it was rendered again from the same text (a zoom, a
+/// theme change), from the first frame it paints. [`restore_preview_scroll_to_line`] glides
+/// there instead, and the page showed its top, and all it passed on the way, for some 15
+/// frames (MEASURED on GTK 4.6.9). It still serves a page that is not on screen, and one at
+/// the very top, which has nowhere to go.
+pub(crate) fn restore_rerendered_preview(sw: &ScrolledWindow, at: LineAnchor) {
+    let view = sw
+        .child()
+        .and_downcast::<CodePreviewView>()
+        .filter(|view| view.is_mapped() && at != LineAnchor::line_start(0));
+    let Some(view) = view else {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a reading-position restore: a re-render preserves the reader's place and must not lead (Reading-Position Preservation CAM)"
+        )]
+        restore_preview_scroll_to_line(sw, at);
+        return;
+    };
+    view.cancel_scheduled_scroll();
+    refillnav::refilled(view.upcast_ref());
+    let into = Within::Pixels(0);
+    restore_textview_scroll_to_line_progressive(sw, view.upcast_ref(), at, into, Until::Settled);
+}
+
 /// Put the editor back on `line` after a reload replaced its text, with `into` pixels of
 /// the line above the viewport's top edge, as they were. The line heights are unvalidated,
 /// as in a fresh view.
@@ -859,6 +883,11 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
     // a missing height mean the document really ends there (see `landed` below).
     let measured = Rc::new(std::cell::Cell::new(false));
     let measured_step = Rc::clone(&measured);
+    // How far down its line the anchor's character is, once the lines around it have been
+    // measured. Read by `read_row` only, outside `size_allocate` (GTK4Rs/AP-22).
+    let row = Rc::new(std::cell::Cell::new(None));
+    let row_step = Rc::clone(&row);
+    let row_apply = Rc::clone(&row);
     let step = move || -> bool {
         let (Some(view), Some(sw)) = (view_weak.upgrade(), sw_weak.upgrade()) else {
             return true; // widget gone (a later reload replaced it) — stop
@@ -895,13 +924,16 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
         let (y, height) = view.line_yrange(&iter);
         let margin = if target == 0 { view.top_margin() } else { 0 };
         let (value, depth_fits) = match &into {
-            Within::Pixels(into) => (
-                ViewportTopIter::value_for_top_y(
-                    &view,
-                    y + (*into).clamp(-margin, (height - 1).max(0)),
-                ),
-                *into < height.max(1),
-            ),
+            Within::Pixels(into) => {
+                let into = row_step.get().unwrap_or(*into);
+                (
+                    ViewportTopIter::value_for_top_y(
+                        &view,
+                        y + into.clamp(-margin, (height - 1).max(0)),
+                    ),
+                    into < height.max(1),
+                )
+            }
             Within::CellRow { table, cell } => (
                 cell.upgrade()
                     .and_then(|cell| crate::codeview::cell_scroll_value(&view, table, &cell))
@@ -947,7 +979,7 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
             // makes exactly at any width. On its idle, not here: this runs inside
             // `size_allocate`, where finding the character's row builds the line's
             // display (GTK4Rs/AP-22).
-            if !anchor.is_line_start() {
+            if !anchor.is_line_start() && row_apply.get().is_none() {
                 if let Some(cpv) = view.downcast_ref::<CodePreviewView>() {
                     cpv.scroll_to_reading_anchor(anchor);
                 }
@@ -993,17 +1025,30 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
     let vadj = sw.vadjustment();
     if until == Until::Settled {
         let apply_first = Rc::clone(&apply);
+        let row_first = Rc::clone(&row);
+        let view_first = view.downgrade();
+        let ours = move |view: &TextView| {
+            restore_is_current(generation, FAR_RESTORE_GENERATION.get(view))
+                && !viewport_was_taken(view, anchor)
+                && place.still_holds(view)
+        };
+        let read_row = move |view: &TextView| {
+            (!anchor.is_line_start() && ours(view)).then(|| {
+                let at = anchor.iter_in(&view.buffer());
+                view.iter_location(&at).y() - view.line_yrange(&at).0
+            })
+        };
         crate::farscroll::place_before_paint(
             view,
             move |view| {
                 // Not for a reader who has moved before the frame: the measuring scrolls too.
-                let ours = restore_is_current(generation, FAR_RESTORE_GENERATION.get(view))
-                    && !viewport_was_taken(view, anchor)
-                    && place.still_holds(view);
-                ours.then(|| bmark.resolve(&view.buffer()))?
-                    .map(|iter| iter.offset())
+                ours(view).then(|| bmark.resolve(&view.buffer()))??;
+                Some(anchor.offset_in(&view.buffer()))
             },
             move || {
+                if let Some(view) = view_first.upgrade() {
+                    row_first.set(read_row(&view));
+                }
                 apply_first();
             },
         );
@@ -1020,6 +1065,9 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
         });
         crate::farscroll::after_scroll_settles(view, move |view| {
             measured.set(true);
+            if row.get().is_some() {
+                row.set(read_row(view).or(row.get()));
+            }
             apply();
             note_place_measured(view, generation);
             vadj.disconnect(hold);
