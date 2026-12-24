@@ -203,14 +203,18 @@ fn a_scroll_that_comes_before_the_restore_has_begun_is_added_to_the_place() {
         }
         let scrolled = value(&st, mode);
         assert!(
-            scrolled > place + 100.0,
+            scrolled > place + 10.0,
             "precondition: {mode}: from {place} to {scrolled}"
         );
         settle(&st, mode);
-        let now = value(&st, mode);
+        // Not against `scrolled`: the text below the place may have had no height yet, and
+        // the page then stopped where that began.
+        let page_size = pane(&st, mode).vadjustment().page_size();
+        let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
+        let (now, due) = (value(&st, mode), place + 3.0 * step);
         assert!(
-            (now - scrolled).abs() < 2.0,
-            "{mode}: scrolled from {place} to {scrolled}, now {now}"
+            (now - due).abs() < 2.0,
+            "{mode}: the place was {place}, due at {due}, now {now}"
         );
         window.close();
     }
@@ -608,4 +612,36 @@ fn a_page_resized_while_it_scrolls_ends_where_its_text_does() {
     }
     assert_eq!(view(&st, "preview").height(), tall, "precondition: no bar");
     window.close();
+}
+
+/// A turn of the wheel that the measured text has too little room for, over a page that GTK
+/// measures more of in answer to that very turn: all of it counts, not only what fitted.
+#[gtktest::test]
+fn a_wheel_that_outruns_the_measuring_counts_in_full() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for (open_in, mode) in [
+        ("edit", "edit"),
+        ("split", "preview"),
+        ("preview", "preview"),
+    ] {
+        let (window, st, _) = open("outruns", open_in);
+        notch(&st, mode);
+        settle(&st, mode);
+        let place = value(&st, mode);
+        reload(&window);
+        until_back(&st, mode);
+        const TURNS: i32 = 30;
+        for _ in 0..TURNS {
+            notch(&st, mode);
+        }
+        settle(&st, mode);
+        let page_size = pane(&st, mode).vadjustment().page_size();
+        let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
+        let (now, due) = (value(&st, mode), place + f64::from(TURNS) * step);
+        assert!(
+            (now - due).abs() < 4.0,
+            "{mode} of {open_in}: the place was {place}, due at {due}, now {now}"
+        );
+        window.close();
+    }
 }

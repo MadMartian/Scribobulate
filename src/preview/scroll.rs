@@ -722,8 +722,9 @@ struct PlaceSought {
     reader: crate::farscroll::ReaderPlace,
     /// Whether line and pixels are the whole of it, so that a distance can be added.
     exact: bool,
-    /// How far the reader has scrolled by hand since the restore began, and the position
-    /// the last such scroll set out from and the distance it asked for, until it is counted.
+    /// How far the reader has scrolled by hand since the restore began, and until it is
+    /// counted the position the last such scroll set out from, with the distance it asked
+    /// for where the range had no room for that.
     scrolled: f64,
     scrolling_from: Option<(f64, Option<f64>)>,
     /// Whether the place has been on screen since the text was replaced.
@@ -992,10 +993,15 @@ pub(crate) fn take_over_by_scroll(view: &impl IsA<TextView>, by: HandScroll) -> 
         HandScroll::Scrollbar => None,
     };
     if let Some(adj) = view.vadjustment().filter(|_| place.exact) {
+        let from = adj.value();
+        // Now, for the scroll itself has GTK measure the text it shows, and the range has
+        // grown by the time the scroll is counted.
+        let room = 0.0..=(adj.upper() - adj.page_size()).max(0.0);
+        let cut_short = asked.filter(|asked| !room.contains(&(from + asked)));
         PLACE_BEING_MEASURED.set(
             view,
             Some(PlaceSought {
-                scrolling_from: Some((adj.value(), asked)),
+                scrolling_from: Some((from, cut_short)),
                 ..place
             }),
         );
@@ -1028,16 +1034,13 @@ fn count_early_scroll(view: &TextView) -> f64 {
     let Some(mut place) = PLACE_BEING_MEASURED.get(view).flatten() else {
         return 0.0;
     };
-    if let (Some((from, asked)), Some(adj)) = (place.scrolling_from.take(), view.vadjustment()) {
+    if let (Some((from, cut_short)), Some(adj)) = (place.scrolling_from.take(), view.vadjustment())
+    {
         let moved = adj.value() - from;
         // While a long document is parsed the page stands at the end of a range far too
         // short (MEASURED on a 2.6 MB file: at 598 of 598 px for 0.9 s), so nothing moves.
-        let cut_short = |asked: &f64| {
-            let max = adj.upper() - adj.page_size();
-            let at_an_end = adj.value() <= 0.0 || adj.value() >= max - 1.0;
-            at_an_end && moved * asked >= 0.0 && moved.abs() < asked.abs()
-        };
-        place.scrolled += asked.filter(cut_short).unwrap_or(moved);
+        let asked = cut_short.filter(|asked| moved * asked >= 0.0 && moved.abs() < asked.abs());
+        place.scrolled += asked.unwrap_or(moved);
         PLACE_BEING_MEASURED.set(view, Some(place));
     }
     place.scrolled
