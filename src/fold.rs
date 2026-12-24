@@ -201,8 +201,6 @@ impl FoldState {
         }
     }
 
-    /// Forget every toggle — called when the document's text changes, since the keys
-    /// are source offsets and a changed source moves them.
     /// Expand every key in `chain` against the document's own `<details open>`
     /// attributes, and report the ones that named no disclosure.
     ///
@@ -238,6 +236,8 @@ impl FoldState {
         diverged
     }
 
+    /// Forget every toggle — called when the document's text changes, since the keys
+    /// are source offsets and a changed source moves them.
     pub(crate) fn clear(&mut self) {
         self.toggled.clear();
     }
