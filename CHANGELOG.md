@@ -12,6 +12,10 @@ change size, and long paragraphs export to PDF whole.
 
 ### Fixed
 
+- **Closing an unsaved tab and choosing Save** saves that tab. If another tab was in front,
+  that one was saved instead and your changes were lost.
+- **Opening a file while the app asks about unsaved changes as you quit** no longer stops that
+  copy from remembering its windows. The file stays open.
 - **A document that reloads** stays exactly where you were reading, in every view, without
   another part of it showing for a moment. That includes several quick changes in a row.
 - **A short document in Preview** could show only its last line, the rest blank, after it
