@@ -419,3 +419,58 @@ fn page_down_while_a_reload_is_measured_goes_on_from_the_place() {
         }
     }
 }
+
+/// After an edit nothing restores the preview: it follows the editor, until the reader
+/// scrolls it, and GTK has measured little of it by then.
+#[gtktest::test]
+fn a_scroll_of_the_preview_after_an_edit_goes_on_from_what_it_shows() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let _motion = crate::testmotion::AnimatedScrolls::pin();
+    let (window, st, _) = open("edited", "split");
+    // The first edit lines the preview up with the editor.
+    let edit = || {
+        let mut end = st.editor_buf.end_iter();
+        st.editor_buf.insert(&mut end, "A word.\n");
+        until(Clock::Frame, "the preview to follow the edit", || {
+            st.split_rendered_generation.get() == Some(st.text_generation.get())
+        });
+    };
+    edit();
+    settle(&st, "preview");
+    for (by, shown) in [
+        ("wheel", false),
+        ("wheel", true),
+        ("key", false),
+        ("key", true),
+    ] {
+        let place = value(&st, "preview");
+        edit();
+        if shown {
+            until(Clock::Frame, "the first frame", || {
+                !st.scroll.awaits_measuring.get()
+            });
+        }
+        let adj = pane(&st, "preview").vadjustment();
+        let far = if by == "wheel" {
+            notch(&st, "preview");
+            crate::window::wheelcoalesce::wheel_step(adj.page_size(), false)
+        } else {
+            page_down(&st, "preview");
+            adj.page_increment()
+        };
+        assert!(
+            crate::preview::is_place_being_measured(&view(&st, "preview")),
+            "precondition: {by}: GTK is still measuring"
+        );
+        settle(&st, "preview");
+        let now = value(&st, "preview");
+        assert!(
+            (now - place - far).abs() < 4.0,
+            "{by}, shown {shown}: from {place} due {far} further, now {now}"
+        );
+        // Back in step with the editor for the next round.
+        edit();
+        settle(&st, "preview");
+    }
+    window.close();
+}

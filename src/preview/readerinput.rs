@@ -13,6 +13,7 @@
 //! out where they lead from what is there. In Preview the page is a new widget, which a
 //! wheel does not reach at first; its holder hears it instead.
 
+use super::lineanchor::LineAnchor;
 use super::scroll::{self, Stage};
 use crate::codeview::CodePreviewView;
 use crate::saferizer::qdata_key::QdataKey;
@@ -24,6 +25,64 @@ use std::rc::Rc;
 
 /// The movement keys pressed before the restored place was first on screen.
 const WAITING: QdataKey<Vec<(MovementStep, i32, bool)>> = QdataKey::new("scrib-keys-waiting");
+
+/// A page that another pane put where it is, for as long as GTK measures it.
+#[derive(Clone, Copy)]
+struct Followed {
+    /// Which refill of the page this is for.
+    render: u64,
+    /// The line it is being put on, until it has been.
+    coming: Option<i32>,
+}
+
+const FOLLOWED: QdataKey<Followed> = QdataKey::new("scrib-followed-place");
+
+/// `view`, just refilled, is being put on `line` by the pane it follows. Nothing holds it
+/// there but that pane, so a reader who scrolls `view` itself before it is measured needs
+/// the place restored from then on ([`hold_followed_place`]).
+pub(crate) fn note_followed_place(view: &CodePreviewView, line: i32) {
+    let render = crate::farscroll::render_generation(&view.buffer());
+    let coming = Some(line);
+    FOLLOWED.set(view, Followed { render, coming });
+    crate::farscroll::after_line_heights_validated(view.upcast_ref(), move |view| {
+        if FOLLOWED.get(view).is_some_and(|f| f.render == render) {
+            FOLLOWED.steal(view);
+        }
+    });
+}
+
+/// The place [`note_followed_place`] named is on screen.
+pub(crate) fn note_followed_place_shown(view: &TextView) {
+    if let Some(followed) = FOLLOWED.get(view) {
+        let coming = None;
+        FOLLOWED.set(view, Followed { coming, ..followed });
+    }
+}
+
+/// The reader is about to scroll `view`: if it was following another pane and is still
+/// being measured, restore the place it shows from here on.
+pub(crate) fn hold_followed_place(view: &TextView) {
+    let Some(followed) = FOLLOWED.steal(view) else {
+        return;
+    };
+    let scroller = view.ancestor(ScrolledWindow::static_type());
+    let Some(sw) = scroller.and_downcast::<ScrolledWindow>() else {
+        return;
+    };
+    if followed.render != crate::farscroll::render_generation(&view.buffer()) {
+        return;
+    }
+    match followed.coming {
+        Some(line) => scroll::restore_textview_scroll_to_line_progressive(
+            &sw,
+            view,
+            LineAnchor::line_start(line),
+            scroll::Within::Pixels(0),
+            scroll::Until::Settled,
+        ),
+        None => scroll::hold_shown_place(&sw, view, view.visible_rect().y()),
+    }
+}
 
 /// Keep the reader's movement keys and the restore of their place on `view` from undoing
 /// each other. Wire it once, when the view is built and before any other `move-cursor`
@@ -39,6 +98,7 @@ pub(crate) fn wire_keys_during_restore(view: &impl IsA<TextView>) {
         if step == MovementStep::BufferEnds {
             return;
         }
+        hold_followed_place(view);
         match scroll::restore_stage(view) {
             None => {}
             Some(Stage::Coming) => {

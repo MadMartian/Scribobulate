@@ -842,6 +842,11 @@
 - **When** the reader turns the wheel or presses Page Down, Page Up or an arrow key, before, during or after the reload
 - **Then** the page ends at the place they were at, moved on by their scroll: the reload neither undoes the scroll nor loses the place
 
+### 3.2g The reader's own scroll of the preview after an edit is kept
+- **Given** a long document in Side by Side, scrolled to some place
+- **When** the reader edits the text, and scrolls the preview by wheel or by key straight after
+- **Then** the preview goes on from the place it showed, by as far as they scrolled
+
 ### 3.3 Rapid successive external edits
 - **Given** an external agent writes the file many times in quick succession
 - **When** the changes arrive

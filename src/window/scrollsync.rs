@@ -595,9 +595,13 @@ pub(super) fn rerender_split_preview_driven_by_editor(window: &ApplicationWindow
 pub(super) fn rerender_split_preview_after_edit(window: &ApplicationWindow, md: &str) {
     rerender_split_preview_driven_by_editor(window, md);
     let Some(st) = state(window) else { return };
-    let Some((_, view, _)) = follower_target(window, &st) else {
+    let Some((_, view, offset)) = follower_target(window, &st) else {
         return;
     };
+    if let Some(preview) = view.downcast_ref::<crate::codeview::CodePreviewView>() {
+        let line = view.buffer().iter_at_offset(offset).line();
+        crate::preview::note_followed_place(preview, line);
+    }
     let tab = st.id;
     // A reader who has taken the preview since leads the sync.
     let target = {
@@ -611,6 +615,7 @@ pub(super) fn rerender_split_preview_after_edit(window: &ApplicationWindow, md: 
         }
     };
     let offset = target.clone();
+    let shown = view.downgrade();
     let placed = crate::farscroll::place_before_paint(
         &view,
         move |_| offset().map(|(_, offset)| offset),
@@ -620,6 +625,9 @@ pub(super) fn rerender_split_preview_after_edit(window: &ApplicationWindow, md: 
             }
             if let Some((window, _)) = target() {
                 project_scroll(&window);
+                if let Some(view) = shown.upgrade() {
+                    crate::preview::note_followed_place_shown(&view);
+                }
             }
         },
     );

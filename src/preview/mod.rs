@@ -70,7 +70,10 @@ pub(crate) use css::DISCLOSURE_MARKER_SELECTORS;
 pub(crate) use css::{css, theme_css};
 pub(crate) use interactions::{activate_link_url, link_url_at, refresh_selection_marks};
 pub(crate) use qdata::{scrib_labels, scrib_render_data};
-pub(crate) use readerinput::{wire_keys_during_restore, wire_wheel_beside_page};
+pub(crate) use readerinput::{
+    hold_followed_place, note_followed_place, note_followed_place_shown, wire_keys_during_restore,
+    wire_wheel_beside_page,
+};
 pub(crate) use refillnav::land_while_refill_settles;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use render::view_of;

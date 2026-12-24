@@ -1070,6 +1070,9 @@ impl CodePreviewView {
     /// still under way and takes their scroll along ([`crate::preview::take_over_by_scroll`]).
     pub(crate) fn note_hand_scroll(&self, by: crate::preview::HandScroll) {
         use gtk::subclass::prelude::*;
+        if matches!(by, crate::preview::HandScroll::Wheel(_)) {
+            crate::preview::hold_followed_place(self.upcast_ref());
+        }
         if crate::preview::take_over_by_scroll(self, by) {
             self.imp().user_scrolling.set(true);
         }
