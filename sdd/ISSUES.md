@@ -501,6 +501,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51569438169 (`master`): pass (Windows; macOS never acquired a runner)
 - run 51571786806 (`chore/bump-1.3.3`): pass
 - run 51610695183 (`bug/issue-batch-7`): pass (Windows; the job failed on two other tests, macOS never acquired a runner)
+- run 51626212203 (`bug/issue-batch-7`, macOS attempt 2): pass (the macOS job failed on another test)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -633,6 +634,7 @@ run since 50603901797):
 - run 51569438169 (`master`): pass (Linux; macOS never acquired a runner)
 - run 51571786806 (`chore/bump-1.3.3`): pass
 - run 51610695183 (`bug/issue-batch-7`): pass (Linux; the job failed on another test, macOS never acquired a runner)
+- run 51626212203 (`bug/issue-batch-7`, macOS attempt 2): pass (the macOS job failed on another test)
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
