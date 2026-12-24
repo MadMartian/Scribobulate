@@ -432,19 +432,16 @@ pub(crate) fn split_row(cells: &[Vec<CellLine>], text_height: f64, budget: f64) 
             let lines = cells
                 .iter()
                 .map(|lines| {
-                    let first = lines.iter().position(|l| l.top >= top);
+                    // Tops only grow down a cell, so a binary search finds each edge; a scan
+                    // from the top once a page is the square of a long cell's length.
+                    let at_or_below = |y: f64| lines.partition_point(|l| l.top < y);
+                    let first = at_or_below(top);
                     let past = if index == last {
                         lines.len()
                     } else {
-                        lines
-                            .iter()
-                            .position(|l| l.top >= bottom)
-                            .unwrap_or(lines.len())
+                        at_or_below(bottom)
                     };
-                    match first {
-                        Some(first) if first < past => first..past,
-                        _ => past..past,
-                    }
+                    first.min(past)..past
                 })
                 .collect();
             RowSlice { top, bottom, lines }
