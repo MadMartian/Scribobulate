@@ -33,6 +33,12 @@ pub(super) trait Presentation {
         ""
     }
 
+    /// Attributes giving a numbered list room for `widest`, its last number. Plain output
+    /// states none: a receiving application places its own numbers.
+    fn number_room(&self, _widest: u64) -> String {
+        String::new()
+    }
+
     /// Attributes for a list item's opening tag.
     fn item_attrs(&self, _is_task: bool) -> &'static str {
         ""
@@ -197,7 +203,13 @@ fn task_box(task: Option<bool>, look: &dyn Presentation, out: &mut String) {
 }
 
 fn list_html(start: Option<u64>, items: &[ListItem], look: &dyn Presentation, out: &mut String) {
-    let attrs = look.list_attrs(items.iter().any(|i| i.task.is_some()));
+    let mut attrs = look
+        .list_attrs(items.iter().any(|i| i.task.is_some()))
+        .to_string();
+    let number = |first: u64| (first..).zip(items).filter(|(_, i)| i.task.is_none());
+    if let Some((widest, _)) = start.and_then(|first| number(first).last()) {
+        attrs.push_str(&look.number_room(widest));
+    }
     match start {
         Some(n) if n != 1 => {
             let _ = writeln!(out, "<ol start=\"{n}\"{attrs}>");

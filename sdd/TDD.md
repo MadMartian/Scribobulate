@@ -360,6 +360,12 @@
 - **And** two such items in a row keep the space between items clear, so two quotes that begin two items are two quotes and not one
 - **And** a heading that begins an item is exported to PDF as a heading, and a picture as the picture
 
+### 2.4g An exported web page gives a wide number the room it needs
+- **Given** a numbered list whose widest number has three digits or more
+- **When** it is exported to HTML and opened in a browser
+- **Then** every number is shown whole at the size of the item's text, clear of the bar of a quote around the list and of the page's edge, however many digits it has; the list's text begins further right to make that room
+- **And** a list whose numbers have one or two digits, a list of bullets or tasks, and a list under a theme that draws its own marker in place of numbers begin where they do without this
+
 ### 2.5 Inline images
 - **Given** a document referencing an image by a path relative to the document's folder (e.g. `![](logo.png)` or `![](img/logo.png)`)
 - **When** it is rendered with "Show Unsafe Images" off (the default)

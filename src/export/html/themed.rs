@@ -2,7 +2,7 @@
 //! structure [`super::structure`] writes.
 
 use super::structure::{escape, escape_attr, img_element, Presentation};
-use super::{base64, claim_class, task_marker_html, SpriteUris};
+use super::{base64, claim_class, number_room_attr, task_marker_html, SpriteUris};
 use crate::annotate::ClaimStyle;
 use crate::export::{Align, ExportDoc, ImageRef, ImageSource};
 use crate::theme::Theme;
@@ -77,6 +77,12 @@ impl Presentation for Themed<'_> {
         } else {
             ""
         }
+    }
+
+    /// A browser hangs a number to the left of the list's indent, whatever stands there: a
+    /// quote's bar, or the edge of the page.
+    fn number_room(&self, widest: u64) -> String {
+        number_room_attr(self.theme, widest)
     }
 
     fn item_attrs(&self, is_task: bool) -> &'static str {

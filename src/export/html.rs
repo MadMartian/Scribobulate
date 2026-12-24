@@ -1064,6 +1064,32 @@ fn list_marker_css(t: &Theme) -> String {
     css
 }
 
+/// The most digits a list's own indent holds, with the full stop and space after them.
+const DIGITS_IN_INDENT: u32 = 2;
+
+/// The room for a number's full stop and space, in digit widths: about half a digit each, but
+/// in a fixed-width face, where what is over goes into the space left of the list.
+const NUMBER_TAIL_CH: u32 = 1;
+
+/// The `style` attribute that indents a numbered list by the width of `widest`, its last
+/// number; empty where the list's own indent holds it, or where the theme's own marker
+/// stands in for the numbers.
+///
+/// On the list itself rather than in the sheet: only this list's numbers need it. A `ch` is
+/// the width of a digit in the list's own face and size.
+fn number_room_attr(t: &Theme, widest: u64) -> String {
+    let digits = widest.checked_ilog10().map_or(1, |tens| tens + 1);
+    let own = t.marker_decor(MarkerKind::Ordered, 1);
+    if digits <= DIGITS_IN_INDENT || own.sprite.is_some() || own.glyph.is_some() {
+        return String::new();
+    }
+    format!(
+        " style=\"padding-left: max({}px, {}ch)\"",
+        t.metrics.list_step,
+        digits + NUMBER_TAIL_CH
+    )
+}
+
 /// The item selector for each of the bullet's nesting-depth tiers (TDD 18.26).
 ///
 /// Plain descendant combinators, so CSS specificity does the depth arithmetic for free:
@@ -1687,6 +1713,41 @@ mod html_sink_tests {
             let out = html_of(md);
             assert!(out.contains(&want), "{md:?} gives no {want:?}:\n{out}");
         }
+    }
+
+    /// A list whose numbers are too wide for the indent is indented by their width; any
+    /// other list stands where it did, and so does one whose theme draws no numbers.
+    #[test]
+    fn a_list_makes_room_for_its_widest_number() {
+        for (md, want) in [
+            ("1. a\n", "<ol>"),
+            ("98. a\n99. b\n", "<ol start=\"98\">"),
+            (
+                "99. a\n100. b\n",
+                "<ol start=\"99\" style=\"padding-left: max(28px, 4ch)\">",
+            ),
+            (
+                "> 2024. a\n",
+                "<ol start=\"2024\" style=\"padding-left: max(28px, 5ch)\">",
+            ),
+            (
+                "123456789. a\n",
+                "<ol start=\"123456789\" style=\"padding-left: max(28px, 10ch)\">",
+            ),
+            // A task shows its box and no number.
+            (
+                "99. a\n100. [ ] b\n",
+                "<ol start=\"99\" class=\"task-list\">",
+            ),
+        ] {
+            let out = html_of(md);
+            assert!(out.contains(want), "{md:?} gives no {want:?}:\n{out}");
+        }
+        let mut themes = crate::theme::Themes::builtin();
+        themes.merge_over_for_test("[themes.numbered]\nlist_ordered_glyph = \"$\"\n");
+        let d = doc::build("2024. a\n", &RenderOptions::default());
+        let out = render(&d, &style().0, &themes.resolve("numbered"));
+        assert!(out.contains("<ol start=\"2024\">"), "{out}");
     }
 
     /// **A plain item inside a task list keeps its marker** (TDD 25.3 parity).
