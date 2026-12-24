@@ -174,6 +174,8 @@ mod imp {
         /// Last content-column width applied; the idempotent guard that keeps the
         /// `size_allocate` rebind from looping.
         pub(crate) last_content_width: Cell<i32>,
+        /// Whether [`CodePreviewView::fit_range_to_height`] is waiting for a scroll to end.
+        pub(super) range_out_of_date: Cell<bool>,
         /// How many times `measure` has run. GTK re-measures a widget only after a
         /// `queue_resize`, never after a bare `queue_allocate`, so this tells the two
         /// requests apart (TDD 7.28).
@@ -430,6 +432,7 @@ mod imp {
                 image_bounded: RefCell::new(Vec::new()),
                 restore_generation: Cell::new(0),
                 last_content_width: Cell::new(-1),
+                range_out_of_date: Cell::new(false),
                 #[cfg(all(test, feature = "gtk-integration-tests"))]
                 measures: Cell::new(0),
                 last_alloc_width: Cell::new(-1),
@@ -586,6 +589,7 @@ mod imp {
                 }
             }
             self.parent_size_allocate(width, height, baseline);
+            view.fit_range_to_height();
 
             // A scroll that fired before the first allocation waited for this one; it
             // only re-schedules (an idle), so nothing scrolls inside the allocate pass.
@@ -1044,6 +1048,32 @@ impl CodePreviewView {
         // behalf.
         self.connect_move_cursor(|o, _, _, _| {
             o.imp().user_scrolling.set(true);
+        });
+    }
+
+    /// Have the scroll range follow the height just allocated, if GTK left it behind.
+    ///
+    /// `gtk_text_view_size_allocate` does not touch the range while a scroll is being
+    /// animated, and nothing does it afterwards (GTK 4.6.9 and 4.22.4). A document shown for
+    /// the first time briefly has a horizontal scrollbar; a scroll begun then left the page
+    /// ending that bar's 15 px too low until something else laid it out. So it is laid out
+    /// again until the range fits, which the first frame after the scroll sees to.
+    fn fit_range_to_height(&self) {
+        use gtk::subclass::prelude::*;
+        let fits = |view: &Self| {
+            let page = f64::from(view.visible_rect().height());
+            view.vadjustment().is_none_or(|adj| adj.page_size() == page)
+        };
+        if fits(self) || self.imp().range_out_of_date.replace(true) {
+            return;
+        }
+        self.add_tick_callback(move |view, _| {
+            if fits(view) {
+                view.imp().range_out_of_date.set(false);
+                return glib::ControlFlow::Break;
+            }
+            view.queue_resize();
+            glib::ControlFlow::Continue
         });
     }
 

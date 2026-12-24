@@ -474,3 +474,34 @@ fn a_scroll_of_the_preview_after_an_edit_goes_on_from_what_it_shows() {
     }
     window.close();
 }
+
+/// GTK leaves the range of a page alone that is resized while a scroll is animated, so it
+/// ended too low afterwards. A horizontal scrollbar does that to a document just opened.
+#[gtktest::test]
+fn a_page_resized_while_it_scrolls_ends_where_its_text_does() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let _motion = crate::testmotion::AnimatedScrolls::pin();
+    let (window, st, _) = open("resized", "preview");
+    let sw = pane(&st, "preview");
+    let tall = view(&st, "preview").height();
+    for policy in [gtk::PolicyType::Always, gtk::PolicyType::Never] {
+        let (before, from) = (view(&st, "preview").height(), value(&st, "preview"));
+        page_down(&st, "preview");
+        until(Clock::Frame, "the scroll to begin", || {
+            value(&st, "preview") > from
+        });
+        sw.set_hscrollbar_policy(policy);
+        until(Clock::Frame, "the page to be resized", || {
+            view(&st, "preview").height() != before
+        });
+        settle(&st, "preview");
+        let (page, height) = (sw.vadjustment().page_size(), view(&st, "preview").height());
+        assert_eq!(
+            page,
+            f64::from(height),
+            "{policy:?}: the range is for {page}"
+        );
+    }
+    assert_eq!(view(&st, "preview").height(), tall, "precondition: no bar");
+    window.close();
+}

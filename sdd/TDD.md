@@ -1351,6 +1351,11 @@
 - **And** undoing the change, however often the two are repeated, brings back the same text
 - **And** the reader's next scroll, or a command that goes somewhere, is not undone by it, and in Side by Side brings the other pane along
 
+### 7.15b The preview scrolls no further than its text
+- **Given** a document in Preview that is longer than the pane
+- **When** the reader scrolls it to its end, straight after opening it or while the pane changes height
+- **Then** the last line stands as far above the bottom edge as it always does, with no more empty space below it, and a reload does not change that
+
 ### 7.16 Dragging a tab onto the desktop opens a new window (macOS)
 - **Given** a macOS desktop
 - **When** the user drags a tab off its window's strip and releases it over empty desktop space
