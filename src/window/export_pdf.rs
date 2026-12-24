@@ -424,6 +424,75 @@ mod export_destination_tests {
         );
     }
 
+    /// **TDD 25.3d** — a task's box is text in the file, ticked or not: never a picture, and
+    /// it reads back as `☑` or `☐` before its own item's words.
+    ///
+    /// Left to font fallback, `☑` went to the colour emoji face, which cairo writes as an
+    /// image and no text, so a copied task list lost its ticks. The picture half needs no
+    /// extractor, so it answers on every platform: a page with no picture in its document
+    /// holds no image.
+    #[gtktest::test]
+    fn a_task_box_is_written_as_text_and_never_as_a_picture() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let mut md = String::from(
+            "- [x] bought milk\n- [ ] post the letter\n  - [x] find a stamp\n    - [ ] ask next door\n\n\
+             > - [x] quoted and done\n> - [ ] quoted and open\n\n\
+             1. [x] numbered and done\n2. [ ] numbered and open\n\n\
+             <details open><summary>More</summary>\n\n- [x] folded and done\n\n</details>\n\n",
+        );
+        let mut want: Vec<String> = [
+            "☑ bought milk",
+            "☐ post the letter",
+            "☑ find a stamp",
+            "☐ ask next door",
+            "☑ quoted and done",
+            "☐ quoted and open",
+            "☑ numbered and done",
+            "☐ numbered and open",
+            "☑ folded and done",
+        ]
+        .map(String::from)
+        .to_vec();
+        // More than a page, so the boxes of every page are asked about.
+        for n in 0..120 {
+            let done = n % 3 == 0;
+            md.push_str(&format!("- [{}] chore {n}\n", if done { 'x' } else { ' ' }));
+            want.push(format!("{} chore {n}", if done { '☑' } else { '☐' }));
+        }
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("tasks.pdf");
+        assert!(export_markdown(&md, &path) > 1, "the list fits one page");
+
+        let bytes = std::fs::read(&path).expect("read the exported PDF");
+        let pictures = bytes
+            .windows(IMAGE_OBJECT.len())
+            .filter(|at| *at == IMAGE_OBJECT)
+            .count();
+        assert_eq!(pictures, 0, "a task list was written with pictures in it");
+
+        let Some(pdftotext) = pdftotext() else {
+            println!("SKIPPED [TDD 25.3d]: no `pdftotext` on this host to read the text layer");
+            return;
+        };
+        let out = std::process::Command::new(pdftotext)
+            .args(["-enc", "UTF-8", "-raw"])
+            .arg(&path)
+            .arg("-")
+            .output()
+            .expect("run pdftotext");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let got: Vec<&str> = text
+            .lines()
+            .map(|line| line.trim_matches('\u{c}'))
+            .filter(|line| !line.is_empty() && !line.contains("More"))
+            .collect();
+        assert_eq!(got, want);
+    }
+
+    /// How cairo opens the dictionary of a picture it embeds. A stream's dictionary is never
+    /// inside a compressed object, so it stands in the file as written.
+    const IMAGE_OBJECT: &[u8] = b"/Subtype /Image";
+
     /// **TDD 25.18 / 25.18a** — Hangul exports in a face that has its glyphs, not as tofu.
     ///
     /// On Windows every Korean syllable was drawn as Pango's hex box, while the preview

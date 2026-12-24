@@ -105,6 +105,7 @@ src/export/html/themed.rs
 src/export/markup.rs
 src/export/mod.rs
 src/export/paginate.rs
+src/export/pdf/boxface.rs
 src/export/pdf/decide.rs
 src/export/pdf/geometry.rs
 src/export/pdf/ink.rs

@@ -14,6 +14,7 @@
 //! | [`decide`] | What a construct becomes: list markers, heading scale index, column count, where a paragraph splits around an image | **No** |
 //! | [`measure`] | Asking Pango how tall each construct is at the width the page offers | Yes — Pango |
 //! | [`measure::table`] | The one construct measured **twice** — unconstrained, then at the fitted grid | Yes — Pango |
+//! | [`boxface`] | The face a task's `☐` and `☑` are written in | Yes — cairo |
 //! | [`ink`] | Marks on a cairo surface | Yes — cairo |
 //! | this file | The types the halves share, and the print-operation outcome | — |
 //!
@@ -32,7 +33,8 @@
 //!
 //! # Drawing
 //!
-//! Every glyph reaches the page through `pango_cairo_show_layout_line`. **Never** a
+//! Every glyph but a task's box ([`boxface`]) reaches the page through
+//! `pango_cairo_show_layout_line`. **Never** a
 //! per-run `show_glyph_string` loop: that hands cairo positioned glyphs with no UTF-8
 //! and no clusters, which silently destroys the text layer — the page still looks
 //! right and nothing in it can be searched, selected or copied (TDD 25.18). Stated here
@@ -49,6 +51,7 @@
 //! theme's **light** resolution by default: paper has no dark mode (TDD 25.9). That is
 //! a resolution request, not a licence for a literal — there is no hex value here.
 
+mod boxface;
 mod decide;
 mod geometry;
 mod ink;
@@ -220,6 +223,20 @@ enum MarkerInk {
     Image(MarkerImage),
     /// One line, drawn on the baseline of the text it stands beside.
     Text(pango::Layout),
+    /// A task's box, on that baseline too, in a face of this sink's own.
+    TaskBox(TaskBoxInk),
+}
+
+/// A task's box as it is written on the page.
+struct TaskBoxInk {
+    /// [`boxface`]'s face, one for the whole export.
+    face: cairo::FontFace,
+    /// `☐` or `☑`.
+    character: char,
+    /// The theme's colour for it, or the ink of the text around it.
+    ink: Option<gtk::gdk::RGBA>,
+    /// How far below its line's top it stands where that line has no text of its own.
+    ascent: f64,
 }
 
 /// What a drawable line actually is.

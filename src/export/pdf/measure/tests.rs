@@ -1895,7 +1895,15 @@ fn a_heading_band_reaches_the_page_and_a_sprite_replaces_its_fill() {
 fn text_markers(line: &crate::export::pdf::Line) -> impl Iterator<Item = &gtk::pango::Layout> {
     line.markers.iter().filter_map(|marker| match &marker.ink {
         crate::export::pdf::MarkerInk::Text(layout) => Some(layout),
-        crate::export::pdf::MarkerInk::Image(_) => None,
+        crate::export::pdf::MarkerInk::Image(_) | crate::export::pdf::MarkerInk::TaskBox(_) => None,
+    })
+}
+
+/// The task boxes beside `line`, as the characters they are written with.
+fn task_boxes(line: &crate::export::pdf::Line) -> impl Iterator<Item = char> + '_ {
+    line.markers.iter().filter_map(|marker| match &marker.ink {
+        crate::export::pdf::MarkerInk::TaskBox(task) => Some(task.character),
+        _ => None,
     })
 }
 
@@ -1907,6 +1915,7 @@ fn page_text(laid: &crate::export::pdf::Laid) -> String {
         .flat_map(|l| {
             text_markers(l)
                 .map(|marker| marker.text().to_string())
+                .chain(task_boxes(l).map(String::from))
                 .chain(l.layout_text_for_test())
         })
         .collect::<Vec<_>>()
@@ -1946,6 +1955,62 @@ fn a_themed_tick_draws_the_task_boxes_as_pictures_instead_of_characters() {
         !text.contains('\u{2610}') && !text.contains('\u{2611}'),
         "the page must lose its box character when the box is drawn: {text}"
     );
+}
+
+/// **TDD 25.3d — a ticked box and an empty one are one box on the page**: the same size, at
+/// the same height beside their text, in the ink of that text or the theme's for a marker.
+#[test]
+fn a_ticked_box_and_an_empty_one_are_the_same_box_in_the_ink_of_the_text() {
+    const MARGIN: f64 = 54.0;
+    // The ink of one box alone: no item's text begins left of its own edge.
+    let box_of = |md: &str, t: &crate::theme::Theme| {
+        let laid = lay_out(
+            &doc::build(md, &RenderOptions::default()),
+            &ctx(),
+            PAGE_WIDTH_PT,
+            PAGE_HEIGHT_PT,
+            t,
+        );
+        let edge = (MARGIN + laid.lines[0].indent) as i32;
+        let mut surface = drawn_page(md, t, &palette(t), MARGIN);
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("the page's pixels");
+        let (mut left, mut top, mut right, mut bottom) = (i32::MAX, i32::MAX, 0, 0);
+        let (mut coloured, mut inked) = (0, 0);
+        for y in 0..792 {
+            for x in 0..edge {
+                let at = y as usize * stride + x as usize * 4;
+                let (b, g, r) = (data[at], data[at + 1], data[at + 2]);
+                if r > 200 && g > 200 && b > 200 {
+                    continue;
+                }
+                inked += 1;
+                coloured += usize::from(r.abs_diff(g) > 40 || g.abs_diff(b) > 40);
+                (left, top) = (left.min(x), top.min(y));
+                (right, bottom) = (right.max(x), bottom.max(y));
+            }
+        }
+        ((left, top, right, bottom), coloured, inked)
+    };
+    let plain = theme();
+    for (open, done) in [
+        ("- [ ] item\n", "- [x] item\n"),
+        ("1. [ ] item\n", "1. [x] item\n"),
+        ("- [ ] # item\n", "- [x] # item\n"),
+    ] {
+        let (empty_at, coloured, outline) = box_of(open, &plain);
+        assert!(outline > 0, "{open:?} drew no box");
+        assert_eq!(coloured, 0, "{open:?} drew a coloured box");
+        let (ticked_at, coloured, with_tick) = box_of(done, &plain);
+        assert_eq!(coloured, 0, "{done:?} drew a coloured box");
+        assert_eq!(ticked_at, empty_at, "{done:?} is not the box {open:?} is");
+        assert!(with_tick > outline, "{done:?} drew no tick in its box");
+    }
+
+    let mut inked = theme();
+    inked.list_task_color = crate::theme::parse_color("#d2007f");
+    let (_, coloured, _) = box_of("- [x] item\n", &inked);
+    assert!(coloured > 0, "the theme's colour never reached the box");
 }
 
 #[test]
@@ -2661,7 +2726,7 @@ fn a_list_item_that_opens_with_a_code_block_still_carries_its_marker() {
             .flat_map(|l| {
                 let beside = l.markers.iter().filter_map(|m| match &m.ink {
                     crate::export::pdf::MarkerInk::Text(layout) => Some(layout),
-                    crate::export::pdf::MarkerInk::Image(_) => None,
+                    _ => None,
                 });
                 let own = match &l.kind {
                     crate::export::pdf::LineKind::Text { layout, .. } => Some(layout),
@@ -3103,6 +3168,9 @@ fn all_of_a_list_item_begins_where_its_first_line_does() {
                             super::pango_to_pt(layout.extents().1.width())
                         }
                         crate::export::pdf::MarkerInk::Image(image) => image.size,
+                        crate::export::pdf::MarkerInk::TaskBox(_) => {
+                            crate::export::pdf::boxface::WIDTH_PT
+                        }
                     };
                     assert!(
                         beside.x >= 0.0 && beside.x + width < edge,

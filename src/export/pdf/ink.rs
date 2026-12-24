@@ -416,9 +416,15 @@ pub(crate) fn draw_page(
                 super::MarkerInk::Text(layout) => {
                     if let Some(pl) = layout.line_readonly(0) {
                         set_ink(cr, quote_fg.filter(|_| marker.quoted).unwrap_or(fg));
-                        cr.move_to(x, y + first_baseline(&line.kind, &pl));
+                        cr.move_to(x, y + first_baseline(&line.kind, ascent_of(&pl)));
                         pangocairo::functions::show_layout_line(cr, &pl);
                     }
+                }
+                super::MarkerInk::TaskBox(task) => {
+                    let around = quote_fg.filter(|_| marker.quoted).unwrap_or(fg);
+                    set_ink(cr, task.ink.unwrap_or(around));
+                    let baseline = y + first_baseline(&line.kind, task.ascent);
+                    super::boxface::show(cr, &task.face, task.character, x, baseline);
                 }
             }
             set_ink(cr, fg);
@@ -614,12 +620,17 @@ struct TableRowInk<'a> {
     bottom_edge: bool,
 }
 
+/// A line's height above its baseline, in points.
+fn ascent_of(line: &gtk::pango::LayoutLine) -> f64 {
+    -pango_to_pt(line.extents().1.y())
+}
+
 /// How far below its line's top the text of a marker beside it stands: on the baseline of the
-/// line's own first text, or at the line's top where it has none.
-fn first_baseline(kind: &LineKind, marker: &gtk::pango::LayoutLine) -> f64 {
-    let of = |line: &gtk::pango::LayoutLine| -pango_to_pt(line.extents().1.y());
+/// line's own first text, or at the line's top where it has none, which is the marker's own
+/// `ascent` down.
+fn first_baseline(kind: &LineKind, ascent: f64) -> f64 {
     match kind {
-        LineKind::Text { line, .. } => Some(of(line)),
+        LineKind::Text { line, .. } => Some(ascent_of(line)),
         LineKind::TableRow { cells, scale, .. } => cells
             .iter()
             .flat_map(|cell| cell.lines.first())
@@ -627,7 +638,7 @@ fn first_baseline(kind: &LineKind, marker: &gtk::pango::LayoutLine) -> f64 {
             .reduce(f64::min),
         LineKind::Rule | LineKind::Image { .. } => None,
     }
-    .unwrap_or_else(|| of(marker))
+    .unwrap_or(ascent)
 }
 
 /// Draw one table row with its cell borders, header fill and text.

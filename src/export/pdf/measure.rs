@@ -19,7 +19,7 @@ use super::super::paginate::Fragment;
 use super::super::{Block, ExportDoc, ImageRef, ImageSource, Inline, ListItem};
 use super::decide::{
     code_pieces, heading_scale_index, list_marker_ink, list_marker_markup, list_marker_sprite,
-    split_on_images, Seg,
+    split_on_images, task_box, Seg,
 };
 use super::geometry::{
     indent_on_page, pango_to_pt, printable_width, pt_to_pango, px_to_pt, MIN_PRINTABLE_PT,
@@ -27,7 +27,7 @@ use super::geometry::{
 };
 use super::{
     decode, BlockFill, GutterMarker, Laid, LayoutSpec, Line, LineKind, MarkerImage, MarkerInk,
-    QuoteRef, BASE_PT, BLOCK_GAP_PT, PANGO_WEIGHT_NORMAL,
+    QuoteRef, TaskBoxInk, BASE_PT, BLOCK_GAP_PT, PANGO_WEIGHT_NORMAL,
 };
 use crate::pangospan::{family_with_fallback, MONOSPACE};
 use crate::renderer::itemsplit::{line_overflows, split_layout_items};
@@ -55,6 +55,7 @@ pub(crate) fn lay_out(
         ctx,
         theme,
         task_boxes: TaskBoxRasters::for_theme(theme, paper.body_fg),
+        box_face: super::boxface::new(),
         chips: paper.code_chips,
         link_inks: paper.link_inks,
         width_pt,
@@ -105,7 +106,7 @@ struct ParagraphSpec {
 
 /// The two task boxes this sink draws itself once a theme states a tick (TDD 18.63),
 /// rasterised once per export rather than once per item. Both `None` for a theme stating
-/// no tick, which leaves the `☐`/`☑` text markers exactly as before.
+/// no tick, whose boxes are text ([`super::boxface`]).
 #[derive(Default)]
 struct TaskBoxRasters {
     empty: Option<crate::sprite::Raster>,
@@ -149,6 +150,8 @@ struct Layouter<'a> {
     ctx: &'a pango::Context,
     theme: &'a Theme,
     task_boxes: TaskBoxRasters,
+    /// The face a task's box is written in where nothing pictures it.
+    box_face: gtk::cairo::FontFace,
     /// The inline-code chip's fill per surface, resolved from the PAPER palette this
     /// export was prepared with — the same one the drawing pass inks from, handed in
     /// rather than re-derived so the two stages cannot answer differently.
@@ -833,7 +836,9 @@ impl Layouter<'_> {
         quote: Option<QuoteRef>,
         list_depth: u32,
     ) {
-        let row_height = pango_to_pt(self.marker_layout("0").extents().1.height());
+        let numeral = self.marker_layout("0");
+        let row_height = pango_to_pt(numeral.extents().1.height());
+        let ascent = pango_to_pt(numeral.baseline());
         // Measured by itself: beside a character an emoji face draws, that face draws the
         // space as well, and wider.
         let space = pango_to_pt(self.marker_layout("\u{a0}").extents().1.width());
@@ -856,13 +861,27 @@ impl Layouter<'_> {
                     .or_else(|| self.task_boxes.for_item(item.task, start, self.theme))
                     .map_or_else(
                         || {
+                            let ink = list_marker_ink(item.task, start, list_depth, self.theme);
+                            if let Some(character) =
+                                task_box(item.task, list_depth, &self.theme.list_glyphs)
+                            {
+                                return ItemMarker::TaskBox {
+                                    ink: TaskBoxInk {
+                                        face: self.box_face.clone(),
+                                        character,
+                                        ink,
+                                        ascent,
+                                    },
+                                    width: super::boxface::WIDTH_PT + space,
+                                };
+                            }
                             let markup = list_marker_markup(
                                 item.task,
                                 start,
                                 n,
                                 list_depth,
                                 &self.theme.list_glyphs,
-                                list_marker_ink(item.task, start, list_depth, self.theme),
+                                ink,
                             );
                             let layout = self.marker_layout(markup.trim_end());
                             let width = pango_to_pt(layout.extents().1.width()) + space;
@@ -911,6 +930,7 @@ impl Layouter<'_> {
             };
             let (ink, x) = match marker {
                 ItemMarker::Text { layout, width } => (MarkerInk::Text(layout), text_x - width),
+                ItemMarker::TaskBox { ink, width } => (MarkerInk::TaskBox(ink), text_x - width),
                 ItemMarker::Picture((surface, nw, nh)) => {
                     // A square at the row's own height, so the marker tracks the text size
                     // with no metric of its own — the same relationship the drawn gutter's
@@ -1006,6 +1026,8 @@ enum ItemMarker {
     Picture((gtk::cairo::ImageSurface, f64, f64)),
     /// A glyph or a numeral, `width` points wide with the space after it.
     Text { layout: pango::Layout, width: f64 },
+    /// A task's box, `width` points wide with the space after it.
+    TaskBox { ink: TaskBoxInk, width: f64 },
 }
 
 impl ItemMarker {
@@ -1013,7 +1035,7 @@ impl ItemMarker {
     fn room(&self, row_height: f64) -> f64 {
         match self {
             Self::Picture(_) => row_height * (1.0 + PICTURE_GAP),
-            Self::Text { width, .. } => *width,
+            Self::Text { width, .. } | Self::TaskBox { width, .. } => *width,
         }
     }
 }

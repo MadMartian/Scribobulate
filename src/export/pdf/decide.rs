@@ -123,6 +123,7 @@ pub(crate) fn list_marker_markup(
     let glyph = match themed {
         Some(g) => g.escaped_for_pango_markup(),
         None => match kind {
+            // Not reached from this sink, which writes these two itself (`task_box`).
             crate::theme::MarkerKind::TaskChecked => crate::export::TASK_DONE.to_string(),
             crate::theme::MarkerKind::Task => crate::export::TASK_OPEN.to_string(),
             // `saturating_add`, never `+`: `start` is a `u64` straight out of the
@@ -150,6 +151,26 @@ pub(crate) fn list_marker_markup(
             crate::palette::to_hex_rgba(c)
         ),
     }
+}
+
+/// The box this sink writes in its own face ([`super::boxface`]) for a task item: `☐` or
+/// `☑`, or `None` for an item that is no task and for a state the theme gives a glyph of its
+/// own, which is [`list_marker_markup`]'s to write.
+pub(crate) fn task_box(
+    task: Option<bool>,
+    depth: u32,
+    glyphs: &crate::theme::ListGlyphs,
+) -> Option<char> {
+    let checked = task?;
+    let kind = crate::theme::MarkerKind::from_task_and_start(task, None);
+    if crate::theme::marker_glyph(kind, depth as usize, glyphs).is_some() {
+        return None;
+    }
+    Some(if checked {
+        crate::export::TASK_DONE
+    } else {
+        crate::export::TASK_OPEN
+    })
 }
 
 /// The list-marker SPRITE a theme states for this item's kind, if any — resolved by
@@ -301,6 +322,10 @@ mod tests {
             list_marker_markup(Some(true), None, 0, 1, &g, None),
             "c\u{00a0}"
         );
+        // A state the theme gives a glyph has no box of this sink's; the other keeps its own.
+        assert_eq!(task_box(Some(true), 1, &g), None);
+        assert_eq!(task_box(Some(false), 1, &g), Some('\u{2610}'));
+        assert_eq!(task_box(None, 1, &g), None);
         // Unstated: the drawn default's own glyph, unchanged.
         assert_eq!(
             list_marker_markup(Some(false), None, 0, 1, &g, None),

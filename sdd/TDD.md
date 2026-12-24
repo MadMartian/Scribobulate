@@ -4858,6 +4858,12 @@ up doing.
 - **Then** its first line, the wrapped one and everything below them begin at one left edge, and the item's bullet, number or box stands to the left of that edge, as in the preview
 - **And** items of different kinds in one list share that edge; no marker is written over the text, and none stands in the page's margin of a PDF
 
+### 25.3d A task's box in a PDF is text, ticked or not
+- **Given** a document with ticked and unticked tasks, nested, in a quote and in a collapsible section, under a theme that states no box or tick of its own, on a computer with any set of fonts
+- **When** it is exported to PDF
+- **Then** each box is drawn in the colour of the text beside it, or the theme's colour for task markers, never as a coloured picture, and a ticked box and an empty one have the same size and stand at the same height
+- **And** selecting a task and copying it gives `☑` or `☐`, a space and the task's text
+
 ### 25.4 Raw HTML is dropped exactly as the preview drops it
 - **Given** a document containing `<script>`, `<iframe>` and `<div>`, and a `<picture>` / `<source>` / `<img>` group
 - **When** it is exported
