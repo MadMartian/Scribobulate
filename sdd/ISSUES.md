@@ -60,7 +60,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
-| [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Linux | Production | After a live reload in preview mode the preview sometimes shows only the document's last line, the rest blank, until the window is resized or the view mode is switched; the text itself is loaded correctly. Intermittent | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
@@ -75,6 +74,7 @@ and record each qualifying observation in its tally.
 
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
+| [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Any | Production | After a live reload in preview mode the preview could show only the document's last line, the rest blank, until a resize or mode switch; the cause is found and fixed | Medium |
 | [G](#g-split-mode-live-reload-tests-sometimes-find-the-editor-short-of-where-they-parked-it-on-windows-ci) | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286) | Medium |
 | [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back could return to a different section on a busy machine; a cause that fits is fixed | Low |
@@ -203,59 +203,31 @@ increment, and it should not be started from this entry.
 
 ## A. After a live reload the preview can show only the document's last line
 
-**Severity**: Medium (reads as the document having been emptied; nothing is lost, and a
-resize or a view-mode switch restores it).
+**Severity**: Medium (reads as the document having been emptied; nothing is lost).
 
-**Observed** (2026-12-21, operator, Linux X11/KDE, installed 1.3.0, `--instance Coding`):
-`gtk-ticket.draft.md` (about 1.9 KB, short enough to fit the pane without scrolling) open
-in **preview** mode at 150% zoom, Candy theme, window on screen. An external rewrite of
-one line (a coding agent's edit tool, and later `sed -i`; both replace the file by
-rename) live-reloads it, and the preview visibly drops to the last line alone, the rest
-blank. Seen four times in one evening; the operator reproduced it with `sed`, unreliably.
-Shrinking the window, or switching to Split, restores the whole page at once. Switching
-mode reads nothing from disk, so the loaded text was correct and only the rebuilt preview
-was wrong.
+**Symptom** (2026-12-21, operator, Linux X11/KDE, 1.3.0): a document short enough to fit the pane, open in Preview,
+dropped to its last line with the rest blank when it was rewritten on disk; four times in one evening. A resize or a
+switch to Split brought the page back.
 
-**Logged**: each occurrence is a single `applying external reload` of the right byte count
-(1911-1913 bytes); no second, partial read. The only GTK output is the usual `GtkGizmo
-(slider) reported min width -2` pair after every reload.
+**Cause** (measured 2026-12-24): a live reload builds a new preview, and the restore wrote the scroll position while
+that preview was mapped but still 0 px high. GTK then draws from a late line, and on a page that fits nothing moves it
+back. It needs a reading place below the first line: click the last heading in the outline, then change the file by
+rename. 10 of 10 on GTK 4.22.5 and 9 of 10 on 4.6.9.
 
-**Not reproduced** (2026-12-21, Sonnet sub-agent, Xvfb with no window manager, 1280x1000,
-debug build): about 250 rename rewrites across rapid bursts, a background tab, a save from
-Split first, a scrolled document and a fitting one. Every reload restored to the right
-line and the adjustment stayed sane. Not tried there: a real compositor, the operator's
-window size, a focused window under KWin.
+**Fix**: "Show nothing but the reader's place while a document reloads" (2026-12-24): 0 of 40. Inferred, not known:
+that the operator's four sightings began with a reading place below the first line.
 
-**Nor on the operator's desktop** (2026-12-21, KWin/X11, release build of 1.3.0, the same
-document, theme, zoom and window size): 0 of 590 reloads, each judged by screenshot, with
-one tab and with a copy of the operator's 14; `sed -i`, renames, bursts, a shrinking page,
-resizes, minimised. Not tried: the pointer or wheel in use during the reload.
+**Trigger**: the operator's daily use, or a hand-test pass that runs MANUAL-TEST 3.2h, on a build carrying the fix.
 
-**Suspected**, not measured: in preview mode a live reload builds a brand-new preview
-(`window::reload::apply_external_reload`, `ViewMode::Preview`) and restores the reading
-position onto it. A `GtkTextView` whose adjustment is written, or whose `line_at_y` is
-read, before it has an allocation pins to its last paragraph and does not come back
-(GTK4Rs/AP-13, GTK4Rs/AP-263); on a page that fits there is no scroll left to undo it, and
-a resize forces the fresh layout that does. Which write or read does it, and why only
-sometimes, is unknown. One candidate: `CodePreviewView::wire_scroll_position_tracking`
-records `restore_target` from a raw `line_at_y` on any `value-changed` while
-`user_scrolling` is set.
+**Counts**: one line per sighting, or per release used daily without one. With `RUST_LOG` admitting
+`scribobulate::window::reload=debug` a reload logs the restored line and, a second later, the adjustment.
 
-**Diagnostics**: with `RUST_LOG` admitting `scribobulate::window::reload=debug`, every
-preview-mode live reload logs the line it restored to and, a second later, the top line,
-line count, adjustment value/upper/page and the view's size
-(`window::reload::log_preview_reload_settle`). A recurrence with that on says whether the
-view was pinned to its last line and what the adjustment held.
+**Fixed when**: two releases carrying the fix are used daily without a sighting. **Review by**: 2027-03-31.
 
-**Mitigation options**:
-- Find the write or read that lands before the allocation and gate it on `page_size > 0`
-  (the GTK4Rs/AP-13 guard), once the debug log has caught one.
-- Re-render the preview in place on a live reload, as Split already does, instead of
-  building a new view: removes the fresh-view window altogether but changes the reload
-  path the Reading-Position Preservation CAM covers.
-- Accept: resize or switch modes when it happens.
+**Falsified when**: one reload on such a build shows only the last line.
 
-macOS and Windows have not been checked.
+**Tally**:
+- none yet.
 
 ## B. Every native file chooser invocation grows RSS on macOS
 
