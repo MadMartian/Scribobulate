@@ -428,6 +428,44 @@ pub(super) fn wire_persistent_editor_scroll_sync(split: &crate::window::SplitVie
     let editor_sw = split.editor_scroller();
     wire_adj_sync(&editor_sw, true);
     mark_driver_on_input(&editor_sw, ScrollDriver::Editor);
+    stand_restore_down_on_scroll(&editor_sw);
+}
+
+/// A scroll of the editor by the reader's hand ends a restore still pending there: the
+/// wheel or a touchpad, and the scrollbar, whose `GtkRange` emits `change-value` for a drag,
+/// a click in the trough and the wheel over it, and never for a write by the app. The keys
+/// that scroll the editor move its caret, which the restore watches for itself.
+fn stand_restore_down_on_scroll(editor_sw: &gtk::ScrolledWindow) {
+    let stand_down = glib::clone!(
+        #[weak]
+        editor_sw,
+        move || {
+            if let Some(view) = editor_sw.child().and_downcast::<gtk::TextView>() {
+                crate::preview::reader_scrolled_editor(&view);
+            }
+        }
+    );
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    // Before the scroller's own handling: the scroll it makes is what this is about.
+    wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let f = stand_down.clone();
+    wheel.connect_scroll(move |_, _, _| {
+        f();
+        glib::Propagation::Proceed
+    });
+    editor_sw.add_controller(wheel);
+    let bar = editor_sw.vscrollbar().first_child();
+    match bar.and_downcast::<gtk::Range>() {
+        Some(range) => {
+            range.connect_change_value(move |_, _, _| {
+                stand_down();
+                glib::Propagation::Proceed
+            });
+        }
+        None => log::warn!(
+            "editor: the scrollbar holds no GtkRange; a drag will not end a pending scroll restore"
+        ),
+    }
 }
 /// Re-render the split-mode preview from `md`, forcing the editor as the
 /// scroll-sync driver so the preview's post-render validation noise can never

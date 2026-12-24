@@ -1216,6 +1216,9 @@
 - **And given** the editor is scrolled so that its top line is partly out of view
 - **When** the user changes the view mode, or picks another theme from another tab, and is shown the editor again without having scrolled in between
 - **Then** its text has not moved, unless the pane's new width wraps the paragraph at the top differently; that paragraph's text then stays at the top
+- **And given** a long document whose editor is still being laid out after a mode switch
+- **When** the user scrolls the editor by any means
+- **Then** they stay where they scrolled to, and the next mode switch keeps that place
 
 ### 7.6 A tab dragged into another window moves there
 - **Given** two Scribobulate windows are open

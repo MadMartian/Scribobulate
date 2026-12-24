@@ -320,6 +320,21 @@ pub(crate) fn editor_restore_in_flight(view: &TextView) -> Option<i32> {
     RESTORE_IN_FLIGHT.get(view).flatten()
 }
 
+/// The reader has scrolled the editor themselves: a restore still on its way there stands
+/// down, as it does for a caret they move.
+///
+/// The wheel and the scrollbar move no caret, and a restore waits until GTK has measured the
+/// whole document (seconds on a long one). It then took the reader back from where they had
+/// scrolled to, and a view-mode switch in the meantime handed on the place the restore was
+/// for instead of theirs.
+pub(crate) fn reader_scrolled_editor(view: &TextView) {
+    if editor_restore_in_flight(view).is_some() {
+        let next = RESTORE_GENERATION.get(view).unwrap_or(0).wrapping_add(1);
+        RESTORE_GENERATION.set(view, next);
+        RESTORE_IN_FLIGHT.set(view, None);
+    }
+}
+
 /// Clear [`editor_restore_in_flight`] once the scroll the restore just issued has played
 /// out: the top line reached, or the adjustment moved and then held still for two
 /// frames. Holding still before it ever moved is NOT arrival, since that is exactly the

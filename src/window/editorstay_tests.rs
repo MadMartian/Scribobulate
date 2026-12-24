@@ -170,3 +170,76 @@ fn settle_preview(st: &TabState) {
             .is_some_and(|sw| sw.vadjustment().page_size() > 0.0 && sw.vadjustment().value() > 0.0)
     });
 }
+
+/// A scroll by the reader while the switch's own scroll is still waiting for GTK to measure
+/// the document: they stay where they went, and Preview opens there too. By the wheel and
+/// by the scrollbar.
+#[gtktest::test]
+fn a_scroll_by_the_reader_ends_a_restore_still_waiting() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for by in ["wheel", "scrollbar"] {
+        let (window, st) = open(by, &doc(60));
+        set_mode(&window, "preview");
+        scroll_preview_away(&st);
+        set_mode(&window, "edit");
+        assert!(
+            crate::preview::editor_restore_in_flight(st.editor.upcast_ref()).is_some(),
+            "precondition: {by}: the switch's scroll is still to come"
+        );
+        let sw = st.split.editor_scroller();
+        if by == "wheel" {
+            for c in sw.observe_controllers().iter::<glib::Object>() {
+                if let Some(wheel) = c.ok().and_downcast::<gtk::EventControllerScroll>() {
+                    let _: bool = wheel.emit_by_name("scroll", &[&0.0f64, &1.0f64]);
+                }
+            }
+        } else {
+            let range = sw.vscrollbar().first_child().and_downcast::<gtk::Range>();
+            let _: bool = range
+                .expect("a range")
+                .emit_by_name("change-value", &[&gtk::ScrollType::Jump, &0.0f64]);
+        }
+        let at = st.editor_buf.iter_at_line(40).expect("a line");
+        let (y, _) = st.editor.line_yrange(&at);
+        crate::saferizer::scrollpos::jump(&sw.vadjustment(), f64::from(y));
+        assert_eq!(top(&st).0, 40, "precondition: {by}: the scroll took");
+        settle(&st);
+        assert_eq!(
+            top(&st).0,
+            40,
+            "{by}: taken back from where they scrolled to"
+        );
+        set_mode(&window, "preview");
+        let line = st.scroll.applied_reading.get().map(|(pos, _)| {
+            let at = crate::readingpos::to_editor_char(&st.editor_text(), pos);
+            st.editor_buf.iter_at_offset(at).line()
+        });
+        assert_eq!(line, Some(40), "{by}: Preview opened at another place");
+    }
+}
+
+/// The reader scrolls the page, so that the editor has somewhere to go.
+fn scroll_preview_away(st: &TabState) {
+    use gtk::subclass::prelude::*;
+    let range = || {
+        let adj = st.split.preview_scroller()?.vadjustment();
+        (adj.page_size() > 0.0 && adj.upper() > adj.page_size() * 4.0).then(|| adj.upper() as i64)
+    };
+    until(Clock::Frame, "the preview to have a range", || {
+        range().is_some()
+    });
+    let measured = until_stable(
+        Clock::Frame,
+        Duration::from_secs(8),
+        Duration::from_millis(300),
+        range,
+    );
+    assert!(measured.converged, "the preview's height never settled");
+    let sw = st.split.preview_scroller().expect("a preview");
+    let view = sw
+        .child()
+        .and_downcast::<crate::codeview::CodePreviewView>();
+    view.expect("a preview").imp().user_scrolling.set(true);
+    let adj = sw.vadjustment();
+    crate::saferizer::scrollpos::jump(&adj, (adj.upper() - adj.page_size()) * 0.7);
+}
