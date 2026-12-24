@@ -67,6 +67,15 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
+| [C](#c-a-file-opened-while-the-running-copy-is-frozen-may-be-lost) | Linux | Production | When the running copy does not answer, a file opened from the file manager is probably lost after about 25 seconds instead of opening in a window of its own. Read in the GLib source, not tried | Medium |
+| [D](#d-entering-edit-from-a-scrolled-preview-leaves-the-caret-at-the-top) | Any | Production | After scrolling in Preview and switching to Edit, the editor shows the right place but the caret stays on line 1, off screen, so typing goes in there and Page Down jumps back towards the top | Medium |
+| [H](#h-a-reload-in-split-near-the-end-of-a-document-moves-the-preview-back) | Any | Production | In Split near the end of a document, a reload moves the preview back by about a section | Low |
+| [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back can, rarely, return to a different section. Seen only on a busy machine | Low |
+| [O](#o-returning-to-split-can-leave-the-editor-ten-pixels-lower) | Windows | Production | After leaving Split, scrolled from the editor, and coming back, the editor stands 10 px lower | Low |
+| [P](#p-a-list-marker-beside-a-collapsible-sections-title-sits-a-little-high) | Any | Production | In a list item that begins with a collapsible section, the bullet sits about 4 px above the title's line, 10 px in the Candy theme at 175% | Low |
+| [Q](#q-in-an-export-a-tasks-second-paragraph-lines-up-under-its-box) | Any | Production | In HTML and PDF exports, the second paragraph of a task item starts under the checkbox, not under the text | Low |
+| [R](#r-at-a-large-zoom-in-the-candy-theme-a-title-can-break-inside-a-word) | Any | Production | In the Candy theme at 175%, a long title breaks inside a word ("w-ith") | Low |
+| [S](#s-a-pdf-export-on-macos-can-log-a-failed-poll) | Mac | Production | A PDF export can log `GLib: poll(2) failed`; the PDFs are correct | Low |
 
 ## Monitored issues
 
@@ -519,6 +528,12 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51442058632 (`bug/issue-batch-6`, packaging, macOS attempt 3): pass
 - run 51462352003 (`bug/issue-batch-6`): pass
 - run 51469784035 (`master`): pass
+- run 51484741464 (`release/1.3.2`, packaging, macOS attempt 3): pass
+- run 51514872335 (`release/1.3.2`, packaging): pass (the Linux job failed on the coverage file list)
+- run 51521897858 (`release/1.3.2`, packaging, macOS attempt 2): pass
+- run 51542529381 (`release/1.3.2`, packaging): pass (Windows only; macOS never acquired a runner)
+- run 51551048489 (`release/1.3.2`, packaging): pass
+- run 51559793944 (`v1.3.2` release): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -643,6 +658,11 @@ run since 50603901797):
 - run 51442058632 (`bug/issue-batch-6`, packaging, macOS attempt 3): pass
 - run 51462352003 (`bug/issue-batch-6`): pass
 - run 51469784035 (`master`): pass
+- run 51484741464 (`release/1.3.2`, packaging, macOS attempt 3): pass
+- run 51514872335 (`release/1.3.2`, packaging): pass (the Linux job failed on the coverage file list)
+- run 51521897858 (`release/1.3.2`, packaging, macOS attempt 2): pass
+- run 51551048489 (`release/1.3.2`, packaging): pass
+- run 51559793944 (`v1.3.2` release): pass
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -742,6 +762,79 @@ outside presses ourselves (more code, loses the popover's grab).
 **Not yet checked**: Linux and Windows.
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
+
+## C. A file opened while the running copy is frozen may be lost
+
+**Severity**: Medium (the file itself is untouched, but nothing opens and nothing is said; it needs a
+frozen copy to happen at all).
+
+**Inferred, not reproduced** (2026-12-24): GLib hands the file to the running instance over the session
+bus and gives up after its default 25 s call timeout. On Windows the same loss was measured and fixed: an
+unanswered hand-over opens the file in a process of its own (`src/platform/win32/handoff.rs`, TDD 8.7).
+
+**Next**: suspend a running copy on a private display and bus, open a second file, and see whether it is
+lost. If it is, give Linux the Windows fallback. macOS hands files over by another route; not checked.
+
+## D. Entering Edit from a scrolled Preview leaves the caret at the top
+
+**Severity**: Medium (text can be typed into a part of the document that is not on screen).
+
+**Observed** (2026-12-24, Linux, v1.3.2): scroll down in Preview, switch to Edit, press Page Down or type:
+the view returns to the top of the document. GTK pages from the caret, and the switch moves the view only.
+Not tried on Windows or macOS; the code is shared.
+
+**Decision wanted**: whether the switch should move the caret to the place shown when it is off screen. It
+must not lose a caret the reader left on purpose.
+
+## H. A reload in Split near the end of a document moves the preview back
+
+**Severity**: Low (a small jump; the text is right).
+
+**Measured** (2026-12-24, Windows): 156 to 173 px back, on every live reload and toolbar Reload tried, with the
+preview scrolled by the wheel. The editor moves a line at most.
+
+**Inferred**: the editor is already at its furthest scroll and cannot follow the preview, so the preview is
+about a section ahead of it; the reload then places the preview from the editor's top line. Not checked on
+Linux or macOS; the code is shared.
+
+## L. Going from Preview to Edit and back can return to another place
+
+**Severity**: Low (rare; nothing is lost).
+
+**Observed** (2026-12-23, Linux): 5 of 8 runs on a heavily loaded machine, on builds with and without that day's
+fixes. Then 0 of 176 in controlled runs, so there is no reproduction to work from.
+
+## O. Returning to Split can leave the editor ten pixels lower
+
+**Severity**: Low (less than a line).
+
+**Measured** (2026-12-23, Windows, v1.3.2 candidate): 4 of 4. The Linux and macOS hand checks did not report it,
+but did not measure for it.
+
+## P. A list marker beside a collapsible section's title sits a little high
+
+**Severity**: Low (cosmetic).
+
+**Observed** (2026-12-24, Windows, v1.3.2) in `tests/fixtures/item-beginnings.md`. The drawing code is shared; the
+Linux check called the markers level without measuring them.
+
+## Q. In an export, a task's second paragraph lines up under its box
+
+**Severity**: Low (cosmetic).
+
+**Observed** (2026-12-24, Windows, v1.3.2) in both exports. The export code is shared.
+
+## R. At a large zoom in the Candy theme a title can break inside a word
+
+**Severity**: Low (cosmetic).
+
+**Observed** (2026-12-23 and 2026-12-24, Linux). Not looked into; not tried in other themes or on Windows or macOS.
+
+## S. A PDF export on macOS can log a failed poll
+
+**Severity**: Low (a log line; no effect seen).
+
+**Observed** (2026-12-23, macOS), and present in the log of 1.3.0. Not looked into.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
