@@ -54,6 +54,8 @@ pub(crate) enum DocIdClaim {
 /// that header carries this very id, was written by another process, and that process is
 /// still running. A snapshot this process wrote, or one whose owner is gone, is ours to
 /// replace: the latter is a crashed predecessor's, which recovery has already offered.
+/// A separate copy that ends after this process started is no such predecessor, so tabs
+/// restored beside one never share its ids (`window::restore_session`).
 pub(crate) fn claim_doc_id(
     existing: Option<&SwapHeader>,
     doc_id: &DocId,

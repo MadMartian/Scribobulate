@@ -241,6 +241,7 @@ src/saferizer/qdata_key.rs
 src/saferizer/scrollpos.rs
 src/saferizer/search_replace.rs
 src/saferizer/viewport.rs
+src/session/lent.rs
 src/session/migrate.rs
 src/session/mod.rs
 src/session/schema.rs

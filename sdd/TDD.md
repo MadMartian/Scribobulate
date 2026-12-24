@@ -1476,6 +1476,10 @@
 - **When** it is launched again with `--new-instance` (or `-n`)
 - **Then** a brand-new, independent process starts (it does not activate or hand its arguments to the running instance), so a development build can run alongside the everyday one; any file path given still opens in the new process
 - **And** it leaves the saved windows to the copy that was already running, however long either runs: started without a file it opens an empty window, it brings back none of that copy's windows or unsaved work, and its own windows do not come back later
+- **And given** a separate copy started while no other was running, so that it brought the saved windows back itself
+- **When** the everyday copy is started beside it, with or without a file
+- **Then** the everyday copy brings the saved windows back too, and from then on only its windows are remembered, whichever copy ends first and however it ends
+- **And** unsaved work in either copy is never lost: after a crash of either or both, it comes back at the next start with no other copy running, each edit once
 
 ### 8.7 A force-killed instance never wedges the next launch
 - **Given** the application was terminated without running its shutdown path — force-quit, `kill -9`, or a crash — so any rendezvous state it left behind (a lock, a socket, a registration) was never cleaned up

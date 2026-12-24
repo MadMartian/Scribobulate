@@ -210,7 +210,9 @@ Platform-specific notes that shape the architecture:
   A `--new-instance` process takes no part in reuse. It still asks the same transport
   whether another copy runs, and holds a second name (`<application ID>.separate-copy`; a
   shared lock on macOS) so that the next one finds it. Beside another copy it leaves the
-  saved session to that one (`session::leave_to_running_instance`, TDD 8.5).
+  saved session to that one (`session::leave_to_running_instance`, TDD 8.5). Started
+  alone, it only borrows the session, until an ordinary launch takes it back
+  (`session/lent.rs`, two files in the state directory, the same on every platform).
 - **Dependencies ↔ Distribution (third-party notices)**: the licence notices the
   shipped dependencies require reach the user through one file,
   `THIRD-PARTY-LICENSES.md` at the repository root, which the About dialog names and

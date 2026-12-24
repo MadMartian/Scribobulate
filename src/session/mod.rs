@@ -32,11 +32,13 @@
 //! |---|---|
 //! | [`schema`] | the structs the file serialises to and from, and the SCOPE each value is held at |
 //! | [`migrate`] | reading files written by superseded schema versions |
+//! | [`lent`] | the session while a separate copy holds it, and its return to the everyday copy |
 //! | [`statedir`] | where the state directory is and how it is created, privately |
 //!
 //! What stays HERE is the traffic between them: the read/write entry points, the
 //! parse that decides which shape a file is, and the save freeze.
 
+pub(crate) mod lent;
 mod migrate;
 mod schema;
 mod statedir;
@@ -222,6 +224,7 @@ pub(crate) fn save(session: &Session) {
     if FROZEN.with(|f| f.get()) {
         return;
     }
+    lent::notice_return();
     if is_held_elsewhere() {
         log::info!("session not saved: another instance holds it");
         return;

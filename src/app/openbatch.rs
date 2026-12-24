@@ -118,7 +118,10 @@ pub(super) fn on_open(app: &Application, files: &[gtk::gio::File], hint: &str) {
     let hold = app.hold();
     let app = app.clone();
     let hint = hint.to_owned();
-    if cold_start {
+    // A separate copy that had the saved windows stops remembering them now (TDD 8.5), so
+    // they come back beside the files, and no bare launch is owed them as well.
+    let owes_windows = cold_start && crate::session::lent::take_back();
+    if cold_start && !owes_windows {
         super::coldstart::note_open_cold_start();
     }
     // File ▸ Open is a gesture the user made FROM the active window, so a slow mount must
@@ -133,7 +136,7 @@ pub(super) fn on_open(app: &Application, files: &[gtk::gio::File], hint: &str) {
             docs.push(crate::docio::read_document(f.path().as_deref()).await);
         }
         drop(busy);
-        build_opened_batch(&app, docs, &hint, cold_start).await;
+        build_opened_batch(&app, docs, &hint, cold_start, owes_windows).await;
         report_unmatched(&app, &unmatched);
         #[cfg(test)]
         BATCHES_BUILT.with(|n| n.set(n.get() + 1));
@@ -196,7 +199,13 @@ thread_local! {
 /// Turn already-read documents into windows and tabs. Runs to completion without
 /// yielding to the main loop — see this module's doc comment for why that is the
 /// load-bearing property rather than an implementation detail.
-async fn build_opened_batch(app: &Application, docs: Vec<LoadedDoc>, hint: &str, cold_start: bool) {
+async fn build_opened_batch(
+    app: &Application,
+    docs: Vec<LoadedDoc>,
+    hint: &str,
+    cold_start: bool,
+    owes_windows: bool,
+) {
     // Interactive File ▸ Open (the dialog's response handler passes the
     // "interactive" hint) always targets whichever window is currently
     // active — the user explicitly invoked Open FROM that window, so the
@@ -346,6 +355,13 @@ async fn build_opened_batch(app: &Application, docs: Vec<LoadedDoc>, hint: &str,
     if let Some(window) = &target_window {
         raise_if_forwarded(window, hint, cold_start);
     }
+    if owes_windows {
+        crate::window::restore_session(app).await;
+        // The file that was asked for stays in front of them.
+        if let Some(window) = &target_window {
+            window.present();
+        }
+    }
 
     // Crash recovery before the pump, exactly as the bare-launch path does — a launch
     // carrying a file argument is the MOST likely way a user reopens the document they
@@ -412,6 +428,47 @@ mod gtk_integration_tests {
                 "and retract when the read ends"
             );
             window.destroy();
+        });
+    }
+
+    /// **A file launch that takes the session back from a separate copy brings its windows
+    /// back too (TDD 8.5)**, because that copy no longer remembers them. Their tabs do not
+    /// share the ids that copy files its unsaved work under. Mutations: without
+    /// `owes_windows` only the file opens; without `restore_session`'s `is_lent` branch the
+    /// tab carries the saved id.
+    #[gtktest::test]
+    fn a_file_launch_beside_a_separate_copy_brings_back_the_windows_it_borrowed() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let (saved, asked) = (dir.path().join("saved.md"), dir.path().join("asked.md"));
+            std::fs::write(&saved, "saved\n").unwrap();
+            std::fs::write(&asked, "asked\n").unwrap();
+            let borrowed_id = crate::swapfile::DocId::generate();
+            crate::session::save(&crate::session::Session {
+                windows: vec![crate::session::WindowSession {
+                    tabs: vec![crate::session::TabSession {
+                        path: Some(saved.clone()),
+                        doc_id: Some(borrowed_id.as_str().to_owned()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            let state_dir = crate::session::state_directory().unwrap();
+            let separate_copy = std::fs::File::create(state_dir.join("lent.lock")).unwrap();
+            separate_copy.try_lock().unwrap();
+
+            let app = crate::window::testkit::test_app_suffixed("openbatchlent");
+            let _cold = crate::app::coldstart::force_for_test(true);
+            let built = BATCHES_BUILT.with(std::cell::Cell::get);
+            on_open(&app, &[gtk::gio::File::for_path(&asked)], "");
+            assert!(crate::docio::settle(|| BATCHES_BUILT
+                .with(std::cell::Cell::get)
+                > built));
+            assert!(find_open_tab_for_path(&app, &asked).is_some());
+            let (_, tab) = find_open_tab_for_path(&app, &saved).expect("the saved window");
+            assert_ne!(tab.doc_id(), borrowed_id);
         });
     }
 

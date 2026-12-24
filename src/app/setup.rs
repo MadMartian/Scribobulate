@@ -441,6 +441,8 @@ pub(super) fn bare_launch(
         }
         return;
     }
+    // The windows are restored below whether or not a separate copy had them.
+    crate::session::lent::take_back();
     // Rebuild every window (and its tabs) from the
     // last saved session; fall back to today's single blank window when
     // there is no saved session yet (fresh install, or a corrupt file).

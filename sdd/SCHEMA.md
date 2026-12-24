@@ -366,6 +366,17 @@ table) is read as the even split, `0.5`, logged at `warn`: it costs that window 
 remembered divider, never the session. A number of any magnitude is accepted as read and
 made harmless where it is used (TDD 20.21).
 
+## Session loan files (`lent.lock`, `lent.returned`)
+
+Two empty files beside `session.toml`, there after a separate copy (`--new-instance`) has
+run with no other copy running (TDD 8.5). Neither is deleted when a copy quits;
+both are harmless when left behind.
+
+| File | Meaning |
+|------|---------|
+| `lent.lock` | Exclusively locked, for as long as it runs, by the separate copy that restored the session. Only the lock counts, never that the file exists. |
+| `lent.returned` | Made by the first ordinary launch that finds `lent.lock` locked: the session is its own again, and the separate copy no longer saves it. Removed when a separate copy next takes the lock. |
+
 ## Reading-theme file (`themes.toml`)
 
 A reading theme is data, not code: adding one is a TOML block. Themes are read
