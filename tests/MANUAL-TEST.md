@@ -208,6 +208,12 @@ is indistinguishable from the real one. The same applies to `config.toml` and to
 later `cargo test` run too, so a leftover themes file quietly re-themes the integration
 suite.
 
+⚠️ **Under `scripts/gtk-run.sh` neither row applies**: each run gets empty private config,
+data, state and cache directories (only fonts, icons, MIME types and `fontconfig` settings
+are linked in), and they go when it ends. Put a themes, config or session file into them
+from inside the command (`$XDG_CONFIG_HOME`, `$XDG_STATE_HOME`); one dropped into
+`target/test-config/` is not read.
+
 **Seeding a scratch session — a session file needs a `[[windows]]` table.** Pointing a
 run at a fresh `XDG_STATE_HOME` and writing a one-line
 `$XDG_STATE_HOME/scribobulate/session.toml` to preselect a theme does not work:

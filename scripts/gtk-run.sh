@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Run a command against a THROWAWAY GTK session: a private X display, a private D-Bus, a
-# private runtime and temp directory, criticals fatal, output that cannot wedge a reader,
+# Run a command against a THROWAWAY GTK session: a private X display, a private D-Bus,
+# private runtime, temp, config, data, cache and state directories, criticals fatal, output that cannot wedge a reader,
 # and a wall-clock bound.
 #
 #     scripts/gtk-run.sh <label> <budget-seconds> <command> [args...]
@@ -9,6 +9,7 @@
 # `<label>` names the caller in this script's own verdicts ("integration", "coverage");
 # `<budget-seconds>` is that caller's wedge bound. Exit status is the command's own,
 # except that a timeout is reported as its own verdict and passed through as 124/137.
+# SCRIB_GTK_RUN_SCREEN (e.g. 1600x1000x24) sets the display size; unset, xvfb-run's own.
 #
 # ── WHY THIS IS A SCRIPT AND NOT FOUR WORDS ON A COMMAND LINE ─────────────────────────
 #
@@ -120,7 +121,15 @@ shift 2
 #     rt/    XDG_RUNTIME_DIR. Short on purpose: a socket path is limited to ~108 bytes.
 #     tmp/   TMPDIR, so `xvfb-run`'s directory, test tempdirs and everything else a
 #            killed run would strand in /tmp goes away with the run.
+#     config/ data/ cache/ state/
+#            XDG_{CONFIG,DATA,CACHE,STATE}_HOME, empty apart from what rendering reads:
+#            the caller's `fontconfig` settings, fonts, icons and MIME types, linked.
+#            Without them a run writes the operator's dconf, recent files and caches.
 #     log    note 2's output file.
+#
+# HOME stays the caller's: cargo and rustup live under it. These override anything the
+# caller exported, and `.cargo/config.toml`'s [env] pins too (they are not forced), so a
+# rig that wants its own sets it inside the command: `... env XDG_STATE_HOME=x app`.
 #
 # `xvfb-run` is why `tmp/` matters: it removes its own directory in an EXIT trap, and
 # `sh` runs no EXIT trap when a signal ends it, so every timeout used to leave one.
@@ -229,7 +238,17 @@ trap 'on_signal 129' HUP
 
 exec 9>"$run_dir/lock" && flock -n 9 || exit 2
 : >"$run_dir/armed"
-mkdir -m 700 "$run_dir/rt" "$run_dir/tmp" || exit 2
+mkdir -m 700 "$run_dir"/{rt,tmp,config,data,cache,state} || exit 2
+# Links, so a run sees the same fonts; removing the run directory removes only the link.
+link_real() {
+    [ -e "$1" ] && ln -s "$1" "$2"
+}
+real_config="${XDG_CONFIG_HOME:-${HOME:-}/.config}"
+real_data="${XDG_DATA_HOME:-${HOME:-}/.local/share}"
+link_real "$real_config/fontconfig" "$run_dir/config/fontconfig"
+for shared in fonts icons mime; do
+    link_real "$real_data/$shared" "$run_dir/data/$shared"
+done
 log="$run_dir/log"
 
 # `--kill-after` so a command ignoring SIGTERM still dies rather than becoming the hang
@@ -249,8 +268,10 @@ log="$run_dir/log"
 started=$(date +%s)
 env -u WAYLAND_DISPLAY -u AT_SPI_BUS_ADDRESS \
     XDG_RUNTIME_DIR="$run_dir/rt" TMPDIR="$run_dir/tmp" \
+    XDG_CONFIG_HOME="$run_dir/config" XDG_DATA_HOME="$run_dir/data" \
+    XDG_CACHE_HOME="$run_dir/cache" XDG_STATE_HOME="$run_dir/state" \
     timeout --kill-after=60s "$budget" \
-    xvfb-run -a \
+    xvfb-run -a ${SCRIB_GTK_RUN_SCREEN:+-s "-screen 0 $SCRIB_GTK_RUN_SCREEN"} \
     dbus-run-session -- \
     env G_DEBUG=fatal-criticals "$@" \
     <&0 >"$log" 2>&1 9>&- &
