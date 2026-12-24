@@ -139,6 +139,7 @@ pub(crate) use tabs::badge_tab_label;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use tabs::build_tab_editor;
 pub(crate) use tabs::create_tab_in_window;
+pub(crate) use tabs::drop_background_preview;
 pub(crate) use tabs::start_deferred_prerender_pump;
 pub(crate) use tabs::update_window_title;
 /// Test-only at window level: the tab context menu's own builder reaches it through

@@ -77,9 +77,7 @@ pub(crate) fn re_render_all_windows(app: &Application) {
             // whatever the cascade did to the widget it used to hold. It is also
             // cheaper — nothing is rendered for a tab the user may never open —
             // and the pump below restores the warmth that buys back.
-            st.split.set_preview(None);
-            st.needs_render.set(true);
-            st.chrome().tabs.set_tab_busy(&st.content_box, true);
+            crate::window::drop_background_preview(&st);
         }
         connect_buf_to_copy_action(app_win);
         // The preview buffer (and its heading offsets) was just rebuilt — refresh
