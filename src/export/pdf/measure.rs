@@ -26,8 +26,8 @@ use super::geometry::{
     PT_PER_PX,
 };
 use super::{
-    decode, BlockFill, Laid, LayoutSpec, Line, LineKind, MarkerImage, QuoteRef, BASE_PT,
-    BLOCK_GAP_PT, PANGO_WEIGHT_NORMAL,
+    decode, BlockFill, GutterMarker, Laid, LayoutSpec, Line, LineKind, MarkerImage, MarkerInk,
+    QuoteRef, BASE_PT, BLOCK_GAP_PT, PANGO_WEIGHT_NORMAL,
 };
 use crate::pangospan::{family_with_fallback, MONOSPACE};
 use crate::theme::{CssSafeFontStack, Theme};
@@ -362,7 +362,7 @@ impl Layouter<'_> {
             // site would pass `None`, and positional arguments reading `None` at five of
             // six sites is how the pairing invariant this function exists to hold gets
             // diluted.
-            marker: None,
+            markers: Vec::new(),
             end_marker: None,
             fill: None,
         });
@@ -562,20 +562,21 @@ impl Layouter<'_> {
                 // own width happened to be.
                 let step = self.quote_step_pt();
                 let id = self.next_quote_id();
-                // Depth and root come from the ENCLOSING quote when there is one, so a
-                // nested level knows both how many bars stand to its left and which
+                // The outer levels and the root come from the ENCLOSING quote when there is
+                // one, so a nested level knows every bar to its left and which
                 // outermost quote it belongs to. Clamped exactly as the preview's tag
-                // family is (`tags::MAX_QUOTE_DEPTH`), so the two media agree about what
-                // a pathologically nested document looks like instead of one of them
-                // stepping away forever.
-                let depth = quote
-                    .map_or(1, |q: QuoteRef| q.depth.saturating_add(1))
-                    .min(crate::tags::MAX_QUOTE_DEPTH);
-                let quote = Some(QuoteRef {
-                    indent: self.indent_on_page(indent + step),
-                    depth,
-                    root: quote.map_or(id, |q: QuoteRef| q.root),
+                // family is (`tags::MAX_QUOTE_DEPTH`): a level deeper than that draws no bar
+                // of its own.
+                let mut within = quote.unwrap_or(QuoteRef {
+                    columns: Default::default(),
+                    depth: 0,
+                    root: id,
                 });
+                if let Some(column) = within.columns.get_mut(usize::from(within.depth)) {
+                    *column = self.indent_on_page(indent + step);
+                    within.depth += 1;
+                }
+                let quote = Some(within);
                 for b in inner {
                     self.block(b, doc, indent + step, quote, list_depth);
                 }
@@ -820,6 +821,7 @@ impl Layouter<'_> {
         quote: Option<QuoteRef>,
         list_depth: u32,
     ) {
+        let row_height = pango_to_pt(self.marker_layout("0").extents().1.height());
         for (n, item) in items.iter().enumerate() {
             // A sprite marker is a PICTURE, so unlike a glyph or a numeral it cannot ride
             // inside the item's own text run: it is drawn in the gutter beside the first
@@ -855,91 +857,140 @@ impl Layouter<'_> {
             // nested list — ordinary Markdown, reachable and untested — decoded its
             // sprite, discarded it, and rendered with NO marker at all, glyph or picture.
             let first_line = self.lines.len();
-            let leads_with_text = matches!(
-                item.blocks.first(),
-                Some(Block::Paragraph(_) | Block::Heading { .. })
-            );
-            // A glyph or numeral is TEXT and can only ride a text run. Where the item
-            // does not begin with one, it gets a line of its own kept with the block
-            // under it, rather than vanishing — the drawn gutter marks every item
-            // whatever its first block is, and the page must agree.
-            if !leads_with_text && !marker.is_empty() {
-                self.paragraph(
-                    &marker,
-                    ParagraphSpec {
-                        family: None,
-                        space_above: px_to_pt(self.theme.metrics.list_item_gap),
-                        space_below: 0.0,
-                        size_pt: BASE_PT,
-                        weight: PANGO_WEIGHT_NORMAL,
-                        indent: item_indent,
-                        quote,
-                        keep_with_next: true,
-                        right_inset: 0.0,
-                    },
-                );
-            }
-            for (i, block) in item.blocks.iter().enumerate() {
-                // The marker joins the item's FIRST line; everything after it hangs at
-                // the item's own indent.
-                if i == 0 {
-                    if let Block::Paragraph(inlines) | Block::Heading { inlines, .. } = block {
-                        // The marker arrives as MARKUP, already escaped for this
-                        // grammar by the projection that knows it — so it is spliced in
-                        // rather than run through `escape_pango` a second time, which
-                        // would put a literal `&amp;` on the page for a themed glyph.
-                        let markup = format!(
-                            "{marker}{}",
-                            inline_markup(
-                                inlines,
-                                doc,
-                                self.theme,
-                                self.inks(None, quote.as_ref())
-                            )
-                        );
-                        self.paragraph(
-                            &markup,
-                            ParagraphSpec {
-                                family: None,
-                                // The theme's own space between list items (TDD 18.26),
-                                // converted from design-time pixels. It was the flat
-                                // `BLOCK_GAP_PT`, so `list_item_gap` reached the preview
-                                // and the HTML sink and expressed nothing here — a
-                                // literal styling value in a sink, which TDD 25.9 calls
-                                // a defect outright.
-                                space_above: px_to_pt(self.theme.metrics.list_item_gap),
-                                space_below: 0.0,
-                                size_pt: BASE_PT,
-                                weight: PANGO_WEIGHT_NORMAL,
-                                indent: item_indent,
-                                quote,
-                                keep_with_next: false,
-                                right_inset: 0.0,
-                            },
-                        );
-                        continue;
-                    }
+            // Prose carries its glyph or numeral as TEXT, in its own run. Whatever else an
+            // item begins with has no run for it, so the marker is a drawing of its own
+            // beside the first line, and what it stands beside is set in by its width, where
+            // the prose of the items around it begins too. A list needs no setting in: its
+            // own step is the room.
+            let mut blocks = item.blocks.as_slice();
+            let mut beside = None;
+            match blocks.split_first() {
+                Some((Block::Paragraph(inlines), rest))
+                    if !inlines.iter().any(super::decide::contains_image) =>
+                {
+                    self.item_paragraph(&marker, inlines, doc, item_indent, quote);
+                    blocks = rest;
                 }
+                Some((first, rest)) if !marker.is_empty() => {
+                    let layout = self.marker_layout(&marker);
+                    let width = pango_to_pt(layout.extents().1.width());
+                    let (x, set_in) = match first {
+                        Block::List { .. } => {
+                            let step = px_to_pt(self.theme.metrics.list_step);
+                            (item_indent + (step - width).min(0.0), 0.0)
+                        }
+                        _ => (item_indent, width),
+                    };
+                    self.block(first, doc, item_indent + set_in, quote, list_depth);
+                    beside = Some(GutterMarker {
+                        ink: MarkerInk::Text(layout),
+                        x: self.indent_on_page(x),
+                        quoted: quote.is_some(),
+                    });
+                    blocks = rest;
+                }
+                _ => {}
+            }
+            for block in blocks {
                 self.block(block, doc, item_indent, quote, list_depth);
             }
+            let Some(line) = self.lines.get_mut(first_line) else {
+                // Nothing of the item reached the page, so its glyph or numeral is all there
+                // is of it.
+                if !marker.is_empty() {
+                    self.item_paragraph(&marker, &[], doc, item_indent, quote);
+                }
+                continue;
+            };
             // Attach the sprite to the FIRST line the item produced — whatever produced
             // it, which is the half that was inside the block-kind guard. An item that
             // produced no line at all (an empty item) has nothing to hang it on and
             // simply gets no marker.
-            if let (Some((surface, nw, nh)), Some(line)) =
-                (sprite.take(), self.lines.get_mut(first_line))
-            {
+            if let Some((surface, nw, nh)) = sprite.take() {
                 // A square at the row's own height, so the marker tracks the text size
                 // with no metric of its own — the same relationship the drawn gutter's
-                // marker box has to its row.
-                let size = line.height.max(1.0);
-                line.marker = Some(MarkerImage {
-                    surface,
-                    natural: (nw, nh),
-                    size,
+                // marker box has to its row. The row is one of prose at most: a table's
+                // or a picture's height is no size for a marker.
+                let size = line.height.clamp(1.0, row_height);
+                // Half the marker's own side as the gap to the text: derived from the thing
+                // being drawn rather than stated, so it tracks the row height at any page
+                // size and adds no literal to a file POLICY forbids them in.
+                let gap = size / 2.0;
+                beside = Some(GutterMarker {
+                    ink: MarkerInk::Image(MarkerImage {
+                        surface,
+                        natural: (nw, nh),
+                        size,
+                    }),
+                    x: item_indent - size - gap,
+                    quoted: quote.is_some(),
                 });
             }
+            // Before those of the items inside this one, as they are read.
+            if let Some(marker) = beside {
+                line.markers.insert(0, marker);
+                // A horizontal rule is thinner than the marker beside it.
+                line.height = line.height.max(row_height);
+                let height = line.height;
+                // The theme's own space between list items (TDD 18.26), whatever the item
+                // begins with; a heading asks for more.
+                if let Some(fragment) = self.fragments.get_mut(first_line) {
+                    fragment.height = height;
+                    fragment.space_before = fragment
+                        .space_before
+                        .max(px_to_pt(self.theme.metrics.list_item_gap));
+                }
+            }
         }
+    }
+
+    /// A list marker as one line of its own.
+    fn marker_layout(&self, marker: &str) -> pango::Layout {
+        self.layout_of(
+            marker,
+            LayoutSpec {
+                width_pt: None,
+                size_pt: BASE_PT,
+                weight: PANGO_WEIGHT_NORMAL,
+                family: None,
+                align: pango::Alignment::Left,
+            },
+        )
+    }
+
+    /// The prose a list item begins with, `marker` at its head.
+    ///
+    /// The marker arrives as MARKUP, already escaped for this grammar by the projection that
+    /// knows it — so it is spliced in rather than run through `escape_pango` a second time,
+    /// which would put a literal `&amp;` on the page for a themed glyph.
+    fn item_paragraph(
+        &mut self,
+        marker: &str,
+        inlines: &[Inline],
+        doc: &ExportDoc,
+        indent: f64,
+        quote: Option<QuoteRef>,
+    ) {
+        let inks = self.inks(None, quote.as_ref());
+        let text = inline_markup(inlines, doc, self.theme, inks);
+        self.paragraph(
+            &format!("{marker}{text}"),
+            ParagraphSpec {
+                family: None,
+                // The theme's own space between list items (TDD 18.26), converted from
+                // design-time pixels. It was the flat `BLOCK_GAP_PT`, so `list_item_gap`
+                // reached the preview and the HTML sink and expressed nothing here — a
+                // literal styling value in a sink, which TDD 25.9 calls a defect outright.
+                space_above: px_to_pt(self.theme.metrics.list_item_gap),
+                space_below: 0.0,
+                size_pt: BASE_PT,
+                weight: PANGO_WEIGHT_NORMAL,
+                indent,
+                quote,
+                keep_with_next: false,
+                right_inset: 0.0,
+            },
+        );
     }
 }
 

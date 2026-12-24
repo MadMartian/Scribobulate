@@ -135,6 +135,9 @@ fn register_view_mode_action(window: &ApplicationWindow) {
             // Read source text AFTER the flush so the preview reflects edits.
             let md = st.source().clone();
 
+            // Read before the switch below resets it (TDD 7.33).
+            let worked_in = st.chrome().focused_pane.get();
+
             // Capture the reading position BEFORE the swap (content_box still shows
             // the old content) so it can be carried onto the new view. A DOCUMENT
             // position, not a scroll fraction: the two panes have different content
@@ -205,13 +208,6 @@ fn register_view_mode_action(window: &ApplicationWindow) {
             // Carry the reading position across the mode switch.
             apply_content_reading_position(&window, new_mode, old_pos, PreviewState::Warm);
 
-            // Put keyboard focus in the editor when it becomes visible so vertical
-            // navigation (PageUp/PageDown, arrows) operates on it — in split mode
-            // focus otherwise stayed off the editor and those keys did nothing.
-            if new_mode.is_editor_visible() {
-                st.editor.grab_focus();
-            }
-
             // Leaving edit/split flushed in-buffer edits to source (D7), so the
             // outline may differ from what it showed in the old mode; rebuild it.
             refresh_outline(&window);
@@ -229,6 +225,15 @@ fn register_view_mode_action(window: &ApplicationWindow) {
             // replaced by the mode switch above; wire_scroll_spy is idempotent and
             // a no-op in edit mode).
             wire_scroll_spy(&window);
+            // Last, so nothing above can move it again: the keyboard goes to the document,
+            // wherever it was (TDD 7.31). A mode change starts the split on the editor
+            // (`apply_mode_action_state` resets the pane last worked in); putting the
+            // current mode on again, as an explicit reload does, keeps the pane.
+            if new_mode == old_mode {
+                super::panefocus::focus_rebuilt_pane(&window, &st, worked_in);
+            } else {
+                super::panefocus::focus_shown_pane(&window, &st);
+            }
         }
     ));
     window.add_action(&view_mode_action);
@@ -267,20 +272,10 @@ fn register_sidebar_actions(
     // Revealing a pane also focuses its list — see `sidebar::focus_list_deferred` for
     // why that belongs on the toggle and not in the shared reconcile.
     register_bool_action(window, "outline", outline_initial, |window, on| {
-        reconcile_sidebar_visibility(window);
-        if on {
-            if let Some(st) = state(window) {
-                super::sidebar::focus_list_deferred(&st.chrome().outline_scroller);
-            }
-        }
+        on_section_toggled(window, on, "win.outline", |ch| &ch.outline_scroller);
     });
     register_bool_action(window, "annotations", annotations_initial, |window, on| {
-        reconcile_sidebar_visibility(window);
-        if on {
-            if let Some(st) = state(window) {
-                super::sidebar::focus_list_deferred(&st.chrome().annotations_scroller);
-            }
-        }
+        on_section_toggled(window, on, "win.annotations", |ch| &ch.annotations_scroller);
     });
     // Seed the three visibilities directly (no typed state yet — see the doc above).
     sidebar.outline_section.set_visible(outline_initial);
@@ -318,6 +313,37 @@ fn register_sidebar_actions(
 
     // ── win.filter-outline / win.filter-annotations — the sidebar filters ────
     super::sidebarfilter::register_filter_actions(window);
+}
+
+/// A sidebar section was shown or hidden by `action`: reconcile the sidebar, then place
+/// the keyboard. Shown, it goes to the section's list (`sidebar::focus_list_deferred`).
+/// Hidden, it goes back to the document (TDD 7.32) if the section held it — the list, the
+/// filter box, the section's own × — or if the toolbar button just clicked to hide it
+/// does; focus anywhere else is left alone.
+fn on_section_toggled(
+    window: &ApplicationWindow,
+    on: bool,
+    action: &str,
+    list: impl Fn(&winstate::WindowChrome) -> &gtk::ScrolledWindow,
+) {
+    let Some(st) = state(window) else {
+        reconcile_sidebar_visibility(window);
+        return;
+    };
+    let ch = st.chrome();
+    // Read before the hide: GTK moves the focus off a hidden widget on its own.
+    let in_section = list(&ch)
+        .parent()
+        .is_some_and(|section| super::panefocus::focus_is_within(window, &section));
+    let on_toggle = GtkWindowExt::focus(window)
+        .and_downcast::<gtk::ToggleButton>()
+        .is_some_and(|b| b.action_name().as_deref() == Some(action));
+    reconcile_sidebar_visibility(window);
+    if on {
+        super::sidebar::focus_list_deferred(list(&ch));
+    } else if in_section || on_toggle {
+        super::panefocus::focus_shown_pane(window, &st);
+    }
 }
 
 /// View-chrome visibility toggles seeded from `vis`: `win.show-statusbar` and

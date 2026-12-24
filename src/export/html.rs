@@ -1058,7 +1058,36 @@ fn list_marker_css(t: &Theme) -> String {
     // sprite/glyph emission had to be applied twice or the ordered marker silently
     // diverged from every other marker in the sheet.
     emit_marker_rule(&mut css, "ol li", t.marker_decor(MarkerKind::Ordered, 1));
+    if !css.is_empty() {
+        css.push_str(TASK_ITEM_UNMARKED);
+    }
     css
+}
+
+/// The most digits a list's own indent holds, with the full stop and space after them.
+const DIGITS_IN_INDENT: u32 = 2;
+
+/// The room for a number's full stop and space, in digit widths: about half a digit each, but
+/// in a fixed-width face, where what is over goes into the space left of the list.
+const NUMBER_TAIL_CH: u32 = 1;
+
+/// The `style` attribute that indents a numbered list by the width of `widest`, its last
+/// number; empty where the list's own indent holds it, or where the theme's own marker
+/// stands in for the numbers.
+///
+/// On the list itself rather than in the sheet: only this list's numbers need it. A `ch` is
+/// the width of a digit in the list's own face and size.
+fn number_room_attr(t: &Theme, widest: u64) -> String {
+    let digits = widest.checked_ilog10().map_or(1, |tens| tens + 1);
+    let own = t.marker_decor(MarkerKind::Ordered, 1);
+    if digits <= DIGITS_IN_INDENT || own.sprite.is_some() || own.glyph.is_some() {
+        return String::new();
+    }
+    format!(
+        " style=\"padding-left: max({}px, {}ch)\"",
+        t.metrics.list_step,
+        digits + NUMBER_TAIL_CH
+    )
 }
 
 /// The item selector for each of the bullet's nesting-depth tiers (TDD 18.26).
@@ -1073,6 +1102,14 @@ fn list_marker_css(t: &Theme) -> String {
 /// the same reason — an `ol > li` sitting inside a `ul` is a numeral, not a bullet.
 const BULLET_TIER_SELECTORS: [&str; crate::theme::BULLET_TIERS] =
     ["ul > li", "li ul > li", "li li ul > li"];
+
+/// Takes a themed list marker away from a task item, whose own box is its sole marker (TDD
+/// 2.4). The sheet's `list-style: none` does not: a `::marker` with a `content` is drawn all
+/// the same, and a sprite is the item's background, with padding to make room for it. The
+/// class outranks [`BULLET_TIER_SELECTORS`] at every depth.
+const TASK_ITEM_UNMARKED: &str = "li.task-list-item { background: none; padding-left: 0; }
+li.task-list-item::marker { content: none; }
+";
 
 /// The gap, in px, between a sprite marker's right edge and the item's text.
 ///
@@ -1381,6 +1418,19 @@ mod html_sink_tests {
         (palette, theme)
     }
 
+    /// The page states a numbered list's first number and lets the browser count (TDD 2.4c).
+    #[test]
+    fn a_numbered_list_states_the_number_it_starts_at() {
+        for (md, want) in [
+            ("100. a\n101. b\n", "<ol start=\"100\""),
+            ("> 0. a\n", "<ol start=\"0\""),
+            ("1. a\n", "<ol>"),
+        ] {
+            let html = html_of(md);
+            assert!(html.contains(want), "{md:?}: {html}");
+        }
+    }
+
     /// **A translucent theme key keeps its alpha in the exported sheet.**
     ///
     /// `mark_bg` and `annotation_hl_color` are washes — both shipped defaults are
@@ -1608,6 +1658,98 @@ mod html_sink_tests {
         render(&d, &palette, &theme)
     }
 
+    /// A task item shows its box and no bullet or number beside it (TDD 2.4), whatever a
+    /// theme states for the list's own markers.
+    #[test]
+    fn a_task_item_is_kept_clear_of_a_themes_own_list_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dot.png");
+        std::fs::write(&path, ONE_PIXEL_PNG).unwrap();
+        let mut themes = crate::theme::Themes::builtin();
+        themes.merge_over_for_test("[themes.numbered]\nlist_ordered_glyph = \"$\"\n");
+        let mut looks: Vec<Theme> = themes
+            .chooser_list()
+            .iter()
+            .map(|entry| themes.resolve(&entry.id))
+            .collect();
+        let mut sprited = themes.resolve("system");
+        sprited.sprites.list_bullet[0] = Some(crate::sprite::SpriteRef::File(path));
+        looks.push(sprited);
+        let mut marked = 0;
+        for theme in looks {
+            let css = super::stylesheet(&style().0, &theme, &super::SpriteUris::default());
+            if css.contains("li::marker { content:") || css.contains("> li { list-style: none;") {
+                marked += 1;
+                assert!(
+                    css.contains("li.task-list-item::marker { content: none; }"),
+                    "{css}"
+                );
+                assert!(
+                    css.contains("li.task-list-item { background: none; padding-left: 0; }"),
+                    "{css}"
+                );
+            }
+        }
+        // Three bundled themes, the numbered one and the sprited one.
+        assert!(marked >= 5, "only {marked} themes state a marker");
+    }
+
+    /// A task's box and its text share a line, whatever else the item holds (TDD 2.4f).
+    #[test]
+    fn a_tasks_text_stands_beside_its_box_whatever_follows_it() {
+        let boxed = "<input type=\"checkbox\" disabled> ";
+        for (md, want) in [
+            ("- [ ] a\n", format!("{boxed}a</li>")),
+            ("- [ ] a\n  - b\n", format!("<p>{boxed}a</p>\n<ul>\n<li>b")),
+            (
+                "- [ ] a\n\n  b\n",
+                format!("<p>{boxed}a</p>\n<p>b</p>\n</li>"),
+            ),
+            (
+                "1. [ ] a\n   ```\n   b\n   ```\n",
+                format!("<p>{boxed}a</p>\n<pre>"),
+            ),
+        ] {
+            let out = html_of(md);
+            assert!(out.contains(&want), "{md:?} gives no {want:?}:\n{out}");
+        }
+    }
+
+    /// A list whose numbers are too wide for the indent is indented by their width; any
+    /// other list stands where it did, and so does one whose theme draws no numbers.
+    #[test]
+    fn a_list_makes_room_for_its_widest_number() {
+        for (md, want) in [
+            ("1. a\n", "<ol>"),
+            ("98. a\n99. b\n", "<ol start=\"98\">"),
+            (
+                "99. a\n100. b\n",
+                "<ol start=\"99\" style=\"padding-left: max(28px, 4ch)\">",
+            ),
+            (
+                "> 2024. a\n",
+                "<ol start=\"2024\" style=\"padding-left: max(28px, 5ch)\">",
+            ),
+            (
+                "123456789. a\n",
+                "<ol start=\"123456789\" style=\"padding-left: max(28px, 10ch)\">",
+            ),
+            // A task shows its box and no number.
+            (
+                "99. a\n100. [ ] b\n",
+                "<ol start=\"99\" class=\"task-list\">",
+            ),
+        ] {
+            let out = html_of(md);
+            assert!(out.contains(want), "{md:?} gives no {want:?}:\n{out}");
+        }
+        let mut themes = crate::theme::Themes::builtin();
+        themes.merge_over_for_test("[themes.numbered]\nlist_ordered_glyph = \"$\"\n");
+        let d = doc::build("2024. a\n", &RenderOptions::default());
+        let out = render(&d, &style().0, &themes.resolve("numbered"));
+        assert!(out.contains("<ol start=\"2024\">"), "{out}");
+    }
+
     /// **A plain item inside a task list keeps its marker** (TDD 25.3 parity).
     ///
     /// The defect this pins had NO on-screen symptom: the preview draws markers per
@@ -1636,7 +1778,7 @@ mod html_sink_tests {
 
         // And the rule that hides a marker is scoped to the ITEM, never the list.
         assert!(
-            out.contains("li.task-list-item { list-style: none; }"),
+            out.contains("li.task-list-item { list-style: none;"),
             "the suppression must be per item:\n{out}"
         );
         assert!(
@@ -1823,7 +1965,9 @@ mod html_sink_tests {
     fn a_task_item_with_a_nested_list_exports_its_checkbox() {
         let out = html_of("- [x] outer\n  - inner\n");
         assert!(
-            out.contains("<li class=\"task-list-item\"><input type=\"checkbox\" checked disabled>"),
+            out.contains(
+                "<li class=\"task-list-item\">\n<p><input type=\"checkbox\" checked disabled> outer"
+            ),
             "{out}"
         );
     }

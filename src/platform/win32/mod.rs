@@ -25,6 +25,8 @@
 //! | [`crash`] | Windows has **no POSIX signals**: a native crash is an unhandled SEH exception or a CRT `abort()`, and without this only Windows Error Reporting sees it. |
 //! | [`process`] | Windows has no `/proc` and no `proc_pidpath`, so crash recovery cannot otherwise tell whether a snapshot's owner is still running. |
 //! | [`folder_identity`] | GIO's Win32 file monitor is bound to the folder it opened, not to its path, so a folder deleted or moved away and recreated leaves live reload watching nothing. |
+//! | [`foreground`] | Windows gives the right to come to the front to the process Explorer **started**, which is the second launch that forwards the file and exits, and neither GTK nor GIO passes it on; so the file loaded into a window that stayed behind Explorer. |
+//! | [`handoff`] | GLib's session bus on Windows ends three seconds after its last client, and a launch landing in that instant became an unreachable primary with no error; and a launch whose running instance is frozen exited without opening its file. |
 //! | [`unc_monitor`] | GIO's Win32 file monitor spells a UNC folder in a form `CreateFileW` refuses, and returns a monitor that never fires, so a document opened from a share would never live-reload. |
 //! | [`device_name`] | Whether a filename names a device **depends on the Windows release** (Windows 10 reserves `nul.md`; newer releases reportedly do not), so only Windows can say which names are devices on the host it is running on. |
 //! | [`script_fallback`] | Pango's Win32 font map falls back only through its own alias table, whose generic families name no Korean face a stock Windows installs, so the PDF export drew Hangul as tofu where the preview did not; and Segoe UI's table reaches MS UI Gothic's bitmap `▶` (a speck) before any symbol face, so a themed disclosure glyph drew as one; and `serif`'s table takes a combining mark its lead face Georgia lacks to MS Gothic in a run of its own, so `n` + U+0303 drew its tilde detached. |
@@ -55,7 +57,9 @@ pub(crate) mod console;
 pub(crate) mod crash;
 pub(crate) mod device_name;
 pub(crate) mod folder_identity;
+pub(crate) mod foreground;
 pub(crate) mod frame;
+pub(crate) mod handoff;
 pub(crate) mod privacy;
 pub(crate) mod process;
 pub(crate) mod reduced_motion;

@@ -278,6 +278,13 @@
 - **And** a **sprite-tiled** bar (18.28) tiles per level, each keeping the document-anchored phase, so the levels cannot drift against one another while scrolling
 - **And** a **single-level** quote is byte-identical to before this rubric existed
 
+### 2.11c A quote in a list item has its bar beside its own text
+- **Given** a blockquote inside a list item, at any depth of either, including one list or quote between two others
+- **When** it is rendered at any zoom, and separately exported to HTML and PDF
+- **Then** each quote's accent bar stands one quote step left of that quote's own text, right of the bullet, number or task box of the item it is in, and never at the page's margin
+- **And** where a list lies between two quotes, the outer bar stays beside the outer quote's text and the inner bar stands beside the inner quote's
+- **And** a panel the theme draws behind the quote (18.29) begins at the outermost quote's bar, as does a heading's or a section's band inside that quote, and a quoted code block's card (18.62) begins at the quoted text
+
 ### 2.10 Block separation after tables
 - **Given** a Markdown table followed immediately by a heading or paragraph
 - **When** it is rendered
@@ -319,7 +326,7 @@
 - **Then** the marker sits alone in a left **gutter** (drawn, not buffer text) and **every** line of the item's text — the first line, every soft wrap, and every hard-broken source line — left-justifies to the item's uniform content margin, never re-outdenting to the marker column or left of it (every content line carries the same `left_margin` with `indent=0`, so no line can outdent — GTK4Rs/AP-95)
 - **And** a **loose** item — paragraphs separated by a blank line — renders its later paragraphs at that same content margin too, not outdented (fixed by the uniform margin; the former per-line-style-cache outdent is gone)
 - **And** a gap separates adjacent items (spacing appears **between** items, not within an item — the item's first line opens the gap above, whatever the item before it ends with, a closed disclosure included), applied identically to bulleted, ordered, and task lists
-- **And** an item inside a **container** — a blockquote, or an enclosing list item — indents relative to *that container's* content margin, **marker included**: a quoted list sits wholly inside the quote (never crossing to or left of the quote's accent bar, and never lopsided — indented on one side only), and each nesting level steps in by exactly one level's worth from the level above it, no more (POLICY Document Rendering CAM row 2; GTK4Rs/AP-96)
+- **And** an item inside a **container** — a blockquote, or an enclosing list item — indents relative to *that container's* content margin, **marker included**: a quoted list sits wholly inside the quote, the innermost one where quotes nest (never crossing to or left of the quote's accent bar, and never lopsided — indented on one side only), and each nesting level steps in by exactly one level's worth from the level above it, no more (POLICY Document Rendering CAM row 2; GTK4Rs/AP-96)
 - **And** the **marker itself** (bullet dot, ordered number, or task checkbox) stays **top-aligned on the item's first visual line** — level with the first line of the item's text — no matter how many lines the item wraps to, and never drifts toward the vertical middle of a multi-line item; a single-line item is unaffected (the gutter clamps the item's whole-logical-line height, which spans every soft-wrapped display row, down to its first display row before centering the marker — GTK4Rs/AP-145)
 
 ### 2.4b Empty list items draw no marker
@@ -327,6 +334,37 @@
 - **When** it is rendered
 - **Then** the gutter draws **nothing** for that item — no bullet dot, no number, and **no checkbox** — because a marker renders only when the item has text/content; a content-less checkbox is not a special case (the renderer records no gutter marker for an item that produced no buffer content)
 - **And** empty items interleaved with content items suppress only themselves: the content items keep their markers, kinds, and order (an ordered list's counter still advances across a skipped empty item), and copy of the empty item's source (`- [ ]`) is unaffected
+
+### 2.4c A numbered list counts from its own first number
+- **Given** a numbered list whose first item is written with any number, not only 1
+- **When** it is rendered or exported
+- **Then** the first item shows that number and each later item shows one more than the item before it, whatever number the source gives the later items (as CommonMark counts)
+- **And** each list counts by itself: a list nested in an item neither takes nor changes the outer list's count
+
+### 2.4d A number too wide for the gutter is drawn smaller
+- **Given** a numbered list whose number is too wide for the space left of the item's text
+- **When** it is rendered
+- **Then** the number is shown whole, at a smaller size on the same baseline: it is not cut by the pane's edge, does not cross the bar of a quote around the list, and does not move the item's text
+- **And** a number that fits is drawn at the size of the item's text
+
+### 2.4e A number keeps the mark written after it
+- **Given** a numbered list written with either of the two marks Markdown allows after a number, `1.` or `1)`
+- **When** it is rendered in the preview
+- **Then** each number is followed by the mark the author wrote (an exported page numbers its lists `1.` throughout: HTML has no way to state the other)
+
+### 2.4f A marker stands on the first line of whatever its item begins with
+- **Given** a list item that begins with something other than plain text: a quote, a code block, a heading, a list of its own, a table, a picture or a collapsible section, at any depth
+- **When** it is rendered or exported
+- **Then** the item's bullet, number or task box stands level with the first line of that content, never alone on a line above it; an item that begins with a list shows both markers on that line
+- **And** beside a heading it stands on the heading's baseline
+- **And** two such items in a row keep the space between items clear, so two quotes that begin two items are two quotes and not one
+- **And** a heading that begins an item is exported to PDF as a heading, and a picture as the picture
+
+### 2.4g An exported web page gives a wide number the room it needs
+- **Given** a numbered list whose widest number has three digits or more
+- **When** it is exported to HTML and opened in a browser
+- **Then** every number is shown whole at the size of the item's text, clear of the bar of a quote around the list and of the page's edge, however many digits it has; the list's text begins further right to make that room
+- **And** a list whose numbers have one or two digits, a list of bullets or tasks, and a list under a theme that draws its own marker in place of numbers begin where they do without this
 
 ### 2.5 Inline images
 - **Given** a document referencing an image by a path relative to the document's folder (e.g. `![](logo.png)` or `![](img/logo.png)`)
@@ -446,7 +484,7 @@
 - **Given** a document containing a raw-HTML `<details>` element with a `<summary>`
 - **When** it is rendered
 - **Then** the summary shows as a single line carrying a disclosure indicator, its body is **not** shown, and none of the raw HTML appears as literal text
-- **And** the collapsed line shows a short **preview of the body's opening text ending in an ellipsis**, in a dimmed secondary colour taken from the active reading theme — so a collapsed block still hints at what it contains rather than hiding it entirely
+- **And** the collapsed line shows a short **preview of the body's opening text ending in an ellipsis**, in a dimmed secondary colour taken from the active reading theme — so a collapsed block still hints at what it contains rather than hiding it entirely. The ellipsis takes the place of a full stop or space it would follow, so the two never read as four dots
 - **And** the preview never alters the document's copyable source: copying the collapsed block yields its Markdown, with no preview text or ellipsis introduced
 
 ### 2.26a Activating a summary toggles its body
@@ -748,6 +786,14 @@
 - **Given** a document positioned partway down — scrolled in preview, or with the caret in a lower section in edit/split — with the outline highlighting that section, filtered or not
 - **When** the file reloads because another process changed it
 - **Then** the reading pane returns to the same place, the caret (edit/split) stays where the reader put it, and the outline's highlight ends on the same section — never the top entry, and never the previous section
+
+### 3.2b A reload the reader asks for keeps their place too
+- **Given** a document positioned partway down in any view mode — in Side by Side, scrolled in either pane — with the caret anywhere, on screen or not
+- **When** the reader reloads it (File ▸ Reload, the toolbar button, the conflict prompt's Reload), whether the file is unchanged, changed, or replaces unsaved edits
+- **Then** the shown panes stay approximately where they were and, where the editor is shown, the caret stays on its line
+- **And** the keyboard is in the document (7.33)
+- **And** a reload the reader did not ask for (3.1) leaves the keyboard where it was: in the page when the page had it, elsewhere when it was elsewhere
+- **And** after either, Page Down pages the pane that has the keyboard, the preview of a split included
 
 ### 3.3 Rapid successive external edits
 - **Given** an external agent writes the file many times in quick succession
@@ -1312,6 +1358,27 @@
 - **Then** the window leaves full screen and returns to the size it had before, and choosing it again puts the window back in full screen
 - **And** the View menu shows whether the window is in full screen at that moment, whichever way it entered or left, and holds no second full-screen item beside it
 
+### 7.31 Changing the view mode gives the keyboard to the document
+- **Given** a document in any view mode, and the keyboard focus anywhere in its window (the document, the find or replace field, a sidebar's list or filter box, a toolbar button) or nowhere
+- **When** the user changes to another view mode by shortcut, toolbar button or View menu, whether or not that pane has been shown before
+- **Then** the document has the keyboard, so the paging and arrow keys act on it without a click: the pane shown, or the editor on entering a split
+- **And** giving it the keyboard moves neither the caret nor the reading position (7.5)
+
+### 7.32 Hiding a sidebar section gives the keyboard back to the document
+- **Given** the outline or the annotations list is shown, and the keyboard is in it (its list, its filter box, its × button)
+- **When** the user hides it by any means
+- **Then** the document has the keyboard, never the sidebar's divider: Page Down pages the document
+- **And** hiding it with its toolbar button does the same wherever the keyboard was
+- **And** hiding it by shortcut while the keyboard is elsewhere (the document, the find field) leaves the keyboard there
+
+### 7.33 A new window, and a reload, leave the keyboard in the document
+- **Given** the application is started with a file, with none, or on a restored session of several windows and tabs, or a further window opens (a file opened into its own window, New Window, Move Tab to New Window)
+- **When** the window appears
+- **Then** its document has the keyboard, in the pane its view mode shows (the editor in a split), so Page Down works before the first click; never a toolbar button
+- **And** this neither scrolls the document nor brings a window to the front, and a control the user takes afterwards keeps the keyboard
+- **And when** the user reloads the document explicitly in a split
+- **Then** the keyboard stays with the pane last worked in, the editor or the preview
+
 ## 8. Single-instance lifecycle
 
 > One process, many windows. Launching the app repeatedly must not spawn
@@ -1438,6 +1505,11 @@
 - **Given** a launch naming a file pattern (`*`, `?` or `[...]`) that names no existing file — on Linux and macOS because the pattern matched nothing (bash passes it through), on Windows because its shells never expand
 - **When** the app starts, or a running instance receives the launch
 - **Then** the pattern opens every file it matches, sorted, in one window; a pattern that matches nothing opens no tab, and the window the launch opens or brings forward says `No files match <pattern>` — a launch naming only such patterns opens the window a launch naming nothing would, and a notice too long for the window shortens in the middle with "…" while the status bar keeps it whole; a file that exists under a name with those characters still opens as itself, and a missing name without them is still a new document
+
+### 8.19 A file asked for while the application is in front opens at once
+- **Given** Scribobulate is the application in front, and idle
+- **When** another program or a script asks the system to open a document in it
+- **Then** the document appears without waiting for any input, focus change or timer
 
 ## 9. Menu bar, toolbar, and actions
 
@@ -2205,7 +2277,9 @@
 - **Given** a document with a collapsed disclosure whose body contains the search term
 - **When** the user searches for that term
 - **Then** the disclosure containing the match expands, and the match is scrolled to and highlighted like any other — a match is never reported at a location the user cannot see
+- **And** the page ends with the match at its top edge however long the opened document takes to measure, a match in a table with its own row there; a reader who scrolls meanwhile keeps the place they scrolled to
 - **And** the match **counter counts it before it is reached**: what a document contains is not what the viewport shows, and reporting "No matches" for text plainly in the document is the failure 11.8 already names as worse than not acting
+- **And** the count is the **same closed as open**: it includes exactly the text that opening the disclosure shows, literal text sharing a line with the disclosure's tags and the labels of nested disclosures among it, and nothing the page never shows, such as an image's alternative text
 - **And** stepping in either direction visits every match in reading order, the summary's own before the body's and every one in the body, whether the disclosure was open or closed when the step reached it
 - **And** a match inside a disclosure nested in another collapsed disclosure is reached by the same single step — expanding the outer block reveals only the inner block's summary, so one gesture opens as many levels as stand in the way
 
@@ -2422,7 +2496,7 @@
 
 ### 12.16 The outline highlights the right section immediately, without a nudge
 - **Given** a document positioned at a lower section N (not the first) — scrolled there in preview mode, or with the caret in section N in edit/split mode
-- **When** that view is shown with its position preserved but no further scroll or caret move occurs — on entering the mode, switching to the tab, or after moving the tab to another window
+- **When** that view is shown with its position preserved but no further scroll or caret move occurs — on entering the mode, switching to the tab, changing the theme, or after moving the tab to another window
 - **Then** the outline immediately highlights the row for section N — the top-of-viewport section in preview, the caret's section in edit/split — and the user does not have to nudge the scroll or move the caret first to correct a highlight left stale at the top (guards against the outline spy going stale after a re-home)
 
 ### 12.17 Expand all and Collapse all fold the whole outline at once
@@ -3980,6 +4054,11 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **When** it is rendered or exported under any installed theme
 - **Then** it is readable on that surface and still underlined: it keeps the theme's link colour where that reads there, and takes the colour of the text around it where it does not
 
+### 18.66 A list marker on a band can be read
+- **Given** a list item that begins with a heading or a collapsible section, under a theme that draws a band behind it
+- **When** it is rendered in the preview
+- **Then** a bullet, number or task box the band is drawn behind has the colour of the band's own text; a marker beside the band, and one the theme draws as a picture or a colour emoji, looks as it does elsewhere
+
 ## 19. Local document-link navigation
 
 ### 19.1 A relative link to a Markdown sibling opens as a new tab
@@ -4923,7 +5002,7 @@ up doing.
 - **When** the install completes
 - **Then** every file the payload defines is present: the binary, the desktop entry, the application icon, the reading-themes file, the sprites those themes name, **both** manual pages (`scribobulate.1` and `scribobulate.5`), and `THIRD-PARTY-LICENSES.md` — stated as a list rather than a count, because a count is the one fact about a payload guaranteed to be wrong by the next addition, and this one already was
 - **And** `THIRD-PARTY-LICENSES.md` is not optional documentation — the syntax-highlighting grammars are statically linked into the binary under licences that require their notices to accompany a binary distribution, so an install lacking it is a licence violation rather than a cosmetic gap
-- **And** the rpm marks that file as a licence, so `--excludedocs` cannot drop it
+- **And** the rpm marks that file as a licence, so `--excludedocs` cannot drop it, and carries the application's own licence text marked the same way, as the `.deb` states it in its `copyright` file
 - **And** the routes cannot diverge on *what* an install consists of: the payload is defined once and every route reads that definition
 - **And** the from-source route pins the desktop entry's `Exec`/`TryExec` to the absolute binary path, because its bin directory is frequently absent from the launcher's `PATH`
 - **And** installing does not widen permissions on directories it did not create — a user-private directory under the install prefix keeps the mode the user gave it

@@ -33,9 +33,9 @@ fn render(md: &str, toggled: &[usize]) -> RenderProducts {
 }
 
 /// What the page shows, in order: `>` for a disclosure's toggle, `*` for an image, and
-/// every capital letter of the text. The fixtures write a block's label and any text the
-/// order is asked about in capitals and everything else, a closed block's preview
-/// included, in small letters.
+/// every capital letter of the text but a closed block's preview, which quotes the body it
+/// hides. The fixtures write a block's label and any text the order is asked about in
+/// capitals and everything else in small letters.
 fn shown(products: &RenderProducts) -> String {
     let buf = &products.buf;
     let is_toggle = |offset: i32| {
@@ -46,13 +46,18 @@ fn shown(products: &RenderProducts) -> String {
             })
         })
     };
+    let preview = buf
+        .tag_table()
+        .lookup(crate::tags::TagName::DisclosurePreview.name())
+        .expect("the preview's tag exists");
     buf.slice(&buf.start_iter(), &buf.end_iter(), true)
         .chars()
         .zip(0..)
         .filter_map(|(c, offset)| match c {
             '\u{fffc}' if is_toggle(offset) => Some('>'),
             '\u{fffc}' => Some('*'),
-            c => c.is_ascii_uppercase().then_some(c),
+            c => (c.is_ascii_uppercase() && !buf.iter_at_offset(offset).has_tag(&preview))
+                .then_some(c),
         })
         .collect()
 }

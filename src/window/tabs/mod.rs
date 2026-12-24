@@ -16,6 +16,8 @@
 //! `app.rs` via `crate::window::…`).
 
 mod actions;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod background_place_tests;
 mod contextmenu;
 mod dnd;
 mod documents;
@@ -67,5 +69,6 @@ pub(crate) use lifecycle::{
     window_of_content_box,
 };
 pub(crate) use switch::{
-    retarget_format_overlay, start_deferred_prerender_pump, wire_tab_switch_page,
+    drop_background_preview, retarget_format_overlay, start_deferred_prerender_pump,
+    wire_tab_switch_page,
 };

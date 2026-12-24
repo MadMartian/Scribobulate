@@ -129,6 +129,20 @@ fn platform_symbol_fallback_family() -> Option<&'static str> {
     None
 }
 
+/// Bring `window` to the front for a file, or a bare launch, that a second launch handed
+/// to this process (TDD 8.2).
+///
+/// Only Windows answers, because `present()` there never asks for the foreground and
+/// nothing passes this process the right to it (see `win32::foreground`). Linux and macOS
+/// keep what `present()` already does.
+#[cfg(windows)]
+pub(crate) fn raise_for_second_launch(window: &gtk::ApplicationWindow) {
+    win32::foreground::raise(window);
+}
+
+#[cfg(not(windows))]
+pub(crate) fn raise_for_second_launch(_window: &gtk::ApplicationWindow) {}
+
 /// The face to set a base letter AND its combining marks in, where the run's own face
 /// has the letter but not every mark — or `None` where nothing is to be changed.
 ///

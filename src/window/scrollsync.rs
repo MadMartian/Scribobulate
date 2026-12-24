@@ -308,8 +308,8 @@ fn view_top_offset(view: &impl IsA<gtk::TextView>) -> i32 {
 
 /// Mark `pane` as the active sync driver whenever the user genuinely interacts with
 /// it — wheel/touchpad (`EventControllerScroll`), a press anywhere in the pane incl.
-/// the scrollbar (`GestureClick`, capture phase), or keyboard focus
-/// (`EventControllerFocus`). This is how the bidirectional loop is broken by input
+/// the scrollbar (`GestureClick`, capture phase), a key (`EventControllerKey`), or keyboard
+/// focus (`EventControllerFocus`). This is how the bidirectional loop is broken by input
 /// source rather than by guessing which `value-changed` was user-driven (GTK4Rs/AP-16).
 fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     // Resolve the host window from the pane at input time (not a captured weak
@@ -342,6 +342,18 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     let f = set_driver.clone();
     click.connect_pressed(move |_, _, _, _| f());
     pane.add_controller(click);
+
+    // A key pressed in the pane, as well as the focus arriving: a re-render hands the
+    // lead to the editor while the focus stays in the preview, and Page Down there was
+    // then pulled straight back (TDD 3.2b).
+    let key = gtk::EventControllerKey::new();
+    key.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let f = set_driver.clone();
+    key.connect_key_pressed(move |_, _, _, _| {
+        f();
+        glib::Propagation::Proceed
+    });
+    pane.add_controller(key);
 
     let focus = gtk::EventControllerFocus::new();
     let f = set_driver.clone();

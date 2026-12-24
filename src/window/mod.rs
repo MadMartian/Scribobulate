@@ -51,10 +51,17 @@ mod menuveil_tests;
 mod outline_nav;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod outline_reload_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod outline_rerender_tests;
+mod panefocus;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod panefocus_tests;
 pub(crate) mod panescroll;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod refill_scroll_tests;
 mod reload;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod reload_place_tests;
 mod rename;
 mod save;
 mod scrollsync;
@@ -137,6 +144,7 @@ pub(crate) use tabs::badge_tab_label;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use tabs::build_tab_editor;
 pub(crate) use tabs::create_tab_in_window;
+pub(crate) use tabs::drop_background_preview;
 pub(crate) use tabs::start_deferred_prerender_pump;
 pub(crate) use tabs::update_window_title;
 /// Test-only at window level: the tab context menu's own builder reaches it through
@@ -750,6 +758,14 @@ fn build_window(
     // another application — commits every outstanding snapshot at once rather than
     // waiting out the debounce.
     swap::wire_swap_focus_flush(&window);
+
+    // Before the window is presented (TDD 7.33). GTK gives a window that has no focus
+    // widget when it is shown its first control, the toolbar's New button (GTK 4.6.9
+    // `gtk_window_show`). Set now, it raises nothing and can take the keyboard from
+    // nothing: no control, notice or dialog of this window is on screen yet.
+    if let Some(st) = winstate::state(&window) {
+        panefocus::focus_shown_pane(&window, &st);
+    }
 
     winplace::watch(&window);
     match &init.place {

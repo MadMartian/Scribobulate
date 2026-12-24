@@ -1,0 +1,470 @@
+//! Where a quoted list's markers and a listed quote's bars are drawn, read off the painted
+//! frame (TDD 2.4a, 2.11c).
+//!
+//! What is drawn has its column computed and the text is placed by its tags, so only a
+//! frame can say that the two agree.
+
+use super::painttest::{framebuffer_of, until_painted};
+use super::CodePreviewView;
+use gtk::prelude::*;
+use gtk::subclass::prelude::ObjectSubclassIsExt;
+
+const WINDOW: (i32, i32) = (500, 700);
+
+/// The bar's green.
+fn is_bar((r, g, b): (u8, u8, u8)) -> bool {
+    r < 64 && g > 192 && b < 64
+}
+
+/// The markers' magenta, or its blend with the white page at a glyph's edge.
+fn is_marker((r, g, b): (u8, u8, u8)) -> bool {
+    r > 192 && g < 160 && b > 192
+}
+
+/// Rounding and a glyph's soft edge, well under the 18 px one quote level steps in by.
+const SLACK: i32 = 3;
+
+/// A painted view, pixel for pixel: at any size but the view's own the paint is scaled.
+struct Frame {
+    data: Vec<u8>,
+    width: usize,
+    height: usize,
+}
+
+impl Frame {
+    /// The red, green and blue at column `x` of row `y`.
+    fn at(&self, x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * self.width + x) * 4;
+        (self.data[i + 2], self.data[i + 1], self.data[i])
+    }
+}
+
+/// The first and the last column of `rows` holding a pixel that `is` picks.
+fn columns(
+    frame: &Frame,
+    rows: std::ops::Range<usize>,
+    is: impl Fn((u8, u8, u8)) -> bool,
+) -> Option<(i32, i32)> {
+    let held: Vec<i32> = rows
+        .flat_map(|y| (0..frame.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| is(frame.at(x, y)))
+        .map(|(x, _)| x as i32)
+        .collect();
+    Some((*held.iter().min()?, *held.iter().max()?))
+}
+
+/// `md` painted at `zoom`, and what `read` makes of the view and its frame.
+fn painted<R>(md: &str, zoom: f64, read: impl FnOnce(&CodePreviewView, &Frame) -> R) -> R {
+    let pane = crate::preview::render(
+        None,
+        md,
+        None,
+        zoom,
+        false,
+        &crate::fold::FoldState::default(),
+    );
+    let view = pane
+        .downcast_ref::<gtk::Overlay>()
+        .and_then(gtk::Overlay::child)
+        .and_downcast::<gtk::ScrolledWindow>()
+        .and_then(|scroller| scroller.child())
+        .and_downcast::<CodePreviewView>()
+        .expect("the pane is an overlay on a scroller on the preview");
+    let window = gtk::Window::new();
+    window.set_default_size(WINDOW.0, WINDOW.1);
+    window.set_child(Some(&pane));
+    window.present();
+    until_painted(&view);
+    let (w, h) = (view.width(), view.height());
+    let frame = Frame {
+        data: framebuffer_of(&view, f64::from(w), f64::from(h)),
+        width: w as usize,
+        height: h as usize,
+    };
+    let read = read(&view, &frame);
+    window.destroy();
+    read
+}
+
+/// Every marker of `md`, painted: how far its ink ends left of its item's text, and how far
+/// it begins right of the nearest quote bar, where there is one.
+fn gaps(md: &str) -> Vec<(i32, Option<i32>)> {
+    painted(md, 1.0, |view, frame| {
+        let markers = view.imp().list_markers.borrow();
+        let gap_of = |marker: &crate::renderer::ListMarker| {
+            let iter = view.buffer().iter_at_offset(marker.first_line);
+            let text = view.iter_location(&iter);
+            let (x, y) =
+                view.buffer_to_window_coords(gtk::TextWindowType::Widget, text.x(), text.y());
+            let rows = y as usize..(y + text.height()) as usize;
+            let (left, right) =
+                columns(frame, rows.clone(), is_marker).expect("the item's marker is painted");
+            let bar = columns(frame, rows, is_bar).map(|(_, bar)| left - bar);
+            (x - right, bar)
+        };
+        markers.iter().map(gap_of).collect()
+    })
+}
+
+/// A plain white page with a green quote bar and magenta markers.
+fn page(extra: impl FnOnce(&mut crate::theme::Theme)) -> crate::theme::ActiveThemeGuard {
+    let mut themes = crate::theme::themes();
+    themes.merge_over_for_test(
+        "[themes.quoted]\nbackground = \"#ffffff\"\nforeground = \"#000000\"\n\
+         blockquote_bar_color = \"#00ff00\"\nblockquote_bar_width = 8\n\
+         list_marker_color = \"#ff00ff\"\nheading_band_color = \"#00ffff\"\n\
+         disclosure_band_color = \"#00ffff\"\n",
+    );
+    let mut theme = themes.resolve("quoted");
+    extra(&mut theme);
+    crate::theme::activate_for_test(theme)
+}
+
+/// `md` inside `depth` quotes.
+fn quoted(md: &str, depth: usize) -> String {
+    md.lines()
+        .map(|line| format!("{}{line}\n", "> ".repeat(depth)))
+        .collect()
+}
+
+#[gtktest::test]
+fn a_quoted_items_marker_stands_beside_its_text_at_every_depth() {
+    let check = |list: &str| {
+        let plain = gaps(list);
+        let mut wrong = String::new();
+        for depth in 1..=3 {
+            for (i, (got, plain)) in gaps(&quoted(list, depth)).iter().zip(&plain).enumerate() {
+                let beside_text = (got.0 - plain.0).abs() <= SLACK;
+                let clear_of_bar = got.1.is_some_and(|gap| gap > 0);
+                if !beside_text || !clear_of_bar {
+                    wrong += &format!("item {i} in {depth} quotes: {got:?}, unquoted {plain:?}\n");
+                }
+            }
+        }
+        wrong
+    };
+    let list = "- bullet\n  - nested\n\n1. one\n\ntext\n\n100. hundred\n\ntext\n\n- [ ] open\n- [x] done\n";
+    let mut wrong = {
+        let _theme = page(|_| {});
+        check(list)
+    };
+    {
+        // A plate for the bullet, a picture rather than a drawn shape.
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join("plate.png");
+        super::painttest::write_half_clear_tile(&path, 0xff_00_ff_ff);
+        let _theme = page(|theme| {
+            theme.sprites.list_bullet[0] = Some(crate::sprite::SpriteRef::File(path.clone()));
+        });
+        crate::sprite::clear_cache();
+        wrong += &check("- plate\n");
+        crate::sprite::clear_cache();
+    }
+    {
+        // Lists and quotes in turn: the number still stands beside its own text, and the
+        // bullet of the item around the quote is left of the quote's bar.
+        let _theme = page(|_| {});
+        let alone = gaps("1. a\n")[0].0;
+        for md in ["- > 1. a\n", "> - > 1. a\n", "> > - > 1. a\n"] {
+            let got = gaps(md);
+            let beside = got.iter().all(|gap| (gap.0 - alone).abs() <= SLACK);
+            if !beside || !got.iter().all(|gap| gap.1.is_some_and(|gap| gap < 0)) {
+                wrong += &format!("{md:?}: {got:?}, alone {alone}\n");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// The cyan of a heading's band and of a section's.
+fn is_band((r, g, b): (u8, u8, u8)) -> bool {
+    r < 64 && g > 192 && b > 192
+}
+/// The panel's blue and the code card's red.
+fn is_panel((r, g, b): (u8, u8, u8)) -> bool {
+    r < 64 && g < 64 && b > 192
+}
+fn is_card((r, g, b): (u8, u8, u8)) -> bool {
+    r > 192 && g < 64 && b < 64
+}
+
+/// Each quote bar of `md`'s innermost quote stands at the column its text is set in from,
+/// on every row of that quote, and the panel, a band and a code card's left edge agree with it.
+///
+/// A shape states, for each bar from the left, how many lists stand around its quote.
+#[gtktest::test]
+fn a_listed_quotes_bar_stands_beside_its_text() {
+    let long = "word ".repeat(60);
+    let shapes: Vec<(String, &[i32])> = vec![
+        ("> q\n".into(), &[0]),
+        ("- > q\n".into(), &[1]),
+        ("- a\n\n  > q\n".into(), &[1]),
+        ("1. a\n   - b\n\n     > q\n".into(), &[2]),
+        ("- > > q\n".into(), &[1, 1]),
+        ("> - > q\n".into(), &[0, 1]),
+        ("- > - > q\n".into(), &[1, 2]),
+        ("- > 1. q\n".into(), &[1]),
+        // What a quote may hold.
+        (format!("- a\n\n  > {long}\n"), &[1]),
+        ("- a\n\n  > q\n  >\n  > ## h\n  >\n  > r\n".into(), &[1]),
+        ("- a\n\n  > ```\n  > q\n  > ```\n".into(), &[1]),
+        ("> - > ```\n>   > q\n>   > ```\n".into(), &[0, 1]),
+        ("- a\n\n  > | h |\n  > |---|\n  > | q |\n".into(), &[1]),
+        ("- a\n\n  > ![x](missing.png)\n".into(), &[1]),
+        (
+            "- a\n\n  > <details>\n  > <summary>S</summary>\n  >\n  > q\n  >\n  > </details>\n".into(),
+            &[1],
+        ),
+        (
+            "- a\n\n  > <details open>\n  > <summary>S</summary>\n  >\n  > q\n  >\n  > </details>\n"
+                .into(),
+            &[1],
+        ),
+        (
+            "<details open>\n<summary>S</summary>\n\n- > q\n\n</details>\n".into(),
+            &[1],
+        ),
+    ];
+    let _theme = page(|theme| {
+        theme.blockquote_bg = Some(gtk::gdk::RGBA::BLUE);
+        theme.code_block_bg = Some(gtk::gdk::RGBA::RED);
+    });
+    let mut wrong = String::new();
+    for zoom in [1.0, 1.5] {
+        // The page's text margin as the frame has it: where a plain quote's bar begins.
+        let margin = painted("> q\n", zoom, |_, frame| {
+            columns(frame, 0..frame.height, is_bar)
+                .expect("a quote draws its bar")
+                .0
+        });
+        for (md, lists) in &shapes {
+            let got = painted(md, zoom, |view, frame| {
+                let theme = crate::theme::active();
+                let m = &theme.metrics;
+                let quotes = view.imp().blockquotes.borrow();
+                let inner = quotes
+                    .iter()
+                    .max_by_key(|span| span.quote.depth)
+                    .expect("the shape holds a quote")
+                    .span;
+                // Its first text, below any space that belongs above the item it begins.
+                let top = view
+                    .iter_location(&view.buffer().iter_at_offset(inner.start))
+                    .y();
+                let mut end = view.buffer().iter_at_offset(inner.end);
+                if end.starts_line() {
+                    end.backward_char();
+                }
+                let (last, height) = view.line_yrange(&end);
+                let y = |y| {
+                    view.buffer_to_window_coords(gtk::TextWindowType::Widget, 0, y)
+                        .1
+                };
+                let rows = y(top) as usize..y(last + height) as usize;
+                let want: Vec<i32> = (0..)
+                    .zip(*lists)
+                    .map(|(outer, &lists)| {
+                        margin
+                            + crate::tags::list_indent_px(lists, zoom, m)
+                            + crate::tags::quote_indent_px(outer, zoom, m)
+                    })
+                    .collect();
+                let mut found = String::new();
+                for row in rows.clone() {
+                    let bar = |x: usize| is_bar(frame.at(x, row));
+                    let starts: Vec<i32> = (1..frame.width)
+                        .filter(|&x| bar(x) && !bar(x - 1))
+                        .map(|x| x as i32)
+                        .collect();
+                    if starts != want {
+                        found = format!("row {row} of {rows:?}: bars at {starts:?} for {want:?}");
+                        break;
+                    }
+                }
+                let band = columns(frame, rows.clone(), is_band).map(|(left, _)| left);
+                let banded = md.contains("> ##") || md.contains("> <summary>");
+                if band.is_some_and(|left| left < want[0]) || band.is_some() != banded {
+                    found += &format!("; band from {band:?}");
+                }
+                // A closed section's band covers the whole panel of a quote holding nothing else.
+                let panel = columns(frame, rows.clone(), is_panel).map(|(left, _)| left);
+                if panel.is_some_and(|left| left < want[0]) || (panel.is_none() && !banded) {
+                    found += &format!("; panel from {panel:?}");
+                }
+                let text = want[want.len() - 1] + crate::tags::quote_indent_px(1, zoom, m);
+                if let Some((card, _)) = columns(frame, rows, is_card) {
+                    if card != text {
+                        found += &format!("; card from {card} for {text}");
+                    }
+                }
+                found
+            });
+            if !got.is_empty() {
+                wrong += &format!("{md:.40?} at {zoom}: {got}\n");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// What an item may begin with other than a paragraph.
+const LEADS: [&str; 17] = [
+    "> q",
+    "> > q",
+    "> - q",
+    "- q",
+    "1. - q",
+    "```\n  q\n  q\n  ```",
+    "> ```\n  > q\n  > ```",
+    "# q",
+    "### q",
+    "> ## q",
+    "| q |\n  |---|\n  | r |",
+    "> | q |\n  > |---|\n  > | r |",
+    "![q](missing.png)",
+    "> ![q](missing.png)",
+    "<details>\n  <summary>q</summary>\n\n  r\n\n  </details>",
+    "> <details open>\n  > <summary>q</summary>\n  >\n  > r\n  >\n  > </details>",
+    "***",
+];
+
+/// An item's marker is level with the first line of the item, whatever the item begins with:
+/// no empty line stands between them (TDD 2.4f).
+#[gtktest::test]
+fn an_items_marker_is_level_with_whatever_the_item_begins_with() {
+    // A marker on a band is drawn in the band's text colour: here the markers' own.
+    let _theme = page(|theme| {
+        theme.heading_colors = [theme.list_marker_color; crate::theme::HEADING_LEVELS];
+        theme.disclosure_fg = theme.list_marker_color;
+    });
+    let mut wrong = String::new();
+    for zoom in [1.0, 1.5] {
+        for lead in LEADS {
+            let md = format!("- before\n- {lead}\n- after\n");
+            let got = painted(&md, zoom, |view, frame| {
+                let buffer = view.buffer();
+                let y_of = |y| {
+                    view.buffer_to_window_coords(gtk::TextWindowType::Widget, 0, y)
+                        .1
+                };
+                let mut found = String::new();
+                for marker in view.imp().list_markers.borrow().iter() {
+                    let first = buffer.iter_at_offset(marker.first_line);
+                    if first.ends_line() {
+                        found += &format!("; an empty line at {}", marker.first_line);
+                        continue;
+                    }
+                    // A row's own text, clear of the space the row's tags put above it.
+                    let row = view.iter_location(&first);
+                    let (top, bottom) = (y_of(row.y()), y_of(row.y() + row.height()));
+                    let text = view
+                        .buffer_to_window_coords(gtk::TextWindowType::Widget, row.x(), row.y())
+                        .0;
+                    let (line, height) = view.line_yrange(&first);
+                    let rows = y_of(line) as usize..y_of(line + height) as usize;
+                    let ink: Vec<i32> = rows
+                        .filter(|&y| {
+                            columns(frame, y..y + 1, is_marker).is_some_and(|(left, _)| left < text)
+                        })
+                        .map(|y| y as i32)
+                        .collect();
+                    let ends = ink.first().zip(ink.last());
+                    // Beside large type, on its baseline rather than at its top.
+                    let high = lead.contains("# ")
+                        && ends.is_some_and(|(from, to)| from + to < top + bottom - SLACK);
+                    if high || ends.is_none_or(|(&from, &to)| from < top || to > bottom) {
+                        found += &format!("; marker rows {ends:?} for text at {top}..{bottom}");
+                    }
+                }
+                found
+            });
+            if !got.is_empty() {
+                wrong += &format!("{lead:?} at {zoom}{got}\n");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// The space between two items is between them: two quotes that begin two items are two
+/// bars and two panels, and a card that begins an item keeps its padding (TDD 2.4f, 18.62).
+#[gtktest::test]
+fn what_begins_an_item_leaves_the_space_above_the_item_clear() {
+    let _theme = page(|theme| {
+        theme.blockquote_bg = Some(gtk::gdk::RGBA::BLUE);
+        theme.code_block_bg = Some(gtk::gdk::RGBA::RED);
+    });
+    // The rows `is` picks, as unbroken stretches of `(first, last)`.
+    let stretches = |frame: &Frame, is: &dyn Fn((u8, u8, u8)) -> bool| {
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        for y in (0..frame.height).filter(|&y| columns(frame, y..y + 1, is).is_some()) {
+            match found.last_mut() {
+                Some((_, last)) if *last + 1 == y => *last = y,
+                _ => found.push((y, y)),
+            }
+        }
+        found
+    };
+    for zoom in [1.0, 1.5] {
+        let gap = crate::theme::px(crate::theme::active().metrics.list_item_gap, zoom) as usize;
+        for is in [&is_bar as &dyn Fn(_) -> _, &is_panel] {
+            let two = painted("- a\n- > q\n- > r\n", zoom, |_, frame| stretches(frame, is));
+            assert_eq!(two.len(), 2, "two quotes at {zoom}: {two:?}");
+            assert_eq!(two[1].0 - two[0].1 - 1, gap, "at {zoom}: {two:?}");
+        }
+        // The inner quotes are two and the outer one is one, its bar unbroken.
+        let outer = painted("> - > q\n> - > r\n", zoom, |_, frame| {
+            stretches(frame, &is_bar)
+        });
+        assert_eq!(outer.len(), 1, "one outer quote at {zoom}: {outer:?}");
+        let height = |md| {
+            painted(md, zoom, |_, frame| {
+                let card = stretches(frame, &is_card);
+                assert_eq!(card.len(), 1, "one card at {zoom}: {card:?}");
+                card[0].1 - card[0].0
+            })
+        };
+        let alone = height("a\n\n```\nq\n```\n");
+        assert_eq!(height("- a\n- ```\n  q\n  ```\n"), alone, "at {zoom}");
+        assert_eq!(height("- a\n- > ```\n  > q\n  > ```\n"), alone, "at {zoom}");
+    }
+}
+
+/// A marker on a band is drawn in the band's text colour, and any other in its own.
+#[gtktest::test]
+fn a_marker_on_a_band_takes_the_bands_text_colour() {
+    let section = "<details>\n  <summary>S</summary>\n\n  b\n\n  </details>";
+    // The marker of `md`'s only item: whether it has the band's ink, and its own.
+    let inks = |md: &str| {
+        painted(md, 1.0, |view, frame| {
+            let markers = view.imp().list_markers.borrow();
+            let row = view.iter_location(&view.buffer().iter_at_offset(markers[0].first_line));
+            let (x, y) =
+                view.buffer_to_window_coords(gtk::TextWindowType::Widget, row.x(), row.y());
+            let rows = y as usize..(y + row.height()) as usize;
+            let left_of_text = |is: fn((u8, u8, u8)) -> bool| {
+                columns(frame, rows.clone(), is).is_some_and(|(left, _)| left < x)
+            };
+            (left_of_text(is_card), left_of_text(is_panel))
+        })
+    };
+    let _theme = page(|theme| {
+        // Blue: a red glyph's soft edge on the cyan band can be near magenta.
+        theme.list_bullet_colors = [Some(gtk::gdk::RGBA::BLUE); crate::theme::BULLET_TIERS];
+        theme.list_marker_color = Some(gtk::gdk::RGBA::BLUE);
+        theme.heading_colors[1] = Some(gtk::gdk::RGBA::RED);
+        theme.disclosure_fg = Some(gtk::gdk::RGBA::RED);
+    });
+    for md in [
+        "- ## h\n",
+        "100. ## h\n",
+        "> - ## h\n",
+        &format!("- {section}\n"),
+    ] {
+        assert_eq!(inks(md), (true, false), "on a band: {md:?}");
+    }
+    // The band of a heading in a listed quote begins at the quote's bar, right of the marker.
+    for md in ["- a\n", "- > ## h\n"] {
+        assert_eq!(inks(md), (false, true), "beside no band: {md:?}");
+    }
+}

@@ -29,7 +29,38 @@ pub(crate) fn refresh_outline(window: &ApplicationWindow) {
     // …and the headings themselves, which a sidebar-filter keystroke re-filters without
     // re-parsing (Hot-path CAM row 8).
     *st.outline_headings.borrow_mut() = Rc::new(headings);
+    let shown = st.outline_spy_doc.borrow().clone();
     rebuild_outline_list(window);
+    if current_mode(window) == ViewMode::Preview {
+        follow_the_page_once_laid_out(window, &st, shown.as_ref());
+    }
+}
+
+/// Preview only: the highlight for an outline rebuilt while the page may still be waiting
+/// for its line heights. What the rebuild read off such a page is not the reader's place,
+/// and nothing reads it again unless the page later moves, which a re-render that lands
+/// where it started (at the top, say) never does (TDD 12.16).
+///
+/// So the section highlighted before (`shown`) stands until the heights are in, and the
+/// page is read then. A scroll in between still moves the highlight as it always does.
+fn follow_the_page_once_laid_out(
+    window: &ApplicationWindow,
+    st: &TabState,
+    shown: Option<&HeadingPath>,
+) {
+    let held = shown.and_then(|want| st.outline_paths.borrow().iter().position(|p| p == want));
+    if held.is_some() {
+        scroll_spy_set_selection(window, held);
+    }
+    let Some(view) = super::zoom::get_preview_view(window) else {
+        return;
+    };
+    let window = window.downgrade();
+    crate::farscroll::after_line_heights_validated(view.upcast_ref(), move |_| {
+        if let Some(window) = window.upgrade() {
+            on_scroll(&window);
+        }
+    });
 }
 
 /// Rebuild the outline LIST from the active document's cached headings and its sidebar
@@ -41,6 +72,10 @@ pub(crate) fn refresh_outline(window: &ApplicationWindow) {
 /// `items-changed` capture below is skipped — so clearing the filter restores exactly the
 /// folding from before (TDD 12.27). Expand all / Collapse all are unavailable while
 /// filtered, decided here so every route to a filter change settles them.
+///
+/// It ends by highlighting the section the reader is in, because a new list comes with no
+/// highlight of its own: doing it here is what stops a caller from forgetting to
+/// (TDD 12.16, 12.29).
 pub(crate) fn rebuild_outline_list(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
     super::sidebarfilter::sync_to_tab(window, super::SidebarPaneKind::Outline, &st);
@@ -135,6 +170,8 @@ pub(crate) fn rebuild_outline_list(window: &ApplicationWindow) {
             });
         });
     }
+    // The spy's guards keep this from navigating.
+    apply_scroll_spy(window);
 }
 
 /// The flat position and heading of the first MATCH row — the first row a filter did
@@ -678,11 +715,10 @@ pub(crate) fn outline_collapse_all(window: &ApplicationWindow) {
     }
 }
 
-/// Re-apply the scroll-spy's viewport-based selection after any operation that
-/// rebuilds the outline widget (e.g. live-edit debounce) without rewiring the spy.
+/// Highlight the section the reader is in now, from the caret or the page by view mode.
 ///
-/// Equivalent to the deferred idle fired on initial wire; call synchronously
-/// when the layout is already settled and only the selection needs refreshing.
+/// For a move the scroll handlers do not see, such as the caret's. A rebuild of the
+/// outline needs no call: [`rebuild_outline_list`] ends with this.
 pub(crate) fn apply_scroll_spy(window: &ApplicationWindow) {
     on_scroll(window);
 }
@@ -716,8 +752,14 @@ fn preview_top_doc_index(window: &ApplicationWindow) -> Option<usize> {
         .child()
         .and_then(|c| c.downcast::<CodePreviewView>().ok())?;
 
-    // GTK4Rs/AP-15: top-of-viewport iter via visible_rect + line_at_y (the seam).
-    let top_offset = crate::saferizer::viewport::ViewportTopIter::top_offset(&view);
+    // A page still being put back to the reader's line is read as being there: the steps
+    // on the way show other sections, usually the last one.
+    // GTK4Rs/AP-15: otherwise the top-of-viewport iter via visible_rect + line_at_y (the
+    // seam).
+    let top_offset = crate::preview::line_being_restored(&view)
+        .and_then(|line| view.buffer().iter_at_line(line))
+        .map(|it| it.offset())
+        .unwrap_or_else(|| crate::saferizer::viewport::ViewportTopIter::top_offset(&view));
 
     let rd = scrib_render_data(&view)?;
     let rd = rd.borrow();

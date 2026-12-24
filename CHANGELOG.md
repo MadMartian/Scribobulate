@@ -5,6 +5,74 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
+## v1.3.2 — 2026-12-24
+
+A patch release: switching tabs always puts the keyboard in the document, and a rare crash
+on opening a window is fixed.
+
+### Fixed
+
+- **Switching tabs puts the keyboard in the document you switch to**, so Page Down and the
+  arrow keys work without a click. It used to stay in the find field or the sidebar if that
+  is where you were, and a tab shown for the first time could get no keyboard at all. In a
+  split, it goes to the pane you last worked in.
+- **Changing the view mode, or hiding the outline or the annotations list,** does the same.
+  Going back to Preview by shortcut or toolbar button left Page Down widening the sidebar,
+  or doing nothing.
+- **A window that has just opened** has the keyboard in its document, so Page Down works
+  before the first click. Reloading in a split leaves it in the pane you were working in.
+- **Reloading a document in Edit or in a split** keeps your place and caret instead of going to
+  the top. After a document reloads on its own, Page Down keeps working without a click.
+- **Opening a window** could, very rarely, crash the app when GTK was discarding an unused
+  icon at the same moment.
+- **A closed collapsible section inside a quote or a list** shows a preview of its hidden
+  text, and Find finds matches in it.
+- **Find goes to a match inside a closed section every time.** It opened the section and
+  counted the match, but the page could stay at the top of the document.
+- **Find counts a closed section as it would when open:** text on the same line as the
+  section's tags and the titles of sections inside it are included, an image's hidden
+  description is not.
+- **The preview of a closed section** no longer ends in what looks like four dots.
+- **A numbered list starts at the number the document gives it** in the preview, instead of
+  always at 1, and one written `1)` keeps its bracket.
+- **Lists and quotes inside each other.** Bullets, numbers and checkboxes in a quote inside a
+  quote stand beside their own text, and a quote inside a list item has its bar beside the
+  quoted text instead of at the page's left edge, in a PDF too.
+- **A list item that begins with** a quote, code block, heading, table, picture or another
+  list has its bullet or number on the same line instead of alone on the line above. In a
+  PDF, a heading or picture that begins an item is now shown as one.
+- **A bullet or number beside a heading's or section's coloured band** takes the colour of the
+  band's text, so it can be read in Pixel Quest.
+- **An exported HTML page** shows a task's text beside its box when the task has subtasks,
+  keeps long list numbers clear of a quote's bar and of the page's edge, and shows no bullet
+  beside a task's box in a theme with its own bullets.
+- **Changing the theme**, or switching the desktop between light and dark, no longer clears
+  the highlighted section in the Outline, nor sends documents in other tabs back to the top.
+- **The Outline** no longer shows a second highlighted section after a file is reloaded.
+
+### macOS
+
+- **A file opened by another program or a script** while Scribobulate is in front appears at
+  once. It could take up to 15 seconds.
+
+### Linux
+
+- The `.rpm` carries Scribobulate's own licence text beside the third-party notices.
+
+### Windows
+
+- **A file opened from Explorer** while Scribobulate is running brings its window to the
+  front, also when it was minimized. It used to stay behind Explorer.
+- **Starting the app about three seconds after closing it** no longer makes the next file you
+  open start a second copy.
+- **A file opened while the running copy is frozen** opens in a copy of its own after about
+  25 seconds, instead of being lost.
+
+### macOS and Windows
+
+- The installers carry the version of the Creative Commons licence that the Adwaita icons'
+  own notice names, Attribution-ShareAlike 3.0 United States.
+
 ## v1.3.1 — 2026-12-22
 
 A patch release: a crash fixed on Linux, find matches you can read in every theme, and

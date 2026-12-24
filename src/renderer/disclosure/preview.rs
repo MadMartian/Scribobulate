@@ -24,8 +24,7 @@ pub(crate) const MAX_PREVIEW_CHARS: usize = 60;
 /// body's **opening** text (TDD 2.26) — or `None` when there is nothing worth showing.
 ///
 /// `plain` is the body's text as [`BodyTexts`] reads it, exactly as find reads it
-/// (TDD 11.10), never the raw Markdown, which would show a `*` in every emphasised word;
-/// or a front-matter block's own metadata.
+/// (TDD 11.10), never the raw Markdown, which would show a `*` in every emphasised word.
 ///
 /// Every run of whitespace the reduction emits — including the `\n` it inserts
 /// between blocks — collapses to a single space, because the destination is ONE buffer
@@ -36,7 +35,8 @@ pub(crate) const MAX_PREVIEW_CHARS: usize = 60;
 ///
 /// The result always ends in an ellipsis when it is `Some` — a preview names a fold
 /// that still hides more, whether or not this particular fragment happened to fit
-/// under [`MAX_PREVIEW_CHARS`] — matching TDD 2.26's "ending in an ellipsis".
+/// under [`MAX_PREVIEW_CHARS`] — matching TDD 2.26's "ending in an ellipsis". It takes the
+/// place of any full stop or space before it: `.…` reads as four dots.
 ///
 /// Cuts on a `char` boundary, never a byte one, so a multi-byte or multi-codepoint
 /// sequence straddling the cut is never split mid-character (see the unit tests below
@@ -47,22 +47,20 @@ fn shorten(plain: &str) -> Option<String> {
         return None;
     }
     let mut preview: String = collapsed.chars().take(MAX_PREVIEW_CHARS).collect();
+    let kept = preview.trim_end_matches([' ', '.', '…']).len();
+    preview.truncate(kept);
     preview.push('…');
     Some(preview)
 }
 
-/// [`shorten`], resolved against the whole document string and a body's
-/// (possibly absent) SOURCE range, formatted exactly as the caller writes it to the
-/// buffer — the precise question `Renderer::emit_pending_summary` has to answer for a
-/// collapsed block, pulled out here so it is proven without a live `GtkTextBuffer`
-/// (`sdd/POLICY.md` § coverage gate: GTK buffer mutation cannot be unit-tested, but
-/// deciding WHETHER and WHAT to write can, and should be extracted rather than left
-/// inline where only a `#[gtktest::test]` can reach it).
+/// [`shorten`], resolved against the whole document string and the block's key, formatted
+/// exactly as the caller writes it to the buffer — the precise question
+/// `Renderer::emit_pending_summary` has to answer for a collapsed block, pulled out here so
+/// it is proven without a live `GtkTextBuffer` (`sdd/POLICY.md` § coverage gate).
 ///
-/// `body_range` is [`super::DisclosureSpan::body`] — `None` for an unclosed block,
-/// which this renders as `None` too (nothing to preview when there is no body).
-/// `texts` is the reader for `cleaned`, kept by the caller so that a document of many
-/// quoted blocks is parsed once.
+/// `None` for a block with no text to show, and for one `cleaned` never closes. `texts` is
+/// the reader for `cleaned`, kept by the caller so that a document of many blocks is parsed
+/// once.
 ///
 /// Leading space included, so the caller can `self.insert(&preview_insert_text(...))`
 /// directly onto the summary line right after its label with no punctuation of its
@@ -70,31 +68,10 @@ fn shorten(plain: &str) -> Option<String> {
 pub(crate) fn preview_insert_text(
     texts: &BodyTexts,
     cleaned: &str,
-    body_range: Option<std::ops::Range<usize>>,
+    key: crate::fold::FoldKey,
 ) -> Option<String> {
-    // Front matter's synthetic disclosure spans the opening fence through the body, and
-    // its body is a CODE block, not Markdown. Reducing that span as Markdown showed a
-    // TOML block's `+++` fence (a YAML `---` happened to read as a rule and vanish) and
-    // smart-quoted its strings. So its preview is the metadata text, verbatim, between
-    // the fences.
-    let literal = body_range
-        .as_ref()
-        .and_then(|body| front_matter_body(cleaned, body));
-    let preview = match literal {
-        Some(text) => shorten(text)?,
-        None => shorten(&texts.text(cleaned, &body_range?)?)?,
-    };
+    let preview = shorten(texts.text(cleaned, key)?)?;
     Some(format!(" {preview}"))
-}
-
-/// The metadata between the fences, when `body` is exactly the span the synthetic
-/// front-matter disclosure takes (its opening fence to its closing one) — and `None`
-/// for every authored disclosure.
-fn front_matter_body<'a>(cleaned: &'a str, body: &std::ops::Range<usize>) -> Option<&'a str> {
-    let fm = crate::renderer::frontmatter::scan(cleaned)?;
-    (body.start == fm.open.start && body.end == fm.close.start)
-        .then(|| cleaned.get(fm.body.clone()))
-        .flatten()
 }
 
 /// Collapse every run of whitespace (spaces, tabs, the `\n`s [`BodyTexts`]
@@ -127,14 +104,17 @@ fn collapse_whitespace(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::bodytext::in_section;
     use super::{shorten, BodyTexts, MAX_PREVIEW_CHARS};
+    use crate::fold::FoldKey;
 
     fn body_preview(body_src: &str) -> Option<String> {
         shorten(&super::super::body_plain_text(body_src))
     }
 
-    fn preview_insert_text(md: &str, body: Option<std::ops::Range<usize>>) -> Option<String> {
-        super::preview_insert_text(&BodyTexts::default(), md, body)
+    /// The preview of the block whose `<details>` is at byte `at` of `md`.
+    fn preview_insert_text(md: &str, at: usize) -> Option<String> {
+        super::preview_insert_text(&BodyTexts::default(), md, FoldKey::from_source_offset(at))
     }
 
     /// 2.27 — a TOML block's collapsed snippet is the metadata verbatim: no `+++`
@@ -142,8 +122,7 @@ mod tests {
     #[test]
     fn a_toml_front_matter_snippet_has_no_fence_and_no_smart_quotes() {
         let md = "+++\ntitle = \"Post\"\ndraft = true\n+++\n\nBody.\n";
-        let fm = crate::renderer::frontmatter::scan(md).expect("front matter");
-        let text = preview_insert_text(md, Some(fm.open.start..fm.close.start)).expect("previews");
+        let text = preview_insert_text(md, 0).expect("previews");
         assert_eq!(text, " title = \"Post\" draft = true…");
     }
 
@@ -152,14 +131,9 @@ mod tests {
     #[test]
     fn yaml_front_matter_and_authored_bodies_keep_their_snippets() {
         let md = "---\nname: dev\n---\n\nBody.\n";
-        let fm = crate::renderer::frontmatter::scan(md).expect("front matter");
+        assert_eq!(preview_insert_text(md, 0).as_deref(), Some(" name: dev…"));
         assert_eq!(
-            preview_insert_text(md, Some(fm.open.start..fm.close.start)).as_deref(),
-            Some(" name: dev…")
-        );
-        let authored = "x *em* y";
-        assert_eq!(
-            preview_insert_text(authored, Some(0..authored.len())).as_deref(),
+            preview_insert_text(&in_section("x *em* y"), 0).as_deref(),
             Some(" x em y…")
         );
     }
@@ -174,15 +148,41 @@ mod tests {
         assert_eq!(body_preview("   \n\n\t  \n"), None);
     }
 
+    /// A stop beside the ellipsis would read as four dots, and a space as a gap in it.
+    #[test]
+    fn the_ellipsis_takes_the_place_of_the_stop_or_space_before_it() {
+        for (body, want) in [
+            ("A sentence.", "A sentence…"),
+            ("Trailing off...", "Trailing off…"),
+            ("Trailing off…", "Trailing off…"),
+            ("Spaced out . . .", "Spaced out…"),
+            // Marks that say something of their own stay, as do stops inside the text.
+            ("Really?", "Really?…"),
+            ("Stop!", "Stop!…"),
+            ("One. Two", "One. Two…"),
+            ("...", "…"),
+        ] {
+            assert_eq!(shorten(body).as_deref(), Some(want), "{body:?}");
+        }
+        // The same where the limit makes the cut, just past a stop or a space.
+        for mark in ['.', ' '] {
+            let kept = "x".repeat(MAX_PREVIEW_CHARS - 1);
+            assert_eq!(
+                shorten(&format!("{kept}{mark}yyy")),
+                Some(format!("{kept}…"))
+            );
+        }
+    }
+
     #[test]
     fn a_body_shorter_than_the_limit_still_ends_in_an_ellipsis() {
         let preview = body_preview("Short body.\n").expect("a non-empty body previews");
-        assert_eq!(preview, "Short body.…");
+        assert_eq!(preview, "Short body…");
     }
 
     #[test]
     fn a_long_body_is_cut_at_the_limit_and_ellipsised() {
-        let body = "word ".repeat(40); // far past MAX_PREVIEW_CHARS
+        let body = "wordy".repeat(40); // far past MAX_PREVIEW_CHARS
         let preview = body_preview(&body).expect("a non-empty body previews");
         assert!(preview.ends_with('…'));
         // One char for the ellipsis itself, on top of the cut text.
@@ -221,34 +221,19 @@ mod tests {
     }
 
     #[test]
-    fn an_unclosed_blocks_absent_range_previews_nothing() {
-        // `None` is exactly what `DisclosureSpan::body` carries for a block the
-        // document never closes — the renderer must never call `body_preview` on a
-        // guess for it.
+    fn a_block_the_document_never_closes_previews_nothing() {
         assert_eq!(
-            preview_insert_text("<details>\n<summary>S</summary>\n", None),
+            preview_insert_text("<details>\n<summary>S</summary>\n\ntext\n", 0),
             None
         );
     }
 
     #[test]
-    fn a_range_the_string_does_not_contain_previews_nothing_rather_than_panicking() {
-        // `str::get` returns `None` for an out-of-bounds or char-boundary-violating
-        // range instead of panicking — never reachable from a real render (the range
-        // always comes from parsing the same string), but the seam's OWN contract
-        // is worth pinning independently of that invariant holding elsewhere.
-        assert_eq!(preview_insert_text("short", Some(10..20)), None);
-    }
-
-    #[test]
-    fn a_real_body_range_previews_with_a_leading_space() {
-        let cleaned = "before\n\n<details>\n<summary>S</summary>\n\nthe body\n\n</details>\n";
-        let body_start = cleaned
-            .find("the body")
-            .expect("fixture contains its own body");
-        let body_end = body_start + "the body\n".len();
-        let preview =
-            preview_insert_text(cleaned, Some(body_start..body_end)).expect("a real body previews");
-        assert_eq!(preview, " the body…");
+    fn a_body_previews_with_a_leading_space() {
+        let cleaned = format!("before\n\n{}", in_section("the body"));
+        assert_eq!(
+            preview_insert_text(&cleaned, "before\n\n".len()).as_deref(),
+            Some(" the body…")
+        );
     }
 }

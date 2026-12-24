@@ -287,7 +287,8 @@ Keys: `heading_band_color`, `heading_band_gradient_to_color`, `heading_band_radi
   text column a `paragraph_background_rgba` tag would pin it to. A tag band follows the
   TAG's margins, so a heading inside a quote or a list would band at a different width
   from its siblings, and the content column is the one extent all three renderings can
-  agree on.
+  agree on. The one exception is a band inside a quote in a list item: it begins at the
+  outermost quote's bar, with that quote's [panel](#the-quote-panel).
 - A soft-wrapped heading gets one continuous band for free, because the extent comes
   from `line_yrange`, which spans every display row of the logical line. No
   display-line X is needed, which matters because at GTK 4.6 there is no way to obtain
@@ -309,7 +310,10 @@ the fill being no precondition for it.
 
 The panel is drawn at the CONTENT COLUMN from the OUTERMOST quote level's span, so the
 bar sits on the panel's own left edge and the quoted text is inset from both edges by
-that level's `bq-{depth}` tag margins.
+that level's `bq-{depth}` tag margins. For a quote in a list item both start further in, by
+the indent of the lists around the quote (TDD 2.11c); the panel's right edge stays the
+column's. `tags::quote_bar_px` and `tags::quote_text_px` are the only suppliers of a quote's
+two columns to anything drawn.
 
 > ⚠️ **The bars nest and the panel does not** (TDD 2.11b). The renderer records a
 > `QuoteSpan` per LEVEL; each level draws its own accent bar one step further in, and an

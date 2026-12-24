@@ -103,18 +103,7 @@ impl SidebarPaneKind {
     /// annotations and its current filter — no re-parse.
     fn rebuild(self, window: &ApplicationWindow) {
         match self {
-            Self::Outline => {
-                super::outline_nav::rebuild_outline_list(window);
-                // Re-highlight the current section in the NEW list at once: a filter
-                // change rebuilds the list with no expand or collapse, so the rebuild's
-                // own spy hook never fires, and the list would otherwise come back with
-                // only the last-ACTIVATED heading selected — or none — instead of the
-                // section the reader is in (TDD 12.29), which is also the row closing the
-                // filter hands the keyboard back to. Only here, not in every rebuild: a
-                // mode switch deliberately restores the last-activated heading (12.13).
-                // The spy's guards keep this from navigating.
-                super::outline_nav::apply_scroll_spy(window);
-            }
+            Self::Outline => super::outline_nav::rebuild_outline_list(window),
             Self::Annotations => super::annotations_nav::rebuild_annotations_list(window),
         }
     }
@@ -790,6 +779,9 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn escape_clears_a_filter_then_closes_it() {
         let window = open("sidebarfilter.escape", DOC);
+        // Opened from outside the document, whose panes would get the keyboard back
+        // instead (TDD 20.25); a new window starts with it in the document (TDD 7.33).
+        GtkWindowExt::set_focus(&window, gtk::Widget::NONE);
         type_filter(&window, SidebarPaneKind::Outline, "base");
         let ch = chrome(&window);
         let fb = &ch.outline_filter;
@@ -1055,6 +1047,9 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn a_filter_is_reachable_and_dismissable_from_the_keyboard() {
         let window = open("sidebarfilter.keyboard", DOC);
+        // Opened from outside the document, whose panes would get the keyboard back
+        // instead (TDD 20.25); a new window starts with it in the document (TDD 7.33).
+        GtkWindowExt::set_focus(&window, gtk::Widget::NONE);
         let ch = chrome(&window);
         let fb = &ch.annotations_filter;
         let section = ch

@@ -283,7 +283,11 @@ fn a_marker_offers_every_candidate_in_order_and_always_ends_at_the_drawn_one() {
 fn the_preview_and_the_pdf_sink_normalise_to_the_same_kind() {
     let cases: [(ListMarkerKind, Option<bool>, Option<u64>); 5] = [
         (ListMarkerKind::Bullet, None, None),
-        (ListMarkerKind::Ordered(3), None, Some(1)),
+        (
+            ListMarkerKind::Ordered(3, crate::renderer::NumberMark::Stop),
+            None,
+            Some(1),
+        ),
         (
             ListMarkerKind::Task {
                 checked: false,

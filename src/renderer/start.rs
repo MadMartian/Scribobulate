@@ -24,7 +24,7 @@ impl Renderer {
     /// rather than only by rendering a document and reading the text back.
     fn apply_lead_in(&mut self, kind: blockspacing::BlockKind) {
         let cx = blockspacing::BlockContext {
-            list_item_open: self.inter.list_item_open,
+            at_item_start: self.at_item_start(),
             inside_list: !self.inter.lists.is_empty(),
             list_first_item: self.inter.list_first_item,
             at_start: self.inter.at_start,
@@ -53,11 +53,8 @@ impl Renderer {
                 self.heading_text.clear();
             }
             Tag::Paragraph => {
-                // The RULE is `blockspacing`'s; this arm only carries it out. Setting
-                // the flag unconditionally is equivalent to the old first-branch-only
-                // clear: the other branches are reached only when it is already false.
+                // The RULE is `blockspacing`'s; this arm only carries it out.
                 self.apply_lead_in(blockspacing::BlockKind::Paragraph);
-                self.inter.list_item_open = false;
             }
             Tag::BlockQuote(_) => {
                 if self.inter.blockquote_depth == 0 {
@@ -68,44 +65,51 @@ impl Renderer {
                 // EVERY level records where it starts, not just the outermost: each one
                 // closes into its own span so it can draw its own accent bar at its own
                 // offset (TDD 2.11b). Innermost is last, so the matching TagEnd pops.
-                self.inter.blockquote_starts.push(self.end_offset());
+                let level = super::OpenQuote {
+                    start: self.end_offset(),
+                    lists: self.inter.lists.len(),
+                };
+                self.inter.blockquote_starts.push(level);
                 self.inter.blockquote_depth += 1;
             }
             Tag::List(start) => {
                 self.apply_lead_in(blockspacing::BlockKind::List);
-                // Always start ordered lists at 1 regardless of source numbers;
-                // TagEnd::Item increments the counter, so any disordered or
-                // repeated source numerals render as 1, 2, 3 …
-                self.inter.lists.push(start.map(|_| 1u64));
+                // The first item's number is the list's; `TagEnd::Item` counts up from
+                // it, whatever the later items say.
+                self.inter.lists.push(start);
                 self.inter.list_first_item = true;
             }
             Tag::Item => {
                 // Tag::List already separated the first item; `blockspacing` holds that
-                // rule. Clearing the flag unconditionally is equivalent to the old
-                // first-branch-only clear, for the same reason as `Tag::Paragraph`.
+                // rule. Clearing the flag unconditionally is equivalent to clearing it for
+                // the first item only: for every later one it is already false.
                 self.apply_lead_in(blockspacing::BlockKind::Item);
                 self.inter.list_first_item = false;
                 // Record where this item starts (after the leading newline) so
                 // that TagEnd::Item can apply the hanging-indent tag over the full
                 // item span. Lists inside blockquotes are buffer text too now, so
                 // this is unconditional — they just ALSO carry the blockquote tag,
-                // whose margin the `li-{depth}` tag accumulates onto (`quoted` below).
+                // whose margin the `li-{depth}` tag accumulates onto (`quote` below).
                 let item_start = self.end_offset();
                 self.inter.item_starts.push(item_start);
                 // Record this item's marker for the drawn gutter. Ordered/bullet is
                 // known here; a task item is upgraded to `Task` when its
                 // `TaskListMarker` fires.
                 let kind = match self.inter.lists.last() {
-                    Some(Some(n)) => crate::renderer::ListMarkerKind::Ordered(*n),
+                    Some(Some(n)) => crate::renderer::ListMarkerKind::Ordered(
+                        *n,
+                        crate::renderer::NumberMark::of(
+                            self.cleaned.get(self.event_src.start..).unwrap_or_default(),
+                        ),
+                    ),
                     _ => crate::renderer::ListMarkerKind::Bullet,
                 };
                 self.list_markers.push(crate::renderer::ListMarker {
                     depth: self.inter.lists.len(),
                     kind,
                     first_line: item_start,
-                    quoted: self.inter.blockquote_depth > 0,
+                    quote: self.quote_place(),
                 });
-                self.inter.list_item_open = true;
                 // NO inline marker text is inserted: a bullet /
                 // number / task checkbox is drawn in a left gutter in Phase 2 and occupies
                 // ZERO buffer chars, so an item's content starts immediately with its text.
@@ -435,14 +439,12 @@ impl Renderer {
                 // `DisclosureFrame::foldable`. Asked FIRST, and unconditionally,
                 // because the answer comes from a cursor that must advance once
                 // per `<details>` however this block turns out.
-                let span_index = self.inter.disclosure_cursor.seen();
                 let foldable = self.opening_details_is_closed(block_start);
                 let collapsed = foldable && self.folds.is_collapsed(key, open);
                 cuts.opens(key, at, self.end_offset(), self.hidden_by());
                 self.inter.disclosure_stack.push(super::DisclosureFrame {
                     key,
                     block_start,
-                    span_index,
                     foldable,
                     collapsed,
                     // Found now, because an image or text ahead of the `<summary>`
@@ -625,9 +627,8 @@ impl Renderer {
             return;
         }
         frame.emitted = true;
-        let (key, span_index, expanded, foldable, label) = (
+        let (key, expanded, foldable, label) = (
             frame.key,
-            frame.span_index,
             !frame.collapsed,
             frame.foldable,
             frame
@@ -635,25 +636,8 @@ impl Renderer {
                 .clone()
                 .unwrap_or_else(|| DEFAULT_SUMMARY_LABEL.to_owned()),
         );
-        // This block's BODY source range, resolved once and reused below — first by
-        // the COLLAPSED preview (which needs it before the summary line ends), then
-        // by the `CollapsedBlock` find-reach record (which needs it after). The
-        // pre-scanned span `disclosure::scan_document` already produced; never
-        // re-derived.
-        let body_range = self
-            .disclosures
-            .get(span_index)
-            .and_then(|span| span.body.clone());
 
-        // The first child of a list item starts ON the marker's row, as a paragraph does
-        // (`blockspacing`). A `block_sep()` here wrote the gap the marker is drawn beside,
-        // leaving the bullet on an empty row and the summary on the next. Cleared
-        // either way: this block is now the item's content, not its marker's neighbour.
-        if self.inter.list_item_open {
-            self.inter.list_item_open = false;
-        } else {
-            self.block_sep();
-        }
+        self.block_sep();
         let mut iter = self.tip();
         // Where the line starts, recorded on the frame before anything is written
         // into it: this is the offset every consumer that must address content
@@ -701,11 +685,8 @@ impl Renderer {
             // collapsed body (rubric 5): never the raw Markdown, or an emphasised
             // word would show its own `*`.
             if !expanded {
-                let insert = super::disclosure::preview_insert_text(
-                    &self.body_texts,
-                    &self.cleaned,
-                    body_range.clone(),
-                );
+                let insert =
+                    super::disclosure::preview_insert_text(&self.body_texts, &self.cleaned, key);
                 if let Some(insert) = insert {
                     let preview_start = self.end_offset();
                     self.insert(&insert);
@@ -752,27 +733,37 @@ impl Renderer {
             frame.summary_end = summary_end;
             frame.body_start = body_start;
         }
-        // A block drawn COLLAPSED is announced with the source range it withheld, so
-        // the consumers that must reach inside it — find above all — have something
+        // A block drawn COLLAPSED is announced with the text it withheld, so the
+        // consumers that must reach inside it — find above all — have something
         // to search. Recorded here rather than at `</details>`, because this is the
         // one place that knows the summary line was actually written: a disclosure
         // nested in a collapsed one returns above without reaching this.
         if !expanded {
-            if let Some(body) = body_range {
-                self.collapsed_blocks.push(super::CollapsedBlock {
-                    summary_offset,
-                    key,
-                    // The frame's `label_end`, which both branches above have just
-                    // written — see `CollapsedBlock::resume_offset` for why it is the
-                    // label's end and not the line's.
-                    resume_offset: self
-                        .inter
-                        .disclosure_stack
-                        .last()
-                        .map_or(summary_offset, |f| f.label_end),
-                    body,
-                });
-            }
+            // `None` would be a walk of the document that disagrees with this one about
+            // which blocks it closes. An empty text in its place would have find report
+            // that the block holds nothing (TDD 11.8), so say so and record no block.
+            let Some(text) = self.body_texts.text(&self.cleaned, key) else {
+                log::error!(
+                    "renderer: no text for the collapsed block at {} of a document of {} \
+                     bytes; find will not count what it hides",
+                    key.source_offset(),
+                    self.cleaned.len()
+                );
+                return;
+            };
+            self.collapsed_blocks.push(super::CollapsedBlock {
+                summary_offset,
+                key,
+                // The frame's `label_end`, which both branches above have just
+                // written — see `CollapsedBlock::resume_offset` for why it is the
+                // label's end and not the line's.
+                resume_offset: self
+                    .inter
+                    .disclosure_stack
+                    .last()
+                    .map_or(summary_offset, |f| f.label_end),
+                text: text.to_owned(),
+            });
         }
     }
 

@@ -109,6 +109,16 @@ impl Renderer {
         )
     }
 
+    /// The innermost quote the walk is inside, clamped exactly as the tag families are.
+    pub(super) fn quote_place(&self) -> crate::span::QuotePlace {
+        let clamped = |n: usize, max: u8| n.min(usize::from(max)) as u8;
+        let lists = self.inter.blockquote_starts.last().map_or(0, |q| q.lists);
+        crate::span::QuotePlace {
+            depth: clamped(self.inter.blockquote_depth, crate::tags::MAX_QUOTE_DEPTH),
+            lists: clamped(lists, crate::tags::MAX_LIST_DEPTH),
+        }
+    }
+
     /// The left inset (px, at this render's zoom) an anchored block child inherits from
     /// its enclosing list items and/or blockquote — the SAME left-margin the `li-{depth}`
     /// and `blockquote` tags apply in `tags.rs`, expressed relative to the view's content
@@ -422,9 +432,19 @@ impl Renderer {
         }
     }
 
-    /// Insert a blank line between top-level blocks (skipped at document start).
+    /// Is the writer where the innermost open list item begins, nothing of it written yet?
+    ///
+    /// Read off the buffer rather than kept as a flag: whatever an item begins with stands on
+    /// its marker's row (TDD 2.4f), a quote or a table as much as a paragraph, and a flag has
+    /// to be cleared by each of them.
+    pub(super) fn at_item_start(&self) -> bool {
+        self.inter.item_starts.last() == Some(&self.end_offset())
+    }
+
+    /// Insert a blank line between top-level blocks (skipped at document start, and where a
+    /// list item begins: its first block stands on its marker's row).
     pub(super) fn block_sep(&mut self) {
-        if self.inter.at_start {
+        if self.inter.at_start || self.at_item_start() {
             return;
         }
         for _ in self.inter.trailing_newlines..2 {
@@ -508,10 +528,8 @@ impl Renderer {
         // [block_start, end_iter). The block's *background* is self-drawn by the preview
         // view — record the block's char extent for it (GTK4Rs/AP-21).
         let ei = self.tip();
-        let quote_depth = self
-            .inter
-            .blockquote_depth
-            .min(usize::from(crate::tags::MAX_QUOTE_DEPTH)) as u8;
+        let quote = self.quote_place();
+        let quote_depth = quote.depth;
         self.apply_tag_per_line(TagName::CodeBlock { quote_depth }, block_start, ei.offset());
         // The block's text went in without `insert`, and its face is the tag just applied.
         self.cover_marks(block_start, ei.offset());
@@ -519,7 +537,7 @@ impl Renderer {
         // can ask the tags how far this block's text was pushed in (`CodeBlockSpan`).
         self.code_blocks.push(crate::span::CodeBlockSpan {
             span: crate::span::BufferSpan::new(block_start, ei.offset()),
-            quote_depth,
+            quote,
         });
 
         // 12 px top padding on the first line; 12 px bottom padding on the last.
@@ -527,11 +545,12 @@ impl Renderer {
         // covers the expanded area, so the padding is filled with the block colour.
         let mut first_end = self.buf().iter_at_offset(block_start);
         first_end.forward_line();
-        self.apply(
-            TagName::CodeBlockTop,
-            &self.buf().iter_at_offset(block_start),
-            &first_end,
-        );
+        let top = if self.inter.item_starts.last() == Some(&block_start) {
+            TagName::CodeBlockItemTop
+        } else {
+            TagName::CodeBlockTop
+        };
+        self.apply(top, &self.buf().iter_at_offset(block_start), &first_end);
         let mut last_start = self.tip();
         last_start.backward_line();
         self.apply(TagName::CodeBlockBottom, &last_start, &self.tip());

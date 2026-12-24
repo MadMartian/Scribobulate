@@ -340,6 +340,10 @@ pub(crate) struct TabState {
     /// `preview_scroller()` consumer treats `None` as "no preview"), so a
     /// deferred tab needs no other special-casing until it is activated.
     pub(crate) needs_render: Cell<bool>,
+    /// Where the reader was in a preview that was dropped while the tab was in the
+    /// background, for the one built in its place (Reading-Position Preservation CAM
+    /// row 4). A line and character of the rendered text, which a new theme does not change.
+    pub(crate) dropped_place: Cell<Option<crate::preview::lineanchor::LineAnchor>>,
     /// Coalesced, frame-clock-driven split editor↔preview scroll sync state
     /// (modeled on GtkSourceView's GtkSourceMap — see [`ScrollSync`], GTK4Rs/AP-16).
     pub(crate) scroll: ScrollSync,
@@ -795,6 +799,7 @@ impl TabState {
             // A tab starts fully rendered; only `create_tab_in_window`'s
             // deferred (background-add) path flips this true after construction.
             needs_render: Cell::new(false),
+            dropped_place: Cell::new(None),
             scroll: ScrollSync::default(),
             find_replace_mode: Cell::new(false),
             find_cursor: Cell::new(crate::window::FindCursor::None),

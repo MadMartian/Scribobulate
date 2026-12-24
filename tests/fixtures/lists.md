@@ -1,8 +1,8 @@
 # List rendering (all three bullet types)
 
-Fixture for TDD 2.4a — the marker sits alone in a left column and every line of an
-item's text (first line and wrapped continuations) aligns under the item text in the
-content column, identically for unordered, ordered, and task lists, at every depth.
+Fixture for TDD 2.4a and 2.4c to 2.4e — the marker sits alone in a left column and every
+line of an item's text (first line and wrapped continuations) aligns under the item text
+in the content column, identically for unordered, ordered, and task lists, at every depth.
 
 ## Unordered
 
@@ -17,8 +17,7 @@ content column, identically for unordered, ordered, and task lists, at every dep
 
 ## Ordered
 
-The renderer always renumbers from 1, so this list has enough items to reach two-digit
-markers (`10.`, `11.`) and check whether a wider marker throws off the content column.
+This list has enough items to reach two-digit markers (`10.`, `11.`) and check whether a wider marker throws off the content column.
 
 1. Short numbered item.
 2. A deliberately long ordered item that will wrap across more than one visual line so
@@ -42,6 +41,22 @@ markers (`10.`, `11.`) and check whether a wider marker throws off the content c
   where the continuation of a task item lands relative to its checkbox and text.
 - [ ] Another unchecked task.
 - [x] Final checked task.
+
+## Starting elsewhere
+
+100. A list that starts at one hundred.
+101. The next item.
+7. Written `7.`, shown as the one after.
+
+> 2024. A year at the start of a quoted line is a list too.
+> 2025. The next one.
+
+A paragraph between two lists.
+
+123456789. The longest number a list can start with.
+
+7) A number with a bracket after it.
+8) The next one.
 
 ## Nested (mixed depths and types)
 
@@ -83,3 +98,15 @@ quote) but not on the left reads lopsided; that was the GTK4Rs/AP-96 defect.
 >
 > - [ ] Quoted unchecked task — the checkbox draws inside the quote.
 > - [x] Quoted checked task.
+
+A quote in a quote, and one more: every marker is right of the innermost bar.
+
+> > - Twice quoted bullet.
+> >
+> > 100. Twice quoted number.
+> >
+> > - [ ] Twice quoted task.
+> >
+> > > - Three times quoted bullet.
+> > >
+> > > 100. Three times quoted number.

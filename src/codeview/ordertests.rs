@@ -19,7 +19,7 @@
 //! | region | x | drawn by |
 //! |---|---|---|
 //! | content column | `[lm, lm + card_w]` | quote panel, heading band, code card |
-//! | accent gutter | `[lm, lm + bar_w]` | blockquote bar |
+//! | accent gutter | `[bar, bar + bar_w]`, `bar = lm + tags::quote_bar_px` | blockquote bar |
 //! | marker gutter | `[base, base + depth·step]`, `base ≥ lm` | list markers |
 //! | right margin | `[width − rm + 2, …]` | annotation chip |
 //! | card top-right | inside the card | copy button |
@@ -43,8 +43,9 @@
 //!   never covers and is never covered. It is why the chip can be in the ABOVE-TEXT
 //!   layer for an unrelated reason (an anchored table would hide it) without that
 //!   choice implying anything about ordering.
-//! * *blockquote bar × list markers* — a quoted item's marker column starts at
-//!   `lm + px(bar_width + text_gap)`, which is exactly the bar's right edge. The
+//! * *blockquote bar × list markers* — a quoted item's marker is held right of its
+//!   innermost quote's bar (`MarkerPaint::left_edge`), and the marker of an item AROUND a
+//!   quote ends left of that quote's bar, which stands at the item's text (TDD 2.11c). The
 //!   markers are placed clear of the bar deliberately (POLICY Document Rendering CAM
 //!   row 2), so there is nothing to order.
 //! * *heading band × code card* — a heading is a leaf block and a fenced block is
@@ -196,7 +197,7 @@ fn a_heading_band_inside_a_quote_lands_on_the_quote_panel() {
     view.set_blockquotes(
         vec![QuoteSpan {
             span: BufferSpan::new(0, chars(&text)),
-            depth: 1,
+            quote: crate::span::QuotePlace::unlisted(1),
         }],
         gdk::RGBA::new(0.0, 1.0, 0.0, 1.0),
     );
@@ -228,7 +229,7 @@ fn a_disclosure_summary_band_inside_a_quote_lands_on_the_quote_panel() {
     view.set_blockquotes(
         vec![QuoteSpan {
             span: BufferSpan::new(0, chars(&text)),
-            depth: 1,
+            quote: crate::span::QuotePlace::unlisted(1),
         }],
         gdk::RGBA::new(0.0, 1.0, 0.0, 1.0),
     );
@@ -257,14 +258,14 @@ fn a_code_card_inside_a_quote_lands_on_the_quote_panel() {
     view.set_blockquotes(
         vec![QuoteSpan {
             span: BufferSpan::new(0, chars(&text)),
-            depth: 1,
+            quote: crate::span::QuotePlace::unlisted(1),
         }],
         gdk::RGBA::new(0.0, 1.0, 0.0, 1.0),
     );
     view.set_code_blocks(
         vec![crate::span::CodeBlockSpan {
             span: BufferSpan::new(chars(intro), chars(&text) - 1),
-            quote_depth: 0,
+            quote: crate::span::QuotePlace::default(),
         }],
         gdk::RGBA::new(0.8, 0.2, 0.0, 1.0),
     );
@@ -290,7 +291,7 @@ fn the_accent_bar_lands_on_the_quote_panel() {
     view.set_blockquotes(
         vec![QuoteSpan {
             span: BufferSpan::new(0, chars(text)),
-            depth: 1,
+            quote: crate::span::QuotePlace::unlisted(1),
         }],
         gdk::RGBA::new(0.0, 1.0, 0.0, 1.0),
     );
@@ -312,7 +313,7 @@ fn quoted_list_markers_land_on_the_quote_panel() {
     view.set_blockquotes(
         vec![QuoteSpan {
             span: BufferSpan::new(0, chars(&text)),
-            depth: 1,
+            quote: crate::span::QuotePlace::unlisted(1),
         }],
         gdk::RGBA::new(0.0, 1.0, 0.0, 1.0),
     );
@@ -322,13 +323,13 @@ fn quoted_list_markers_land_on_the_quote_panel() {
                 depth: 1,
                 kind: ListMarkerKind::Bullet,
                 first_line: 0,
-                quoted: true,
+                quote: crate::span::QuotePlace::unlisted(1),
             },
             ListMarker {
                 depth: 1,
                 kind: ListMarkerKind::Bullet,
                 first_line: chars(first),
-                quoted: true,
+                quote: crate::span::QuotePlace::unlisted(1),
             },
         ],
         1.0,
@@ -355,7 +356,7 @@ fn the_accent_bar_lands_on_a_quoted_heading_band() {
     view.set_blockquotes(
         vec![QuoteSpan {
             span: BufferSpan::new(0, chars(&text)),
-            depth: 1,
+            quote: crate::span::QuotePlace::unlisted(1),
         }],
         gdk::RGBA::new(0.0, 1.0, 0.0, 1.0),
     );
@@ -378,14 +379,14 @@ fn the_accent_bar_lands_on_a_quoted_code_card() {
     view.set_blockquotes(
         vec![QuoteSpan {
             span: BufferSpan::new(0, chars(&text)),
-            depth: 1,
+            quote: crate::span::QuotePlace::unlisted(1),
         }],
         gdk::RGBA::new(0.0, 1.0, 0.0, 1.0),
     );
     view.set_code_blocks(
         vec![crate::span::CodeBlockSpan {
             span: BufferSpan::new(chars(intro), chars(&text) - 1),
-            quote_depth: 0,
+            quote: crate::span::QuotePlace::default(),
         }],
         gdk::RGBA::new(0.8, 0.2, 0.0, 1.0),
     );
@@ -400,7 +401,8 @@ fn the_accent_bar_lands_on_a_quoted_code_card() {
 /// `first_line` and the heading's span both start at offset 0.
 #[gtktest::test]
 fn a_list_marker_lands_on_a_heading_band_sharing_its_row() {
-    let _theme = themed("heading_band_color_h1 = \"#336699\"\nlist_marker_color = \"#ff00ff\"\n");
+    // The marker takes the band's text colour.
+    let _theme = themed("heading_band_color_h1 = \"#336699\"\nheading_color_h1 = \"#ff00ff\"\n");
     let heading = "Heading in item";
     let text = format!("{heading}\nplain second item\n");
     let view = view_with(&text);
@@ -413,7 +415,7 @@ fn a_list_marker_lands_on_a_heading_band_sharing_its_row() {
             depth: 1,
             kind: ListMarkerKind::Bullet,
             first_line: 0,
-            quoted: false,
+            quote: crate::span::QuotePlace::default(),
         }],
         1.0,
     );
@@ -435,7 +437,7 @@ fn a_list_marker_lands_on_a_code_card_sharing_its_row() {
     view.set_code_blocks(
         vec![crate::span::CodeBlockSpan {
             span: BufferSpan::new(0, chars(fenced) - 1),
-            quote_depth: 0,
+            quote: crate::span::QuotePlace::default(),
         }],
         gdk::RGBA::new(0.8, 0.2, 0.0, 1.0),
     );
@@ -444,7 +446,7 @@ fn a_list_marker_lands_on_a_code_card_sharing_its_row() {
             depth: 1,
             kind: ListMarkerKind::Bullet,
             first_line: 0,
-            quoted: false,
+            quote: crate::span::QuotePlace::default(),
         }],
         1.0,
     );
@@ -473,7 +475,7 @@ fn a_copy_button_lands_on_its_own_code_card() {
     view.set_code_blocks(
         vec![crate::span::CodeBlockSpan {
             span: BufferSpan::new(0, chars(text) - 1),
-            quote_depth: 0,
+            quote: crate::span::QuotePlace::default(),
         }],
         gdk::RGBA::new(0.8, 0.2, 0.0, 1.0),
     );

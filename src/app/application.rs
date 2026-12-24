@@ -1,6 +1,7 @@
-//! `ScribobulateApplication`: `gtk::Application` with ONE override, the
-//! `local_command_line` vfunc, so the command line GLib actually parses is shaped by
-//! [`super::shape_argv`] on every platform (TDD 8.8, 8.5, 8.9).
+//! `ScribobulateApplication`: `gtk::Application` with the `local_command_line` vfunc
+//! overridden, so the command line GLib actually parses is shaped by
+//! [`super::shape_argv`] on every platform (TDD 8.8, 8.5, 8.9). Windows overrides two more:
+//! `add_platform_data` (last section) and `handle_local_options` (`platform::win32::handoff`).
 //!
 //! # Why the argv handed to `run_with_args` is not enough
 //!
@@ -29,6 +30,14 @@
 //! the string vector in place, and chains to the parent class's own function. Nothing
 //! else about the application changes; every other site holds it as a plain
 //! `gtk::Application`.
+//!
+//! # The Windows override: `add_platform_data`
+//!
+//! A second launch must pass the right to come to the front to the running instance
+//! BEFORE it sends the file (`platform::win32::foreground`). GLib calls this vfunc in the
+//! second launch while composing that very message, and offers no later point: with
+//! `HANDLES_OPEN` it registers, learns it is not the primary and sends, with no signal
+//! in between. The message itself is left as GTK composes it.
 
 use std::ffi::{c_char, c_int, CStr};
 
@@ -57,12 +66,26 @@ mod imp {
             unsafe {
                 let class = (klass as *mut Self::Class).cast::<gio::ffi::GApplicationClass>();
                 (*class).local_command_line = Some(local_command_line);
+                #[cfg(windows)]
+                {
+                    (*class).add_platform_data = Some(add_platform_data);
+                }
             }
         }
     }
 
     impl ObjectImpl for ScribobulateApplication {}
-    impl ApplicationImpl for ScribobulateApplication {}
+    impl ApplicationImpl for ScribobulateApplication {
+        /// GLib calls this once the switches are parsed and before it registers.
+        #[cfg(windows)]
+        fn handle_local_options(
+            &self,
+            options: &glib::VariantDict,
+        ) -> std::ops::ControlFlow<glib::ExitCode> {
+            crate::platform::win32::handoff::register(gtk::prelude::Cast::upcast_ref(&*self.obj()));
+            self.parent_handle_local_options(options)
+        }
+    }
     impl GtkApplicationImpl for ScribobulateApplication {}
 
     /// `GApplicationClass::local_command_line`: shape `*arguments`, then chain.
@@ -83,6 +106,33 @@ mod imp {
         match unsafe { (*parent).local_command_line } {
             Some(chain) => unsafe { chain(application, arguments, exit_status) },
             None => glib::ffi::GFALSE,
+        }
+    }
+
+    /// `GApplicationClass::add_platform_data`: chain, then pass on the foreground right.
+    #[cfg(windows)]
+    unsafe extern "C" fn add_platform_data(
+        application: *mut gio::ffi::GApplication,
+        builder: *mut glib::ffi::GVariantBuilder,
+    ) {
+        use gtk::prelude::ApplicationExt;
+
+        let parent = ScribobulateApplication::type_data()
+            .as_ref()
+            .parent_class()
+            .cast::<gio::ffi::GApplicationClass>();
+        // SAFETY: `parent` is the parent class, `GtkApplicationClass`, kept alive by the
+        // type system; both arguments are GLib's own, passed on unchanged.
+        if let Some(chain) = unsafe { (*parent).add_platform_data } {
+            unsafe { chain(application, builder) };
+        }
+        // SAFETY: GLib passes a live application, borrowed for this call.
+        let app: glib::translate::Borrowed<gio::Application> =
+            unsafe { glib::translate::from_glib_borrow(application) };
+        if app.is_remote() {
+            if let Some(id) = app.application_id() {
+                crate::platform::win32::foreground::hand_over_to_primary(&id);
+            }
         }
     }
 

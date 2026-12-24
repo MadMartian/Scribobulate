@@ -348,10 +348,8 @@ pub(crate) fn draw_page(
             // own width and left `blockquote_text_gap` expressing nothing on the page.
             let w = px_to_pt(theme.metrics.blockquote_bar_width);
             let gap = px_to_pt(theme.metrics.blockquote_text_gap);
-            let step = w + gap;
-            // The OUTERMOST level's indent, reached by stepping back out of every
-            // enclosing level. Both the panel and the leftmost bar hang off this.
-            let root_indent = quote.indent - step * f64::from(quote.depth - 1);
+            // The OUTERMOST level's indent. The panel hangs off this.
+            let root_indent = quote.levels().first().copied().unwrap_or_default();
             // The panel goes down FIRST, behind every bar and the text. It spans the
             // OUTERMOST quote's column — from that indent to the printable edge — which
             // is this medium's reading of the content column the preview fills.
@@ -368,16 +366,15 @@ pub(crate) fn draw_page(
             // ONE BAR PER LEVEL, on every line inside it (TDD 2.11b). A line reports only
             // its innermost quote, so without this loop the enclosing levels' bars would
             // simply stop wherever a nested quote interrupted them — the outer quote
-            // would read as two quotes with a hole in the middle. Every level steps by
-            // the same `step`, so level `k` out from this one sits exactly `k * step`
-            // left of it and no ancestry list has to be carried on the line.
+            // would read as two quotes with a hole in the middle. Each stands left of its
+            // own level's column, whatever list lies between two levels (TDD 2.11c).
             //
             // A theme may tile a sprite down the bar instead of filling it (TDD 18.28),
             // at natural size, the same picture the preview tiles. An `else` rather than
             // a paint-over for the reason the drawn bar states: an opaque tile hides the
             // difference and a transparent one lets the flat colour bleed through.
-            for level in 0..quote.depth {
-                let x = margin_pt + quote.indent - step * f64::from(level) - w - gap;
+            for column in quote.levels() {
+                let x = margin_pt + column - w - gap;
                 paint_wash(cr, &bar_wash, x, top, w, height);
             }
             cr.restore().ok();
@@ -400,24 +397,30 @@ pub(crate) fn draw_page(
             cr.restore().ok();
             set_ink(cr, fg);
         }
-        // A themed list-marker SPRITE, in the gutter LEFT of this line's own indent —
-        // out of the text run, exactly as the preview's drawn gutter puts it, which is
-        // also why the text carries no marker prefix when one applies (TDD 18.24/25.3).
-        if let Some(mk) = &line.marker {
-            let (nat_w, nat_h) = mk.natural;
-            cr.save().ok();
-            // Half the marker's own side as the gap to the text: derived from the thing
-            // being drawn rather than stated, so it tracks the row height at any page
-            // size and adds no literal to a file POLICY forbids them in.
-            let gap = mk.size / 2.0;
-            cr.translate(margin_pt + line.indent - mk.size - gap, y);
-            if nat_w > 0.0 && nat_h > 0.0 {
-                cr.scale(mk.size / nat_w, mk.size / nat_h);
+        // The list markers that are not in this line's text (TDD 2.4f, 18.24/25.3).
+        for marker in &line.markers {
+            let x = margin_pt + marker.x;
+            match &marker.ink {
+                super::MarkerInk::Image(mk) => {
+                    let (nat_w, nat_h) = mk.natural;
+                    cr.save().ok();
+                    cr.translate(x, y);
+                    if nat_w > 0.0 && nat_h > 0.0 {
+                        cr.scale(mk.size / nat_w, mk.size / nat_h);
+                    }
+                    if cr.set_source_surface(&mk.surface, 0.0, 0.0).is_ok() {
+                        cr.paint().ok();
+                    }
+                    cr.restore().ok();
+                }
+                super::MarkerInk::Text(layout) => {
+                    if let Some(pl) = layout.line_readonly(0) {
+                        set_ink(cr, quote_fg.filter(|_| marker.quoted).unwrap_or(fg));
+                        cr.move_to(x, y + first_baseline(&line.kind, &pl));
+                        pangocairo::functions::show_layout_line(cr, &pl);
+                    }
+                }
             }
-            if cr.set_source_surface(&mk.surface, 0.0, 0.0).is_ok() {
-                cr.paint().ok();
-            }
-            cr.restore().ok();
             set_ink(cr, fg);
         }
         match &line.kind {
@@ -611,6 +614,22 @@ struct TableRowInk<'a> {
     /// pages ever omits one — where it joins a sibling piece on the same page.
     top_edge: bool,
     bottom_edge: bool,
+}
+
+/// How far below its line's top the text of a marker beside it stands: on the baseline of the
+/// line's own first text, or at the line's top where it has none.
+fn first_baseline(kind: &LineKind, marker: &gtk::pango::LayoutLine) -> f64 {
+    let of = |line: &gtk::pango::LayoutLine| -pango_to_pt(line.extents().1.y());
+    match kind {
+        LineKind::Text { layout, index } => layout.line_readonly(*index).as_ref().map(of),
+        LineKind::TableRow { cells, scale, .. } => cells
+            .iter()
+            .flat_map(|cell| cell.lines.first())
+            .map(|line| line.baseline * scale)
+            .reduce(f64::min),
+        LineKind::Rule | LineKind::Image { .. } => None,
+    }
+    .unwrap_or_else(|| of(marker))
 }
 
 /// Draw one table row with its cell borders, header fill and text.

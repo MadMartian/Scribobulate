@@ -21,6 +21,7 @@
 //!   (`connect_selection_marks`, the table-click / link / copy-clipboard gestures).
 //! * [`render`] — the public `render` (fresh view) and `re_render` (in-place swap).
 //! * [`scroll`] — the scroll-position / restore helpers (validation-safe, GTK4Rs/AP-22/65).
+//! * [`refillnav`] — a navigation to a pane still laying out a refill.
 //! * [`css`] — the preview/table/outline/tab-strip CSS.
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -47,6 +48,7 @@ mod longpara;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod markertests;
 pub(crate) mod qdata;
+mod refillnav;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod refusalnotice;
 mod render;
@@ -67,6 +69,7 @@ pub(crate) use css::DISCLOSURE_MARKER_SELECTORS;
 pub(crate) use css::{css, theme_css};
 pub(crate) use interactions::{activate_link_url, link_url_at, refresh_selection_marks};
 pub(crate) use qdata::{scrib_labels, scrib_render_data};
+pub(crate) use refillnav::land_while_refill_settles;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use render::view_of;
 pub(crate) use render::{re_render, refresh_annotations_in_place, render};
@@ -76,9 +79,9 @@ pub(crate) use render::{re_render, refresh_annotations_in_place, render};
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use scroll::restore_generation;
 pub(crate) use scroll::{
-    editor_restore_in_flight, far_restore_in_flight, preview_heading_line, preview_heading_slugs,
-    preview_reading_anchor, preview_top_line, rejoin_far_restore, restore_preview_scroll_to_line,
-    restore_preview_scroll_to_line_fresh, restore_refilled_preview_to_line,
-    scroll_preview_to_fragment, scroll_preview_to_heading,
+    editor_restore_in_flight, far_restore_in_flight, line_being_restored, preview_heading_line,
+    preview_heading_slugs, preview_reading_anchor, preview_top_line, rejoin_far_restore,
+    restore_preview_scroll_to_line, restore_preview_scroll_to_line_fresh,
+    restore_refilled_preview_to_line, scroll_preview_to_fragment, scroll_preview_to_heading,
 };
 pub(crate) use splice::install::{splice_disclosure, OnSettled, SpliceInputs, SpliceVerdict};

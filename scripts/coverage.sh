@@ -654,7 +654,11 @@ FLOOR_FULL=95
 # How long leg B may take before a wedge is called. The suite is ~2 min uninstrumented
 # and ~4 min under llvm-cov on the reference host; this is a WEDGE bound, not a duration
 # policy (see `scripts/gtk-run.sh`).
-FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-1800}"
+#
+# RAISED 1800 -> 2700, 2026-12-24: MEASURED on GitHub's Linux runner, where the suite runs
+# twice, 799 s + 679 s on one run, and 933 s for the first half on a slower one, which was
+# killed at 1800 s in the last few tests of the second half with nothing failed.
+FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-2700}"
 
 # IGNORE — the scope. Excluded: GTK signal-wiring that cannot be exercised
 # headlessly (including it would make the number meaningless). Included, always:
@@ -953,7 +957,7 @@ IGNORE='src[/\\](window[/\\](tabs[/\\]|editbar[/\\]|navhistory[/\\])?[a-z_]+|win
 # paragraph too long for one Pango item, laid out in a presented view.
 # `window/find/looktests.rs` is the same kind as `parity`: the `#[gtktest::test]` bodies that
 # read a match's drawn colours in every theme.
-IGNORE_TESTONLY='src[/\\](testpump|testmotion|animation[/\\]sprites[/\\]testkit|preview[/\\]markertests|preview[/\\]cellmarkertests|preview[/\\]linebreaks|preview[/\\]longpara|preview[/\\]itemsplittests|preview[/\\]altsuppression|preview[/\\]adjacenttests|preview[/\\]htmlordertests|preview[/\\]refusalnotice|preview[/\\]scripttests|preview[/\\]splice[/\\]excursion([/\\][a-z_]+)*|animation[/\\]visibility[/\\]gtk_tests([/\\][a-z_]+)*|window[/\\]tabs[/\\]documents[/\\]gtk_integration_tests|window[/\\]filter_escape_tests|window[/\\]find[/\\](parity|bartests|replacetests|splittests|foldtests|navtests|navcelltests|annotatetests|showtests|selectiontests|looktests|testkit)|widgets[/\\]spritetests|gtk_log_harness|logrepeat_reproduce)\.rs'
+IGNORE_TESTONLY='src[/\\](testpump|testmotion|animation[/\\]sprites[/\\]testkit|preview[/\\]markertests|preview[/\\]cellmarkertests|preview[/\\]linebreaks|preview[/\\]longpara|preview[/\\]itemsplittests|preview[/\\]altsuppression|preview[/\\]adjacenttests|preview[/\\]htmlordertests|preview[/\\]refusalnotice|preview[/\\]scripttests|preview[/\\]splice[/\\]excursion([/\\][a-z_]+)*|animation[/\\]visibility[/\\]gtk_tests([/\\][a-z_]+)*|window[/\\]tabs[/\\]documents[/\\]gtk_integration_tests|window[/\\]filter_escape_tests|window[/\\]find[/\\](parity|bartests|replacetests|splittests|foldtests|foldlandtests|navtests|navcelltests|annotatetests|showtests|selectiontests|looktests|testkit)|widgets[/\\]spritetests|gtk_log_harness|logrepeat_reproduce)\.rs'
 
 # SCOPE_FILE — the measured set, recorded. Its own header states its role; the one thing
 # worth repeating HERE, where the enforcement lives, is what keeps the two files from

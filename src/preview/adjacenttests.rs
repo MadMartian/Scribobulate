@@ -349,3 +349,59 @@ fn an_image_sharing_an_event_with_blocks_copies_as_itself_and_so_do_they() {
         );
     }
 }
+
+/// Whatever an item begins with stands on its marker's own row, and every map still reads
+/// its source from there: a copy, the position the two panes share, and the outline.
+#[gtktest::test]
+fn an_item_that_begins_with_a_block_keeps_every_map() {
+    for lead in [
+        "> q",
+        "> > q",
+        "> - q",
+        "- q",
+        "1. - q",
+        "```\n  q\n  ```",
+        "> ```\n  > q\n  > ```",
+        "# q",
+        "> ## q",
+        "| q |\n  |---|\n  | r |",
+        "![q](missing.png)",
+        "<details open>\n  <summary>q</summary>\n\n  r\n\n  </details>",
+        "***",
+    ] {
+        let md = format!("- before\n- {lead}\n- after\n");
+        let products = render(&md, &[]);
+        let buf = &products.buf;
+        let text: Vec<char> = buf
+            .slice(&buf.start_iter(), &buf.end_iter(), true)
+            .chars()
+            .collect();
+        let copied = crate::sourcemap::resolve(&products.maps.sourcemap, &md, 0, buf.char_count());
+        assert_eq!(copied.trim_end(), md.trim_end(), "{lead:?} copied whole");
+
+        // The row after "before", which the item now begins.
+        let row = "before\n".chars().count();
+        assert_ne!(text.get(row), Some(&'\n'), "{lead:?}: {text:?}");
+        let map = &products.maps.waypoint_map;
+        assert!(
+            map.windows(2).all(|w| w[0].0 <= w[1].0),
+            "{lead:?}: {map:?}"
+        );
+        let item = md.find(lead).expect("the item is in the source");
+        let within = item..item + lead.len();
+        if let Some(&(_, source)) = map.iter().find(|(at, _)| *at >= row as i32) {
+            assert!(
+                within.contains(&source),
+                "{lead:?}: {source} not in {within:?}"
+            );
+        }
+        if lead.contains("# ") {
+            let site = products
+                .maps
+                .heading_sites
+                .first()
+                .expect("the outline has the heading");
+            assert_eq!(text.get(site.offset as usize), Some(&'q'), "{lead:?}");
+        }
+    }
+}

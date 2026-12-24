@@ -456,7 +456,7 @@ fn activate_barred_theme(r: &SpriteRef) -> crate::theme::ActiveThemeGuard {
 fn quote(start: i32, len: i32) -> Vec<crate::span::QuoteSpan> {
     vec![crate::span::QuoteSpan {
         span: crate::span::BufferSpan::new(start, start + len),
-        depth: 1,
+        quote: crate::span::QuotePlace::unlisted(1),
     }]
 }
 
@@ -573,7 +573,7 @@ fn an_animated_list_bullet_sprite_plays() {
             depth: 1,
             kind: crate::renderer::ListMarkerKind::Bullet,
             first_line: 0,
-            quoted: false,
+            quote: crate::span::QuotePlace::default(),
         }],
         1.0,
     );

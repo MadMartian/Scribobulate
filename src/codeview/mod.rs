@@ -83,8 +83,10 @@ mod ordertests;
 /// The framebuffer oracles both test modules read the paint back through.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) mod painttest;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod quotedmarker_tests;
 
-pub(crate) use geometry::{move_or_create_mark, OUTLINE_TARGET_MARK};
+pub(crate) use geometry::{cell_scroll_value, move_or_create_mark, OUTLINE_TARGET_MARK};
 pub(crate) use markernav::{CardFocus, PendingMarkerOpen};
 pub(crate) use markers::{
     AnnotateTrigger, AnnotationEdit, AnnotationSink, CreateAnnotation, MarkerData, MarkerSource,
@@ -1932,7 +1934,7 @@ mod gtk_integration_tests {
         view.set_blockquotes(
             vec![crate::span::QuoteSpan {
                 span: crate::span::BufferSpan::new(0, 13),
-                depth: 1,
+                quote: crate::span::QuotePlace::unlisted(1),
             }],
             gdk::RGBA::new(0.0, 1.0, 0.0, 1.0),
         );
@@ -2051,14 +2053,14 @@ mod gtk_integration_tests {
         view.set_blockquotes(
             vec![crate::span::QuoteSpan {
                 span: crate::span::BufferSpan::new(0, text_len),
-                depth: 1,
+                quote: crate::span::QuotePlace::unlisted(1),
             }],
             gdk::RGBA::new(0.0, 0.0, 1.0, 1.0),
         );
         view.set_code_blocks(
             vec![crate::span::CodeBlockSpan {
                 span: crate::span::BufferSpan::new(14, text_len),
-                quote_depth: 1,
+                quote: crate::span::QuotePlace::unlisted(1),
             }],
             gdk::RGBA::new(1.0, 0.0, 0.0, 1.0),
         );
@@ -2091,7 +2093,7 @@ mod gtk_integration_tests {
         view.set_blockquotes(
             vec![crate::span::QuoteSpan {
                 span: crate::span::BufferSpan::new(0, 13),
-                depth: 1,
+                quote: crate::span::QuotePlace::unlisted(1),
             }],
             // The accent bar, deliberately NOT the panel's flat green: the bar is drawn
             // from this palette colour on the same rows, so sharing one colour would let
@@ -2193,7 +2195,7 @@ mod gtk_integration_tests {
             view.set_blockquotes(
                 vec![crate::span::QuoteSpan {
                     span: crate::span::BufferSpan::new(start.offset(), end.offset()),
-                    depth: 1,
+                    quote: crate::span::QuotePlace::unlisted(1),
                 }],
                 gdk::RGBA::new(0.0, 1.0, 0.0, 1.0),
             );
@@ -2285,7 +2287,7 @@ mod gtk_integration_tests {
             view.set_blockquotes(
                 vec![crate::span::QuoteSpan {
                     span: crate::span::BufferSpan::new(0, quoted.chars().count() as i32),
-                    depth: 1,
+                    quote: crate::span::QuotePlace::unlisted(1),
                 }],
                 gdk::RGBA::new(0.0, 1.0, 0.0, 1.0),
             );

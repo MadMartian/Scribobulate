@@ -18,35 +18,6 @@
 
 use std::collections::HashMap;
 
-/// How many times the query occurs in the text a collapsed disclosure's body would
-/// render as.
-///
-/// **Two rules meet here and neither owns the other.** The reduction to plain text is
-/// `renderer::disclosure`'s — it is knowledge about a disclosure body. What counts as
-/// an occurrence is the matcher's. This function is the composition, and it lives in
-/// this module for the reason the module header already gives: it is a pure decision,
-/// and `src/window/*.rs` is outside the gate.
-///
-/// **It used to be its own third matcher, and that was the defect.** The count here
-/// folded case with `char::to_lowercase().next()` while a BODY match was decided by
-/// `GtkTextIter::forward_search` under `CASE_INSENSITIVE` — GLib's Unicode casefold —
-/// so the two disagreed on any character whose lowering is longer than one character
-/// (`İ`, U+0130, was the standing example) and one document could be counted two ways
-/// by one search. Taking the [`Matcher`](super::matcher::Matcher) as an argument is
-/// what removes that: there is now one rule, and a caller cannot supply a different one
-/// to this path than it used for the buffer.
-///
-/// `None` when `body` does not index `md`. `texts` is the reader for that one `md`, kept
-/// by the caller across a document's blocks.
-pub(super) fn hidden_match_count(
-    texts: &crate::renderer::disclosure::BodyTexts,
-    md: &str,
-    body: &std::ops::Range<usize>,
-    matcher: &super::matcher::Matcher,
-) -> Option<usize> {
-    Some(matcher.count(&texts.text(md, body)?))
-}
-
 /// A cell's identity for the purposes of this decision. The applier's key is a label
 /// pointer; nothing here does anything with it but compare and group.
 pub(super) type CellKey = usize;
@@ -167,9 +138,7 @@ mod tests {
     /// one takes a second tag, so the wash has no gap when that tag is taken off.
     /// The count over `body_src` as a whole hidden body.
     fn hidden_match_count(body_src: &str, matcher: &super::super::matcher::Matcher) -> usize {
-        let texts = crate::renderer::disclosure::BodyTexts::default();
-        super::hidden_match_count(&texts, body_src, &(0..body_src.len()), matcher)
-            .expect("the whole string indexes itself")
+        matcher.count(&crate::renderer::disclosure::body_plain_text(body_src))
     }
 
     #[test]

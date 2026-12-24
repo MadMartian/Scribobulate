@@ -42,11 +42,12 @@ use super::rawhtml::{has_attr, RawHtml, RawHtmlElement, RawItem, TagKind};
 mod preview;
 pub(crate) use preview::preview_insert_text;
 
-/// A body's plain text read in place, so a container's line markers are not taken for it.
+/// A body's plain text read in place, so neither a container's line markers nor the tags it
+/// shares a line with are taken for it.
 mod bodytext;
-#[cfg(test)]
-pub(crate) use bodytext::body_plain_text;
 pub(crate) use bodytext::BodyTexts;
+#[cfg(test)]
+pub(crate) use bodytext::{body_plain_text, READS};
 
 /// What a block is CALLED, so a control built by one render can find it again in a
 /// document that has since moved — the identity half of the fold key.
@@ -286,6 +287,7 @@ pub(crate) struct SpanCursor {
 impl SpanCursor {
     /// How many `<details>` this cursor has answered for — the index of the span the
     /// NEXT call will consume, which is a frame's identity in the pre-scan.
+    #[cfg(test)]
     pub(crate) fn seen(&self) -> usize {
         self.seen
     }

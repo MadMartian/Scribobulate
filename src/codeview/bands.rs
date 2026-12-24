@@ -10,6 +10,7 @@
 
 use super::bandpaint::paint_band;
 use super::paint::PaintCtx;
+use super::quotes::banded_column;
 use crate::decorplan::band_slot;
 use crate::theme::HEADING_LEVELS;
 
@@ -46,4 +47,38 @@ pub(super) fn draw(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
             band.metrics.heading_band_radius[level],
         );
     }
+}
+
+/// The text colour of the band behind the line at `at`, where a heading's or a section's
+/// band is drawn there and reaches the marker that ends at column `x`.
+///
+/// The band's colour is chosen against its own text, not against the markers' colour, so a
+/// marker on a band is drawn as that text is: in `page_ink` where the theme states no
+/// colour for it.
+pub(super) fn ink_behind_marker(
+    ctx: &PaintCtx,
+    at: i32,
+    x: f32,
+    page_ink: gtk::gdk::RGBA,
+) -> Option<gtk::gdk::RGBA> {
+    let theme = crate::theme::active();
+    let holds = |span: crate::span::BufferSpan| span.start <= at && at < span.end;
+    let heading = ctx
+        .imp
+        .heading_spans
+        .borrow()
+        .iter()
+        .find(|h| holds(h.span))
+        .map(|h| (h.span, band_slot(h.level_index, HEADING_LEVELS)))
+        .filter(|&(_, level)| theme.heading_band_decor(level).is_present())
+        .map(|(span, level)| (span, theme.heading_colors[level]));
+    let section = || {
+        let bands = ctx.imp.disclosure_bands.borrow();
+        let span = bands.iter().copied().find(|&span| holds(span))?;
+        let present = theme.disclosure_band_decor().is_present();
+        present.then_some((span, theme.disclosure_fg))
+    };
+    let (span, ink) = heading.or_else(section)?;
+    // The band of a heading in a listed quote begins at that quote's bar.
+    (banded_column(ctx, span).0 < x).then_some(ink.unwrap_or(page_ink))
 }

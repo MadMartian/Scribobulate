@@ -422,7 +422,9 @@ On each platform, from the gate-5 artefact, by the platform procedure in MANUAL-
   the code's own test only proves the help matches the code. (v1.0.1 found `--help`
   answered by GLib with none of the app's switches, unnoticed through v1.0.0.)
 - Where the artefact installs the man pages, `man scribobulate` and `man 5 scribobulate`
-  open, and the first lists the same switches as `--help`.
+  open, and the first lists every switch `--help` does. The page also documents what
+  `--help` leaves out by design: the packaging probe `--probe-startup` and GLib's own
+  switches.
 - Uninstall leaves nothing behind that the installer put there.
 - The steps above run in full once per release campaign; after that, each target move
   takes the full run or the lite run by the rule below.

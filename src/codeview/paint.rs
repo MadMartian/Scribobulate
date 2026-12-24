@@ -103,15 +103,7 @@ impl<'a> PaintCtx<'a> {
         // Measured only for the pass that draws them. The above-text steps read no
         // quote extent, and each one costs a clamped geometry read per visible quote.
         let quote_extents = if layer == TextViewLayer::BelowText {
-            super::quotes::visible_extents(
-                view,
-                &buffer,
-                &imp.blockquotes.borrow(),
-                vis_start,
-                vis_end,
-                vtop,
-                vbot,
-            )
+            super::quotes::visible_extents(view, &buffer, imp, vis_start, vis_end, vtop, vbot)
         } else {
             Vec::new()
         };

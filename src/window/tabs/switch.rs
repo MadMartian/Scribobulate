@@ -86,7 +86,11 @@ fn on_active_tab_changed(window: &ApplicationWindow) {
     refresh_tab_surfaces(window);
     replay_background_notifications(window, &st);
     resync_find_bar_for_tab(window, &st);
-    focus_shown_pane(window, &st);
+    // Phase 5 — the keyboard goes to the document (TDD 15.24). The page stack moves the
+    // focus only when the outgoing page held it, so a switch made with the focus in the
+    // find field, a sidebar or nowhere would leave it there; and on a deferred tab's first
+    // activation the stack ran before the preview existed and settled on the divider.
+    super::super::panefocus::focus_shown_pane(window, &st);
 
     // Restore the default cursor. Setting it now (before the loop turns) is
     // correct: the pending render is done, so the next frame paints the ready
@@ -94,35 +98,6 @@ fn on_active_tab_changed(window: &ApplicationWindow) {
     // (unlike arming the busy cursor, which must beat the synchronous block).
     if materializing {
         clear_busy_cursor(window);
-    }
-}
-
-/// Phase 5 — give the keyboard to the shown document (TDD 15.24).
-///
-/// The page stack moves the focus only when the outgoing page held it, so a switch made
-/// with the focus in the find field, a sidebar or nowhere would leave it there. On a
-/// deferred tab's first activation it runs before the preview exists and settles on the
-/// split's divider, so focus somewhere in the page is not enough: it has to be in a pane.
-/// Focus the stack did restore to a pane (a table cell, the split's other side) stands.
-fn focus_shown_pane(window: &ApplicationWindow, st: &Rc<TabState>) {
-    let preview = st.split.preview_scroller().and_then(|sw| sw.child());
-    let in_pane = gtk::prelude::GtkWindowExt::focus(window).is_some_and(|f| {
-        std::iter::once(st.editor.upcast_ref::<gtk::Widget>())
-            .chain(preview.as_ref())
-            .any(|pane| f == *pane || f.is_ancestor(pane))
-    });
-    if in_pane {
-        return;
-    }
-    // In a split, the pane last worked in: the same rule Find follows (TDD 11.19).
-    match crate::window::find::find_target(window) {
-        crate::window::find::FindTarget::Editor => {
-            st.editor.grab_focus();
-        }
-        crate::window::find::FindTarget::Preview(view) => {
-            view.grab_focus();
-        }
-        crate::window::find::FindTarget::PreviewUnresolved => {}
     }
 }
 
@@ -380,6 +355,28 @@ pub(super) fn detach_overlay_from(chrome: &winstate::WindowChrome, editor: &sour
     }
 }
 
+/// Drop a background tab's preview, to be built again when the tab is next shown or by the
+/// pre-render pump, whichever comes first, and keep the reader's place in it for that one.
+///
+/// In Split the editor stays and keeps its own place, so this one is taken only where the
+/// reader was reading in the preview, which the editor follows no closer than a line or two.
+pub(crate) fn drop_background_preview(st: &Rc<TabState>) {
+    let read_in_preview = match st.view_mode.get() {
+        ViewMode::Preview => true,
+        ViewMode::Split => st.scroll.driver.get() == winstate::ScrollDriver::Preview,
+        ViewMode::Edit => false,
+    };
+    if read_in_preview {
+        if let Some(sw) = st.split.preview_scroller() {
+            st.dropped_place
+                .set(crate::preview::preview_reading_anchor(&sw));
+        }
+    }
+    st.split.set_preview(None);
+    st.needs_render.set(true);
+    st.chrome().tabs.set_tab_busy(&st.content_box, true);
+}
+
 /// Materialize a deferred (background-added) tab the first time it is
 /// activated (or pre-rendered), then clear its `needs_render` flag so this runs
 /// once. Two shapes of deferred tab flow through here — the split is what lets a
@@ -439,13 +436,38 @@ fn materialize_deferred_preview(window: &ApplicationWindow, st: &Rc<TabState>) {
             &st.folds.borrow(),
         );
         st.split.set_preview(Some(&preview));
+        restore_dropped_place(st, mode);
     }
     // Replay a non-default persisted view mode (no-op for a Preview tab).
     // Active-tab only — see this function's doc comment. The split arrangement is
     // deliberately not part of this gate — see the note above.
     if mode.is_editor_visible() {
         apply_tab_layout(window, mode);
+        restore_dropped_place(st, mode);
     }
+}
+
+/// Put the reader back where [`drop_background_preview`] found them, in the preview just
+/// built in its place.
+///
+/// Issued at once even for a tab still in the background: the restore waits for the view to
+/// be on screen, and until then the view answers with this place, so a second change before
+/// the reader comes back carries it on.
+fn restore_dropped_place(st: &Rc<TabState>, mode: ViewMode) {
+    let (Some(at), Some(sw)) = (st.dropped_place.take(), st.split.preview_scroller()) else {
+        return;
+    };
+    let Some(view) = sw.child().and_downcast::<gtk::TextView>() else {
+        return;
+    };
+    // In Split the preview leads here, and the editor follows once it has landed.
+    let on_settled = foldsplice::hold_sync_until_settled(st, mode);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a reading-position restore: a background tab's rebuilt preview takes back the reader's place and must not lead (Reading-Position Preservation CAM)"
+    )]
+    restore_preview_scroll_to_line_fresh(&sw, at);
+    crate::farscroll::after_scroll_settles(&view, move |_| drop(on_settled));
 }
 
 /// Render ONE still-deferred, PLAIN-PREVIEW background tab's preview (searching

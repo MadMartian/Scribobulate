@@ -382,8 +382,8 @@ pub(crate) struct TableState {
 pub(crate) enum ListMarkerKind {
     /// Unordered bullet.
     Bullet,
-    /// Ordered-list number (already renumbered from 1).
-    Ordered(u64),
+    /// Ordered-list number: the list's first, counted up to this item; and the mark after it.
+    Ordered(u64, NumberMark),
     /// Task-list checkbox. `src` is the source byte span of the item's `[ ]`/`[x]`
     /// marker — the span a preview toggle flips.
     Task {
@@ -402,7 +402,7 @@ impl ListMarkerKind {
     pub(crate) fn theme_kind(&self) -> crate::theme::MarkerKind {
         match self {
             ListMarkerKind::Bullet => crate::theme::MarkerKind::Bullet,
-            ListMarkerKind::Ordered(_) => crate::theme::MarkerKind::Ordered,
+            ListMarkerKind::Ordered(..) => crate::theme::MarkerKind::Ordered,
             ListMarkerKind::Task { checked: true, .. } => crate::theme::MarkerKind::TaskChecked,
             ListMarkerKind::Task { checked: false, .. } => crate::theme::MarkerKind::Task,
         }
@@ -420,6 +420,38 @@ pub(crate) struct HeadingSpan {
     pub level_index: usize,
 }
 
+/// What the author wrote after a numbered item's number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NumberMark {
+    /// `1.`
+    Stop,
+    /// `1)`
+    Bracket,
+}
+
+impl NumberMark {
+    /// The mark in `item`, the source from where a numbered item starts. The parser accepts
+    /// the two marks alike and reports neither.
+    pub(crate) fn of(item: &str) -> Self {
+        let after_number = item
+            .trim_start()
+            .trim_start_matches(|c: char| c.is_ascii_digit());
+        if after_number.starts_with(Self::Bracket.as_str()) {
+            Self::Bracket
+        } else {
+            Self::Stop
+        }
+    }
+
+    /// The mark as it is drawn.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Stop => ".",
+            Self::Bracket => ")",
+        }
+    }
+}
+
 /// One list item's marker for the drawn gutter.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ListMarker {
@@ -428,12 +460,20 @@ pub(crate) struct ListMarker {
     pub kind: ListMarkerKind,
     /// Buffer char offset on the item's first content line; anchors the marker's y.
     pub first_line: i32,
-    /// Whether this item sits inside a blockquote — i.e. its lines also carry the
-    /// `blockquote` tag, whose left margin the item's own indent accumulates ONTO.
-    /// The gutter needs it to place the marker in the quote's indented column rather
-    /// than the body one; without it, a quoted list's markers are drawn left of the
-    /// blockquote's own accent bar (POLICY Document Rendering CAM row 2).
-    pub quoted: bool,
+    /// The innermost blockquote this item sits in. Its lines carry that quote's margin,
+    /// which the item's own indent accumulates ONTO, so the gutter needs it to place the
+    /// marker in the quote's column and right of its accent bar (POLICY Document
+    /// Rendering CAM row 2).
+    pub quote: crate::span::QuotePlace,
+}
+
+/// One blockquote LEVEL the walk is inside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OpenQuote {
+    /// Buffer offset where it began.
+    start: i32,
+    /// How many lists were open where it began.
+    lists: usize,
 }
 
 /// A [`Renderer`]'s INTER-BLOCK state: everything a walk carries from one block to
@@ -467,30 +507,17 @@ struct InterBlock {
     /// A stack rather than a single `Option`, because every level records its own span:
     /// a nested quote draws its own bar at its own offset (TDD 2.11b), which the old
     /// "remember only the 0→1 transition" shape could not express.
-    blockquote_starts: Vec<i32>,
+    blockquote_starts: Vec<OpenQuote>,
     link_start: Option<(i32, String)>,
     at_start: bool,
     trailing_newlines: usize,
     /// Where a closed disclosure left off: its summary line has already ended, so what
     /// follows it in a list starts there and not a line further down (TDD 2.4a).
     closed_line_end: Option<i32>,
-    /// True immediately after a list marker is emitted; cleared by the first
-    /// `Tag::Paragraph` inside the item so that paragraph does not get a
-    /// `block_sep()` inserted between the marker and the item text.
-    ///
-    /// **Here rather than on the renderer, because `apply_lead_in` reads it for every
-    /// paragraph, list and item — which makes it inter-block state by the definition
-    /// this struct's doc gives.** It lived on `Renderer` and so was not seeded: a
-    /// region beginning inside a list item whose first block is the disclosure met
-    /// `false` where the full walk had `true`, and emitted one newline the full render
-    /// does not. The release guard caught the divergence and refused the splice as
-    /// `RegionLost`, so the reader was never shown a corrupted map — but the refusal
-    /// degrades the toggle to the whole-document re-render the splice exists to avoid,
-    /// and logs an error saying it should be unreachable (F-SPEC-A-002).
-    list_item_open: bool,
     /// Set by `Tag::List` and cleared by the first `Tag::Item` it fires; tells
     /// `Tag::Item` not to prepend a newline (`Tag::List` already provided one).
-    /// Seeded for the same reason as [`Self::list_item_open`].
+    /// Seeded because `apply_lead_in` reads it for every list and item, which makes it
+    /// inter-block state by the definition this struct's doc gives.
     list_first_item: bool,
     /// One frame per `<details>` currently open, innermost last — the disclosure
     /// pairing state, carried ACROSS events for the same reason `picture_open` is.
@@ -743,11 +770,6 @@ pub(crate) struct DisclosureFrame {
     /// block, resolved ONCE when the frame is pushed rather than re-asked per event,
     /// so a single disclosure cannot be half-collapsed across its own body.
     pub collapsed: bool,
-    /// Index into [`Renderer::disclosures`] of the pre-scan span this frame came
-    /// from, so the block's BODY source range is reachable once its summary is
-    /// written. `usize::MAX` when the walk and the pre-scan disagreed and the frame
-    /// was opened defensively.
-    pub span_index: usize,
     /// Whether this block can fold at all — that is, whether the document ever
     /// closes it.
     ///
@@ -901,8 +923,8 @@ pub(crate) struct DisclosureToggle {
 ///   summary being written — so the chain would always be `[self]`.
 /// * Recording the nested blocks as well, which the renderer could do (their frames ARE
 ///   pushed; only their summary lines are suppressed), would put their text in this list
-///   twice: once inside the ancestor's `body` range and once as their own. `find`'s
-///   hidden-match COUNT reads exactly that range, so the label would say "5 matches"
+///   twice: once inside the ancestor's body and once as their own. `find`'s
+///   hidden-match COUNT reads that whole body, so the label would say "5 matches"
 ///   for three.
 ///
 /// The re-entrant resume is bounded by nesting depth, and every pass strictly reduces
@@ -930,8 +952,12 @@ pub(crate) struct CollapsedBlock {
     /// expansion inserts below the line and the label itself never changes — which is
     /// the same stability argument `summary_offset` rests on.
     pub resume_offset: i32,
-    /// Source byte range of the hidden body.
-    pub body: std::ops::Range<usize>,
+    /// What the hidden body adds to the page once open ([`disclosure::BodyTexts`]).
+    ///
+    /// Kept here because this render has read the document for it already, to preview it on
+    /// the summary line, and a search per typed letter would otherwise read it again each
+    /// time. A block nested in this one has no record of its own, so no text is held twice.
+    pub text: String,
 }
 
 /// Where a collapsed disclosure is hiding the renderer's current position, for the
@@ -1154,13 +1180,9 @@ impl Renderer {
         use gtk::prelude::TextBufferExt;
         let (trailing_newlines, at_start) = (self.inter.trailing_newlines, self.inter.at_start);
         if target_collapsed {
-            let body_range = self.inter.disclosure_stack.last().and_then(|frame| {
-                self.disclosures
-                    .get(frame.span_index)
-                    .and_then(|span| span.body.clone())
+            let insert = self.inter.disclosure_stack.last().and_then(|frame| {
+                disclosure::preview_insert_text(&self.body_texts, &self.cleaned, frame.key)
             });
-            let insert =
-                disclosure::preview_insert_text(&self.body_texts, &self.cleaned, body_range);
             if let Some(insert) = insert {
                 let preview_start = self.end_offset();
                 let mut iter = self.tip();

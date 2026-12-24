@@ -98,12 +98,12 @@ pub(crate) struct Line {
     /// because that is the unit this sink paginates in: consecutive lines produce
     /// abutting rects, which is one continuous fill for a block that wrapped.
     fill: Option<BlockFill>,
-    /// A themed list-marker SPRITE to draw in the gutter left of this line (TDD 18.24).
-    /// A glyph marker needs nothing here — it is text, so it rides inside the line's own
-    /// Pango markup like the bullet and numeral it replaces. An image cannot, which is
-    /// the whole reason this field exists rather than a fourth `LineKind`: the line is
-    /// still ordinary text, with a picture beside it.
-    marker: Option<MarkerImage>,
+    /// The list markers drawn beside this line rather than in its text: a themed SPRITE,
+    /// which is a picture and cannot ride in Pango markup (TDD 18.24), and the glyph or
+    /// numeral of an item that begins with something other than prose — a quote, a table, a
+    /// list of its own (TDD 2.4f). Several where a list is what another list's item begins
+    /// with. An item that begins with prose carries its glyph or numeral in the text.
+    markers: Vec<GutterMarker>,
     /// The level's themed marker, drawn immediately AFTER this line's text (TDD 18.55).
     /// Attached to a heading's LAST line only, which is where the preview puts it: Pango
     /// places the shape past the final glyph run, so a wrapped heading carries it on the
@@ -134,14 +134,16 @@ struct EndMarker {
 /// without the line carrying a list of them.
 #[derive(Clone, Copy)]
 struct QuoteRef {
-    /// Where this quote's own content starts, in points from the page margin — already
-    /// bounded to the page by `indent_on_page`, exactly as a line's own indent is.
-    indent: f64,
-    /// 1-based nesting depth of THIS quote. Every level steps the indent in by the same
-    /// `quote_step_pt()`, so an enclosing level `k` steps out sits at
-    /// `indent - k * step` — which is how one bar per level gets drawn on every line
-    /// inside them (TDD 2.11b) from a single ref, rather than the innermost bar alone
+    /// Where each level's own content starts, outermost first, in points from the page
+    /// margin — already bounded to the page by `indent_on_page`, exactly as a line's own
+    /// indent is. The first `depth` are this quote's levels and the rest are unused.
+    ///
+    /// Every level is stated, not stepped back to from the innermost, because a list may
+    /// stand between two of them (TDD 2.11c). It is how one bar per level is drawn on every
+    /// line inside them (TDD 2.11b) from a single ref, rather than the innermost bar alone
     /// and the outer ones breaking wherever a nested quote interrupts them.
+    columns: [f64; crate::tags::MAX_QUOTE_DEPTH as usize],
+    /// 1-based nesting depth of THIS quote, up to `tags::MAX_QUOTE_DEPTH`.
     depth: u8,
     /// Identity of the OUTERMOST quote this one belongs to: a fresh id at depth 1,
     /// inherited unchanged by every level inside it. **This is the whole identity a
@@ -154,6 +156,15 @@ struct QuoteRef {
     /// Two genuinely separate quotes one blank line apart still differ here, which is
     /// the case that comparison exists for. Compared, never counted.
     root: u32,
+}
+
+impl QuoteRef {
+    /// The levels' content columns, outermost first.
+    fn levels(&self) -> &[f64] {
+        self.columns
+            .get(..usize::from(self.depth))
+            .unwrap_or(&self.columns)
+    }
 }
 
 /// A fill painted behind one line: a sprite tiled across it, or the flat/gradient
@@ -192,6 +203,23 @@ struct MarkerImage {
     natural: (f64, f64),
     /// The square side it is drawn at, in points.
     size: f64,
+}
+
+/// A list marker drawn beside its item's first line.
+struct GutterMarker {
+    ink: MarkerInk,
+    /// Its left edge, in points from the page margin.
+    x: f64,
+    /// Whether the ITEM is in a quote, whose ink its marker then takes. The line may be in a
+    /// quote where the item is not: the one the item begins with.
+    quoted: bool,
+}
+
+/// What a [`GutterMarker`] is drawn from.
+enum MarkerInk {
+    Image(MarkerImage),
+    /// One line, drawn on the baseline of the text it stands beside.
+    Text(pango::Layout),
 }
 
 /// What a drawable line actually is.
@@ -409,7 +437,7 @@ impl Line {
     /// The indent of the quote this line belongs to — test-only.
     #[cfg(test)]
     fn quote_indent_for_test(&self) -> Option<f64> {
-        self.quote.map(|q| q.indent)
+        self.quote.and_then(|q| q.levels().last().copied())
     }
 
     /// Whether this line carries a background fill — a banded heading's, a code
@@ -467,14 +495,14 @@ impl Line {
             self.height,
             // Every field of the ref, enumerated: this digest is a guard, and a field
             // it cannot see is a field a change can move without the guard going red
-            // (GEP-10). `depth` and `root` decide how many bars get drawn and where
-            // the panel starts, so both belong here beside the indent.
-            self.quote.map(|q| (q.root, q.depth, q.indent)),
+            // (GEP-10). The levels decide how many bars get drawn, where, and where
+            // the panel starts.
+            self.quote.map(|q| (q.root, q.levels().to_vec())),
             self.fill
                 .as_ref()
                 .map(|f| format!("{}/{:.3}", wash_digest(&f.wash), f.padding))
                 .unwrap_or_default(),
-            self.marker.is_some()
+            self.markers.len()
         )
     }
 
@@ -486,7 +514,7 @@ impl Line {
     /// unassertable.
     #[cfg(test)]
     fn has_marker_for_test(&self) -> bool {
-        self.marker.is_some()
+        !self.markers.is_empty()
     }
 }
 
