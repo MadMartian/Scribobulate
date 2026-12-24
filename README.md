@@ -325,6 +325,9 @@ A second launch reuses the running process. To force a **separate** instance
 ./target/release/scribobulate -n path/to/document.md
 ```
 
+Started beside a running copy, the separate one leaves the saved windows and unsaved work
+alone, and does not remember its own windows.
+
 To keep a second **reusable** copy — say one for work and one for personal notes,
 each with its own windows and session — give it a name. Launches with the same name
 reuse each other; the copy without a name is unaffected:

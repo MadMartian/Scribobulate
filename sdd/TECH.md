@@ -207,6 +207,10 @@ Platform-specific notes that shape the architecture:
   reusable copy by giving it its own ID (`com.extollit.scribobulate.<name>`), and
   its own state folder, program name and title suffix with it (`instance.rs`). On
   macOS the rendezvous files carry a short tag of the name.
+  A `--new-instance` process takes no part in reuse. It still asks the same transport
+  whether another copy runs, and holds a second name (`<application ID>.separate-copy`; a
+  shared lock on macOS) so that the next one finds it. Beside another copy it leaves the
+  saved session to that one (`session::leave_to_running_instance`, TDD 8.5).
 - **Dependencies ↔ Distribution (third-party notices)**: the licence notices the
   shipped dependencies require reach the user through one file,
   `THIRD-PARTY-LICENSES.md` at the repository root, which the About dialog names and

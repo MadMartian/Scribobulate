@@ -81,16 +81,15 @@ thread_local! {
     /// window restored next launch, never lost edits.)
     static FROZEN: Cell<bool> = const { Cell::new(false) };
 
-    /// Set in a process started because the running instance did not answer (TDD 8.7) —
+    /// Set in a process started beside a running instance (TDD 8.5, 8.7) —
     /// see [`leave_to_running_instance`].
     static HELD_ELSEWHERE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Leave the saved session to the running instance, which holds its windows and may only be
+/// Leave the saved session to the running instance, which holds its windows, even while
 /// frozen: from here on this process does not start from it ([`is_held_elsewhere`]) and
 /// [`save`] writes nothing. Otherwise closing this process's one window would replace every
 /// window of the other's. Not undone by thawing [`FROZEN`], and [`amend`] still works.
-#[cfg(any(target_os = "linux", windows, test))]
 pub(crate) fn leave_to_running_instance() {
     HELD_ELSEWHERE.with(|h| h.set(true));
 }

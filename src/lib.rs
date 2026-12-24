@@ -427,6 +427,14 @@ pub fn run() -> glib::ExitCode {
 
     app::setup_app(&app);
 
+    // Beside a running copy, a separate one leaves the saved windows and their unsaved work
+    // to it (TDD 8.5); alone, it restores and saves them like any launch. What is returned
+    // tells the next separate copy that this one runs, so it lives to the end of `run`.
+    #[cfg(target_os = "macos")]
+    let _separate_copy = force_new.then(platform::mac::single_instance::start_separate_copy);
+    #[cfg(not(target_os = "macos"))]
+    let _separate_copy = force_new.then(|| app::handoff::start_separate_copy(&app_id));
+
     // On macOS the application-ID registration `run_with_args` performs below is
     // a no-op for UNIQUENESS: GIO negotiates that over a D-Bus session bus the
     // platform does not run, so every launch elects itself primary and TDD

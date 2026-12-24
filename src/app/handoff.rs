@@ -16,6 +16,9 @@
 //! work. So the guest neither restores the session, recovers snapshots nor saves over it
 //! (`session::leave_to_running_instance`).
 //!
+//! A separate copy (`--new-instance`) never joins, but is a guest in the same way when it
+//! starts beside another copy: [`start_separate_copy`].
+//!
 //! **The 25 seconds GLib waits for an answer are kept.** An instance busy starting up is
 //! not distinguishable from a frozen one until it answers, and giving up on it early would
 //! put two processes on one session. Nothing arrives late from the wait: the unanswered
@@ -30,6 +33,9 @@ use gtk::glib;
 /// spent only by a launch whose attempt failed.
 const RETRIES: u32 = 5;
 const RETRY_WAIT: Duration = Duration::from_millis(100);
+
+/// How long the session bus may take to answer a question put to the bus itself.
+const BUS_TIMEOUT_MS: i32 = 1000;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
@@ -94,6 +100,58 @@ pub(crate) fn register(
             }
         }
     }
+}
+
+/// Follows the application ID in the name separate copies hold. The hyphen keeps it apart
+/// from every named instance's ID, whose name is letters and digits only.
+const SEPARATE_COPY: &str = ".separate-copy";
+
+/// `RequestName`'s answer to a caller now waiting behind the name's owner.
+const IN_QUEUE: u32 = 2;
+
+/// Start this process as a separate copy (`--new-instance`, TDD 8.5). It owns no name later
+/// launches join, so it holds one of its own for the next separate copy to find; the copies
+/// queue for it, so it stays held until the last of them ends.
+///
+/// When any other copy is running, frozen or not, the saved session is left to it. Without
+/// a session bus none can be seen, and this process goes on as if alone.
+///
+/// The name lasts as long as the connection returned, which the caller keeps.
+pub(crate) fn start_separate_copy(app_id: &str) -> Option<gio::DBusConnection> {
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+        .inspect_err(|error| log::info!("cannot look for a running instance: {error}"))
+        .ok()?;
+    let joinable = ask_bus::<bool>(&bus, "NameHasOwner", &(app_id,).to_variant());
+    let separate = format!("{app_id}{SEPARATE_COPY}");
+    let answer = ask_bus::<u32>(&bus, "RequestName", &(separate, 0u32).to_variant());
+    if joinable == Some(true) || answer == Some(IN_QUEUE) {
+        log::info!("another instance is running: the saved session is left to it");
+        crate::session::leave_to_running_instance();
+    }
+    Some(bus)
+}
+
+/// Ask the session bus itself, which answers whatever state the applications on it are in.
+fn ask_bus<T: glib::variant::FromVariant>(
+    bus: &gio::DBusConnection,
+    method: &str,
+    arguments: &glib::Variant,
+) -> Option<T> {
+    bus.call_sync(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        method,
+        Some(arguments),
+        None,
+        gio::DBusCallFlags::NONE,
+        BUS_TIMEOUT_MS,
+        gio::Cancellable::NONE,
+    )
+    .inspect_err(|error| log::warn!("the session bus did not answer {method}: {error}"))
+    .ok()?
+    .try_child_value(0)?
+    .get()
 }
 
 #[cfg(test)]

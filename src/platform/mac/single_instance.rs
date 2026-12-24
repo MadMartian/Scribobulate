@@ -81,6 +81,48 @@ impl Drop for Guard {
     }
 }
 
+/// Start this process as a separate copy (`--new-instance`, TDD 8.5): the counterpart of
+/// `app::handoff::start_separate_copy`, with lock files in place of bus names. When any
+/// other copy is running, frozen or not, the saved session is left to it.
+///
+/// The file returned tells the next separate copy that this one runs; the caller keeps it.
+pub(crate) fn start_separate_copy() -> Option<File> {
+    let (lock_path, _) = paths()?;
+    let joinable = is_locked(&lock_path);
+    let (beside_separate, held) = hold_separate(&lock_path.with_extension("separate"));
+    if joinable || beside_separate {
+        log::info!("single-instance: another instance is running: the saved session is left to it");
+        crate::session::leave_to_running_instance();
+    }
+    held
+}
+
+/// Whether a process holds the lock at `lock_path`.
+///
+/// Asking takes the lock for an instant when nobody does. A launch electing itself in that
+/// instant would go on alone, so only `--new-instance` launches ask.
+fn is_locked(lock_path: &Path) -> bool {
+    File::options()
+        .write(true)
+        .open(lock_path)
+        .is_ok_and(|lock| matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+}
+
+/// Whether another separate copy holds `path`, and this one's own hold on it. The holds are
+/// shared, so the file stays locked until the last separate copy ends.
+fn hold_separate(path: &Path) -> (bool, Option<File>) {
+    let others = is_locked(path);
+    let held = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .and_then(|file| file.lock_shared().map(|()| file))
+        .inspect_err(|e| log::warn!("single-instance: cannot hold {}: {e}", path.display()))
+        .ok();
+    (others, held)
+}
+
 /// Elect this process primary, or forward `args` to the running primary.
 ///
 /// `args` is argv minus the program name and minus the already-stripped
@@ -612,6 +654,33 @@ mod tests {
                 "round {round}: a racing launch refused the directory"
             );
         }
+    }
+
+    /// TDD 8.5: a `--new-instance` launch finds the instance later launches join.
+    #[test]
+    fn a_running_instance_is_found_by_its_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("handoff.lock");
+        assert!(!is_locked(&path), "no instance has ever run");
+        let held = File::create(&path).unwrap();
+        assert!(!is_locked(&path), "one ran and ended");
+        held.try_lock().unwrap();
+        assert!(is_locked(&path));
+    }
+
+    /// TDD 8.5: a separate copy finds another, for as long as any of them runs.
+    #[test]
+    fn separate_copies_find_each_other_until_the_last_one_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("handoff.separate");
+        let (others, first) = hold_separate(&path);
+        assert!(!others, "the first one is alone");
+        let (others, second) = hold_separate(&path);
+        assert!(others);
+        drop(first);
+        assert!(is_locked(&path), "the second one still runs");
+        drop(second);
+        assert!(!is_locked(&path));
     }
 
     /// The race fix must not relax the check: an existing directory that others can

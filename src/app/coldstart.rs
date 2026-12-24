@@ -32,7 +32,8 @@
 /// Every entry point that can start a cold process claims through here, so the claim
 /// and the work it authorises cannot be separated by an await.
 ///
-/// Never in a process that stands in for an instance that did not answer (TDD 8.7): the
+/// Never in a process started beside a running instance, whether as a separate copy
+/// (`--new-instance`, TDD 8.5) or because that instance did not answer (TDD 8.7): the
 /// session and its unsaved work are that instance's, so what is asked of this process is
 /// what is asked of one already running.
 pub(super) fn claim() -> bool {
@@ -177,7 +178,7 @@ impl Claim {
 mod tests {
     use super::{Claim, LateRestore, BARE_LAUNCH_GRACE};
 
-    /// TDD 8.7: a process standing in for a frozen instance restores and recovers nothing.
+    /// TDD 8.5, 8.7: a process beside a running instance restores and recovers nothing.
     #[test]
     fn a_process_that_does_not_hold_the_session_is_never_a_cold_start() {
         // A thread of its own each time: the claim is spent once per thread.

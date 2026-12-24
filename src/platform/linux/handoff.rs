@@ -34,7 +34,7 @@ mod gtk_integration_tests {
     const ACTIONS: &str = "<node><interface name='org.gtk.Actions'><method name='DescribeAll'>\
         <arg type='a{s(bgav)}' direction='out'/></method></interface></node>";
 
-    /// A connection of its own that holds [`ID`] and fails the question a launch puts to
+    /// A connection of its own that holds a name and fails the question a launch puts to
     /// the running instance as GLib fails it after 25 seconds without an answer. On a
     /// thread of its own, because the launch asks synchronously.
     struct Unanswering {
@@ -43,15 +43,16 @@ mod gtk_integration_tests {
     }
 
     impl Unanswering {
-        fn start() -> Self {
+        fn start(name: &str) -> Self {
             let context = glib::MainContext::new();
             let main_loop = glib::MainLoop::new(Some(&context), false);
             let (ready, started) = mpsc::channel();
             let running = main_loop.clone();
+            let name = name.to_owned();
             let thread = std::thread::spawn(move || {
                 context
                     .with_thread_default(|| {
-                        let _connection = hold_the_name();
+                        let _connection = hold(&name);
                         ready.send(()).unwrap();
                         running.run();
                     })
@@ -74,7 +75,7 @@ mod gtk_integration_tests {
         }
     }
 
-    fn hold_the_name() -> gio::DBusConnection {
+    fn hold(name: &str) -> gio::DBusConnection {
         let address =
             gio::functions::dbus_address_get_for_bus_sync(gio::BusType::Session, Cancellable::NONE)
                 .expect("a session bus: run through scripts/gtk-run.sh");
@@ -104,7 +105,7 @@ mod gtk_integration_tests {
                 "/org/freedesktop/DBus",
                 "org.freedesktop.DBus",
                 "RequestName",
-                Some(&(ID, 0u32).to_variant()),
+                Some(&(name, 0u32).to_variant()),
                 None,
                 gio::DBusCallFlags::NONE,
                 -1,
@@ -114,12 +115,36 @@ mod gtk_integration_tests {
         connection
     }
 
+    /// TDD 8.5: a separate copy leaves the saved session to a running instance, even a
+    /// frozen one, and to another separate copy. Alone, it keeps the session.
+    #[gtktest::test]
+    fn a_separate_copy_leaves_the_session_to_any_other_copy() {
+        let _held = crate::session::HeldElsewhereGuard;
+        let beside = |name: Option<&str>, id: &str| {
+            let _peer = name.map(Unanswering::start);
+            let kept = handoff::start_separate_copy(id);
+            assert!(
+                kept.is_some(),
+                "a session bus: run through scripts/gtk-run.sh"
+            );
+            let left = crate::session::is_held_elsewhere();
+            drop(crate::session::HeldElsewhereGuard);
+            left
+        };
+        // An ID each: this process goes on holding the name of every ID it started under.
+        assert!(!beside(None, "com.extollit.scribobulate.test.alone"));
+        let id = "com.extollit.scribobulate.test.joinable";
+        assert!(beside(Some(id), id));
+        let id = "com.extollit.scribobulate.test.separate";
+        assert!(beside(Some(&format!("{id}.separate-copy")), id));
+    }
+
     /// TDD 8.7, through the application's own command line: the file given to a launch the
     /// running instance does not answer is opened by that launch, which leaves the saved
     /// session to the other.
     #[gtktest::test]
     fn a_launch_that_gets_no_answer_opens_its_file_itself() {
-        let _peer = Unanswering::start();
+        let _peer = Unanswering::start(ID);
         let _held = crate::session::HeldElsewhereGuard;
         let app = crate::app::ScribobulateApplication::new(ID, ApplicationFlags::HANDLES_OPEN);
         let opened = Rc::new(RefCell::new(Vec::new()));
