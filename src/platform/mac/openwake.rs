@@ -1,5 +1,5 @@
-//! macOS only. Wakes the main loop when macOS hands this application a file to open or
-//! asks it to reopen, so the work those requests start runs at once.
+//! macOS only. Wakes the main loop when macOS hands this application a file to open, asks
+//! it to reopen or tells it to quit, so what those requests start runs, or ends, at once.
 //!
 //! ## What the platform does, and why it is a problem here
 //!
@@ -27,9 +27,15 @@
 //! another program (`open -a`): measured 14.7 to 15.0 s, which
 //! matches GTK's 15 s session autosave timer, or until any input or focus change.
 //!
+//! Quitting has the same gap. The Quit Apple event runs the `quit` action from inside the
+//! same poll, and the last window goes there. That takes the application's use count to
+//! zero, which `g_application_run` looks at only between polls: the windows were gone and
+//! the process stayed, for good once the application had been idle for about 30 s.
+//!
 //! ## What this supplies
 //!
-//! `g_main_context_wakeup` after the handlers of `open` and `activate`. It makes the
+//! `g_main_context_wakeup` after the handlers of `open` and `activate`, and whenever a
+//! window goes, by whichever route: every one of them ends in `window-removed`. It makes the
 //! context's own wakeup descriptor readable, which GDK watches, so the poll returns and
 //! the loop dispatches the new source. No timer, and nothing between requests.
 //!
@@ -39,12 +45,14 @@
 use gtk::prelude::*;
 use gtk::{glib, Application};
 
-/// Wake the main loop after every `open` and `activate`. Call once, after the
-/// application's own handlers for both are connected: handlers run in connection order,
-/// and the source to dispatch has to exist by the time the poll ends.
+/// Wake the main loop after every `open` and `activate`, and after every window that goes.
+/// Call once, after the application's own handlers for the first two are connected:
+/// handlers run in connection order, and the source to dispatch has to exist by the time
+/// the poll ends.
 pub(crate) fn install(app: &Application) {
     app.connect_open(|_, _, _| glib::MainContext::default().wakeup());
     app.connect_activate(|_| glib::MainContext::default().wakeup());
+    app.connect_window_removed(|_, _| glib::MainContext::default().wakeup());
 }
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -138,6 +146,25 @@ mod gtk_integration_tests {
             (false, true),
             "a reopen request must end the poll it arrives in"
         );
+    }
+
+    /// **A last window that goes while the loop is waiting ends the wait**, so that
+    /// `g_application_run` sees there is nothing left to run for. Through the
+    /// application's own wiring. Mutation: without the `window-removed` handler in
+    /// `install`, the poll is not ended.
+    #[gtktest::test]
+    fn the_last_window_going_during_the_poll_ends_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = app_that_opens("openwakequit");
+        crate::app::setup_app(&app);
+        let window = gtk::ApplicationWindow::new(&app);
+        assert_eq!(app.windows().len(), 1);
+        assert_eq!(
+            ready_around(move || window.destroy()),
+            (false, true),
+            "the last window going must end the poll it goes in"
+        );
+        assert!(app.windows().is_empty());
     }
 
     /// **The application's own wiring does it, and the file then opens.** Mutation:
