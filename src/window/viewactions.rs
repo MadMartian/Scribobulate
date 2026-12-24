@@ -135,6 +135,9 @@ fn register_view_mode_action(window: &ApplicationWindow) {
             // Read source text AFTER the flush so the preview reflects edits.
             let md = st.source().clone();
 
+            // Read before the switch below resets it (TDD 7.33).
+            let worked_in = st.chrome().focused_pane.get();
+
             // Capture the reading position BEFORE the swap (content_box still shows
             // the old content) so it can be carried onto the new view. A DOCUMENT
             // position, not a scroll fraction: the two panes have different content
@@ -224,8 +227,13 @@ fn register_view_mode_action(window: &ApplicationWindow) {
             wire_scroll_spy(&window);
             // Last, so nothing above can move it again: the keyboard goes to the document,
             // wherever it was (TDD 7.31). A mode change starts the split on the editor
-            // (`apply_mode_action_state` resets the pane last worked in).
-            super::panefocus::focus_shown_pane(&window, &st);
+            // (`apply_mode_action_state` resets the pane last worked in); putting the
+            // current mode on again, as an explicit reload does, keeps the pane.
+            if new_mode == old_mode {
+                super::panefocus::focus_rebuilt_pane(&window, &st, worked_in);
+            } else {
+                super::panefocus::focus_shown_pane(&window, &st);
+            }
         }
     ));
     window.add_action(&view_mode_action);

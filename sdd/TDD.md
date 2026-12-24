@@ -1363,6 +1363,14 @@
 - **And** hiding it with its toolbar button does the same wherever the keyboard was
 - **And** hiding it by shortcut while the keyboard is elsewhere (the document, the find field) leaves the keyboard there
 
+### 7.33 A new window, and a reload, leave the keyboard in the document
+- **Given** the application is started with a file, with none, or on a restored session of several windows and tabs, or a further window opens (a file opened into its own window, New Window, Move Tab to New Window)
+- **When** the window appears
+- **Then** its document has the keyboard, in the pane its view mode shows (the editor in a split), so Page Down works before the first click; never a toolbar button
+- **And** this neither scrolls the document nor brings a window to the front, and a control the user takes afterwards keeps the keyboard
+- **And when** the user reloads the document explicitly in a split
+- **Then** the keyboard stays with the pane last worked in, the editor or the preview
+
 ## 8. Single-instance lifecycle
 
 > One process, many windows. Launching the app repeatedly must not spawn

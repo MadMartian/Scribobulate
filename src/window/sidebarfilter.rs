@@ -779,6 +779,9 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn escape_clears_a_filter_then_closes_it() {
         let window = open("sidebarfilter.escape", DOC);
+        // Opened from outside the document, whose panes would get the keyboard back
+        // instead (TDD 20.25); a new window starts with it in the document (TDD 7.33).
+        GtkWindowExt::set_focus(&window, gtk::Widget::NONE);
         type_filter(&window, SidebarPaneKind::Outline, "base");
         let ch = chrome(&window);
         let fb = &ch.outline_filter;
@@ -1044,6 +1047,9 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn a_filter_is_reachable_and_dismissable_from_the_keyboard() {
         let window = open("sidebarfilter.keyboard", DOC);
+        // Opened from outside the document, whose panes would get the keyboard back
+        // instead (TDD 20.25); a new window starts with it in the document (TDD 7.33).
+        GtkWindowExt::set_focus(&window, gtk::Widget::NONE);
         let ch = chrome(&window);
         let fb = &ch.annotations_filter;
         let section = ch

@@ -757,6 +757,14 @@ fn build_window(
     // waiting out the debounce.
     swap::wire_swap_focus_flush(&window);
 
+    // Before the window is presented (TDD 7.33). GTK gives a window that has no focus
+    // widget when it is shown its first control, the toolbar's New button (GTK 4.6.9
+    // `gtk_window_show`). Set now, it raises nothing and can take the keyboard from
+    // nothing: no control, notice or dialog of this window is on screen yet.
+    if let Some(st) = winstate::state(&window) {
+        panefocus::focus_shown_pane(&window, &st);
+    }
+
     winplace::watch(&window);
     match &init.place {
         Some(place) => winplace::present(&window, place),

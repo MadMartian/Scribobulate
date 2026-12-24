@@ -1,5 +1,6 @@
 //! Which widget holds the keyboard after a change of view mode (TDD 7.31) and after a
-//! sidebar section is hidden (TDD 7.32). The tab switch's own cases are in
+//! sidebar section is hidden (TDD 7.32), and in a new window and after a reload (TDD 7.33).
+//! The tab switch's own cases are in
 //! `tabs/switch_focus_tests.rs`.
 
 use super::*;
@@ -295,4 +296,123 @@ fn a_preview_built_by_the_mode_change_gets_the_keyboard() {
     st.editor.grab_focus();
     set_mode(&window, "preview");
     assert_focus(&window, &preview_of(&st), "first preview");
+}
+
+fn windows(app: &Application) -> Vec<ApplicationWindow> {
+    app.windows()
+        .into_iter()
+        .filter_map(|w| w.downcast::<ApplicationWindow>().ok())
+        .collect()
+}
+
+/// A window has the keyboard in its document from the moment it is presented, not from
+/// some later turn: a later one could take it from a control the reader had clicked.
+/// GTK otherwise focuses the first control in the window, the toolbar's New button.
+#[gtktest::test]
+fn a_new_window_opens_with_the_keyboard_in_its_document() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let app = crate::window::testkit::test_app_suffixed("panefocusnew");
+    let first = crate::window::new_window(&app, "IT-panefocus", &long_doc(), None);
+    let second = crate::window::new_window_from_source(&app, "IT-2", "", None, Some(&first));
+    for (window, what) in [(&first, "a document"), (&second, "an empty document")] {
+        let st = state(window).expect("a tab");
+        assert!(
+            GtkWindowExt::focus(window).as_ref() == Some(&preview_of(&st)),
+            "{what}: focused before the main loop turns"
+        );
+        assert_focus(window, &preview_of(&st), what);
+    }
+}
+
+/// A control the reader takes after the window appears keeps the keyboard.
+#[gtktest::test]
+fn a_new_window_does_not_take_the_keyboard_back() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let app = crate::window::testkit::test_app_suffixed("panefocusclick");
+    let window = crate::window::new_window(&app, "IT-panefocus", &long_doc(), None);
+    let button = toggle_button(&window, "win.outline", None);
+    assert!(button.grab_focus(), "precondition: the button takes it");
+    assert_focus(&window, &button, "after the window has settled");
+}
+
+/// Every window of a restored session, whichever tab and view mode it comes back on.
+#[gtktest::test]
+fn every_restored_window_has_the_keyboard_in_its_document() {
+    let dir = tempfile::tempdir().expect("a state home");
+    let file = dir.path().join("long.md");
+    std::fs::write(&file, long_doc()).expect("a document");
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let tab = |mode: &str| crate::session::TabSession {
+            path: Some(file.clone()),
+            view_mode: mode.parse().expect("a mode"),
+            ..Default::default()
+        };
+        // Each mode as a window's only tab, and as the active background tab of another.
+        let sessions = MODES.into_iter().flat_map(|mode| {
+            [
+                crate::session::WindowSession {
+                    tabs: vec![tab(mode)],
+                    ..Default::default()
+                },
+                crate::session::WindowSession {
+                    tabs: vec![tab("preview"), tab(mode)],
+                    active_tab: 1,
+                    ..Default::default()
+                },
+            ]
+        });
+        crate::session::save(&crate::session::Session {
+            windows: sessions.collect(),
+            ..Default::default()
+        });
+        let app = crate::window::testkit::test_app_suffixed("panefocusrestore");
+        assert!(
+            glib::MainContext::default().block_on(restore_session(&app)),
+            "the saved session restores"
+        );
+        let windows = windows(&app);
+        assert_eq!(windows.len(), 6);
+        for window in &windows {
+            let st = state(window).expect("a tab");
+            let mode = st.view_mode.get().as_str();
+            assert_focus(window, &pane_for(&st, mode), &format!("restored in {mode}"));
+        }
+    });
+}
+
+/// Putting the current mode on again, which is what an explicit reload does, rebuilds the
+/// preview; the keyboard stays with the pane that had it, and the place with it.
+#[gtktest::test]
+fn rebuilding_a_split_keeps_the_keyboard_in_its_pane() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open("rebuild", "split");
+    super::panescroll::editor_to_line(&st, 2 + 29 * 6);
+    settle();
+    let top = |view: &gtk::TextView| crate::saferizer::viewport::ViewportTopIter::of(view).line();
+    for from_button in [false, true] {
+        preview_of(&st).grab_focus();
+        settle();
+        if from_button {
+            toggle_button(&window, "win.view-mode", Some("split")).grab_focus();
+        }
+        let before = top(st.editor.upcast_ref());
+        assert!(before > 100, "precondition: deep in the document");
+        set_mode(&window, "split");
+        assert_focus(&window, &preview_of(&st), "the preview had it");
+        let after = top(st.editor.upcast_ref());
+        assert!(
+            (after - before).abs() <= 2,
+            "the editor's place: line {before}, now {after}"
+        );
+        assert_eq!(
+            st.chrome().focused_pane.get(),
+            winstate::FocusedPane::Preview,
+            "Find and Copy follow the keyboard"
+        );
+    }
+    st.editor.grab_focus();
+    settle();
+    set_mode(&window, "split");
+    assert_focus(&window, st.editor.upcast_ref(), "the editor had it");
 }

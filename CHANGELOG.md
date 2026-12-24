@@ -19,6 +19,8 @@ on opening a window is fixed.
 - **Changing the view mode, or hiding the outline or the annotations list,** does the same.
   Going back to Preview by shortcut or toolbar button left Page Down widening the sidebar,
   or doing nothing.
+- **A window that has just opened** has the keyboard in its document, so Page Down works
+  before the first click. Reloading in a split leaves it in the pane you were working in.
 - **Opening a window** could, very rarely, crash the app when GTK was discarding an unused
   icon at the same moment.
 - **A closed collapsible section inside a quote or a list** shows a preview of its hidden
