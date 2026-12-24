@@ -4869,6 +4869,11 @@ up doing.
 - **Then** each box is drawn in the colour of the text beside it, or the theme's colour for task markers, never as a coloured picture, and a ticked box and an empty one have the same size and stand at the same height
 - **And** selecting a task and copying it gives `☑` or `☐`, a space and the task's text
 
+### 25.3e A theme's own list marker stands clear of the text on an exported page
+- **Given** a theme that draws its own characters for bullets or numbers, and a document with such lists, nested and in a quote
+- **When** it is exported to HTML
+- **Then** every such character stands clear of the item's first letter by about the gap it has in the preview
+
 ### 25.4 Raw HTML is dropped exactly as the preview drops it
 - **Given** a document containing `<script>`, `<iframe>` and `<div>`, and a `<picture>` / `<source>` / `<img>` group
 - **When** it is exported

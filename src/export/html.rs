@@ -1163,6 +1163,14 @@ li.task-list-item::marker { content: none; }
 /// same at every plausible tile size in the vocabulary (8-64 px).
 const MARKER_TEXT_GAP_PX: i32 = 6;
 
+/// The gap between a marker's glyph and the item's text, as a CSS string: an en space, half
+/// the text's size wide.
+///
+/// A browser ends its own bullet or number with a gap and adds none to a `content` it is
+/// given; a `::marker` takes no margin or padding, so the gap has to be text. The preview
+/// centres the glyph in the column beside the text, which leaves about as much.
+const MARKER_GLYPH_GAP: &str = "\"\\2002\"";
+
 /// One list-item rule: the sprite background if the theme states one for this marker,
 /// else the glyph's `::marker` content, else nothing. `item` is the ITEM selector (the
 /// `::marker` suffix is added where it belongs), so the same call emits both shapes —
@@ -1186,7 +1194,7 @@ fn emit_marker_rule(css: &mut String, item: &str, choice: crate::theme::MarkerCh
     if let Some(g) = choice.glyph {
         let _ = writeln!(
             css,
-            "{item}::marker {{ content: \"{}\"; }}",
+            "{item}::marker {{ content: \"{}\" {MARKER_GLYPH_GAP}; }}",
             g.escaped_for_css_string()
         );
     }
@@ -1736,6 +1744,38 @@ mod html_sink_tests {
         }
         // Three bundled themes, the numbered one and the sprited one.
         assert!(marked >= 5, "only {marked} themes state a marker");
+    }
+
+    /// A theme's own glyph stands clear of the item's text at every depth and for a number
+    /// too, as a browser's own bullet does (TDD 25.3e).
+    #[test]
+    fn a_themes_own_list_glyph_ends_with_a_gap() {
+        let mut themes = crate::theme::Themes::builtin();
+        themes.merge_over_for_test(
+            "[themes.all]\nlist_bullet_glyph = \"a\"\nlist_bullet_glyph_2 = \"b\"\n\
+             list_bullet_glyph_3 = \"c\"\nlist_ordered_glyph = \"d\"\n",
+        );
+        for (id, want) in [
+            ("all", vec!["a", "b", "c", "d"]),
+            ("terminal", vec!["▸", "▸", "▸", "$"]),
+            ("pixelquest", vec!["◆", "◆", "◆"]),
+            ("candy", vec!["🍬", "🍭", "🍥"]),
+        ] {
+            let uris = super::SpriteUris::default();
+            let css = super::stylesheet(&style().0, &themes.resolve(id), &uris);
+            let drawn: Vec<&str> = css
+                .lines()
+                .filter_map(|line| {
+                    line.split_once("::marker { content: \"")?
+                        .1
+                        .split('"')
+                        .next()
+                })
+                .collect();
+            assert_eq!(drawn, want, "{id}: {css}");
+            let gaps = css.matches("\" \"\\2002\"; }").count();
+            assert_eq!(gaps, want.len(), "{id}: {css}");
+        }
     }
 
     /// A task's box and its text share a line, whatever else the item holds (TDD 2.4f).
@@ -2441,11 +2481,11 @@ mod html_sink_tests {
 
         let css = super::stylesheet(&palette, &theme, &super::SpriteUris::default());
         assert!(
-            css.contains("ul > li::marker { content: \"&lt;b&gt;\"; }"),
+            css.contains("ul > li::marker { content: \"&lt;b&gt;\" \"\\2002\"; }"),
             "{css}"
         );
         assert!(
-            css.contains("ol li::marker { content: \"&amp;o\"; }"),
+            css.contains("ol li::marker { content: \"&amp;o\" \"\\2002\"; }"),
             "{css}"
         );
         // Never the raw glyph — an un-escaped `<` here is an injection into a file a
@@ -2507,9 +2547,12 @@ mod html_sink_tests {
         // The glyph tiers use the same selectors. Depth 3 inherited depth 2's glyph, so
         // no third rule is emitted — a rule restating what the cascade already says is
         // noise in a file a human reads.
-        assert!(css.contains("ul > li::marker { content: \"1\"; }"), "{css}");
         assert!(
-            css.contains("li ul > li::marker { content: \"2\"; }"),
+            css.contains("ul > li::marker { content: \"1\" \"\\2002\"; }"),
+            "{css}"
+        );
+        assert!(
+            css.contains("li ul > li::marker { content: \"2\" \"\\2002\"; }"),
             "{css}"
         );
     }
