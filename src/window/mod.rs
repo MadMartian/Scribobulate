@@ -75,6 +75,7 @@ mod scrollsync;
 mod suggest_tests;
 #[cfg(test)]
 pub(crate) mod testkit;
+mod typingview;
 mod zoom;
 
 use actions::*;

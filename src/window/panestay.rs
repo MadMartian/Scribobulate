@@ -118,6 +118,16 @@ pub(super) fn note_scrolled(st: &TabState) {
 /// A command is about to take `pane` somewhere: it ends a hold on the old place, and until
 /// it has arrived a new layout keeps to its target, as the pane's own scroll does.
 pub(super) fn note_navigation(st: &TabState, pane: ScrollDriver) {
+    note_navigation_then(st, pane, |_| ());
+}
+
+/// [`note_navigation`], with `at_rest` run on the pane once it has come to rest, unless
+/// another command or the reader's own scroll has taken it elsewhere.
+pub(super) fn note_navigation_then(
+    st: &TabState,
+    pane: ScrollDriver,
+    at_rest: impl FnOnce(&gtk::TextView) + 'static,
+) {
     reloadplace::yield_to_navigation(st);
     let shown = match pane {
         ScrollDriver::Editor => editor(st),
@@ -137,7 +147,14 @@ pub(super) fn note_navigation(st: &TabState, pane: ScrollDriver) {
             }
         }
     });
-    crate::farscroll::after_scroll_settles(&shown.view, move |_| drop(arrived));
+    crate::farscroll::after_scroll_settles(&shown.view, move |view| {
+        let current = crate::winstate::tab_by_id(tab)
+            .is_some_and(|st| st.scroll.navigating.get() == Some(command));
+        drop(arrived);
+        if current {
+            at_rest(view);
+        }
+    });
 }
 
 /// Where the panes of a split are, before the preview is rendered again from the same

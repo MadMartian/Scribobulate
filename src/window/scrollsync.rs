@@ -389,6 +389,10 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
                 }
             } else {
                 on_input();
+                // Wherever a command was taking a pane, the reader is going elsewhere.
+                if let Some(st) = tab_of_pane(&sw) {
+                    st.scroll.navigating.set(None);
+                }
             }
         }
     );
@@ -487,6 +491,7 @@ pub(super) fn wire_persistent_editor_scroll_sync(split: &crate::window::SplitVie
     wire_adj_sync(&editor_sw, true);
     mark_driver_on_input(&editor_sw, ScrollDriver::Editor);
     stand_restore_down_on_scroll(&editor_sw);
+    super::typingview::wire(split);
 }
 
 /// A scroll of the editor by the reader's hand ends a restore still pending there: the

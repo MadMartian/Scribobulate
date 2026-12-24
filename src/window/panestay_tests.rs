@@ -471,3 +471,130 @@ fn a_scroll_straight_after_a_resize_of_the_preview_on_its_own_is_not_undone() {
         .value();
     assert!(value < 40.0, "the preview is at {value}, not the top");
 }
+
+/// Whether the editor's caret is in view.
+fn caret_in_view(st: &TabState) -> bool {
+    let caret = st
+        .editor
+        .iter_location(&st.editor_buf.iter_at_mark(&st.editor_buf.get_insert()));
+    let shown = st.editor.visible_rect();
+    caret.y() >= shown.y() && caret.y() + caret.height() <= shown.y() + shown.height()
+}
+
+/// Type a character in the editor as a key does: the press, the text, and GTK's own scroll
+/// to the caret, in that order.
+fn type_a_letter(st: &TabState) {
+    for controller in st.editor.observe_controllers().into_iter().flatten() {
+        if let Ok(key) = controller.downcast::<gtk::EventControllerKey>() {
+            if key.name().as_deref() == Some(super::typingview::KEYS) {
+                key.emit_by_name::<bool>(
+                    "key-pressed",
+                    &[&0x7au32, &52u32, &gdk::ModifierType::empty()],
+                );
+            }
+        }
+    }
+    st.editor_buf.insert_at_cursor("z");
+    st.editor.scroll_mark_onscreen(&st.editor_buf.get_insert());
+}
+
+/// GTK's scroll to the caret ended where the measuring of the new layout cut it short, and
+/// the typed text stayed out of view until the next key (TDD 7.15c).
+#[gtktest::test]
+fn typing_straight_after_a_new_layout_brings_the_caret_into_view() {
+    let _motion = crate::testmotion::AnimatedScrolls::pin();
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open_with("typing", "split", 150);
+    let line = st.editor_buf.line_count() / 2;
+    let resized = |width: i32| {
+        let before = st.split.width();
+        crate::window::testkit::resize_mapped_window(&window, width, HEIGHT);
+        until(Clock::Frame, "the panes to take the new width", || {
+            st.split.width() != before
+        });
+    };
+    let mode = |mode: &str| window.change_action_state("view-mode", &mode.to_variant());
+    let changes: [(&str, &dyn Fn()); 4] = [
+        ("narrower", &|| resized(NARROW)),
+        ("wider", &|| resized(WIDE)),
+        ("to Edit", &|| mode("edit")),
+        ("to Side by Side", &|| mode("split")),
+    ];
+    for (what, change) in changes {
+        let at = st.editor_buf.iter_at_line(line).expect("a line");
+        st.editor_buf.place_cursor(&at);
+        wheel_to(
+            &st,
+            ScrollDriver::Editor,
+            furthest(&st, ScrollDriver::Editor),
+        );
+        assert!(
+            !caret_in_view(&st),
+            "precondition: the caret is out of view"
+        );
+        change();
+        type_a_letter(&st);
+        landed(&st);
+        settle();
+        assert!(caret_in_view(&st), "{what}: the caret is not in view");
+    }
+}
+
+/// The same with the key just ahead of the resize: the scroll it starts is under way when
+/// the measuring begins.
+#[gtktest::test]
+fn typing_just_before_a_new_layout_brings_the_caret_into_view() {
+    let _motion = crate::testmotion::AnimatedScrolls::pin();
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open_with("typingbefore", "split", 150);
+    let line = st.editor_buf.line_count() / 2;
+    st.editor_buf
+        .place_cursor(&st.editor_buf.iter_at_line(line).expect("a line"));
+    wheel_to(
+        &st,
+        ScrollDriver::Editor,
+        furthest(&st, ScrollDriver::Editor),
+    );
+    let start = st.split.editor_scroller().vadjustment().value();
+    type_a_letter(&st);
+    until(Clock::Frame, "the scroll to the caret to begin", || {
+        st.split.editor_scroller().vadjustment().value() != start
+    });
+    assert!(!caret_in_view(&st), "precondition: it is still on its way");
+    resize(&window, &st, NARROW);
+    until(Clock::Frame, "the way to the caret to end", || {
+        st.scroll.navigating.get().is_none()
+    });
+    settle();
+    assert!(caret_in_view(&st), "the caret is not in view");
+}
+
+/// The scroll to the caret waits for the measuring, and the reader may scroll meanwhile.
+#[gtktest::test]
+fn a_scroll_after_typing_into_a_new_layout_is_not_undone() {
+    let _motion = crate::testmotion::AnimatedScrolls::pin();
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open_with("typingscroll", "edit", 150);
+    let line = st.editor_buf.line_count() / 2;
+    st.editor_buf
+        .place_cursor(&st.editor_buf.iter_at_line(line).expect("a line"));
+    wheel_to(
+        &st,
+        ScrollDriver::Editor,
+        furthest(&st, ScrollDriver::Editor),
+    );
+    let before = st.split.width();
+    crate::window::testkit::resize_mapped_window(&window, NARROW, HEIGHT);
+    until(Clock::Frame, "the pane to take the new width", || {
+        st.split.width() != before
+    });
+    type_a_letter(&st);
+    until(Clock::Frame, "the way to the caret to begin", || {
+        st.scroll.navigating.get().is_some()
+    });
+    wheel_to(&st, ScrollDriver::Editor, 0.0);
+    landed(&st);
+    settle();
+    let value = st.split.editor_scroller().vadjustment().value();
+    assert!(value < 1.0, "the editor went from the top to {value}");
+}

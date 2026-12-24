@@ -1356,6 +1356,12 @@
 - **When** the reader scrolls it to its end, straight after opening it or while the pane changes height
 - **Then** the last line stands as far above the bottom edge as it always does, with no more empty space below it, and a reload does not change that
 
+### 7.15c Typing brings the caret into view, however soon after a new layout
+- **Given** a long document in Edit or Side by Side, scrolled until the caret is out of view
+- **When** the text is laid out anew, by any change 7.15a names or a change of view that leaves the editor shown, and the user types at once
+- **Then** the editor scrolls so that the caret is in view, as it does when they type later, without another key being needed
+- **And** if the user scrolls away after typing, the editor stays where they scrolled it
+
 ### 7.16 Dragging a tab onto the desktop opens a new window (macOS)
 - **Given** a macOS desktop
 - **When** the user drags a tab off its window's strip and releases it over empty desktop space
