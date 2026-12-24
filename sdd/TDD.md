@@ -323,7 +323,7 @@
 - **When** it is rendered
 - **Then** each item shows a checkbox reflecting its checked state, drawn in the left gutter, and the checkbox is the item's **sole** marker — no bullet or number is drawn before it (the renderer skips the list marker for a task item), at every nesting depth
 - **And** clicking anywhere on the drawn checkbox — including its left edge — toggles the source `[ ]`↔`[x]`: the tab goes dirty, one Ctrl+Z reverts the toggle, and the preview re-renders (the checkbox is interactive, not an inert widget), in preview-only and split modes alike
-- **And** copy is unaffected: selecting a task item reconstructs its `- [ ]` / `- [x]` source
+- **And** copy is unaffected: a selection that takes in a task item's marker reconstructs its `- [ ]` / `- [x]` source, box included, in a tight list and a loose one alike
 
 ### 2.4a List content margin and inter-item spacing (drawn gutter)
 - **Given** a bulleted, ordered, **or** task list whose items span more than one visual line — a long item that soft-wraps, or an item written across several source lines — at any nesting depth

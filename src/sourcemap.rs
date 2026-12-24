@@ -849,6 +849,14 @@ impl Builder<'_> {
             }
         }
 
+        // A task's box is drawn in the gutter, so it is markup ahead of the item's text as
+        // `- ` is, and not a piece of that text. An item that is nothing but its box keeps it.
+        let has_box = matches!(children.first(), Some(Node::Opaque { buf, src })
+            if buf.start == buf.end && self.md[src.clone()].starts_with('['));
+        if c == Construct::Item && has_box && children.len() > 1 {
+            children.remove(0);
+        }
+
         // Content buffer range: after the Start's processing (block separators,
         // markers land before this) up to before the End's processing (a
         // heading's trailing newline lands after this).
