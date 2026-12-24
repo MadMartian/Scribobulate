@@ -75,8 +75,16 @@ SHADOW_OFF=16                           # drop-shadow downward offset (px)
 # orphan an Xvfb — an orphan holds its display and later captures silently
 # collide onto its stale window, rendering the wrong theme).
 SPAWNED_PIDS=()
-cleanup_spawned() { local p; for p in "${SPAWNED_PIDS[@]:-}"; do kill "$p" 2>/dev/null || true; done; }
+# Every temporary lives in one directory, so a failed or killed run leaves nothing.
+SPLASH_TMP=$(mktemp -d /tmp/scrib-splash.XXXXXX)
+cleanup_spawned() {
+  local p
+  for p in "${SPAWNED_PIDS[@]:-}"; do kill "$p" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+  rm -rf "$SPLASH_TMP"
+}
 trap cleanup_spawned EXIT
+export TMPDIR="$SPLASH_TMP"
 
 # The reading theme owns the PREVIEW; GTK_THEME only styles the chrome
 # (menubar/toolbar/tabs). Adwaita ships with GTK.
@@ -258,7 +266,7 @@ EOF
 # card land beside the first without a rectangle of plain page painting over it.
 overlay_card() {
   local disp="$1" wid="$2" base="$3" shot="$4"
-  local raw; raw="$(mktemp /tmp/scrib-card.XXXXXX.png)"
+  local raw; raw="$(mktemp "$SPLASH_TMP/card.XXXXXX.png")"
   DISPLAY="$disp" xwd -id "$wid" 2>/dev/null | magick xwd:- "$raw"
   local bbox
   bbox="$(magick "$base" "$raw" -compose difference -composite -threshold 2% -format '%@' info:)"
@@ -286,13 +294,13 @@ capture_shot() {
   IFS='|' read -r fixture theme mode unsafe outline annot card <<<"${SHOT_SPEC[$id]}"
   local path="$FIX/$fixture"
   [ -f "$path" ] || { echo "WARN: missing fixture $path (skipping $id)" >&2; return 0; }
-  local statedir; statedir="$(mktemp -d /tmp/scrib-splash-state.XXXXXX)"
+  local statedir; statedir="$(mktemp -d "$SPLASH_TMP/state.XXXXXX")"
   write_session "$statedir" "$theme" "$path" "$mode" "$unsafe" "$outline" "$annot"
 
   # Let Xvfb PICK a free display (-displayfd) and report it — never hard-code a
   # number (a stale server on that number is the collision trap that renders the
   # wrong theme). It writes the chosen display number to the given fd.
-  local dfile; dfile="$(mktemp)"
+  local dfile; dfile="$(mktemp "$SPLASH_TMP/display.XXXXXX")"
   Xvfb -displayfd 1 -screen 0 "$((WIN_W+120))x$((WIN_H+120))x24" >"$dfile" 2>/dev/null &
   local xvfb_pid=$!; SPAWNED_PIDS+=("$xvfb_pid")
   local dnum="" n=0
@@ -353,7 +361,7 @@ capture_shot() {
     sleep "$SETTLE_SECS"
     # xwd reads the window directly, avoiding ImageMagick's flaky XShm under Xvfb.
     DISPLAY="$DISP" xwd -id "$wid" 2>/dev/null | magick xwd:- "$SHOTS/$id.png"
-    local base; base="$(mktemp /tmp/scrib-base.XXXXXX.png)"; cp "$SHOTS/$id.png" "$base"
+    local base; base="$(mktemp "$SPLASH_TMP/base.XXXXXX.png")"; cp "$SHOTS/$id.png" "$base"
     # Open each listed annotation's card by ACTION rather than by clicking its chip:
     # `win.next-annotation` is the same code path the chip click ends in
     # (`navigate_to_annotation` -> `open_marker_popover_at`), and a keyboard
@@ -432,7 +440,7 @@ compose_frame() {
       echo "       Re-run: $0 capture   (or $0 $fid to redo this frame end-to-end)" >&2
       return 1
     }
-    local sh; sh="$(mktemp /tmp/scrib-sh.XXXXXX.png)"
+    local sh; sh="$(mktemp "$SPLASH_TMP/sh.XXXXXX.png")"
     shadowed "$src" "$s" "$sh" "${SHOT_CROP[$shot]:-}"
     # shot size after scaling, and the shadowed layer size -> the shot's inset.
     # Sized from the shot's OWN source (crop-aware), never from WIN_W/WIN_H.

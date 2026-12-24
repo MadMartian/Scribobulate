@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# Run a command against a THROWAWAY GTK session: a private X display, a private D-Bus,
-# criticals fatal, output that cannot wedge a reader, and a wall-clock bound.
+# Run a command against a THROWAWAY GTK session: a private X display, a private D-Bus, a
+# private runtime and temp directory, criticals fatal, output that cannot wedge a reader,
+# and a wall-clock bound.
 #
 #     scripts/gtk-run.sh <label> <budget-seconds> <command> [args...]
 #
@@ -102,110 +103,134 @@ label="$1"
 budget="$2"
 shift 2
 
-# The label reaches a `mktemp` TEMPLATE and, until this line, the EXIT trap's shell.
-# Neither is a place to put an argument verbatim: a label containing a quote closed the
-# trap's string and ran the rest as a command, and one containing a `/` produces a
-# template `mktemp` refuses outright (F-SEC-207). Reduced to the character class a label
-# is actually made of.
-label_safe=${label//[^A-Za-z0-9_-]/_}
-log=$(mktemp -t "scrib-$label_safe.XXXXXX")
-# Where the run records the private bus address and display it actually got, so teardown
-# can find the daemons that bus activated. Written from INSIDE the session because
-# `xvfb-run -a` and `dbus-run-session` both choose their values themselves.
-session=$(mktemp -t "scrib-$label_safe-session.XXXXXX")
+# `<label>` names the caller. It is only ever printed: nothing builds a path or a command
+# from it (F-SEC-207: it once reached a `mktemp` template and a trap's source).
 
-# ── 5. IT ENDS WHAT THE RUN LEFT BEHIND ──────────────────────────────────────────────
+# ── 5. IT OWNS ONE DIRECTORY, AND THE RUN LIVES IN IT ────────────────────────────────
 #
-# Note 2 keeps the bus-activated daemons off the caller's stdout; it does not end them.
-# Nothing here does either, so this exists to bound the run in PROCESSES the way note 4
-# bounds it in time. Two separate leaks, and the measurements say opposite things about
-# them — which is the point of writing both down.
+# A private bus isolates the SESSION BUS ONLY. Per-user sockets and mounts are found
+# through XDG_RUNTIME_DIR, so a rig that inherits the caller's starts its own services
+# inside the operator's /run/user/<uid>. MEASURED 2026-12-24: a rig's accessibility bus
+# listening at /run/user/1000/at-spi/bus_105, its portals trying to mount
+# /run/user/1000/doc, and its dconf writing /run/user/1000/dconf/user. A rig that ends
+# there can take the desktop's own `at-spi/bus_0` with it.
 #
-# THE DAEMONS: measured 2026-09-16, they do NOT survive this script. A run that activates
-# `portal.Desktop`, `portal.Documents`, PermissionStore, portal-gnome and gvfs leaves ZERO
-# processes holding the private bus address — on the clean path AND on the timeout-kill
-# path. So the sweep below is INSURANCE, not a fix for an observed leak here: it is proven
-# against a deliberately detached child (`setsid`, re-parented away, found and killed), and
-# it is kept because the population of services is desktop-dependent and grows, and one
-# that does hold on costs a developer their whole login session to notice.
+# So each run gets `/tmp/scrib-run.XXXXXX` (0700), holding:
 #
-# ⚠ The orphan crowds that prompted this were NOT from this script. Measured the same day:
-# 34 `xdg-desktop-portal`/`gvfsd` processes on displays `:71` and `:77`, none carrying an
-# `xvfb-run` XAUTHORITY — hand-picked display numbers, i.e. ad-hoc `dbus-run-session`
-# rigs run outside this script. Do not read this section as evidence the callers leak.
+#     rt/    XDG_RUNTIME_DIR. Short on purpose: a socket path is limited to ~108 bytes.
+#     tmp/   TMPDIR, so `xvfb-run`'s directory, test tempdirs and everything else a
+#            killed run would strand in /tmp goes away with the run.
+#     log    note 2's output file.
 #
-# THE X SERVER outlives the run BRIEFLY, and its directory outlives it for good. Measured:
-# a timed-out run's `Xvfb :99` was still resident minutes after the run ended, and then
-# exited by itself; meanwhile the host carried 21 stale `/tmp/xvfb-run.XXXXXX` directories
-# going back a fortnight. Both come from the same skipped EXIT trap — `xvfb-run` kills its
-# server AND removes that directory there, and bash defers a trap until the foreground
-# child returns, so a SIGKILL to the wrapper skips both. The server dies anyway (`timeout`
-# signals the whole PROCESS GROUP); the directory has nothing to clean it up, so THAT is
-# the leak with a body count.
+# `xvfb-run` is why `tmp/` matters: it removes its own directory in an EXIT trap, and
+# `sh` runs no EXIT trap when a signal ends it, so every timeout used to leave one.
 #
-# So the server reap is a backstop, proven correct — it finds the server and re-verifies
-# the PID — but never observed to fire, and it is kept for the run where the group signal
-# does not reach. The directory removal beside it is the part that was actually leaking.
+# ── 6. IT ENDS WHAT THE RUN LEFT BEHIND, THEN REMOVES THE DIRECTORY ──────────────────
 #
-# BOTH are keyed on identity, never on a name: the daemons on the private bus address
-# (a per-run GUID, inherited by everything the bus activates), the X server on a PID
-# captured during the run and re-verified against its own `/proc` entry before the signal.
-# A `pkill Xvfb` or `pkill xdg-desktop-portal` would reach the developer's `:0` session,
-# which is the one outcome this must never have.
-reap_stranded_xserver() {
-    local display="$1" pid="$2" auth="$3" cmdline
-    # THE DIRECTORY FIRST, and unconditionally. It is the leak that actually persists, and
-    # it outlives the server — so hanging its removal off "is the server still alive?"
-    # would clean up in exactly the case that does not need it and skip the usual one.
-    # Pattern-matched rather than trusted: this is a variable from a child's environment
-    # reaching `rm -rf`, and only `xvfb-run`'s own shape may pass.
-    case "$auth" in
-        /tmp/xvfb-run.*/Xauthority) rm -rf "${auth%/Xauthority}" ;;
-    esac
-    [ -n "$display" ] && [ -n "$pid" ] || return 0
-    cmdline=$({ tr '\0' ' ' < "/proc/$pid/cmdline"; } 2>/dev/null) || return 0
-    case "$cmdline" in
-        "Xvfb $display "* | *"/Xvfb $display "*) ;;
-        # The PID was captured while the run was alive, so by now it may name nothing, or
-        # — after enough turnover — something else entirely. A PID is not an identity once
-        # the process it named has exited, so it is re-verified, not merely signalled.
-        *) return 0 ;;
-    esac
-    kill "$pid" 2>/dev/null
-    echo "$label: reaped the stranded X server on $display (pid $pid)."
-}
+# Note 2 keeps the bus-activated daemons off the caller's stdout; it does not end them,
+# and a test can leave a detached child of its own. Everything the run starts inherits
+# XDG_RUNTIME_DIR and TMPDIR, both naming this run's directory, so that is the identity:
+# never a process name, because a `pkill Xvfb` or `pkill xdg-desktop-portal` reaches the
+# developer's `:0` session, which is the one outcome this must never have.
+#
+# Then the directory goes, carefully. The document portal and gvfs MOUNT file systems
+# inside `rt/`, and a delete that walks into the document portal deletes the real files
+# it exports. So: the daemons first, then unmount, then refuse to remove anything while a
+# mount remains, and `rm --one-file-system` behind that.
+#
+# A run that is signalled stops its command and cleans up here. A run that is SIGKILLed
+# cannot, so it holds a lock on its directory and the next run removes any directory whose
+# lock nobody holds.
 
-reap_session_daemons() {
-    [ -s "$session" ] || return 0
-    local display bus xvfb xauth pid environ victims=()
-    { read -r display; read -r bus; read -r xvfb; read -r xauth; } < "$session" || return 0
-    reap_stranded_xserver "$display" "$xvfb" "$xauth"
-    # An empty address would match every process that has no such variable at all.
-    [ -n "$bus" ] || return 0
-    for pid in /proc/[0-9]*; do
-        pid=${pid#/proc/}
-        [ "$pid" = "$$" ] && continue
-        # Most of /proc belongs to root or to other users, and `2>/dev/null` on the `tr`
-        # does NOT silence this: the failure is the SHELL's, refused while opening the
-        # redirect, so it is the shell's stderr that carries it. Unsilenced it buried a
-        # measured run in 553 `Permission denied` lines. Read-test first, and redirect the
-        # whole compound in case the process exits between the test and the read.
-        [ -r "/proc/$pid/environ" ] || continue
-        environ=$({ tr '\0' '\n' < "/proc/$pid/environ"; } 2>/dev/null) || continue
-        case "$environ" in *"$bus"*) victims+=("$pid") ;; esac
+# The processes of the run whose directory is $1.
+run_processes() {
+    local f pid
+    for f in $(grep -lzxF -e "XDG_RUNTIME_DIR=$1/rt" -e "TMPDIR=$1/tmp" \
+        /proc/[0-9]*/environ 2>/dev/null); do
+        pid=${f#/proc/}
+        pid=${pid%/environ}
+        [ "$pid" = "$$" ] || echo "$pid"
     done
-    [ "${#victims[@]}" -eq 0 ] && return 0
-    kill "${victims[@]}" 2>/dev/null
-    # A daemon that ignores SIGTERM is the case this exists for, so do not stop at asking.
-    sleep 0.5
-    kill -9 "${victims[@]}" 2>/dev/null
-    echo "$label: reaped ${#victims[@]} bus-activated daemon(s) from this run's private session."
 }
-# Single-quoted, so `$log` expands when the trap FIRES rather than being pasted into the
-# trap's source now. It is still in scope then, which is what makes the deferred
-# expansion both safe and correct — and it is why the SC2064 suppression that used to
-# sit here is gone rather than moved.
-trap 'reap_session_daemons; rm -f "$log" "$session"' EXIT
+
+end_run_processes() {
+    local dir="$1" sig n pids
+    pids=$(run_processes "$dir")
+    [ -n "$pids" ] || return 0
+    echo "$label: reaping $(echo "$pids" | wc -l) process(es) left by a run in $dir."
+    for sig in TERM KILL; do
+        # shellcheck disable=SC2086  # a list of PIDs, split on purpose
+        kill -s "$sig" $pids 2>/dev/null
+        for n in 1 2 3 4 5 6 7 8 9 10; do
+            sleep 0.1
+            pids=$(run_processes "$dir")
+            [ -n "$pids" ] || return 0
+        done
+    done
+}
+
+# Mount points below $1, deepest first.
+mounts_under() {
+    awk -v p="$1/" 'index($5, p) == 1 { print $5 }' /proc/self/mountinfo | sort -r
+}
+
+remove_run_dir() {
+    local dir="$1" m
+    # Only this script's own shape, a real directory, owned by this user.
+    case "$dir" in /tmp/scrib-run.??????) ;; *) return 0 ;; esac
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] || return 0
+    end_run_processes "$dir"
+    for m in $(mounts_under "$dir"); do
+        fusermount -u "$m" 2>/dev/null || fusermount -u -z "$m" 2>/dev/null
+    done
+    if [ -n "$(mounts_under "$dir")" ]; then
+        echo "$label: NOT removing $dir: something is still mounted inside it." >&2
+        return 1
+    fi
+    chmod -R u+rwX "$dir" 2>/dev/null
+    rm -rf --one-file-system -- "$dir"
+}
+
+# Directories left by runs that were killed before they could clean up. `armed` is written
+# after the lock is taken, so a run still setting up is never mistaken for a dead one.
+sweep_dead_runs() {
+    local dir
+    for dir in /tmp/scrib-run.??????; do
+        [ -e "$dir/armed" ] && [ -O "$dir" ] || continue
+        (flock -n 8 && remove_run_dir "$dir") 8<"$dir/lock"
+    done
+}
+
+sweep_dead_runs
+
+run_dir=$(mktemp -d /tmp/scrib-run.XXXXXX) || exit 2
+timeout_pid=
+# Single-quoted, so `$run_dir` expands when the trap fires.
+trap 'trap "" INT TERM HUP; remove_run_dir "$run_dir"' EXIT
+
+on_signal() {
+    trap '' INT TERM HUP
+    if [ -n "$timeout_pid" ]; then
+        # `timeout` leads its own process group, so a signal to this script's group never
+        # reaches the command: pass it on, and insist after a few seconds.
+        kill -TERM "$timeout_pid" 2>/dev/null
+        for _ in $(seq 50); do
+            kill -0 "$timeout_pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        kill -KILL -- "-$timeout_pid" 2>/dev/null
+    fi
+    echo "$label: interrupted."
+    exit "$1"
+}
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+trap 'on_signal 129' HUP
+
+exec 9>"$run_dir/lock" && flock -n 9 || exit 2
+: >"$run_dir/armed"
+mkdir -m 700 "$run_dir/rt" "$run_dir/tmp" || exit 2
+log="$run_dir/log"
 
 # `--kill-after` so a command ignoring SIGTERM still dies rather than becoming the hang
 # this script exists to prevent.
@@ -217,29 +242,26 @@ trap 'reap_session_daemons; rm -f "$log" "$session"' EXIT
 # never happened, which is the one misdiagnosis this project has a written anti-pattern
 # about (GTK4Rs/AP-133).
 #
-# The innermost shell records what section 5's teardown needs, and records it from INSIDE
-# the session because that is the only place it exists: both wrappers choose their own
-# values, and the X server's PID is discoverable only while the run is alive. It `exec`s
-# the command, so it costs a process image, not a process.
+# Run in the background and waited for, so a signal to this script is acted on at once
+# rather than after the command ends. `<&0` keeps the caller's stdin, which a background
+# job would otherwise lose. WAYLAND_DISPLAY and AT_SPI_BUS_ADDRESS would each lead the
+# session back to the caller's desktop.
 started=$(date +%s)
-timeout --kill-after=60s "$budget" \
+env -u WAYLAND_DISPLAY -u AT_SPI_BUS_ADDRESS \
+    XDG_RUNTIME_DIR="$run_dir/rt" TMPDIR="$run_dir/tmp" \
+    timeout --kill-after=60s "$budget" \
     xvfb-run -a \
     dbus-run-session -- \
-    env G_DEBUG=fatal-criticals \
-    bash -c '
-        d=${DISPLAY:-}; x=
-        for p in /proc/[0-9]*; do
-            [ -r "$p/cmdline" ] || continue
-            c=$({ tr "\0" " " < "$p/cmdline"; } 2>/dev/null) || continue
-            case "$c" in "Xvfb $d "*|*"/Xvfb $d "*) x=${p#/proc/}; break;; esac
-        done
-        printf "%s\n%s\n%s\n%s\n" "$d" "${DBUS_SESSION_BUS_ADDRESS:-}" "$x" "${XAUTHORITY:-}" > "$1"
-        shift; exec "$@"' \
-    gtk-run "$session" "$@" \
-    >"$log" 2>&1
+    env G_DEBUG=fatal-criticals "$@" \
+    <&0 >"$log" 2>&1 9>&- &
+timeout_pid=$!
+wait "$timeout_pid"
 rc=$?
+timeout_pid=
 elapsed=$(( $(date +%s) - started ))
 
+# A reader that has gone away must not end the script before it has cleaned up.
+trap '' PIPE
 cat "$log"
 
 # `$budget` is a `timeout` duration and may carry a suffix; strip it for the comparison,

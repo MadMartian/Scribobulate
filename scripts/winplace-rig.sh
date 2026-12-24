@@ -32,7 +32,25 @@ if [[ "${1:-}" != "--inner" ]]; then
     [[ -x "$KAMD" ]] || { echo "winplace-rig: missing $KAMD" >&2; exit 2; }
     (cd "$ROOT" && cargo build -q -p winplace --example probe && cargo build -q --bin scribobulate)
     SCRATCH=$(mktemp -d /tmp/winplace-rig.XXXXXX)
-    trap 'rm -rf "$SCRATCH"' EXIT
+    # A killed rig's own processes are still writing here when this runs, so end them
+    # first: they are the ones carrying this run's runtime directory. gvfs may mount
+    # inside it, so the delete never crosses into a mount.
+    remove_scratch() {
+        local sig pids n
+        trap '' INT TERM HUP
+        for sig in TERM KILL; do
+            for n in $(seq 20); do
+                pids=$(grep -lzxF "XDG_RUNTIME_DIR=$SCRATCH/run" /proc/[0-9]*/environ \
+                    2>/dev/null | cut -d/ -f3) || true  # grep fails on the unreadable ones
+                [[ -n "$pids" ]] || break 2
+                # CONT too: the KWin the positive control stopped ignores TERM.
+                if [[ $n == 1 ]]; then kill -s "$sig" $pids; kill -CONT $pids; fi 2>/dev/null || true
+                sleep 0.1
+            done
+        done
+        rm -rf --one-file-system "$SCRATCH"
+    }
+    trap remove_scratch EXIT
     mkdir -p "$SCRATCH"/{run,config,data,cache,state}
     chmod 700 "$SCRATCH/run"
     # Four desktops in one row, so desktop indices 0-3 exist.
