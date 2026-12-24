@@ -192,6 +192,25 @@ pub(crate) fn list_marker_ink(
     )
 }
 
+/// The most source lines of a code block laid out together.
+pub(crate) const CODE_PIECE_LINES: usize = 500;
+
+/// A code block's text in pieces of at most [`CODE_PIECE_LINES`] lines, without the line
+/// break between two pieces.
+///
+/// Pango's time over one layout grows with the square of its line count, and so does the
+/// time to fetch its lines by number. Measured on Pango 1.57.1: exporting a block of
+/// 30 000 lines as one layout took 18 s, with the window frozen.
+pub(crate) fn code_pieces(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        let cut = text.match_indices('\n').nth(CODE_PIECE_LINES - 1);
+        rest = cut.map(|(at, _)| &text[at + 1..]);
+        Some(cut.map_or(text, |(at, _)| &text[..at]))
+    })
+}
+
 /// Which entry of the theme's heading scale a heading of `level` reads.
 ///
 /// **The clamp is the whole function**, and it is no longer this function's own: the
@@ -213,6 +232,24 @@ mod tests {
     /// DEFAULT markers is written against.
     fn plain() -> crate::theme::ListGlyphs {
         crate::theme::ListGlyphs::default()
+    }
+
+    #[test]
+    fn a_code_blocks_pieces_are_short_and_join_back_into_it() {
+        for lines in [1_usize, 2, 499, 500, 501, 1_000, 1_001, 1_750] {
+            for blank in [1, 2, 500] {
+                let text = (1..=lines)
+                    .map(|n| if n % blank == 0 { "" } else { "x" })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let pieces: Vec<&str> = code_pieces(&text).collect();
+                assert_eq!(pieces.join("\n"), text, "{lines} lines");
+                assert_eq!(pieces.len(), lines.div_ceil(CODE_PIECE_LINES));
+                assert!(pieces
+                    .iter()
+                    .all(|piece| piece.split('\n').count() <= CODE_PIECE_LINES));
+            }
+        }
     }
 
     /// TDD 18.24 — a themed glyph stands in for each of the four markers, and the task

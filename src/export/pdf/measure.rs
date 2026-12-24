@@ -18,8 +18,8 @@ use super::super::markup::{escape_pango, inline_markup, RunInks};
 use super::super::paginate::Fragment;
 use super::super::{Block, ExportDoc, ImageRef, ImageSource, Inline, ListItem};
 use super::decide::{
-    heading_scale_index, list_marker_ink, list_marker_markup, list_marker_sprite, split_on_images,
-    Seg,
+    code_pieces, heading_scale_index, list_marker_ink, list_marker_markup, list_marker_sprite,
+    split_on_images, Seg,
 };
 use super::geometry::{
     indent_on_page, pango_to_pt, printable_width, pt_to_pango, px_to_pt, MIN_PRINTABLE_PT,
@@ -517,11 +517,6 @@ impl Layouter<'_> {
                     self.script_fallback.as_deref(),
                 )
                 .unwrap_or_else(|| MONOSPACE.to_string());
-                let markup = format!(
-                    "<span font_family=\"{}\">{}</span>",
-                    escape_pango(&family),
-                    escape_pango(text.trim_end_matches('\n'))
-                );
                 // The block's CARD (TDD 18.7): the same rect at the same column a
                 // banded heading gets, which is why they share `BlockFill`. This sink
                 // drew none at all, so `code_block_bg` reached the preview and the
@@ -531,20 +526,30 @@ impl Layouter<'_> {
                     wash: super::decide::Wash::Flat(bg),
                 });
                 let first = self.lines.len();
-                self.paragraph(
-                    &markup,
-                    ParagraphSpec {
-                        family: None,
-                        space_above: BLOCK_GAP_PT,
-                        space_below: 0.0,
-                        size_pt: BASE_PT,
-                        weight: PANGO_WEIGHT_NORMAL,
-                        indent,
-                        quote,
-                        keep_with_next: false,
-                        right_inset: 0.0,
-                    },
-                );
+                // In pieces, one paragraph each: the time a layout takes grows with the
+                // square of its line count (see `code_pieces`). Only the first carries
+                // the gap above the block, so nothing shows where it was cut.
+                for (n, piece) in code_pieces(text.trim_end_matches('\n')).enumerate() {
+                    let markup = format!(
+                        "<span font_family=\"{}\">{}</span>",
+                        escape_pango(&family),
+                        escape_pango(piece)
+                    );
+                    self.paragraph(
+                        &markup,
+                        ParagraphSpec {
+                            family: None,
+                            space_above: if n == 0 { BLOCK_GAP_PT } else { 0.0 },
+                            space_below: 0.0,
+                            size_pt: BASE_PT,
+                            weight: PANGO_WEIGHT_NORMAL,
+                            indent,
+                            quote,
+                            keep_with_next: false,
+                            right_inset: 0.0,
+                        },
+                    );
+                }
                 // EVERY line of the block, so a multi-line listing is one continuous
                 // card rather than a stripe per row — the same reason a wrapped
                 // heading's band is applied per line.

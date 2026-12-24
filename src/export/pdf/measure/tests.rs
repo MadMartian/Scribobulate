@@ -3289,3 +3289,45 @@ fn a_cell_taller_than_pango_can_measure_is_placed_whole() {
         "{rows} lines take {expected} pt and were given {tall}"
     );
 }
+
+/// A code block is laid out in pieces of a bounded number of lines, because a layout's
+/// cost grows with the square of its line count, and nothing shows where it was cut:
+/// every line is there, the gap above the block is above its first line alone, and the
+/// card runs behind them all.
+#[cfg(feature = "gtk-integration-tests")]
+#[gtktest::test]
+fn a_long_code_block_is_laid_out_in_pieces_that_do_not_show() {
+    use crate::export::pdf::{decide::CODE_PIECE_LINES, LineKind};
+    let rows: Vec<String> = (0..CODE_PIECE_LINES * 2 + 10)
+        .map(|n| match n % 5 {
+            0 => String::new(),
+            _ => format!("line {n} <x>"),
+        })
+        .collect();
+    let doc = doc::build(
+        &format!("```\n.{}\n.\n```\n", rows.join("\n")),
+        &RenderOptions::default(),
+    );
+    let mut theme = theme();
+    theme.code_block_bg = Some(gtk::gdk::RGBA::RED);
+    let laid = lay_out(&doc, &ctx(), 468.0, 700.0, &theme);
+
+    let mut drawn = Vec::new();
+    for (line, fragment) in laid.lines.iter().zip(&laid.fragments) {
+        let LineKind::Text { layout, index } = &line.kind else {
+            panic!("a code block is lines of text");
+        };
+        assert!(
+            layout.line_count() as usize <= CODE_PIECE_LINES,
+            "{} lines in one layout",
+            layout.line_count()
+        );
+        let at = layout.line_readonly(*index).expect("the line it draws");
+        let (from, len) = (at.start_index() as usize, at.length() as usize);
+        assert_eq!(fragment.space_before > 0.0, drawn.is_empty());
+        assert_eq!(fragment.space_after, 0.0);
+        assert!(line.fill.is_some(), "the card is behind every line");
+        drawn.push(layout.text()[from..from + len].to_string());
+    }
+    assert_eq!(drawn.join("\n"), format!(".{}\n.", rows.join("\n")));
+}
