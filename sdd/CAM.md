@@ -437,7 +437,7 @@ reach its place near the end returns to it when the change is undone. A change o
 is not a change of size here: its hand-off places the panes (row 5). A change of height
 wraps nothing but moves a pane that is at its end, so it goes the same way. While a
 command is taking a pane somewhere, its target counts and not what the panes show. A key that
-moves a caret out of view is such a command (`window::typingview`). **Not
+moves a caret out of view is such a command (`window::typingview`); the scroll to the caret is made again only when lines were measured meanwhile, and at rest, because made earlier it ended GTK's own and cut a Page Down short. **Not
 covered, as too small to see:** the editor re-wrapping when its line-number gutter grows by
 a digit. MEASURED in the app (line 999 to 1000, one Enter), the text moves by 0 to 30
 characters of its top row under paragraphs of up to 160 words, by one row a hundred rows

@@ -9,7 +9,8 @@
 //!
 //! So the key counts as a command that goes to the caret
 //! ([`super::panestay::note_navigation_then`]), which ends a hold on the old place, and the
-//! scroll is made again once the lines are measured, unless the reader has scrolled.
+//! scroll is made again once the lines are measured and the editor has come to rest, unless
+//! the reader has scrolled.
 
 use super::*;
 use crate::saferizer::viewport::has_viewport;
@@ -19,7 +20,11 @@ use crate::saferizer::viewport::has_viewport;
 const KEY_MOVES_CARET_US: i64 = 500_000;
 
 /// The key controller's name, for a test to press a key on this one and not on GTK's own.
-pub(super) const KEYS: &str = "scrib-typing-view";
+const KEYS: &str = "scrib-typing-view";
+
+/// How often to look whether the caret has come into view. Each look waits for the editor to
+/// be at rest, and the first few settle it.
+const REST_CHECKS: u8 = 8;
 
 /// Watch the editor of `split`, which lives as long as its tab.
 pub(super) fn wire(split: &SplitView) {
@@ -82,23 +87,38 @@ fn follow(split: &SplitView) {
     if matches!(held, Some(crate::winstate::HeldPlace::Reload(_))) {
         return; // `preview::readerinput` moves the place a reload is restoring
     }
-    // Once more at rest: a resize that comes after the key cuts the next scroll short too.
-    super::panestay::note_navigation_then(&st, ScrollDriver::Editor, show_caret);
-    let command = st.scroll.navigating.get();
-    let tab = st.id;
-    crate::farscroll::after_line_heights_validated(&view, move |view| {
-        let current =
-            crate::winstate::tab_by_id(tab).is_some_and(|st| st.scroll.navigating.get() == command);
-        if current {
-            show_caret(view);
-        }
-    });
+    show_caret_at_rest(&st, None, REST_CHECKS);
 }
 
-fn show_caret(view: &gtk::TextView) {
-    if has_viewport(view) && !caret_shown(view) {
-        view.scroll_mark_onscreen(&view.buffer().get_insert());
+/// Scroll to the caret once the editor is at rest without it in view, and look again after
+/// that, for GTK can still be measuring. `last` is where it was at rest the time before.
+///
+/// At rest, not before: GTK's own scroll is under way, and one made on top of it ends that as
+/// soon as the caret shows, which stopped Page Down after a few lines. A pause between two
+/// frames looks like rest too, so it counts only where lines were measured meanwhile, which
+/// is what cuts GTK's scroll short, or where the editor has not moved since the last look.
+fn show_caret_at_rest(st: &TabState, last: Option<f64>, checks: u8) {
+    if checks == 0 {
+        return;
     }
+    let stands = |view: &gtk::TextView| {
+        let adj = view.vadjustment();
+        adj.map_or((0.0, 0.0), |adj| (adj.value(), adj.upper()))
+    };
+    let (_, height) = stands(st.editor.upcast_ref());
+    let tab = st.id;
+    super::panestay::note_navigation_then(st, ScrollDriver::Editor, move |view| {
+        if !has_viewport(view) || caret_shown(view) {
+            return;
+        }
+        let (at, height_now) = stands(view);
+        if height_now != height || last == Some(at) {
+            view.scroll_mark_onscreen(&view.buffer().get_insert());
+        }
+        if let Some(st) = crate::winstate::tab_by_id(tab) {
+            show_caret_at_rest(&st, Some(at), checks - 1);
+        }
+    });
 }
 
 fn caret_shown(view: &gtk::TextView) -> bool {
@@ -106,4 +126,27 @@ fn caret_shown(view: &gtk::TextView) -> bool {
     let caret = view.iter_location(&buffer.iter_at_mark(&buffer.get_insert()));
     let shown = view.visible_rect();
     caret.y() >= shown.y() && caret.y() + caret.height() <= shown.y() + shown.height()
+}
+
+/// Test-only: a key where the app listens for it, on `editor`.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(super) fn press_for_test(editor: &impl IsA<gtk::Widget>, key: std::ffi::c_int) {
+    for controller in editor.observe_controllers().into_iter().flatten() {
+        if let Ok(keys) = controller.downcast::<gtk::EventControllerKey>() {
+            if keys.name().as_deref() == Some(KEYS) {
+                let none = gdk::ModifierType::empty();
+                keys.emit_by_name::<bool>("key-pressed", &[&key.unsigned_abs(), &0u32, &none]);
+            }
+        }
+    }
+}
+
+/// Test-only: type a letter as a key does: the press, the text, and GTK's own scroll to the
+/// caret, in that order.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(super) fn type_for_test(editor: &impl IsA<gtk::TextView>) {
+    let editor = editor.upcast_ref::<gtk::TextView>();
+    press_for_test(editor, gdk::ffi::GDK_KEY_z);
+    editor.buffer().insert_at_cursor("z");
+    editor.scroll_mark_onscreen(&editor.buffer().get_insert());
 }

@@ -41,6 +41,18 @@ fn open_with(id: &str, mode: &str, sections: usize) -> (ApplicationWindow, Rc<Ta
     window.change_action_state("view-mode", &mode.to_variant());
     settle();
     let st = state(&window).expect("a tab");
+    // A place read, or scrolled to, before all the text has its height is another one after.
+    let shown = shown_places(&st);
+    let panes = [
+        shown.editor.map(|_| ScrollDriver::Editor),
+        shown.preview.map(|_| ScrollDriver::Preview),
+    ];
+    for pane in panes.into_iter().flatten() {
+        let measured = Rc::new(Cell::new(false));
+        let done = Rc::clone(&measured);
+        crate::farscroll::after_scroll_settles(&view(&st, pane), move |_| done.set(true));
+        until(Clock::Frame, "the pane to be measured", || measured.get());
+    }
     (window, st)
 }
 
@@ -481,23 +493,6 @@ fn caret_in_view(st: &TabState) -> bool {
     caret.y() >= shown.y() && caret.y() + caret.height() <= shown.y() + shown.height()
 }
 
-/// Type a character in the editor as a key does: the press, the text, and GTK's own scroll
-/// to the caret, in that order.
-fn type_a_letter(st: &TabState) {
-    for controller in st.editor.observe_controllers().into_iter().flatten() {
-        if let Ok(key) = controller.downcast::<gtk::EventControllerKey>() {
-            if key.name().as_deref() == Some(super::typingview::KEYS) {
-                key.emit_by_name::<bool>(
-                    "key-pressed",
-                    &[&0x7au32, &52u32, &gdk::ModifierType::empty()],
-                );
-            }
-        }
-    }
-    st.editor_buf.insert_at_cursor("z");
-    st.editor.scroll_mark_onscreen(&st.editor_buf.get_insert());
-}
-
 /// GTK's scroll to the caret ended where the measuring of the new layout cut it short, and
 /// the typed text stayed out of view until the next key (TDD 7.15c).
 #[gtktest::test]
@@ -533,11 +528,39 @@ fn typing_straight_after_a_new_layout_brings_the_caret_into_view() {
             "precondition: the caret is out of view"
         );
         change();
-        type_a_letter(&st);
-        landed(&st);
-        settle();
-        assert!(caret_in_view(&st), "{what}: the caret is not in view");
+        super::typingview::type_for_test(&st.editor);
+        until(Clock::Frame, "the way to the caret to begin", || {
+            st.scroll.navigating.get().is_some()
+        });
+        until(Clock::Frame, &format!("{what}: the caret to show"), || {
+            st.scroll.navigating.get().is_none() && caret_in_view(&st)
+        });
     }
+}
+
+/// A page key takes the page a page on, not only as far as shows the caret (TDD 7.15c).
+#[gtktest::test]
+fn a_page_key_in_a_layout_at_rest_goes_the_whole_page() {
+    let _motion = crate::testmotion::AnimatedScrolls::pin();
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (_window, st) = open_with("wholepage", "edit", 150);
+    let adj = st.split.editor_scroller().vadjustment();
+    let (middle, _) = st.editor.line_at_y(adj.page_size() as i32 / 2);
+    st.editor_buf.place_cursor(&middle);
+    settle();
+    super::typingview::press_for_test(&st.editor, gdk::ffi::GDK_KEY_Page_Down);
+    let (step, count) = (gtk::MovementStep::Pages, 1i32);
+    st.editor
+        .emit_by_name::<()>("move-cursor", &[&step, &count, &false]);
+    until(Clock::Frame, "the way to the caret to begin", || {
+        st.scroll.navigating.get().is_some()
+    });
+    until(Clock::Frame, "the way to the caret to end", || {
+        st.scroll.navigating.get().is_none()
+    });
+    settle();
+    let (now, due) = (adj.value(), adj.page_increment());
+    assert!((now - due).abs() < 4.0, "due at {due}, now {now}");
 }
 
 /// The same with the key just ahead of the resize: the scroll it starts is under way when
@@ -556,17 +579,15 @@ fn typing_just_before_a_new_layout_brings_the_caret_into_view() {
         furthest(&st, ScrollDriver::Editor),
     );
     let start = st.split.editor_scroller().vadjustment().value();
-    type_a_letter(&st);
+    super::typingview::type_for_test(&st.editor);
     until(Clock::Frame, "the scroll to the caret to begin", || {
         st.split.editor_scroller().vadjustment().value() != start
     });
     assert!(!caret_in_view(&st), "precondition: it is still on its way");
     resize(&window, &st, NARROW);
-    until(Clock::Frame, "the way to the caret to end", || {
-        st.scroll.navigating.get().is_none()
+    until(Clock::Frame, "the caret to show", || {
+        st.scroll.navigating.get().is_none() && caret_in_view(&st)
     });
-    settle();
-    assert!(caret_in_view(&st), "the caret is not in view");
 }
 
 /// The scroll to the caret waits for the measuring, and the reader may scroll meanwhile.
@@ -588,7 +609,7 @@ fn a_scroll_after_typing_into_a_new_layout_is_not_undone() {
     until(Clock::Frame, "the pane to take the new width", || {
         st.split.width() != before
     });
-    type_a_letter(&st);
+    super::typingview::type_for_test(&st.editor);
     until(Clock::Frame, "the way to the caret to begin", || {
         st.scroll.navigating.get().is_some()
     });
