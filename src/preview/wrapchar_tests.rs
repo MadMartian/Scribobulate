@@ -159,7 +159,8 @@ const LONG_WORD: &str = "internationalization";
 /// Wait for `window`'s preview to be laid out for a window `width` wide, less what a
 /// scrollbar takes.
 fn resize(window: &gtk::Window, view: &CodePreviewView, width: i32) {
-    window.set_default_size(width, 500);
+    // Not `set_default_size`, which leaves a mapped window's size alone on Windows.
+    crate::window::testkit::resize_mapped_window(window, width, 500);
     until(Clock::Frame, "the preview takes the window's width", || {
         (width - 40..=width).contains(&view.width())
     });
