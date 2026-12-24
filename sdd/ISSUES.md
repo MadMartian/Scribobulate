@@ -68,10 +68,8 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [D](#d-entering-edit-from-a-scrolled-preview-leaves-the-caret-at-the-top) | Any | Production | After scrolling in Preview and switching to Edit, the editor shows the right place but the caret stays on line 1, off screen, so typing goes in there and Page Down jumps back towards the top | Medium |
-| [H](#h-a-reload-in-split-near-the-end-of-a-document-moves-the-preview-back) | Any | Production | In Split near the end of a document, a reload moves the preview back by about a section | Low |
 | [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back can, rarely, return to a different section. Seen only on a busy machine | Low |
 | [O](#o-returning-to-split-can-leave-the-editor-ten-pixels-lower) | Windows | Production | After leaving Split, scrolled from the editor, and coming back, the editor stands 10 px lower | Low |
-| [T](#t-typing-in-split-with-the-caret-off-screen-can-send-the-preview-to-the-end) | Any | Production | In Split, typing while the caret is scrolled off screen can send the preview to the end of the document, where it stays until the next edit | Medium |
 | [C](#c-a-reload-may-close-a-section-the-reader-had-opened) | Any | Production | After a file changes on disk, a collapsible section the reader had opened can be closed again. Seen once | Low |
 | [P](#p-a-collapsible-section-in-a-task-item-is-not-drawn-as-a-section) | Any | Production | In a task item (`- [ ] <details>`), the title of a collapsible section disappears and its body shows as plain text | Low |
 | [Q](#q-a-very-long-paragraph-full-of-underscores-is-slow-to-open) | Any | Production | A paragraph of hundreds of kilobytes made of names with underscores takes minutes of processor time to open | Low |
@@ -772,17 +770,6 @@ Not tried on Windows or macOS; the code is shared.
 **Decision wanted**: whether the switch should move the caret to the place shown when it is off screen. It
 must not lose a caret the reader left on purpose.
 
-## H. A reload in Split near the end of a document moves the preview back
-
-**Severity**: Low (a small jump; the text is right).
-
-**Measured** (2026-12-24, Windows): 156 to 173 px back, on every live reload and toolbar Reload tried, with the
-preview scrolled by the wheel. The editor moves a line at most.
-
-**Inferred**: the editor is already at its furthest scroll and cannot follow the preview, so the preview is
-about a section ahead of it; the reload then places the preview from the editor's top line. Not checked on
-Linux or macOS; the code is shared.
-
 ## L. Going from Preview to Edit and back can return to another place
 
 **Severity**: Low (rare; nothing is lost).
@@ -796,15 +783,6 @@ fixes. Then 0 of 176 in controlled runs, so there is no reproduction to work fro
 
 **Measured** (2026-12-23, Windows, v1.3.2 candidate): 4 of 4. The Linux and macOS hand checks did not report it,
 but did not measure for it.
-
-## T. Typing in Split with the caret off screen can send the preview to the end
-
-**Severity**: Medium (the text is right and the next edit puts the preview back, but the reader loses the place).
-
-**Observed** (2026-12-24, macOS, v1.3.2): in Split, scroll the editor until the caret is off screen, then type one
-letter. The editor returns to the caret; in 3 of 7 tries the preview went to section 58 of 60 while the editor
-stood at section 11, and stayed there. A Reload just before made no difference. Undo put it right each time. Not
-tried on Linux or Windows; the code is shared. Cause not known.
 
 ## C. A reload may close a section the reader had opened
 
