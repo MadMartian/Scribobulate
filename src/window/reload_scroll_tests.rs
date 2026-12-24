@@ -36,14 +36,23 @@ fn value(st: &TabState, mode: &str) -> f64 {
     pane(st, mode).vadjustment().value()
 }
 
-/// One notch of the wheel over the pane.
+/// One notch of the wheel over the pane, which reaches the widgets that have a size. The
+/// innermost of them is its target.
 fn notch(st: &TabState, mode: &str) {
-    let sw = pane(st, mode);
-    for widget in [view(st, mode).upcast::<gtk::Widget>(), sw.upcast()] {
-        for c in widget.observe_controllers().iter::<glib::Object>() {
-            if let Some(wheel) = c.ok().and_downcast::<gtk::EventControllerScroll>() {
-                let _: bool = wheel.emit_by_name("scroll", &[&0.0f64, &1.0f64]);
-            }
+    let over = std::iter::successors(Some(view(st, mode).upcast::<gtk::Widget>()), |w| w.parent());
+    for (n, widget) in over.filter(|w| w.height() > 0).enumerate() {
+        notch_on(&widget, n == 0);
+    }
+}
+
+fn notch_on(widget: &gtk::Widget, target: bool) {
+    for c in widget.observe_controllers().iter::<glib::Object>() {
+        let wheel = c.ok().and_downcast::<gtk::EventControllerScroll>();
+        let hears = |c: &gtk::EventControllerScroll| {
+            target || c.propagation_phase() != gtk::PropagationPhase::Target
+        };
+        if let Some(wheel) = wheel.filter(hears) {
+            let _: bool = wheel.emit_by_name("scroll", &[&0.0f64, &1.0f64]);
         }
     }
 }
@@ -216,8 +225,9 @@ fn a_scroll_the_unmeasured_page_has_no_room_for_is_added_to_the_place() {
             (adj.value() - stood).abs() < 1.0,
             "precondition: {mode}: no room to scroll"
         );
-        let step = crate::window::wheelcoalesce::wheel_step(adj.page_size(), false);
         settle(&st, mode);
+        let page_size = pane(&st, mode).vadjustment().page_size();
+        let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
         let (now, due) = (value(&st, mode), place + 3.0 * step);
         assert!(
             (now - due).abs() < 3.0,
@@ -288,4 +298,68 @@ fn a_second_reload_before_the_first_has_landed_keeps_the_place() {
         );
         window.close();
     }
+}
+
+/// A reload in Preview builds a new page, and no wheel is over that before it has a size.
+#[gtktest::test]
+fn a_scroll_over_a_preview_without_a_size_yet_is_added_to_the_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for id in ["unsized", "unsizedtop"] {
+        let (window, st, mut place) = open(id, "preview");
+        if id == "unsizedtop" {
+            notch(&st, "preview");
+            crate::saferizer::scrollpos::jump(&pane(&st, "preview").vadjustment(), 0.0);
+            settle(&st, "preview");
+            place = 0.0;
+        }
+        reload(&window);
+        assert_eq!(
+            view(&st, "preview").height(),
+            0,
+            "precondition: no size yet"
+        );
+        for _ in 0..3 {
+            notch(&st, "preview");
+        }
+        settle(&st, "preview");
+        let page_size = pane(&st, "preview").vadjustment().page_size();
+        let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
+        let (now, due) = (value(&st, "preview"), place + 3.0 * step);
+        assert!(
+            (now - due).abs() < 3.0,
+            "{id}: the place was {place}, due at {due}, now {now}"
+        );
+        window.close();
+    }
+}
+
+/// GTK takes the pointer to be over the holder until it looks again, and hands it the first
+/// notch after the new page is there.
+#[gtktest::test]
+fn a_scroll_that_misses_the_new_page_still_scrolls_it() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st, place) = open("missed", "preview");
+    let holder = |st: &TabState| {
+        let overlay = st.split.preview_overlay().expect("a preview");
+        overlay.parent().expect("the holder")
+    };
+    reload(&window);
+    until_back(&st, "preview");
+    notch_on(&holder(&st), true);
+    settle(&st, "preview");
+    let page_size = pane(&st, "preview").vadjustment().page_size();
+    let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
+    let measuring = value(&st, "preview");
+    assert!(
+        (measuring - place - step).abs() < 3.0,
+        "from {place} by {step}, now {measuring}"
+    );
+    notch_on(&holder(&st), true);
+    settle(&st, "preview");
+    let measured = value(&st, "preview");
+    assert!(
+        (measured - measuring - step).abs() < 3.0,
+        "measured: from {measuring} by {step}, now {measured}"
+    );
+    window.close();
 }

@@ -501,9 +501,11 @@ fn stand_restore_down_on_scroll(editor_sw: &gtk::ScrolledWindow) {
         move |wheel: Option<(&gtk::EventControllerScroll, f64)>| {
             if let Some(view) = editor_sw.child().and_downcast::<gtk::TextView>() {
                 let by = match wheel {
-                    Some((wheel, dy)) => {
-                        HandScroll::Wheel(super::wheelcoalesce::distance_asked(&view, wheel, dy))
-                    }
+                    Some((wheel, dy)) => HandScroll::Wheel(super::wheelcoalesce::distance_asked(
+                        editor_sw.vadjustment().page_size(),
+                        wheel,
+                        dy,
+                    )),
                     None => HandScroll::Scrollbar,
                 };
                 crate::preview::reader_scrolled_editor(&view, by);

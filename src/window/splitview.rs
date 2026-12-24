@@ -369,6 +369,15 @@ impl SplitView {
         preview_holder.set_hexpand(true);
         preview_holder.set_vexpand(true);
         preview_holder.set_parent(&obj);
+        crate::preview::wire_wheel_beside_page(
+            &preview_holder,
+            glib::clone!(
+                #[weak]
+                obj,
+                #[upgrade_or_default]
+                move || obj.preview_scroller()
+            ),
+        );
         let _ = imp.preview_holder.set(preview_holder);
 
         let divider = gtk::Separator::new(gtk::Orientation::Vertical);

@@ -200,6 +200,7 @@ src/preview/css.rs
 src/preview/interactions.rs
 src/preview/lineanchor.rs
 src/preview/qdata.rs
+src/preview/readerinput.rs
 src/preview/refillnav.rs
 src/preview/render.rs
 src/preview/scroll.rs

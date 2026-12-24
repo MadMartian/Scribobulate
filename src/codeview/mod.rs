@@ -905,7 +905,11 @@ impl CodePreviewView {
                 // The user is now driving: subsequent `value-changed`s record the
                 // settled top line (see `wire_scroll_position_tracking`), so a later
                 // zoom re-anchors to where they left off.
-                let asked = crate::window::wheelcoalesce::distance_asked(&o, wheel, dy);
+                let asked = crate::window::wheelcoalesce::distance_asked(
+                    o.vadjustment().map_or(0.0, |adj| adj.page_size()),
+                    wheel,
+                    dy,
+                );
                 o.note_hand_scroll(crate::preview::HandScroll::Wheel(asked));
                 glib::Propagation::Proceed
             }
@@ -1063,7 +1067,7 @@ impl CodePreviewView {
 
     /// The wheel or the scrollbar: the reader drives from here on, unless a restore is
     /// still under way and takes their scroll along ([`crate::preview::take_over_by_scroll`]).
-    fn note_hand_scroll(&self, by: crate::preview::HandScroll) {
+    pub(crate) fn note_hand_scroll(&self, by: crate::preview::HandScroll) {
         use gtk::subclass::prelude::*;
         if crate::preview::take_over_by_scroll(self, by) {
             self.imp().user_scrolling.set(true);

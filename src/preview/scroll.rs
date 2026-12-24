@@ -728,6 +728,21 @@ struct PlaceSought {
     scrolling_from: Option<(f64, Option<f64>)>,
 }
 
+/// Move the place being restored on `view`, a page without a size yet, by `distance`. One
+/// that was at the very top has no restore, so it gets one.
+pub(super) fn add_to_place(sw: &ScrolledWindow, view: &CodePreviewView, distance: f64) {
+    let text = view.upcast_ref::<TextView>();
+    if PLACE_BEING_MEASURED.get(text).flatten().is_none() {
+        let into = Within::Pixels(-view.top_margin());
+        let top = LineAnchor::line_start(0);
+        restore_textview_scroll_to_line_progressive(sw, text, top, into, Until::Settled);
+    }
+    if let Some(mut place) = PLACE_BEING_MEASURED.get(text).flatten().filter(|p| p.exact) {
+        place.scrolled += distance;
+        PLACE_BEING_MEASURED.set(text, Some(place));
+    }
+}
+
 /// The line the reader is being put back to on a page GTK is still measuring, unless they
 /// have moved it since. What the viewport shows meanwhile is a step on the way, read
 /// against heights that are not there yet: often the document's last line.
