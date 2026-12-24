@@ -8,7 +8,7 @@
 | 4 | Editing & saving | 4.1 – 4.14 |
 | 5 | Reconciliation (conflict handling) | 5.1 – 5.4 |
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
-| 7 | Window & layout | 7.0b – 7.30 |
+| 7 | Window & layout | 7.0b – 7.34 |
 | 8 | Single-instance lifecycle | 8.1 – 8.8 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.46 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
