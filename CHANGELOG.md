@@ -5,7 +5,7 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
-## v1.3.2 — 2026-12-23
+## v1.3.2 — 2026-12-24
 
 A patch release: switching tabs always puts the keyboard in the document, and a rare crash
 on opening a window is fixed.
@@ -21,6 +21,8 @@ on opening a window is fixed.
   or doing nothing.
 - **A window that has just opened** has the keyboard in its document, so Page Down works
   before the first click. Reloading in a split leaves it in the pane you were working in.
+- **Reloading a document in Edit or in a split** keeps your place and caret instead of going to
+  the top. After a document reloads on its own, Page Down keeps working without a click.
 - **Opening a window** could, very rarely, crash the app when GTK was discarding an unused
   icon at the same moment.
 - **A closed collapsible section inside a quote or a list** shows a preview of its hidden

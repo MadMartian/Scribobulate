@@ -139,22 +139,28 @@ pub(crate) fn write_loaded_text(window: &ApplicationWindow, st: &Rc<TabState>, c
 /// the buffer swap, the source/baseline update and the view rebuild are one
 /// uninterrupted block, exactly as they were when the read was inline.
 fn apply_reload_from_disk(window: &ApplicationWindow, st: &Rc<TabState>, content: String) {
-    // Guard the editor set_text so the split live-preview debounce IGNORES it
-    // (same as apply_external_reload). Without this, `load_into_editor` fires the
-    // editor's `changed` signal, which schedules a debounced `re_render` that then
-    // `set_buffer`s the preview view the view-mode re-issue below just rebuilt —
-    // leaving a stale line-display cache whose freed lines abort GTK's next paint
-    // (`g_sequence_insert_sorted` → freed GtkTextLine → SIGSEGV; GTK4Rs/AP-89).
-    // The view-mode re-issue already renders the preview fresh from the reloaded
-    // source, so the debounced re-render is both redundant and the crash trigger.
-    // An explicit reload accepts whatever the file holds — even a blank one (TDD 3.5).
-    adopt_disk_text(window, st, &content);
     st.suppress_conflict.set(false);
     st.chrome().conflict_toast.set_visible(false);
-
-    // Rebuild the visible content for the current mode from the refreshed source
-    // by re-issuing the current view-mode (the change_state handler does the swap).
     let mode = current_mode(window);
+    // An explicit reload accepts whatever the file holds — even a blank one (TDD 3.5).
+    if mode.is_editor_visible() {
+        // The live reload's own route, which keeps the reader's place and caret
+        // (TDD 3.2b). Re-issuing the view mode cannot keep them here: it takes the
+        // place from the editor, and the new text has already sent that to the top.
+        log::info!("tab {}: applying a reload the user asked for", st.id);
+        // A toolbar button or the conflict prompt may hold the keyboard (TDD 7.33). Given
+        // back BEFORE the text is replaced: focus makes a pane lead the split's scroll
+        // sync, and a preview not yet placed would pull both panes to the top.
+        super::panefocus::focus_shown_pane(window, st);
+        replace_with_disk_text(window, st, &content);
+        return;
+    }
+    // Preview reads the place from the page itself, so its content is rebuilt by
+    // re-issuing the current view-mode (the change_state handler does the swap). The
+    // write is `loading`-guarded, so the live-preview debounce does not follow it with a
+    // `set_buffer` on the view just built, whose stale line displays abort GTK's next
+    // paint (SIGSEGV; GTK4Rs/AP-89).
+    adopt_disk_text(window, st, &content);
     change_action_state(window, "view-mode", &mode.as_str().to_variant());
     refresh_dirty_status(window);
     // Confirm the explicit/conflict reload completed (TDD §5.4).
@@ -480,17 +486,23 @@ pub(crate) fn apply_external_reload(window: &ApplicationWindow, content: &str) {
             .unwrap_or_else(|| "(no path)".to_owned()),
         content.len()
     );
+    replace_with_disk_text(window, &st, content);
+}
+
+/// Put `content`, just read from the active tab's file, in the shown panes, keeping the
+/// reader's place, caret and keyboard: a live reload in any mode, and an explicit one in
+/// the modes that show the editor.
+fn replace_with_disk_text(window: &ApplicationWindow, st: &Rc<TabState>, content: &str) {
     // Where the reader is in the editor, when the editor is what they are reading.
-    // `adopt_disk_text` puts the caret on the first line (which an explicit File ▸ Reload
-    // keeps doing; TDD 7.22 itself covers only a document's first showing), and the
-    // outline follows the caret in these modes, so without this a live reload sent both
-    // the editor and the outline to the top (TDD 3.2a).
+    // `adopt_disk_text` puts the caret on the first line (TDD 7.22, which covers only a
+    // document's first showing), and the outline follows the caret in these modes, so
+    // without this a reload sent both the editor and the outline to the top (TDD 3.2a).
     let editor_place = current_mode(window)
         .is_editor_visible()
-        .then(|| super::scrollsync::capture_editor_place(&st));
-    adopt_disk_text(window, &st, content);
+        .then(|| super::scrollsync::capture_editor_place(st));
+    adopt_disk_text(window, st, content);
     if let Some(place) = editor_place {
-        super::scrollsync::restore_editor_place(&st, place);
+        super::scrollsync::restore_editor_place(st, place);
     }
 
     match current_mode(window) {
@@ -556,6 +568,13 @@ pub(crate) fn apply_external_reload(window: &ApplicationWindow, content: &str) {
             {
                 old_view.popdown_marker_popover();
             }
+            // The page that goes takes the keyboard with it, and GTK gives it to the
+            // toolbar's first button; hand it on, but only if the page had it: nobody
+            // asked for this reload (TDD 3.2b).
+            let had_keyboard = st
+                .split
+                .preview_scroller()
+                .is_some_and(|page| super::panefocus::focus_is_within(window, page.upcast_ref()));
             // Install the fresh preview into the persistent SplitView (the editor
             // is untouched). A brand-new preview ScrolledWindow means
             // the scroll-spy must rewire below.
@@ -578,6 +597,9 @@ pub(crate) fn apply_external_reload(window: &ApplicationWindow, content: &str) {
                 )]
                 restore_preview_scroll_to_line_fresh(&sw, top_line);
                 log_preview_reload_settle(st.id, &sw, top_line);
+            }
+            if had_keyboard {
+                super::panefocus::focus_shown_pane(window, st);
             }
             rewire_copy_action(window);
         }

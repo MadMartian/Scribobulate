@@ -60,6 +60,8 @@ pub(crate) mod panescroll;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod refill_scroll_tests;
 mod reload;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod reload_place_tests;
 mod rename;
 mod save;
 mod scrollsync;

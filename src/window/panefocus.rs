@@ -1,6 +1,6 @@
 //! Which pane of the document gets the keyboard when a command changes what the window
 //! shows: a new window (TDD 7.33), a tab switch (TDD 15.24), a change of view mode
-//! (TDD 7.31), an explicit reload (TDD 7.33), and hiding the sidebar section that held it
+//! (TDD 7.31), a reload (TDD 3.2b, 7.33), and hiding the sidebar section that held it
 //! (TDD 7.32).
 //!
 //! In all but the first GTK takes the focus away from a widget that has just been hidden or

@@ -787,6 +787,14 @@
 - **When** the file reloads because another process changed it
 - **Then** the reading pane returns to the same place, the caret (edit/split) stays where the reader put it, and the outline's highlight ends on the same section — never the top entry, and never the previous section
 
+### 3.2b A reload the reader asks for keeps their place too
+- **Given** a document positioned partway down in any view mode — in Side by Side, scrolled in either pane — with the caret anywhere, on screen or not
+- **When** the reader reloads it (File ▸ Reload, the toolbar button, the conflict prompt's Reload), whether the file is unchanged, changed, or replaces unsaved edits
+- **Then** the shown panes stay approximately where they were and, where the editor is shown, the caret stays on its line
+- **And** the keyboard is in the document (7.33)
+- **And** a reload the reader did not ask for (3.1) leaves the keyboard where it was: in the page when the page had it, elsewhere when it was elsewhere
+- **And** after either, Page Down pages the pane that has the keyboard, the preview of a split included
+
 ### 3.3 Rapid successive external edits
 - **Given** an external agent writes the file many times in quick succession
 - **When** the changes arrive
