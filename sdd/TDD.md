@@ -848,6 +848,11 @@
 - **When** the reader edits the text, and scrolls the preview by wheel or by key straight after
 - **Then** the preview goes on from the place it showed, by as far as they scrolled
 
+### 3.2h A reload does not take up an old jump again
+- **Given** a document in Preview after a jump to a place that cannot reach the top of the page, because the document ends too soon below it (e.g. the last heading, in a document that fits its pane)
+- **When** another process adds text at its end, once or many times
+- **Then** the page stays where the jump left it
+
 ### 3.3 Rapid successive external edits
 - **Given** an external agent writes the file many times in quick succession
 - **When** the changes arrive

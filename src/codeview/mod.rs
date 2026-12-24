@@ -210,6 +210,9 @@ mod imp {
         /// line's display (GTK4Rs/AP-22), so the character is read when the anchor is
         /// next asked for ([`CodePreviewView::reading_anchor`]) instead.
         pub(crate) restore_target_char_unread: Cell<bool>,
+        /// The jump or restore on its way to `restore_target`, counted; `None` once the
+        /// page has come to rest, at the target or as near as the document let it.
+        pub(crate) travelling: Cell<Option<u64>>,
         /// Whether a read of that character is already queued.
         pub(crate) reading_char_read_queued: Cell<bool>,
         /// True once the user has scrolled this view by hand (any input) and
@@ -441,6 +444,7 @@ mod imp {
                 last_alloc_width: Cell::new(-1),
                 restore_target: Cell::new(None),
                 restore_target_char_unread: Cell::new(false),
+                travelling: Cell::new(None),
                 reading_char_read_queued: Cell::new(false),
                 user_scrolling: Cell::new(false),
                 put_back_selection: Cell::new(None),

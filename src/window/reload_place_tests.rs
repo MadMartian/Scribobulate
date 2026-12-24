@@ -699,3 +699,135 @@ fn a_live_reload_in_preview_paints_no_other_place_while_the_page_is_measured() {
         "the place is {before}, painted {painted:?}"
     );
 }
+
+/// Headings and short paragraphs that fill part of a pane, or many of them.
+fn sections(count: usize) -> String {
+    (1..=count).fold("# Guide\n\n".to_string(), |doc, n| {
+        doc + &format!("## Section {n}\n\nOne paragraph of {n}.\n\n")
+    })
+}
+
+/// The ways to jump near the end of the document, none of which can put its target at the
+/// top of the page.
+const JUMPS: [&str; 5] = [
+    "outline",
+    "link",
+    "match",
+    "Ctrl+End",
+    "outline, then wheel",
+];
+
+fn jump_to_the_end(o: &Opened, how: &str, last: usize) {
+    let view = preview(&o.st);
+    match how {
+        "link" => assert!(super::panescroll::preview_to_fragment(
+            &o.st,
+            &format!("section-{last}")
+        )),
+        "match" => super::panescroll::preview_to_offset(
+            &o.st,
+            &view,
+            view.buffer().char_count() - 3, // in the last paragraph
+        ),
+        "Ctrl+End" => view.emit_move_cursor(gtk::MovementStep::BufferEnds, 1, false),
+        _ => {
+            super::panescroll::preview_to_heading(&o.st, last);
+        }
+    }
+    settle();
+    if how == "outline, then wheel" {
+        view.note_hand_scroll(crate::preview::HandScroll::Wheel(None));
+    }
+    settle();
+}
+
+/// TDD 3.2h: a jump whose target could not reach the top of the page, because the page
+/// fits its pane or ends below it: text appended by another program gives it room, and no
+/// reload may take the page there.
+#[gtktest::test]
+fn reloads_after_a_jump_that_fell_short_leave_the_page_where_it_came_to_rest() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("jumped", "preview", 0);
+    let value = || {
+        let pane = o.st.split.preview_scroller().expect("a preview");
+        pane.vadjustment().value()
+    };
+    let mut astray = Vec::new();
+    for (page, count) in [("fits", 4), ("long", 40)] {
+        for how in JUMPS {
+            // A page of its own, not one still on an earlier jump's place.
+            super::reload::apply_external_reload(&o.window, "# Guide\n");
+            settle();
+            let mut text = sections(count);
+            super::reload::apply_external_reload(&o.window, &text);
+            settle();
+            settle();
+            jump_to_the_end(&o, how, count);
+            let rest = value();
+            assert_eq!(rest > 0.0, page == "long", "precondition: {page}, {how}");
+            let mut moved = Vec::new();
+            for n in 1..=14 {
+                text += &format!("Appended {n}.\n\n");
+                super::reload::apply_external_reload(&o.window, &text);
+                settle();
+                moved.push((value() - rest) as i64);
+            }
+            let pane = o.st.split.preview_scroller().expect("a preview");
+            assert!(furthest(&pane) > rest + 50.0, "precondition: room to move");
+            if moved.iter().any(|by| by.abs() > 1) {
+                astray.push(format!("{page}, {how}: {moved:?}"));
+            }
+        }
+    }
+    assert!(astray.is_empty(), "moved by\n{}", astray.join("\n"));
+}
+
+/// The other side of it: a reload while the jump is still on its way does not end it, on a
+/// page GTK has measured or one it has only begun to.
+#[gtktest::test]
+fn a_reload_while_a_jump_is_on_its_way_still_reaches_its_target() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("jumping", "preview", 0);
+    for (what, count, wait) in [
+        ("at once", 60, 0),
+        ("under way", 60, 60),
+        ("on a page being measured", 4000, 0),
+    ] {
+        let text = sections(count);
+        super::reload::apply_external_reload(&o.window, "# Guide\n");
+        settle();
+        super::reload::apply_external_reload(&o.window, &text);
+        if count == 60 {
+            settle();
+            settle();
+        }
+        let to = count / 2;
+        super::panescroll::preview_to_heading(&o.st, to);
+        if wait > 0 {
+            drain_for(Clock::Frame, Duration::from_millis(wait));
+        }
+        super::reload::apply_external_reload(&o.window, &format!("{text}More.\n"));
+        let line = preview(&o.st);
+        let line = move || {
+            let y = line.visible_rect().y();
+            line.line_at_y(y).0
+        };
+        let title = || {
+            let mut end = line();
+            let start = end;
+            if !end.ends_line() {
+                end.forward_to_line_end();
+            }
+            preview(&o.st)
+                .buffer()
+                .slice(&start, &end, false)
+                .to_string()
+        };
+        let want = format!("Section {to}");
+        until(Clock::Frame, &format!("{what}: the jump to land"), || {
+            title() == want
+        });
+        settle();
+        assert_eq!(title(), want, "{what}: it stays there");
+    }
+}

@@ -580,7 +580,7 @@ impl PageTop {
         let at = if restore_follows_reader(view) {
             LineAnchor::line_start(top.line())
         } else {
-            view.reading_anchor()
+            view.resting_anchor()
         };
         // The page can stand elsewhere than the recorded line while a resize wraps it anew;
         // the character is then all there is to go by.
