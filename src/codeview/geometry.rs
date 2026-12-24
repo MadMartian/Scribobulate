@@ -242,13 +242,28 @@ fn refine_scroll_to_cell(
     tanchor: &gtk::TextChildAnchor,
     label: &gtk::Label,
 ) {
-    let buffer = view.buffer();
-    let (cell_y, _h) = cell_row_y_h(view, &buffer, tanchor, label);
-    let Some(vadj) = view.vadjustment() else {
+    let (Some(vadj), Some(value)) = (view.vadjustment(), cell_scroll_value(view, tanchor, label))
+    else {
         return;
     };
     let max = (vadj.upper() - vadj.page_size()).max(vadj.lower());
-    crate::saferizer::scrollpos::jump(&vadj, (cell_y as f64).clamp(vadj.lower(), max));
+    crate::saferizer::scrollpos::jump(&vadj, value.clamp(vadj.lower(), max));
+}
+
+/// The scroll position that puts table `label`'s own row at the top of the viewport, not
+/// clamped to the range; the table's own top while the cell is not placed yet. `None` once
+/// a re-render has deleted the table's anchor, which GTK then cannot look up.
+pub(crate) fn cell_scroll_value(
+    view: &impl IsA<gtk::TextView>,
+    tanchor: &gtk::TextChildAnchor,
+    label: &gtk::Label,
+) -> Option<f64> {
+    if tanchor.is_deleted() {
+        return None;
+    }
+    let buffer = view.as_ref().buffer();
+    let (cell_y, _h) = cell_row_y_h(view, &buffer, tanchor, label);
+    Some(f64::from(cell_y))
 }
 
 impl CodePreviewView {
@@ -299,11 +314,7 @@ impl CodePreviewView {
     /// the crash (the sourced verdict).
     pub(crate) fn schedule_scroll_idle(&self, work: impl FnOnce(&CodePreviewView) + 'static) {
         use gtk::subclass::prelude::*;
-        if let Some(id) = self.imp().scroll_idle.borrow_mut().take() {
-            id.remove();
-        }
-        // A newer target supersedes one still waiting for the first allocation.
-        self.imp().scroll_await_alloc.borrow_mut().take();
+        self.cancel_scheduled_scroll();
         let id = glib::idle_add_local_once(glib::clone!(
             #[weak(rename_to = view)]
             self,
@@ -313,6 +324,16 @@ impl CodePreviewView {
             }
         ));
         self.imp().scroll_idle.replace(Some(id));
+    }
+
+    /// Drop a scroll that has not run yet, a newer target having superseded it: the pending
+    /// idle, or one still waiting for the first allocation.
+    pub(crate) fn cancel_scheduled_scroll(&self) {
+        use gtk::subclass::prelude::*;
+        if let Some(id) = self.imp().scroll_idle.borrow_mut().take() {
+            id.remove();
+        }
+        self.imp().scroll_await_alloc.borrow_mut().take();
     }
 
     /// The body of a fired scroll idle: facets 4 and 5 of
@@ -346,7 +367,13 @@ impl CodePreviewView {
     /// through `window::panescroll::preview_to_offset`, which first makes the preview
     /// lead the split sync (ScrAP-361). The view's own scrolls call
     /// [`Self::coalesced_scroll_to_offset`], which this forwards to.
+    ///
+    /// On a pane still laying out a refill, the scroll goes through
+    /// `preview::refillnav`, because GTK would cancel this one part-way.
     pub(crate) fn scroll_to_buffer_offset(&self, offset: i32) {
+        if crate::preview::land_while_refill_settles(self, offset, None) {
+            return;
+        }
         self.coalesced_scroll_to_offset(offset);
     }
 
@@ -539,6 +566,9 @@ impl CodePreviewView {
             self.coalesced_scroll_to_offset(anchor_off);
             return;
         };
+        if crate::preview::land_while_refill_settles(self, anchor_off, Some((&tanchor, label))) {
+            return;
+        }
         // Step 1: mirror scroll_to_buffer_offset's coalesced, validation-safe
         // scroll_to_mark (GTK4Rs/AP-22/GTK4Rs/AP-14/GTK4Rs/AP-89), then refine to the exact cell row.
         self.imp().user_scrolling.set(false);

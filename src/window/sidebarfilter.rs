@@ -103,18 +103,7 @@ impl SidebarPaneKind {
     /// annotations and its current filter — no re-parse.
     fn rebuild(self, window: &ApplicationWindow) {
         match self {
-            Self::Outline => {
-                super::outline_nav::rebuild_outline_list(window);
-                // Re-highlight the current section in the NEW list at once: a filter
-                // change rebuilds the list with no expand or collapse, so the rebuild's
-                // own spy hook never fires, and the list would otherwise come back with
-                // only the last-ACTIVATED heading selected — or none — instead of the
-                // section the reader is in (TDD 12.29), which is also the row closing the
-                // filter hands the keyboard back to. Only here, not in every rebuild: a
-                // mode switch deliberately restores the last-activated heading (12.13).
-                // The spy's guards keep this from navigating.
-                super::outline_nav::apply_scroll_spy(window);
-            }
+            Self::Outline => super::outline_nav::rebuild_outline_list(window),
             Self::Annotations => super::annotations_nav::rebuild_annotations_list(window),
         }
     }

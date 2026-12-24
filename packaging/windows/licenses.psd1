@@ -365,7 +365,7 @@
                 'GNU LESSER GENERAL PUBLIC LICENSE'
             )
             Evidence  = 'I'
-            Basis     = 'Mapped by the cairo pkg-config module, version 1.18.4. Licence ELECTED from upstream COPYING''s dual offer, not read off a single vendored text. See packaging\windows\licenses\PROVENANCE.md.'
+            Basis     = 'Mapped by the cairo pkg-config module, version 1.18.6. Licence ELECTED from upstream COPYING''s dual offer, not read off a single vendored text. See packaging\windows\licenses\PROVENANCE.md.'
         },
         @{
             Id        = 'freetype'

@@ -1381,6 +1381,19 @@ mod html_sink_tests {
         (palette, theme)
     }
 
+    /// The page states a numbered list's first number and lets the browser count (TDD 2.4c).
+    #[test]
+    fn a_numbered_list_states_the_number_it_starts_at() {
+        for (md, want) in [
+            ("100. a\n101. b\n", "<ol start=\"100\""),
+            ("> 0. a\n", "<ol start=\"0\""),
+            ("1. a\n", "<ol>"),
+        ] {
+            let html = html_of(md);
+            assert!(html.contains(want), "{md:?}: {html}");
+        }
+    }
+
     /// **A translucent theme key keeps its alpha in the exported sheet.**
     ///
     /// `mark_bg` and `annotation_hl_color` are washes — both shipped defaults are

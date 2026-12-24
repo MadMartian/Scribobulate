@@ -49,7 +49,8 @@ pub(super) fn paint_band(
     // tag band follows the TAG's margins, so a banded line inside a quote or a list
     // would band at a different width from its siblings; the content column is also
     // the one extent the HTML and PDF sinks can match, which is what keeps TDD 25.3
-    // honest rather than nearly honest.
+    // honest rather than nearly honest. A quote in a list item narrows it from the left
+    // (`quotes::banded_column`).
     //
     // A soft-wrapped line gets ONE continuous band for free: the extent comes from
     // `span_card_y_extent`, whose ends are `line_yrange` reads, and `line_yrange`
@@ -68,14 +69,15 @@ pub(super) fn paint_band(
     if bottom <= top {
         return;
     }
-    let rect = graphene::Rect::new(ctx.lm, top, ctx.card_w, bottom - top);
+    let (left, width) = super::quotes::banded_column(ctx, span);
+    let rect = graphene::Rect::new(left, top, width, bottom - top);
     // `gutter_zoom` is the zoom THIS RENDER was laid out at — named for the list
     // gutter that first needed it, not scoped to it, and every pixel metric painted
     // here scales by it.
     let radius = band_corner_radius(
         radius_design_px,
         ctx.imp.gutter_zoom.get(),
-        ctx.card_w,
+        width,
         bottom - top,
     );
     // Everything from here down — the clip, the sprite → gradient → flat precedence and

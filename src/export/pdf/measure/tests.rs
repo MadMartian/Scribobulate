@@ -737,6 +737,49 @@ fn a_nested_quote_bars_every_level_and_panels_only_the_outermost() {
     );
 }
 
+/// Every quote bar on the page stands one quote step left of the text of its own level, with
+/// whatever list lies between two levels counted in between them (TDD 2.11c).
+#[test]
+fn a_listed_quotes_bars_stand_beside_their_text_on_the_page() {
+    const MARGIN: f64 = 54.0;
+    const BAR: (u8, u8, u8) = (0xd2, 0x00, 0x7f);
+    let mut t = theme();
+    t.blockquote_bar_color = crate::theme::parse_color("#d2007f");
+    t.metrics.blockquote_bar_width = 8;
+    let p = palette(&t);
+    let quote = quote_step(&t);
+    let list = px_to_pt(t.metrics.list_step);
+    for (md, columns) in [
+        ("> q\n", vec![0.0]),
+        ("- > q\n", vec![list]),
+        ("- a\n  - > q\n", vec![2.0 * list]),
+        ("- > > q\n", vec![list, list + quote]),
+        ("> - > q\n", vec![0.0, quote + list]),
+        ("- > - > q\n", vec![list, 2.0 * list + quote]),
+    ] {
+        let rows = colour_rows(drawn_page(md, &t, &p, MARGIN), BAR);
+        // The row with the most bar on it: a partly covered row at an end shows less.
+        let row = rows
+            .iter()
+            .max_by_key(|row| row.len())
+            .expect("a page has rows");
+        let starts: Vec<usize> = row
+            .iter()
+            .copied()
+            .filter(|&x| x == 0 || !row.contains(&(x - 1)))
+            .collect();
+        let agrees = starts.len() == columns.len()
+            && starts
+                .iter()
+                .zip(&columns)
+                .all(|(&x, want)| (x as f64 - MARGIN - want).abs() <= 1.0);
+        assert!(
+            agrees,
+            "{md:?}: bars at {starts:?}, margin {MARGIN} + {columns:?}"
+        );
+    }
+}
+
 /// TDD 18.29 regression — on the PAGE, a quote holding an intro paragraph, a nested
 /// list and a closing paragraph panels as ONE rectangle, with no paper anywhere inside
 /// the quote's own column.

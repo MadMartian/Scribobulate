@@ -32,13 +32,13 @@ use crate::testpump::{drain_for, until, until_stable, Clock};
 use std::time::Duration;
 
 /// The heading the reader parks on, and the filter query that narrows the outline to it.
-const TARGET: &str = "Target heading";
+pub(super) const TARGET: &str = "Target heading";
 const QUERY: &str = "target";
 
 /// Sixty sections of a few paragraphs each — far enough down that the reload's
 /// progressive restore has heights to validate above the target — with the target
 /// two-thirds of the way down, its predecessor's section filtered out by [`QUERY`].
-fn document() -> String {
+pub(super) fn document() -> String {
     let mut s = String::from("# Book\n\n");
     for chapter in 0..6 {
         s.push_str(&format!("## Chapter {chapter}\n\n"));
@@ -61,13 +61,13 @@ fn document() -> String {
     s
 }
 
-fn target_line(doc: &str) -> i32 {
+pub(super) fn target_line(doc: &str) -> i32 {
     doc.lines()
         .position(|l| l == format!("### {TARGET}"))
         .expect("the fixture carries the target heading") as i32
 }
 
-fn open(suffix: &str, mode: &str, doc: &str) -> ApplicationWindow {
+pub(super) fn open(suffix: &str, mode: &str, doc: &str) -> ApplicationWindow {
     let app = crate::window::testkit::test_app_suffixed(suffix);
     let window = crate::window::new_window(&app, "IT", doc, None);
     window.set_default_size(1000, 700);
@@ -88,7 +88,7 @@ fn open(suffix: &str, mode: &str, doc: &str) -> ApplicationWindow {
 }
 
 /// The title of the outline's selected row, if any.
-fn selected_title(window: &ApplicationWindow) -> Option<String> {
+pub(super) fn selected_title(window: &ApplicationWindow) -> Option<String> {
     let st = state(window)?;
     super::sidebar::list_view_of(&st.chrome().outline_scroller)
         .and_then(|lv| lv.model())
@@ -169,7 +169,7 @@ fn place(window: &ApplicationWindow) -> (Option<String>, i32, i32) {
 /// Wait until `view`'s line heights are all validated (the project's own completion
 /// event, `farscroll::after_line_heights_validated`), so a park scroll's deferred
 /// re-issue, which waits on the same event and was queued first, has run.
-fn layout_valid(view: &gtk::TextView, what: &str) {
+pub(super) fn layout_valid(view: &gtk::TextView, what: &str) {
     let done = std::rc::Rc::new(std::cell::Cell::new(false));
     let flag = done.clone();
     crate::farscroll::after_line_heights_validated(view, move |_| flag.set(true));
@@ -180,7 +180,7 @@ fn layout_valid(view: &gtk::TextView, what: &str) {
 /// reading pane and the outline on [`TARGET`] — a known target, never a quiet period —
 /// then until the layout is valid, and report the place. Animations are off in this
 /// suite (`testmotion`), so the park's scroll is a value write, not a run of frames.
-fn parked(window: &ApplicationWindow, top: i32) -> (Option<String>, i32, i32) {
+pub(super) fn parked(window: &ApplicationWindow, top: i32) -> (Option<String>, i32, i32) {
     until(
         Clock::Frame,
         &format!("the reader to park with line {top} at the top and the outline on the target"),
@@ -258,7 +258,7 @@ fn assert_reloaded(window: &ApplicationWindow, mode: &str) {
 /// Park the reader on the target the way the report did: the filter box's Enter goes to
 /// the first match. Unfiltered, the filter is then closed — the place stays, the outline
 /// is whole again.
-fn park_in_preview(window: &ApplicationWindow, filtered: bool) {
+pub(super) fn park_in_preview(window: &ApplicationWindow, filtered: bool) {
     filter_outline(window);
     state(window)
         .expect("tab")
@@ -279,7 +279,7 @@ fn park_in_preview(window: &ApplicationWindow, filtered: bool) {
 
 /// The editor modes: the reader puts the caret in the target section and scrolls it
 /// into view — the outline follows the caret here (TDD 12.14).
-fn park_in_editor(window: &ApplicationWindow, doc: &str, filtered: bool) {
+pub(super) fn park_in_editor(window: &ApplicationWindow, doc: &str, filtered: bool) {
     if filtered {
         filter_outline(window);
     }
@@ -434,7 +434,7 @@ fn a_live_reload_returns_a_hand_scrolled_preview_to_the_same_line() {
 }
 
 /// The split preview's view, and the line in it that holds [`TARGET`].
-fn split_preview_and_heading_line(
+pub(super) fn split_preview_and_heading_line(
     window: &ApplicationWindow,
 ) -> (crate::codeview::CodePreviewView, i32) {
     let view = state(window)

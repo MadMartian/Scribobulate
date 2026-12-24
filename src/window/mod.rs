@@ -51,6 +51,8 @@ mod menuveil_tests;
 mod outline_nav;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod outline_reload_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod outline_rerender_tests;
 pub(crate) mod panescroll;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod refill_scroll_tests;

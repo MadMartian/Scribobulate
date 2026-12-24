@@ -51,7 +51,8 @@ pub(crate) struct RenderData {
     pub heading_sites: Vec<crate::outline::HeadingSite>,
     /// Every disclosure this render drew COLLAPSED, in document order. Find reads it
     /// to answer "does a hidden body hold the query?" — the body is in no buffer, so
-    /// the question can only be asked of the source (`renderer::CollapsedBlock`).
+    /// the question can only be asked of the text each entry keeps
+    /// (`renderer::CollapsedBlock`).
     pub collapsed_blocks: Vec<crate::renderer::CollapsedBlock>,
     /// Where every disclosure this render DREW sits in the buffer, in document order
     /// — see [`crate::renderer::DisclosureExtent`].

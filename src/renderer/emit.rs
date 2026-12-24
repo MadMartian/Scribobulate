@@ -109,6 +109,16 @@ impl Renderer {
         )
     }
 
+    /// The innermost quote the walk is inside, clamped exactly as the tag families are.
+    pub(super) fn quote_place(&self) -> crate::span::QuotePlace {
+        let clamped = |n: usize, max: u8| n.min(usize::from(max)) as u8;
+        let lists = self.inter.blockquote_starts.last().map_or(0, |q| q.lists);
+        crate::span::QuotePlace {
+            depth: clamped(self.inter.blockquote_depth, crate::tags::MAX_QUOTE_DEPTH),
+            lists: clamped(lists, crate::tags::MAX_LIST_DEPTH),
+        }
+    }
+
     /// The left inset (px, at this render's zoom) an anchored block child inherits from
     /// its enclosing list items and/or blockquote — the SAME left-margin the `li-{depth}`
     /// and `blockquote` tags apply in `tags.rs`, expressed relative to the view's content
@@ -508,10 +518,8 @@ impl Renderer {
         // [block_start, end_iter). The block's *background* is self-drawn by the preview
         // view — record the block's char extent for it (GTK4Rs/AP-21).
         let ei = self.tip();
-        let quote_depth = self
-            .inter
-            .blockquote_depth
-            .min(usize::from(crate::tags::MAX_QUOTE_DEPTH)) as u8;
+        let quote = self.quote_place();
+        let quote_depth = quote.depth;
         self.apply_tag_per_line(TagName::CodeBlock { quote_depth }, block_start, ei.offset());
         // The block's text went in without `insert`, and its face is the tag just applied.
         self.cover_marks(block_start, ei.offset());
@@ -519,7 +527,7 @@ impl Renderer {
         // can ask the tags how far this block's text was pushed in (`CodeBlockSpan`).
         self.code_blocks.push(crate::span::CodeBlockSpan {
             span: crate::span::BufferSpan::new(block_start, ei.offset()),
-            quote_depth,
+            quote,
         });
 
         // 12 px top padding on the first line; 12 px bottom padding on the last.

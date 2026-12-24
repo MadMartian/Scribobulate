@@ -1649,7 +1649,10 @@ mod gtk_integration_tests {
     /// keeps the recording honest while the draw layer is still pending research.
     #[gtktest::test]
     fn list_markers_seam_records_kind_and_depth_per_item() {
-        use crate::renderer::ListMarkerKind::{Bullet, Ordered, Task};
+        use crate::renderer::{
+            ListMarkerKind::{Bullet, Ordered, Task},
+            NumberMark::Stop,
+        };
         let md = "- a\n- b\n\n1. one\n2. two\n\n- [ ] todo\n- [x] done\n\n- top\n  - nested";
         let products = build_render_products(md, None, 1.0, false);
         let got: Vec<(usize, crate::renderer::ListMarkerKind)> = products
@@ -1675,8 +1678,8 @@ mod gtk_integration_tests {
             vec![
                 (1, Bullet),
                 (1, Bullet),
-                (1, Ordered(1)),
-                (1, Ordered(2)),
+                (1, Ordered(1, Stop)),
+                (1, Ordered(2, Stop)),
                 (
                     1,
                     Task {
@@ -1715,6 +1718,86 @@ mod gtk_integration_tests {
         }
     }
 
+    /// A numbered list starts at its first item's number and counts up from it, whatever
+    /// the later items say (TDD 2.4c). Every list used to be drawn from 1.
+    #[gtktest::test]
+    fn a_numbered_list_is_drawn_from_its_own_first_number() {
+        use crate::renderer::ListMarkerKind::Ordered;
+        for (md, want) in [
+            ("1. a\n2. b", &[1, 2][..]),
+            ("100. a\n101. b", &[100, 101]),
+            ("0. a\n1. b", &[0, 1]),
+            ("7) a\n7) b\n3) c", &[7, 8, 9]),
+            ("1. a\n1. b", &[1, 2]),
+            ("999999999. a\n1. b", &[999_999_999, 1_000_000_000]),
+            // An empty item draws no number and still counts.
+            ("5. a\n6.\n7. c", &[5, 7]),
+            // Two lists, and one inside another, each with a count of its own.
+            ("5. a\n\ntext\n\n8. b", &[5, 8]),
+            ("4. a\n\n   20. x\n   21. y\n5. b", &[4, 20, 21, 5]),
+            ("- 6. a\n  7. b", &[6, 7]),
+            ("> 12. a\n> 13. b", &[12, 13]),
+            (
+                "100. <details>\n     <summary>S</summary>\n\n     x\n\n     </details>\n\n101. b",
+                &[100, 101],
+            ),
+            (
+                "<details open>\n<summary>S</summary>\n\n30. a\n31. b\n\n</details>",
+                &[30, 31],
+            ),
+        ] {
+            let products = build_render_products(md, None, 1.0, false);
+            let drawn: Vec<u64> = products
+                .install
+                .decor
+                .list_markers
+                .iter()
+                .filter_map(|m| match m.kind {
+                    Ordered(n, _) => Some(n),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(drawn, want, "{md:?}");
+        }
+    }
+
+    /// A number is followed by the mark the author wrote, `.` or `)` (TDD 2.4e).
+    #[gtktest::test]
+    fn a_number_keeps_the_mark_the_author_wrote_after_it() {
+        use crate::renderer::{ListMarkerKind::Ordered, NumberMark::*};
+        for (md, want) in [
+            ("7. a\n8. b", &[(7, Stop), (8, Stop)][..]),
+            ("7) a\n8) b", &[(7, Bracket), (8, Bracket)]),
+            // Another mark starts another list.
+            ("1) a\n2) b\n1. c", &[(1, Bracket), (2, Bracket), (1, Stop)]),
+            ("  1) a", &[(1, Bracket)]),
+            ("- 1) a\n  2) b", &[(1, Bracket), (2, Bracket)]),
+            ("> > 1) a\n> > 2) b", &[(1, Bracket), (2, Bracket)]),
+            (
+                "1. a\n\n   1) b\n2. c",
+                &[(1, Stop), (1, Bracket), (2, Stop)],
+            ),
+            ("- x\n\n\t1)\ta", &[(1, Bracket)]),
+            (
+                "<details open>\n<summary>S</summary>\n\n1) a\n\n</details>",
+                &[(1, Bracket)],
+            ),
+        ] {
+            let products = build_render_products(md, None, 1.0, false);
+            let drawn: Vec<_> = products
+                .install
+                .decor
+                .list_markers
+                .iter()
+                .filter_map(|m| match m.kind {
+                    Ordered(n, mark) => Some((n, mark)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(drawn, want, "{md:?}");
+        }
+    }
+
     /// An empty list item — a bullet / number / checkbox with no content after it
     /// (`- `, `1. `, `- [ ]`) — records NO gutter marker, so the gutter draws nothing
     /// for it. A task checkbox is not special here: the marker renders only when the
@@ -1722,7 +1805,10 @@ mod gtk_integration_tests {
     /// same document keep their markers (an empty sibling doesn't suppress a real one).
     #[gtktest::test]
     fn empty_list_items_record_no_marker_across_kinds() {
-        use crate::renderer::ListMarkerKind::{Bullet, Ordered, Task};
+        use crate::renderer::{
+            ListMarkerKind::{Bullet, Ordered, Task},
+            NumberMark::Stop,
+        };
         // Each empty item, on its own, yields zero markers — checkbox included.
         for md in ["- ", "- \n", "1. ", "1. \n", "- [ ]\n", "- [ ] "] {
             let p = build_render_products(md, None, 1.0, false);
@@ -1752,8 +1838,8 @@ mod gtk_integration_tests {
         assert_eq!(
             kinds,
             vec![
-                Bullet,     // "- has text" (the empty "- " above is dropped)
-                Ordered(2), // "2. numbered" (empty "1. " dropped; counter still advanced)
+                Bullet,           // "- has text" (the empty "- " above is dropped)
+                Ordered(2, Stop), // "2. numbered" (empty "1. " dropped; counter still advanced)
                 Task {
                     checked: true,
                     src: 0..0
@@ -1941,8 +2027,14 @@ mod gtk_integration_tests {
             "one span per LEVEL — the painter draws a bar per span, so a level with no \
              span is a level with no bar: {spans:?}"
         );
-        let outer = spans.iter().find(|q| q.depth == 1).expect("a depth-1 span");
-        let inner = spans.iter().find(|q| q.depth == 2).expect("a depth-2 span");
+        let outer = spans
+            .iter()
+            .find(|q| q.quote.depth == 1)
+            .expect("a depth-1 span");
+        let inner = spans
+            .iter()
+            .find(|q| q.quote.depth == 2)
+            .expect("a depth-2 span");
         assert!(
             outer.span.start <= inner.span.start && outer.span.end >= inner.span.end,
             "the outer level's extent must CONTAIN the inner one, or the outer bar stops \
@@ -2064,7 +2156,7 @@ mod gtk_integration_tests {
         assert!(iq.has_tag(&li), "quoted item carries li-1");
         assert!(iq.has_tag(&bq), "quoted item carries bq-1");
 
-        // The renderer flags it for the gutter, so the marker uses the quoted base.
+        // The renderer records the quote for the gutter, which places the marker by it.
         let m = products
             .install
             .decor
@@ -2072,8 +2164,8 @@ mod gtk_integration_tests {
             .first()
             .expect("the quoted item recorded a marker");
         assert!(
-            m.quoted,
-            "a list item inside a blockquote is flagged quoted"
+            m.quote.depth == 1,
+            "a list item inside a blockquote is recorded at that quote's depth"
         );
         assert_eq!(m.depth, 1);
 
@@ -4629,7 +4721,7 @@ mod gtk_integration_tests {
             .maps
             .collapsed_blocks
             .iter()
-            .find(|b| MD[b.body.clone()].contains("model: opus"))
+            .find(|b| b.text.contains("model: opus"))
             .expect("the hidden body is recorded for find to reach");
         assert!(
             hidden.resume_offset > hidden.summary_offset,

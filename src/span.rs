@@ -207,38 +207,53 @@ mod tests {
     }
 }
 
-/// One blockquote LEVEL's buffer extent, together with how deeply it is nested.
+/// Where a blockquote LEVEL stands among the containers around it: all a painter needs to
+/// find its column, since what is self-drawn gets no tag margins (GTK4Rs/AP-21).
+///
+/// The columns themselves are `tags::quote_bar_px` and `tags::quote_text_px`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct QuotePlace {
+    /// 1 for an unnested quote, up to `tags::MAX_QUOTE_DEPTH`; 0 where there is no quote.
+    pub(crate) depth: u8,
+    /// How many lists stand around the quote, up to `tags::MAX_LIST_DEPTH`. A list INSIDE
+    /// it is not counted: it indents the quote's text and not the quote.
+    pub(crate) lists: u8,
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl QuotePlace {
+    /// A quote `depth` levels deep with no list around it.
+    pub(crate) fn unlisted(depth: u8) -> Self {
+        Self { depth, lists: 0 }
+    }
+}
+
+/// One blockquote LEVEL's buffer extent, together with where it stands.
 ///
 /// The preview records a span per LEVEL rather than one per outermost quote, because
-/// each level draws its own accent bar at its own offset (TDD 2.11b). `depth` is
-/// 1-based and already clamped to `tags::MAX_QUOTE_DEPTH` by the renderer, so a painter
-/// can index or multiply by it without re-checking the bound.
+/// each level draws its own accent bar at its own offset (TDD 2.11b).
 ///
-/// Deliberately a named struct rather than a `(BufferSpan, u8)`: both fields are read at
-/// the paint site, and a positional tuple there reads as arithmetic on anonymous numbers.
+/// Deliberately a named struct rather than a tuple: both fields are read at the paint
+/// site, and a positional tuple there reads as arithmetic on anonymous numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct QuoteSpan {
     /// The level's own extent, from its `>` to the end of the content it encloses.
     pub(crate) span: BufferSpan,
-    /// 1-based nesting depth: 1 is an unnested quote.
-    pub(crate) depth: u8,
+    /// This level itself.
+    pub(crate) quote: QuotePlace,
 }
 
-/// One fenced code block's buffer extent, together with the quote depth it sits at.
+/// One fenced code block's buffer extent, together with the quote it sits in.
 ///
-/// The depth travels with the span for the same reason [`QuoteSpan`]'s does: the card is
+/// The quote travels with the span for the same reason [`QuoteSpan`]'s does: the card is
 /// self-drawn (GTK4Rs/AP-21), so the painter gets no tag margins and must be TOLD how far
 /// the block's text was pushed in. Without it every card is drawn at the page's content
 /// column, which for a quoted block means the card covers the quote panel edge to edge
 /// and the quote stops being visible wherever it contains code (TDD 18.62).
-///
-/// `quote_depth` is 0 for a block at top level and otherwise 1-based, already clamped to
-/// `tags::MAX_QUOTE_DEPTH` by the renderer — the same contract `QuoteSpan::depth` carries,
-/// so a painter can multiply by it without re-checking the bound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CodeBlockSpan {
     /// The block's own extent: `[first char of the first code line, end of the last)`.
     pub(crate) span: BufferSpan,
-    /// 0 at top level; otherwise the 1-based depth of the quote enclosing it.
-    pub(crate) quote_depth: u8,
+    /// The innermost quote around the block.
+    pub(crate) quote: QuotePlace,
 }

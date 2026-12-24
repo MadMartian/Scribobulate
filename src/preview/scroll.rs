@@ -14,6 +14,7 @@
 
 use super::lineanchor::LineAnchor;
 use super::qdata::scrib_render_data;
+use super::refillnav;
 use crate::codeview::CodePreviewView;
 use crate::saferizer::viewport::ViewportTopIter;
 use gtk::prelude::*;
@@ -512,7 +513,8 @@ pub(crate) fn restore_preview_scroll_to_line_fresh(sw: &ScrolledWindow, at: Line
     let Some(view) = sw.child().and_then(|c| c.downcast::<TextView>().ok()) else {
         return;
     };
-    restore_textview_scroll_to_line_progressive(sw, &view, at, 0, Until::Placed);
+    let into = Within::Pixels(0);
+    restore_textview_scroll_to_line_progressive(sw, &view, at, into, Until::Placed);
 }
 
 /// Restore a scroller to `line` after its view's buffer was **emptied and refilled in
@@ -539,6 +541,7 @@ pub(crate) fn restore_refilled_preview_to_line(sw: &ScrolledWindow, line: i32, i
     let Some(view) = sw.child().and_then(|c| c.downcast::<TextView>().ok()) else {
         return;
     };
+    refillnav::refilled(&view);
     let buffer = view.buffer();
     let target = line.clamp(0, (buffer.line_count() - 1).max(0));
     if let Some(mark) = buffer.mark(crate::codeview::OUTLINE_TARGET_MARK) {
@@ -551,6 +554,7 @@ pub(crate) fn restore_refilled_preview_to_line(sw: &ScrolledWindow, line: i32, i
     }
     if line > 0 || into > 0 {
         let at = LineAnchor::line_start(line);
+        let into = Within::Pixels(into);
         restore_textview_scroll_to_line_progressive(sw, &view, at, into, Until::Settled);
     }
 }
@@ -579,9 +583,18 @@ pub(crate) fn far_restore_in_flight(view: &impl IsA<TextView>) -> Option<LineAnc
 /// re-reads heights a geometry change has just invalidated. The caller learned `target`
 /// from [`far_restore_in_flight`]; this is the same restore under a new generation, not a
 /// second navigation, hence it is not one of the banned line seams.
+///
+/// On a pane still laying out a refill it holds on until that is over, as the restore it
+/// replaces did: opening a section can give the pane its scrollbar, which narrows it.
 pub(crate) fn rejoin_far_restore(sw: &ScrolledWindow, target: LineAnchor) {
     if let Some(view) = sw.child().and_then(|c| c.downcast::<TextView>().ok()) {
-        restore_textview_scroll_to_line_progressive(sw, &view, target, 0, Until::Placed);
+        let until = if refillnav::is_settling(&view) {
+            Until::Settled
+        } else {
+            Until::Placed
+        };
+        let into = refillnav::within(&view, target);
+        restore_textview_scroll_to_line_progressive(sw, &view, target, into, until);
     }
 }
 
@@ -656,9 +669,21 @@ impl LandingProbe {
     }
 }
 
+/// What a progressive restore puts at the top edge, within its line.
+pub(super) enum Within {
+    /// The line, this many pixels down it, bounded by the line's own height.
+    Pixels(i32),
+    /// The row of a cell in the table anchored on the line, once the table has placed it;
+    /// the table's top until then.
+    CellRow {
+        table: gtk::TextChildAnchor,
+        cell: gtk::glib::WeakRef<gtk::Label>,
+    },
+}
+
 /// How long a progressive restore keeps hold of the viewport.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Until {
+pub(super) enum Until {
     /// The line is at the top edge, as the heights known so far have it.
     Placed,
     /// Nothing has moved the page for a while (`farscroll::after_scroll_settles`); any move
@@ -686,13 +711,13 @@ fn restore_is_current(mine: u64, newest: Option<u64>) -> bool {
 }
 
 /// The progressive, `notify::upper`-driven far-restore core (see
-/// [`restore_preview_scroll_to_line_fresh`]). `into` is the depth in pixels into the line
-/// that goes at the top edge, bounded by the line's own height.
-fn restore_textview_scroll_to_line_progressive(
+/// [`restore_preview_scroll_to_line_fresh`]). `into` is what of the line goes at the top
+/// edge.
+pub(super) fn restore_textview_scroll_to_line_progressive(
     sw: &ScrolledWindow,
     view: &TextView,
     at: LineAnchor,
-    into: i32,
+    into: Within,
     until: Until,
 ) {
     let buffer = view.buffer();
@@ -782,9 +807,18 @@ fn restore_textview_scroll_to_line_progressive(
         // line's y itself parks it a margin below the top edge, one line into the
         // section above (`ViewportTopIter::value_for_top_y`).
         let (y, height) = view.line_yrange(&iter);
-        let depth_fits = into < height.max(1);
-        let y = y + into.clamp(0, (height - 1).max(0));
-        let value = ViewportTopIter::value_for_top_y(&view, y);
+        let (value, depth_fits) = match &into {
+            Within::Pixels(into) => (
+                ViewportTopIter::value_for_top_y(&view, y + (*into).clamp(0, (height - 1).max(0))),
+                *into < height.max(1),
+            ),
+            Within::CellRow { table, cell } => (
+                cell.upgrade()
+                    .and_then(|cell| crate::codeview::cell_scroll_value(&view, table, &cell))
+                    .unwrap_or_else(|| ViewportTopIter::value_for_top_y(&view, y)),
+                true,
+            ),
+        };
         crate::saferizer::scrollpos::jump(&vadj, value.clamp(0.0, max)); // NON-animating
         let (top, _) = view.line_at_y(ViewportTopIter::top_y_for_value(&view, vadj.value()));
         // Held back at the end of the range, or by the line's own height, is an arrival

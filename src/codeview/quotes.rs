@@ -51,36 +51,63 @@ pub(super) fn visible_extents(
     blockquotes
         .iter()
         .filter(|q| !q.span.is_empty() && !q.span.is_outside(vis_start, vis_end))
-        .filter_map(|&crate::span::QuoteSpan { span, depth }| {
+        .filter_map(|&crate::span::QuoteSpan { span, quote }| {
             let (top, bottom) =
                 span_card_y_extent(view, buffer, span, vis_start, vis_end, vtop, vbot);
-            (bottom > top).then_some(QuoteExtent { top, bottom, depth })
+            (bottom > top).then_some(QuoteExtent { top, bottom, quote })
         })
         .collect()
 }
 
 /// One visible blockquote level's painted extent: where it starts and ends vertically,
-/// and how deeply it is nested (which is what decides the bar's horizontal offset).
+/// and where the level stands (which is what decides the bar's horizontal offset).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct QuoteExtent {
     pub(super) top: f32,
     pub(super) bottom: f32,
-    /// 1-based, already clamped to `tags::MAX_QUOTE_DEPTH` by the renderer.
-    pub(super) depth: u8,
+    pub(super) quote: crate::span::QuotePlace,
+}
+
+/// The columns of what is drawn at the page's content column, for text at `span`: its left
+/// edge and its width.
+///
+/// Inside a quote in a list item both begin at the outermost quote's accent bar, where that
+/// quote's panel begins, so a band neither leaves its panel nor crosses the bar (TDD 2.11c).
+pub(super) fn banded_column(ctx: &PaintCtx, span: crate::span::BufferSpan) -> (f32, f32) {
+    let around = ctx
+        .imp
+        .blockquotes
+        .borrow()
+        .iter()
+        .find(|q| q.quote.depth == 1 && q.span.start <= span.start && span.end <= q.span.end)
+        .map(|q| q.quote);
+    around.map_or((ctx.lm, ctx.card_w), |quote| quoted_column(ctx, quote))
+}
+
+/// The content column from `quote`'s accent bar to the page's right edge.
+fn quoted_column(ctx: &PaintCtx, quote: crate::span::QuotePlace) -> (f32, f32) {
+    let zoom = ctx.imp.gutter_zoom.get();
+    let inset = crate::tags::quote_bar_px(quote, zoom, &crate::theme::active().metrics) as f32;
+    (ctx.lm + inset, (ctx.card_w - inset).max(0.0))
+}
+
+/// The panel of the outermost quote `e`: from its own accent bar to the content column's
+/// right edge, so the two read as one object in a list item as on the page (TDD 2.11c).
+fn panel_rect(ctx: &PaintCtx, e: &QuoteExtent) -> graphene::Rect {
+    let (left, width) = quoted_column(ctx, e.quote);
+    graphene::Rect::new(left, e.top, width, e.bottom - e.top)
 }
 
 /// The quote panel.
 pub(super) fn draw_panel(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
-    let (lm, card_w) = (ctx.lm, ctx.card_w);
     let quote_extents = &ctx.quote_extents;
     // Absent unless the active theme states `blockquote_bg`, read at PAINT
     // time for the same reason the heading band's fill is: selecting a theme
     // repaints, it does not re-render.
     //
-    // The extent is the CONTENT COLUMN — `lm`/`card_w`, the same rect the
-    // code-block card and the heading band take — so the panel starts at the
-    // accent bar's own left edge and the two read as one object, and the
-    // quoted text sits inset from both edges by `blockquote_bar_width +
+    // The extent is `panel_rect`'s: the CONTENT COLUMN, less the indent of any list
+    // around the quote. The panel starts at the accent bar's own left edge, the two read
+    // as one object, and the quoted text sits inset from both edges by `blockquote_bar_width +
     // blockquote_text_gap` (the `blockquote` tag's margins) rather than
     // running flush to the fill, which is what a panel wants and what a
     // paragraph background pinned to the text column could not give.
@@ -102,14 +129,17 @@ pub(super) fn draw_panel(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
     // the accent bar's rather than a tidier `filter().for_each()`: asking `frames` for a
     // sprite IS that sprite's visibility signal (TDD 27.9), so resolving it first would
     // play an animated panel for a quote the reader cannot see.
-    let mut panels = quote_extents.iter().filter(|e| e.depth == 1).peekable();
+    let mut panels = quote_extents
+        .iter()
+        .filter(|e| e.quote.depth == 1)
+        .peekable();
     if !decor.is_present() || panels.peek().is_none() {
         draw_panel_scene(snapshot, ctx);
         return;
     }
     let tile = decor.sprite.and_then(|s| ctx.frames().natural(s));
     for e in panels {
-        let rect = graphene::Rect::new(lm, e.top, card_w, e.bottom - e.top);
+        let rect = panel_rect(ctx, e);
         // The sprite OUTRANKS the flat fill, and this is an `else` rather than a
         // paint-over for the reason the accent bar's own match states: filling first and
         // tiling over it is invisible for an opaque tile and lets the fill bleed through
@@ -165,9 +195,9 @@ fn draw_panel_scene(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
     for e in ctx
         .quote_extents
         .iter()
-        .filter(|e| e.depth == 1 && e.bottom < ctx.vbot)
+        .filter(|e| e.quote.depth == 1 && e.bottom < ctx.vbot)
     {
-        let rect = graphene::Rect::new(ctx.lm, e.top, ctx.card_w, e.bottom - e.top);
+        let rect = panel_rect(ctx, e);
         crate::widgets::draw_scene_corner(
             snapshot,
             &rect,
@@ -259,18 +289,12 @@ pub(super) fn draw_accent_bar(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
     // fill behind it can never disagree about where the quote starts or ends
     // — which is precisely how the TDD 18.29 defect announced itself.
     //
-    // One bar PER LEVEL, each stepped in by its own depth (TDD 2.11b). The step is the
-    // same `bar + gap` the `bq-{depth}` tag indents that level's text by, read from the
-    // same theme keys, so a bar cannot drift from the column it marks (POLICY "One theme
-    // key, every application path"). Depth is 1-based and already clamped by the
-    // renderer, so `depth - 1` cannot underflow and the offset cannot run away on a
-    // pathologically nested document.
-    let bq_step = crate::theme::px(
-        bqm.metrics.blockquote_bar_width + bqm.metrics.blockquote_text_gap,
-        zoom_now,
-    ) as f32;
-    for &QuoteExtent { top, bottom, depth } in quote_extents {
-        let x = lm + bq_step * f32::from(depth - 1);
+    // One bar PER LEVEL, each at its own column (TDD 2.11b): `quote_bar_px` adds up the same
+    // indents the `bq-{depth}` and `li-{depth}` tags set that level's text in by, from the
+    // same theme keys, so a bar cannot drift from the text it marks, in a list item or out of
+    // one (POLICY "One theme key, every application path").
+    for &QuoteExtent { top, bottom, quote } in quote_extents {
+        let x = lm + crate::tags::quote_bar_px(quote, zoom_now, &bqm.metrics) as f32;
         let rect = graphene::Rect::new(x, top, bar_w, bottom - top);
         // The sprite OUTRANKS the flat colour, and this is an `else`
         // rather than a paint-over on purpose: filling first and tiling

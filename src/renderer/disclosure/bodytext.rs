@@ -1,67 +1,43 @@
 //! The plain text of a collapsed body, wherever in the document the block stands.
 //!
-//! [`body_plain_text`] reduces a slice of source as though it were a document.
-//! That holds for a block no container encloses. Inside a quote or a list item every
-//! line after the first carries the container's marker or indent, and the slice begins
-//! after the first line's own: read alone, the `>` ending what should be a blank line is
-//! one more line of the `<details>` tag's raw HTML, which then runs to the end of the
-//! body and leaves no text at all. MEASURED: such a block previewed nothing, and find
-//! reported no match for a word in it.
+//! A body is read from the parse of the whole document and never from a copy of its
+//! source, because neither of its ends is a place a copy can be cut:
 //!
-//! So a contained body is read from the parse of the whole document, where the container
-//! is known, rather than from a copy with the markers taken off: which `>` is a marker and
-//! which is the author's own (a nested quote, a line of code, a lazy continuation) is the
-//! parser's answer, and a second set of rules here could only disagree with it.
+//! - inside a quote or a list item every line after the first carries the container's
+//!   marker or indent, and which `>` is a marker and which is the author's own is the
+//!   parser's answer. MEASURED on a copy: a quoted block previewed nothing, and find
+//!   reported no match for a word in it.
+//! - where no blank line stands between a tag and the text beside it, one raw-HTML block
+//!   holds both. That text is literal, and only [`scan_html_block`] says which of it the
+//!   page shows. MEASURED on a copy: find counted one match in a closed section that
+//!   showed two when opened.
+//!
+//! So the walk below replays the tags as the renderer does and notes what each block's
+//! body adds to the page.
 
 use super::super::frontmatter::{self, Show};
-use super::super::{is_inline_tag, is_inline_tag_end, BlockScripts, NormalizedMd};
+use super::super::htmlblock::{label_ahead, scan_html_block, HtmlItem, PlacedItem};
+use super::super::picture::{scan_image_tags, ImgTag};
+use super::super::{
+    is_inline_tag, is_inline_tag_end, BlockScripts, NormalizedMd, DEFAULT_SUMMARY_LABEL,
+};
+use super::DetailsTag;
+use crate::fold::FoldKey;
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::ops::Range;
 
-/// The text a disclosure body WOULD render as, for the consumers that must ask a
-/// question about content this render withheld.
-///
-/// Find is the one that needs it (rubric 11.10): a collapsed body is in no buffer and
-/// no label, so "does it contain the query?" can only be asked of the source — and
-/// asking it of the *Markdown* source is wrong in both directions. Searching the raw
-/// text finds `*` in every emphasised word, a match the reader could never see, and
-/// misses `foobar` in `foo*bar*`, a match they can see the moment the block opens.
-///
-/// So the body is parsed and its text and code runs are concatenated: the same
-/// reduction [`crate::outline`] performs to get a heading's display text, and for the
-/// same reason — it is the closest a display-free walk gets to what the page will say.
-/// Run separators are emitted as newlines so a query cannot match ACROSS a gap the
-/// reader will see, claiming a hit the page does not have.
+/// Append what one event of a body contributes to its plain text: its text and code runs,
+/// with a newline wherever the reader sees two runs apart, so a query cannot match ACROSS
+/// the gap. It is the reduction [`crate::outline`] performs to get a heading's display
+/// text. `start` is where the event's source begins in the text `scripts` was scanned over.
 ///
 /// **The residue, stated:** content that renders into a WIDGET rather than into buffer
-/// text — a table cell, an image's alt — is reported here as its source text, which is
-/// not what a cell search would index. A query matching only inside a collapsed
-/// table's cells may therefore be counted here and land, after expansion, on the cell
-/// hit the ordinary widget-tree scan finds; the count is right, the intermediate
-/// position is approximate.
-pub(crate) fn body_plain_text(body_src: &str) -> String {
-    // One document, like every other parse site (`super::super::normalize`) — and here the
-    // pre-pass genuinely changes the answer: unnormalised, a tab-padded table is one
-    // paragraph whose text carries the `|` separators, so a query spanning two cells
-    // matches text the rendered page never shows.
-    let normalized = NormalizedMd::new(body_src);
-    // The tight-construct delimiters (`^`, `~`, `==`, `~~`) are SOURCE, never rendered,
-    // so they must not reach text that find searches — a `^note^` here would otherwise
-    // report matches on a `^` the reader cannot see, and miss a search for the word as
-    // the page shows it. Scanned over the same normalised text the walk below parses, so
-    // the offsets agree; the outline's heading labels go through the same reduction, and
-    // this copy having omitted it is exactly why it is now one function.
-    let scripts = BlockScripts::scan(normalized.as_str());
-    let mut plain = String::new();
-    for (ev, src) in normalized.parse_with_ranges() {
-        push_plain(&ev, src.start, &scripts, &mut plain);
-    }
-    plain
-}
-
-/// Append what one event of a body contributes to its plain text. `start` is where the
-/// event's source begins in the text `scripts` was scanned over.
+/// text — a table cell — is reported here as its source text, which is not what a cell
+/// search would index. A query matching only inside a collapsed table's
+/// cells may therefore land, after expansion, on the cell hit the ordinary widget-tree
+/// scan finds; the count is right, the intermediate position is approximate.
 fn push_plain(ev: &Event<'_>, start: usize, scripts: &BlockScripts, plain: &mut String) {
     match ev {
         Event::Text(t) => scripts.push_rendered_text(start, t, plain),
@@ -87,9 +63,7 @@ fn push_plain(ev: &Event<'_>, start: usize, scripts: &BlockScripts, plain: &mut 
                 plain.push('\n');
             }
         }
-        // Raw HTML is sanitised by omission, exactly as the renderer omits it, so
-        // it contributes no searchable text — including a nested disclosure's own
-        // tags, whose body text still arrives above as ordinary events.
+        // A block's text is `Whole::html_block`'s to read; an inline tag draws none.
         Event::Html(_) | Event::InlineHtml(_) => {}
         // A checkbox is drawn, not written.
         Event::TaskListMarker(_) => {}
@@ -101,106 +75,194 @@ fn push_plain(ev: &Event<'_>, start: usize, scripts: &BlockScripts, plain: &mut 
 
 /// Reads the bodies of ONE document's disclosures.
 ///
-/// The whole document is parsed at most once, and only when a contained body is asked
-/// for, so a document of many quoted blocks costs one walk rather than one each. Every
-/// call must pass the same `md`.
+/// The document is parsed at most once, and only when a body is asked for, so a document
+/// of many closed blocks costs one walk rather than one each. Every call must pass the
+/// same `md`.
 #[derive(Default)]
 pub(crate) struct BodyTexts {
     whole: OnceCell<Whole>,
 }
 
 impl BodyTexts {
-    /// The text the body at `body` ([`super::DisclosureSpan::body`]) would render as, or
-    /// `None` when that range does not index `md`.
-    pub(crate) fn text(&self, md: &str, body: &Range<usize>) -> Option<String> {
-        let source = md.get(body.clone())?;
-        // Nothing stands before the body on its line, so nothing encloses it.
-        if md[..body.start].ends_with('\n') || body.start == 0 {
-            return Some(body_plain_text(source));
-        }
+    /// What the body of the disclosure `key` adds to the page once it is open, the blocks
+    /// nested in it included with their labels — or `None` when `md` closes no such block.
+    pub(crate) fn text(&self, md: &str, key: FoldKey) -> Option<&str> {
         let whole = self.whole.get_or_init(|| Whole::read(md));
-        if !covers(&whole.containers, body) {
-            return Some(body_plain_text(source));
-        }
-        if covers(&whole.html_blocks, body) {
-            return Some(body_plain_text(&whole.html_source(md, body)));
-        }
-        Some(whole.slice(body).to_owned())
+        whole.plain.get(whole.bodies.get(&key)?.clone())
     }
-}
-
-/// Is `inner` inside one of `ranges`, which are in document order and do not overlap?
-fn covers(ranges: &[Range<usize>], inner: &Range<usize>) -> bool {
-    ranges[..ranges.partition_point(|r| r.start <= inner.start)]
-        .last()
-        .is_some_and(|r| inner.end <= r.end)
 }
 
 /// What one walk of the document yields.
 #[derive(Default)]
 struct Whole {
-    /// The whole document's plain text.
+    /// The text of every disclosure body, in document order; a nested one's once.
     plain: String,
-    /// `(source, plain)`: where each event's source begins, and where its text begins in
-    /// [`Self::plain`]. Both ascend.
-    marks: Vec<(usize, usize)>,
-    /// The outermost block quotes and lists.
-    containers: Vec<Range<usize>>,
-    html_blocks: Vec<Range<usize>>,
-    /// Every raw-HTML line, without its container's marker.
-    html_lines: Vec<Range<usize>>,
+    /// Where in [`Self::plain`] each closed disclosure's body is.
+    bodies: HashMap<FoldKey, Range<usize>>,
+}
+
+/// A disclosure the walk is inside.
+struct Frame {
+    key: FoldKey,
+    label: Option<String>,
+    /// Where its body begins in the plain text, once its summary line is written.
+    body: Option<usize>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many documents this thread has read, for a test that a reader is kept.
+    pub(crate) static READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 impl Whole {
     fn read(md: &str) -> Self {
+        #[cfg(test)]
+        READS.with(|reads| reads.set(reads.get() + 1));
+        // One document, like every other parse site (`super::super::normalize`) — and here
+        // the pre-pass genuinely changes the answer: unnormalised, a tab-padded table is one
+        // paragraph whose text carries the `|` separators.
         let normalized = NormalizedMd::new(md);
         let md = normalized.as_str();
+        // The tight-construct delimiters (`^`, `~`, `==`, `~~`) are source, never rendered,
+        // so they must not reach text that find searches.
         let scripts = BlockScripts::scan(md);
         let mut whole = Self::default();
-        let mut depth = 0usize;
+        let mut open: Vec<Frame> = Vec::new();
+        // The raw-HTML block being read: where it starts, and its lines without their
+        // container's markers.
+        let mut block: Option<(usize, String)> = None;
+        // How many images the walk is inside. An image's alt text is never on the page: a
+        // picture is, or a placeholder (`Renderer::alt_suppressed`).
+        let mut images = 0_u32;
+        // A cell's text is a label of its own, which an image is drawn beside and not in.
+        let mut in_cell = false;
         // `AsDisclosure`: the bodies asked about come from the preview's own walk.
         for (ev, src) in frontmatter::events(md, Show::AsDisclosure) {
-            if let Event::Start(Tag::BlockQuote(_) | Tag::List(_)) = ev {
-                if depth == 0 {
-                    whole.containers.push(src.clone());
+            match &ev {
+                Event::Start(Tag::HtmlBlock) => block = Some((src.start, String::new())),
+                Event::Html(line) => {
+                    if let Some((_, html)) = &mut block {
+                        html.push_str(line);
+                    }
                 }
-                depth += 1;
-            } else if let Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_)) = ev {
-                depth = depth.saturating_sub(1);
-            } else if let Event::Start(Tag::HtmlBlock) = ev {
-                whole.html_blocks.push(src.clone());
-            } else if let Event::Html(_) = ev {
-                whole.html_lines.push(src.clone());
+                Event::End(TagEnd::HtmlBlock) => {
+                    if let Some((start, html)) = block.take() {
+                        whole.html_block(start, &html, &mut open);
+                    }
+                }
+                // dispatch-selector: whether a body is being read, not which event arrived.
+                _ if open.is_empty() => {}
+                Event::Start(Tag::Image { .. }) => {
+                    // Outside a cell it stands between the text before it and after it.
+                    if images == 0 && !in_cell {
+                        whole.plain.push('\n');
+                    }
+                    images += 1;
+                }
+                Event::End(TagEnd::Image) => images = images.saturating_sub(1),
+                // dispatch-selector: whether an image is being read, not which event arrived.
+                _ if images > 0 => {}
+                Event::InlineHtml(html) => {
+                    let draws = |tag: &ImgTag| matches!(tag, ImgTag::Candidate(_));
+                    if !in_cell && scan_image_tags(html).iter().any(draws) {
+                        whole.plain.push('\n');
+                    }
+                }
+                // dispatch-selector: every other event goes to `push_plain`, which names them.
+                _ => {
+                    if matches!(
+                        ev,
+                        Event::Start(Tag::TableCell) | Event::End(TagEnd::TableCell)
+                    ) {
+                        in_cell = !in_cell;
+                    }
+                    push_plain(&ev, src.start, &scripts, &mut whole.plain);
+                }
             }
-            // An `End` carries its whole construct's range, so it would step backwards.
-            if !matches!(ev, Event::End(_)) {
-                whole.marks.push((src.start, whole.plain.len()));
-            }
-            push_plain(&ev, src.start, &scripts, &mut whole.plain);
         }
         whole
     }
 
-    /// The text of the events beginning inside `body`.
-    fn slice(&self, body: &Range<usize>) -> &str {
-        let at = |source: usize| {
-            self.marks
-                .get(self.marks.partition_point(|(src, _)| *src < source))
-                .map_or(self.plain.len(), |(_, plain)| *plain)
-        };
-        &self.plain[at(body.start)..at(body.end)]
+    /// Replay one raw-HTML block beginning at source byte `start`, as the renderer's
+    /// `feed_details_tag` does.
+    fn html_block(&mut self, start: usize, html: &str, open: &mut Vec<Frame>) {
+        let items = scan_html_block(html);
+        let mut rest: &[PlacedItem] = &items;
+        while let Some((placed, after)) = rest.split_first() {
+            rest = after;
+            match &placed.item {
+                HtmlItem::Anchor(_) | HtmlItem::Image(ImgTag::Declared(_)) => {}
+                HtmlItem::Image(_) => self.summary_line(open),
+                HtmlItem::Disclosure(tag) => match tag {
+                    DetailsTag::DetailsOpen { at, .. } => {
+                        self.summary_line(open);
+                        open.push(Frame {
+                            key: FoldKey::from_source_offset(start + at),
+                            label: label_ahead(rest).map(str::to_owned),
+                            body: None,
+                        });
+                    }
+                    DetailsTag::Text { text, .. } => {
+                        self.summary_line(open);
+                        if !open.is_empty() {
+                            self.line(text);
+                        }
+                    }
+                    // The label was found when the block opened.
+                    DetailsTag::SummaryOpen | DetailsTag::SummaryText(_) => {}
+                    DetailsTag::SummaryClose => self.summary_line(open),
+                    DetailsTag::DetailsClose => {
+                        if let Some(frame) = open.pop() {
+                            let end = self.plain.len();
+                            self.bodies
+                                .insert(frame.key, frame.body.unwrap_or(end)..end);
+                        }
+                    }
+                },
+            }
+        }
+        // What follows is Markdown, and is body whatever the tags so far amounted to.
+        self.summary_line(open);
     }
 
-    /// `body`'s source without its container's markers, for a body that is part of one
-    /// raw-HTML block and so reached no Markdown event.
-    fn html_source(&self, md: &str, body: &Range<usize>) -> String {
-        let first = self.html_lines.partition_point(|l| l.end <= body.start);
-        self.html_lines[first..]
-            .iter()
-            .take_while(|line| line.start < body.end)
-            .map(|line| &md[line.start.max(body.start)..line.end.min(body.end)])
-            .collect()
+    /// Write the innermost block's summary line, if it has none yet. The label is part of
+    /// the body AROUND it and not of its own: the reader sees it while the block is closed.
+    fn summary_line(&mut self, open: &mut [Frame]) {
+        let Some((frame, around)) = open.split_last_mut() else {
+            return;
+        };
+        if frame.body.is_some() {
+            return;
+        }
+        if !around.is_empty() {
+            self.line(frame.label.as_deref().unwrap_or(DEFAULT_SUMMARY_LABEL));
+        }
+        frame.body = Some(self.plain.len());
     }
+
+    /// Append `text` as lines of its own.
+    fn line(&mut self, text: &str) {
+        self.plain.push('\n');
+        self.plain.push_str(text);
+        self.plain.push('\n');
+    }
+}
+
+/// The text of `body_src` as the body of a block of its own.
+#[cfg(test)]
+pub(crate) fn body_plain_text(body_src: &str) -> String {
+    let md = in_section(body_src);
+    BodyTexts::default()
+        .text(&md, FoldKey::from_source_offset(0))
+        .expect("the section is closed")
+        .to_owned()
+}
+
+/// `body_src` as the spaced body of a section that starts the document.
+#[cfg(test)]
+pub(crate) fn in_section(body_src: &str) -> String {
+    format!("<details>\n<summary>S</summary>\n\n{body_src}\n\n</details>\n")
 }
 
 #[cfg(test)]
@@ -274,7 +336,7 @@ mod body_text_tests {
 
     #[test]
     fn an_empty_body_is_empty() {
-        assert!(body_plain_text("").is_empty());
+        assert_eq!(body_plain_text("").trim(), "");
     }
 }
 
@@ -288,9 +350,9 @@ mod tests {
         let bodies = BodyTexts::default();
         scan_document(md, Show::AsDisclosure)
             .into_iter()
-            .filter_map(|span| span.body)
-            .map(|body| {
-                let text = bodies.text(md, &body).expect("the body indexes md");
+            .filter(|span| span.body.is_some())
+            .map(|span| {
+                let text = bodies.text(md, span.fold_key()).expect("a closed block");
                 text.split_whitespace().collect::<Vec<_>>().join(" ")
             })
             .collect()
@@ -368,30 +430,92 @@ mod tests {
             "> <details>\n> <summary>C</summary>\n>\n> gamma\n>\n> </details>\n>\n",
             "> </details>\n>\n> Tail.\n\nAfter.\n",
         );
-        assert_eq!(texts(md), ["alpha", "beta gamma", "gamma"]);
+        assert_eq!(texts(md), ["alpha", "beta C gamma", "gamma"]);
     }
 
-    /// A block no container encloses is still reduced from its own slice alone, however
-    /// it is indented and whatever else the document holds.
+    /// What a block shares with its own tags is literal, and is read as the page shows it.
     #[test]
-    fn an_uncontained_body_is_reduced_as_it_always_was() {
-        let md = format!(
-            "---\ntitle: \"T\"\n---\n\n> quote\n\n{SECTION}\n   {}\n<details><summary>S</summary>a *b*</details>\n\n[r]: /x\n",
-            "<details>\n<summary>I</summary>\n\nsee [it][r]\n\n</details>\n"
-        );
-        let bodies = BodyTexts::default();
-        let spans = scan_document(&md, Show::AsDisclosure);
-        assert_eq!(spans.len(), 4, "precondition: {spans:?}");
-        for body in spans.into_iter().filter_map(|s| s.body) {
-            assert_eq!(
-                bodies.text(&md, &body).as_deref(),
-                Some(body_plain_text(&md[body]).as_str())
-            );
+    fn text_in_a_block_with_the_tags_is_read_as_the_page_shows_it() {
+        for (md, want) in [
+            (
+                "<details><summary>S</summary>a b\n\nc *d*\n\n</details>\n",
+                "a b c d",
+            ),
+            (
+                "<details>\n<summary>S</summary>\na\n\nb\n\n</details>\n",
+                "a b",
+            ),
+            (
+                "<details>\n<summary>S</summary>\n\na\n\n</p>b</details>\n",
+                "a b",
+            ),
+            (
+                "<details><summary>S</summary>a *b* &c</details>\n",
+                "a *b* &c",
+            ),
+            ("<details>a<summary>S</summary>b</details>\n", "a b"),
+            (
+                "<details><summary>S</summary>a<script>x</script></details>\n",
+                "a",
+            ),
+            ("<details><summary>S</summary></details>\n", ""),
+            ("<details></details>\n", ""),
+        ] {
+            assert_eq!(texts(md), [want], "{md:?}");
+            assert_eq!(texts(&within(md, "> ", "> ")), [want], "quoted {md:?}");
+            assert_eq!(texts(&within(md, "- ", "  ")), [want], "listed {md:?}");
+        }
+    }
+
+    /// An inner block's label is on the page only while the outer one is open, so it is
+    /// part of the outer body; its own body is read without it.
+    #[test]
+    fn a_nested_label_belongs_to_the_body_around_it() {
+        for (inner, label) in [
+            ("<details><summary>In</summary>x</details>", "In"),
+            ("<details>x</details>", "Details"),
+        ] {
+            for md in [
+                format!("<details><summary>Out</summary>{inner}</details>\n"),
+                format!("<details><summary>Out</summary>\n\n{inner}\n\n</details>\n"),
+            ] {
+                assert_eq!(texts(&md), [format!("{label} x"), "x".to_owned()], "{md:?}");
+            }
         }
     }
 
     #[test]
-    fn a_range_outside_the_document_has_no_text() {
-        assert_eq!(BodyTexts::default().text("short", &(10..20)), None);
+    fn an_image_adds_no_text_and_parts_the_text_around_it() {
+        for (body, want) in [
+            ("a![*b* `c` ![d](e)](f)g", "a g"),
+            ("a<img src=\"f\" alt=\"b\">g", "a g"),
+            ("a<b>g</b>", "ag"),
+            ("![b](f)", ""),
+            // A cell's picture is drawn beside its text.
+            ("| h |\n|---|\n| a![b](f)g |\n\ni![b](f)j", "h ag i j"),
+        ] {
+            assert_eq!(texts(&in_section(body)), [want], "{body:?}");
+        }
+    }
+
+    /// The page resolves a link by a definition outside the block, so the body does too.
+    #[test]
+    fn a_reference_defined_outside_the_body_is_resolved() {
+        let md = format!("{}\n[r]: /x\n", in_section("see [it][r] now"));
+        assert_eq!(texts(&md), ["see it now"]);
+    }
+
+    #[test]
+    fn front_matter_is_read_verbatim() {
+        let md = "+++\ntitle = \"T*x*\"\n+++\n\n> quote\n";
+        assert_eq!(texts(md), ["title = \"T*x*\""]);
+    }
+
+    #[test]
+    fn a_block_the_document_does_not_close_has_no_text() {
+        let bodies = BodyTexts::default();
+        let md = "<details>\n<summary>S</summary>\n\ntext\n";
+        assert_eq!(bodies.text(md, FoldKey::from_source_offset(0)), None);
+        assert_eq!(bodies.text(md, FoldKey::from_source_offset(9)), None);
     }
 }

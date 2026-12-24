@@ -59,6 +59,10 @@ mkdir -p "$top"/{BUILD,RPMS,SOURCES,SPECS,SRPMS} "$payload"
 
 stage_payload "$payload" "$BIN" "$VERSION"
 
+# The project's own licence text. The .deb states it in its `copyright` file instead,
+# which is Debian's form, so this is staged here and not in payload.sh.
+install -Dm644 LICENSE "$payload/usr/share/doc/$PKG/LICENSE"
+
 # %files, DERIVED from the staged tree rather than restated beside it.
 #
 # It used to be a hand-written list, and payload.sh's own header says why that is
@@ -74,23 +78,25 @@ stage_payload "$payload" "$BIN" "$VERSION"
 # `/usr/bin`, `/usr/share/applications` and the icon and man hierarchies belong to
 # other packages and must not be claimed.
 #
-# THE NOTICE FILE IS THE ONE ENTRY THAT IS NOT PLAIN. `%license`, not `%doc` and not a
+# THE LICENCE AND THE NOTICE FILE ARE THE ENTRIES THAT ARE NOT PLAIN. `%license`, not `%doc` and not a
 # bare path: rpm marks a `%license` file so it survives an `--excludedocs` install, which
 # is precisely the case a licence notice must not be dropped by. The syntect grammars
 # reach the binary through `two-face` and are statically linked into it, and their terms
-# require the notice to travel with the binary. Derived like everything else — the path
-# is EXCLUDED from the plain sweep and re-emitted with its marker, so payload.sh remains
-# the only place the file's location is stated.
+# require the notice to travel with the binary. Each path is EXCLUDED from the plain sweep
+# and re-emitted with its marker.
 filelist="$top/SPECS/$PKG.files"
 notice="/usr/share/doc/$PKG/THIRD-PARTY-LICENSES.md"
+licence="/usr/share/doc/$PKG/LICENSE"
 (
     cd "$payload"
-    find . -mindepth 1 \( -type f -o -type l \) ! -path ".$notice" -printf '"/%P"\n'
+    find . -mindepth 1 \( -type f -o -type l \) ! -path ".$notice" ! -path ".$licence" -printf '"/%P"\n'
     find . -mindepth 1 -type d \( -path "./usr/share/$PKG*" -o -path "./usr/share/doc/$PKG" \) \
         -printf '%%dir "/%P"\n'
 ) | sort > "$filelist"
-[ -f "$payload$notice" ] || { echo "build-rpm: staged payload has no $notice" >&2; exit 1; }
-echo "%license \"$notice\"" >> "$filelist"
+for marked in "$notice" "$licence"; do
+    [ -f "$payload$marked" ] || { echo "build-rpm: staged payload has no $marked" >&2; exit 1; }
+    echo "%license \"$marked\"" >> "$filelist"
+done
 [ -s "$filelist" ] || { echo "build-rpm: staged payload is empty" >&2; exit 1; }
 
 spec="$top/SPECS/$PKG.spec"

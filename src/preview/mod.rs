@@ -21,6 +21,7 @@
 //!   (`connect_selection_marks`, the table-click / link / copy-clipboard gestures).
 //! * [`render`] — the public `render` (fresh view) and `re_render` (in-place swap).
 //! * [`scroll`] — the scroll-position / restore helpers (validation-safe, GTK4Rs/AP-22/65).
+//! * [`refillnav`] — a navigation to a pane still laying out a refill.
 //! * [`css`] — the preview/table/outline/tab-strip CSS.
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -47,6 +48,7 @@ mod longpara;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod markertests;
 pub(crate) mod qdata;
+mod refillnav;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod refusalnotice;
 mod render;
@@ -67,6 +69,7 @@ pub(crate) use css::DISCLOSURE_MARKER_SELECTORS;
 pub(crate) use css::{css, theme_css};
 pub(crate) use interactions::{activate_link_url, link_url_at, refresh_selection_marks};
 pub(crate) use qdata::{scrib_labels, scrib_render_data};
+pub(crate) use refillnav::land_while_refill_settles;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use render::view_of;
 pub(crate) use render::{re_render, refresh_annotations_in_place, render};

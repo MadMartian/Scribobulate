@@ -134,14 +134,16 @@ struct EndMarker {
 /// without the line carrying a list of them.
 #[derive(Clone, Copy)]
 struct QuoteRef {
-    /// Where this quote's own content starts, in points from the page margin — already
-    /// bounded to the page by `indent_on_page`, exactly as a line's own indent is.
-    indent: f64,
-    /// 1-based nesting depth of THIS quote. Every level steps the indent in by the same
-    /// `quote_step_pt()`, so an enclosing level `k` steps out sits at
-    /// `indent - k * step` — which is how one bar per level gets drawn on every line
-    /// inside them (TDD 2.11b) from a single ref, rather than the innermost bar alone
+    /// Where each level's own content starts, outermost first, in points from the page
+    /// margin — already bounded to the page by `indent_on_page`, exactly as a line's own
+    /// indent is. The first `depth` are this quote's levels and the rest are unused.
+    ///
+    /// Every level is stated, not stepped back to from the innermost, because a list may
+    /// stand between two of them (TDD 2.11c). It is how one bar per level is drawn on every
+    /// line inside them (TDD 2.11b) from a single ref, rather than the innermost bar alone
     /// and the outer ones breaking wherever a nested quote interrupts them.
+    columns: [f64; crate::tags::MAX_QUOTE_DEPTH as usize],
+    /// 1-based nesting depth of THIS quote, up to `tags::MAX_QUOTE_DEPTH`.
     depth: u8,
     /// Identity of the OUTERMOST quote this one belongs to: a fresh id at depth 1,
     /// inherited unchanged by every level inside it. **This is the whole identity a
@@ -154,6 +156,15 @@ struct QuoteRef {
     /// Two genuinely separate quotes one blank line apart still differ here, which is
     /// the case that comparison exists for. Compared, never counted.
     root: u32,
+}
+
+impl QuoteRef {
+    /// The levels' content columns, outermost first.
+    fn levels(&self) -> &[f64] {
+        self.columns
+            .get(..usize::from(self.depth))
+            .unwrap_or(&self.columns)
+    }
 }
 
 /// A fill painted behind one line: a sprite tiled across it, or the flat/gradient
@@ -409,7 +420,7 @@ impl Line {
     /// The indent of the quote this line belongs to — test-only.
     #[cfg(test)]
     fn quote_indent_for_test(&self) -> Option<f64> {
-        self.quote.map(|q| q.indent)
+        self.quote.and_then(|q| q.levels().last().copied())
     }
 
     /// Whether this line carries a background fill — a banded heading's, a code
@@ -467,9 +478,9 @@ impl Line {
             self.height,
             // Every field of the ref, enumerated: this digest is a guard, and a field
             // it cannot see is a field a change can move without the guard going red
-            // (GEP-10). `depth` and `root` decide how many bars get drawn and where
-            // the panel starts, so both belong here beside the indent.
-            self.quote.map(|q| (q.root, q.depth, q.indent)),
+            // (GEP-10). The levels decide how many bars get drawn, where, and where
+            // the panel starts.
+            self.quote.map(|q| (q.root, q.levels().to_vec())),
             self.fill
                 .as_ref()
                 .map(|f| format!("{}/{:.3}", wash_digest(&f.wash), f.padding))

@@ -1,5 +1,5 @@
 //! `Renderer::end_tag` — the block/inline CLOSE handler: heading slug + newline,
-//! blockquote range/per-line tag, list renumber + hanging-indent, code-block flush,
+//! blockquote range/per-line tag, list count + hanging-indent, code-block flush,
 //! the table-cell label build and table anchoring, and the
 //! inline-tag pops.
 
@@ -39,10 +39,10 @@ impl Renderer {
             // flushed here so it can't swallow later content). No-op otherwise.
             TagEnd::Paragraph => self.flush_open_picture(),
             TagEnd::BlockQuote(_) => {
-                // This level's own depth, BEFORE decrementing: 1 for an unnested quote.
-                let depth = self.inter.blockquote_depth;
+                // This level itself, BEFORE it is closed.
+                let quote = self.quote_place();
                 self.inter.blockquote_depth = self.inter.blockquote_depth.saturating_sub(1);
-                if let Some(start) = self.inter.blockquote_starts.pop() {
+                if let Some(super::OpenQuote { start, .. }) = self.inter.blockquote_starts.pop() {
                     // Close THIS level: apply its depth's margin tag and record its range
                     // so the preview view draws that level's accent bar over it in
                     // snapshot_layer (the proven, never-flickers code-block pattern — no
@@ -101,15 +101,14 @@ impl Renderer {
                         .find(|&off| self.buf().iter_at_offset(off).char() != '\n')
                         .unwrap_or(end);
                     if end > start {
-                        let depth = depth.clamp(1, usize::from(crate::tags::MAX_QUOTE_DEPTH)) as u8;
                         self.apply_tag_per_line(
-                            crate::tags::TagName::Blockquote { depth },
+                            crate::tags::TagName::Blockquote { depth: quote.depth },
                             start,
                             end,
                         );
                         self.blockquote_ranges.push(crate::span::QuoteSpan {
                             span: crate::span::BufferSpan::new(start, end),
-                            depth,
+                            quote,
                         });
                     }
                 }
@@ -126,7 +125,7 @@ impl Renderer {
                     // The outermost level is the LAST span pushed above (its close is this
                     // one), so its extent is the whole quote.
                     if let Some(outer) = self.blockquote_ranges.last().copied() {
-                        if outer.depth == 1 {
+                        if outer.quote.depth == 1 {
                             self.apply_tag_per_line(
                                 crate::tags::TagName::BlockquoteInk,
                                 outer.span.start,

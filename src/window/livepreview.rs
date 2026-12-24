@@ -104,10 +104,6 @@ pub(super) fn wire_live_preview(content_box: &gtk::Box, buffer: &sourceview::Buf
             refresh_annotations(&window);
             // Spelling checks what the reader typed once they pause (TDD 31.8).
             spelling::refresh(&window);
-            // After the rebuild, restore the spy's viewport-based selection
-            // (refresh_outline re-selects the last user-activated heading, which
-            // may differ from the section currently at the top of the viewport).
-            apply_scroll_spy(&window);
 
             // Only split mode shows a live preview to re-render.
             if mode != ViewMode::Split {

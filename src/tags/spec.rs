@@ -146,6 +146,28 @@ pub(crate) fn quote_indent_px(depth: i32, zoom: f64, m: &crate::theme::Metrics) 
     px(m.blockquote_bar_width + m.blockquote_text_gap, zoom) * depth
 }
 
+/// How far a quote's accent bar stands in from the page's text margin: the text column of
+/// what is around the quote. A list around it counts and a list in it does not.
+pub(crate) fn quote_bar_px(
+    quote: crate::span::QuotePlace,
+    zoom: f64,
+    m: &crate::theme::Metrics,
+) -> i32 {
+    list_indent_px(i32::from(quote.lists), zoom, m)
+        + quote_indent_px(i32::from(quote.depth) - 1, zoom, m)
+}
+
+/// How far a quote's own text column stands in from the page's text margin; 0 where there
+/// is no quote.
+pub(crate) fn quote_text_px(
+    quote: crate::span::QuotePlace,
+    zoom: f64,
+    m: &crate::theme::Metrics,
+) -> i32 {
+    list_indent_px(i32::from(quote.lists), zoom, m)
+        + quote_indent_px(i32::from(quote.depth), zoom, m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

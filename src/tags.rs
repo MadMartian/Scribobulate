@@ -21,7 +21,7 @@
 /// decision core; F-TAGS-001).
 mod spec;
 mod wrap;
-pub(crate) use spec::{list_indent_px, quote_indent_px};
+pub(crate) use spec::{list_indent_px, quote_bar_px, quote_indent_px, quote_text_px};
 pub(crate) use wrap::{longest_unbreakable_run, policy as wrap_policy, run_limit};
 
 use crate::config::config;

@@ -348,10 +348,8 @@ pub(crate) fn draw_page(
             // own width and left `blockquote_text_gap` expressing nothing on the page.
             let w = px_to_pt(theme.metrics.blockquote_bar_width);
             let gap = px_to_pt(theme.metrics.blockquote_text_gap);
-            let step = w + gap;
-            // The OUTERMOST level's indent, reached by stepping back out of every
-            // enclosing level. Both the panel and the leftmost bar hang off this.
-            let root_indent = quote.indent - step * f64::from(quote.depth - 1);
+            // The OUTERMOST level's indent. The panel hangs off this.
+            let root_indent = quote.levels().first().copied().unwrap_or_default();
             // The panel goes down FIRST, behind every bar and the text. It spans the
             // OUTERMOST quote's column — from that indent to the printable edge — which
             // is this medium's reading of the content column the preview fills.
@@ -368,16 +366,15 @@ pub(crate) fn draw_page(
             // ONE BAR PER LEVEL, on every line inside it (TDD 2.11b). A line reports only
             // its innermost quote, so without this loop the enclosing levels' bars would
             // simply stop wherever a nested quote interrupted them — the outer quote
-            // would read as two quotes with a hole in the middle. Every level steps by
-            // the same `step`, so level `k` out from this one sits exactly `k * step`
-            // left of it and no ancestry list has to be carried on the line.
+            // would read as two quotes with a hole in the middle. Each stands left of its
+            // own level's column, whatever list lies between two levels (TDD 2.11c).
             //
             // A theme may tile a sprite down the bar instead of filling it (TDD 18.28),
             // at natural size, the same picture the preview tiles. An `else` rather than
             // a paint-over for the reason the drawn bar states: an opaque tile hides the
             // difference and a transparent one lets the flat colour bleed through.
-            for level in 0..quote.depth {
-                let x = margin_pt + quote.indent - step * f64::from(level) - w - gap;
+            for column in quote.levels() {
+                let x = margin_pt + column - w - gap;
                 paint_wash(cr, &bar_wash, x, top, w, height);
             }
             cr.restore().ok();

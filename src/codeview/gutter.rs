@@ -109,6 +109,21 @@ pub(crate) fn marker_gap_px(m: &Metrics, zoom: f64) -> f32 {
     crate::theme::px(m.list_item_gap, zoom) as f32
 }
 
+/// Space kept between a number and what stands left of it, in pixels at 100% zoom.
+const NUMBER_EDGE_GAP: f32 = 2.0;
+
+/// How much smaller than the item's text a number `width` wide is drawn so that it fits in
+/// `room`: 1 when it fits already, which every number of up to three digits does.
+///
+/// The content margin cannot widen for it instead, because each level steps in by one fixed
+/// amount (TDD 2.4a).
+fn number_scale(width: f32, room: f32) -> f32 {
+    if width <= room || width <= 0.0 {
+        return 1.0;
+    }
+    room.max(0.0) / width
+}
+
 /// Everything about HOW to paint one marker, other than where: the resting `fg`,
 /// plus `hover` = `Some(accent)` when this marker's `Task` checkbox is under the
 /// pointer (its border then strokes thicker in the accent colour) and `None` at
@@ -123,6 +138,9 @@ pub(crate) struct MarkerPaint<'a> {
     /// (TDD 18.26); it rides in this bundle rather than as an argument for the reason
     /// the bundle exists at all — a new paint input must not change the call arity.
     pub depth: usize,
+    /// Where the room for a marker begins: the pane's edge, or the inner edge of the
+    /// enclosing quote's bar. A number too wide for it is drawn smaller (TDD 2.4d).
+    pub left_edge: f32,
     /// Glyph strings standing in for the drawn markers (TDD 18.24); empty on a theme
     /// that states none, which is every shipped theme unless one opts in.
     pub glyphs: &'a ListGlyphs,
@@ -268,18 +286,23 @@ pub(crate) fn draw_list_marker(
             );
             let _ = cr.fill();
         }
-        ListMarkerKind::Ordered(n) => {
-            // Right-align "n." so the period sits just-left of the content margin, so
+        ListMarkerKind::Ordered(n, mark) => {
+            // Right-align the number so the mark after it sits just-left of the content margin, so
             // `9.` and `10.` line up on their periods (research A, "DDDLU"). The layout
             // uses the view's own font (CSS-zoomed), so it matches the item text size.
-            let layout = view.create_pango_layout(Some(&format!("{n}.")));
+            let layout = view.create_pango_layout(Some(&format!("{n}{}", mark.as_str())));
             let (lw, lh) = layout.pixel_size();
             let period_gap = (6.0 * z).round();
-            let x = content_margin - period_gap - lw as f32;
-            // Same font as the item text → matching centers give matching baselines.
-            let top = text_top + (text_h - lh as f32) / 2.0;
+            let right = content_margin - period_gap;
+            let scale = number_scale(lw as f32, right - paint.left_edge - NUMBER_EDGE_GAP * z);
+            let x = right - lw as f32 * scale;
+            // Same font as the item text → matching centers give matching baselines, and a
+            // number drawn smaller keeps that baseline.
+            let baseline = layout.baseline() as f32 / gtk::pango::SCALE as f32;
+            let top = text_top + (text_h - lh as f32) / 2.0 + baseline * (1.0 - scale);
             snapshot.save();
             snapshot.translate(&graphene::Point::new(x, top));
+            snapshot.scale(scale, scale);
             snapshot.append_layout(&layout, fg);
             snapshot.restore();
         }
@@ -403,6 +426,15 @@ mod tests {
     /// real data file, not to a copy of it that could drift.
     fn sys() -> Metrics {
         Themes::builtin().resolve(crate::theme::SYSTEM_ID).metrics
+    }
+
+    #[test]
+    fn a_number_shrinks_only_when_it_does_not_fit() {
+        assert_eq!(super::number_scale(20.0, 40.0), 1.0);
+        assert_eq!(super::number_scale(40.0, 40.0), 1.0);
+        assert_eq!(super::number_scale(80.0, 40.0), 0.5);
+        assert_eq!(super::number_scale(0.0, -1.0), 1.0);
+        assert_eq!(super::number_scale(10.0, -1.0), 0.0);
     }
 
     /// **The drawn gutter and the `GtkTextTag` must scale a themed metric IDENTICALLY.**

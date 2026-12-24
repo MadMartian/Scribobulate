@@ -30,14 +30,7 @@ pub(super) fn draw(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
     // button (`bandpaint`).
     let zoom = ctx.imp.gutter_zoom.get();
     let theme = crate::theme::active();
-    for (
-        bi,
-        &crate::span::CodeBlockSpan {
-            span: block,
-            quote_depth,
-        },
-    ) in blocks.iter().enumerate()
-    {
+    for (bi, &crate::span::CodeBlockSpan { span: block, quote }) in blocks.iter().enumerate() {
         if block.is_empty() {
             continue;
         }
@@ -49,14 +42,15 @@ pub(super) fn draw(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
         // is pushed in on both sides by the `bq-{depth}` tag, and the card is self-drawn
         // (GTK4Rs/AP-21) so no tag reaches it — drawn at the page's column it covers the
         // quote panel edge to edge, and the quote stops being visible wherever it holds
-        // code (TDD 18.62). The inset is `tags::quote_indent_px`, the SAME arithmetic the
-        // tag used, rather than a second rounding of the same metrics.
-        let inset = if quote_depth == 0 {
-            0.0
-        } else {
-            crate::tags::quote_indent_px(i32::from(quote_depth), zoom, &theme.metrics) as f32
-        };
-        let (lm, card_w) = (lm + inset, (card_w - 2.0 * inset).max(0.0));
+        // code (TDD 18.62). The inset is `tags::quote_text_px`, the SAME arithmetic the
+        // tags used, rather than a second rounding of the same metrics.
+        //
+        // Only the QUOTE's column insets it, any list around that quote included. A block
+        // in a list and no quote keeps the page's column.
+        let left = crate::tags::quote_text_px(quote, zoom, &theme.metrics) as f32;
+        let right =
+            crate::tags::quote_indent_px(i32::from(quote.depth), zoom, &theme.metrics) as f32;
+        let (lm, card_w) = (lm + left, (card_w - left - right).max(0.0));
         // Clamp the RECT, never the iters: measure a boundary only when its
         // line is on-screen (validated); a boundary that straddles the
         // viewport edge clamps to that edge instead of reading an off-screen

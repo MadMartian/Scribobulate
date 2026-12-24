@@ -20,6 +20,23 @@ on opening a window is fixed.
   icon at the same moment.
 - **A closed collapsible section inside a quote or a list** shows a preview of its hidden
   text, and Find finds matches in it.
+- **Find goes to a match inside a closed section every time.** It opened the section and
+  counted the match, but the page could stay at the top of the document.
+- **Find counts a closed section as it would when open:** text on the same line as the
+  section's tags and the titles of sections inside it are included, an image's hidden
+  description is not.
+- **The preview of a closed section** no longer ends in what looks like four dots.
+- **A numbered list starts at the number the document gives it** in the preview, instead of
+  always at 1, and one written `1)` keeps its bracket.
+- **Lists and quotes inside each other.** Bullets, numbers and checkboxes in a quote inside a
+  quote stand beside their own text, and a quote inside a list item has its bar beside the
+  quoted text instead of at the page's left edge, in a PDF too.
+- **Changing the theme**, or switching the desktop between light and dark, no longer clears
+  the highlighted section in the Outline.
+
+### Linux
+
+- The `.rpm` carries Scribobulate's own licence text beside the third-party notices.
 
 ### macOS and Windows
 

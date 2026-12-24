@@ -32,25 +32,14 @@ pub(super) fn draw(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
     // from GTK geometry. Buffer-space, so scroll-correct for free.
     if !list_markers.is_empty() {
         let zoom = ctx.imp.gutter_zoom.get();
-        // The container text margins a list item's own indent accumulates
-        // ONTO, mirroring `tags.rs` exactly: the view's configured
-        // `left_margin` for a body item, and the `blockquote` tag's
-        // `left_margin + px(bar_width + text_gap)` for a quoted one.
-        // Both are SET properties (same read the bq bar above does), not
-        // lazily-validated layout — no GTK4Rs/AP-22 exposure. Without the quoted
-        // base, a quoted list's markers land left of the quote's accent bar
-        // (POLICY Document Rendering CAM row 2).
-        let body_base = lm;
-        // The SAME two theme keys `tags.rs` builds the `blockquote` tag's
-        // margin from, so a themed bar/gap can never leave a quoted list's
-        // markers beside the quote instead of inside it
-        // (POLICY "One theme key, every application path").
         let qm = crate::theme::active();
-        let quoted_base = lm
-            + crate::theme::px(
-                qm.metrics.blockquote_bar_width + qm.metrics.blockquote_text_gap,
-                zoom,
-            ) as f32;
+        // The container's text margin, which a list item's own indent accumulates ONTO:
+        // the view's `left_margin`, and in a quote the indent of that quote's depth as
+        // well. The same function builds the `bq-{depth}` tag's margin (`tags.rs`), so a
+        // marker stands in the innermost quote's column whatever the theme's bar and gap
+        // (POLICY "One theme key, every application path"; Document Rendering CAM row 2).
+        // Both are SET properties, not lazily-validated layout — no GTK4Rs/AP-22 exposure.
+        let bar_width = crate::theme::px(qm.metrics.blockquote_bar_width, zoom) as f32;
         // Marker glyph ink: the active theme's `list_marker` if it sets one,
         // else the widget foreground (the pre-theming default — keeps System
         // byte-identical). Colours the bullet/numeral/checkbox only; the item
@@ -101,7 +90,8 @@ pub(super) fn draw(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
             if !row_on_screen(y, h, vtop, vbot) {
                 continue;
             }
-            let base = if m.quoted { quoted_base } else { body_base };
+            let depth = i32::from(m.quote.depth);
+            let base = lm + crate::tags::quote_indent_px(depth, zoom, &qm.metrics) as f32;
             let content = list_content_margin_px(base, m.depth, zoom, &qm.metrics);
             // Only TASK checkboxes are interactive: record a generous hit-box for
             // the checkbox in BUFFER coordinates — the exact space the marker is
@@ -142,6 +132,13 @@ pub(super) fn draw(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
                     hover: (hovered == Some(idx)).then_some(&hover_fg),
                     metrics: &qm.metrics,
                     depth: m.depth,
+                    left_edge: match m.quote.depth {
+                        0 => 0.0,
+                        _ => {
+                            lm + crate::tags::quote_bar_px(m.quote, zoom, &qm.metrics) as f32
+                                + bar_width
+                        }
+                    },
                     glyphs: &qm.list_glyphs,
                     sprites: &qm.sprites,
                     frames: ctx.frames(),
