@@ -1229,6 +1229,7 @@
 - **And given** any edit made there, with the caret on screen or scrolled out of view
 - **When** the preview has re-rendered
 - **Then** it shows the place the editor shows, and stays there; it never comes to rest at the end of the document
+- **And** no other part of the document is seen in it on the way, not even for one frame
 - **And** in edit/split the outline highlights the heading at the **caret** (the working position), tracked live as the caret moves
 - **And given** a mode switch or an explicit Reload rebuilds the preview
 - **Then** the rebuilt preview is never scrolled sideways — its content starts at the pane's left padding with no horizontal scrollbar, on every rebuild and not merely on most of them

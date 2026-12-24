@@ -133,7 +133,7 @@ pub(super) fn wire_live_preview(content_box: &gtk::Box, buffer: &sourceview::Buf
             // the coalesced tick re-project editor→preview as the new height
             // settles (GTK4Rs/AP-16). No guard spanning validation — that is
             // unwinnable.
-            rerender_split_preview_driven_by_editor(&window, &text);
+            rerender_split_preview_after_edit(&window, &text);
         });
         pending.set(Some(id));
     });

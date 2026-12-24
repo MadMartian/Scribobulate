@@ -623,6 +623,41 @@ pub(crate) fn scroll_to_mark_when_ready(
     });
 }
 
+/// The mark, and the tag, [`measure_around`] uses.
+const MEASURE_AROUND: &str = "scrib-measure-around";
+
+/// Have GTK measure the lines within two screens of `offset`, ahead of the lines before
+/// them, in `view`'s next allocation.
+///
+/// There is no public call for that. A pending `scroll_to_mark` is the one thing GTK does
+/// it for (`gtk_text_view_flush_scroll`, the same in 4.6.9 and 4.22.4), and an allocation
+/// attends to it only if something was invalidated since the last scroll
+/// (`gtk_text_view_flush_first_validate`), so a tag that counts as changing sizes is put
+/// on one character and taken off again.
+///
+/// The scroll GTK goes on to animate is not wanted: the caller must follow with a plain
+/// write of the position, which ends it (GTK4Rs/AP-260).
+pub(crate) fn measure_around(view: &gtk::TextView, offset: i32) {
+    let buffer = view.buffer();
+    let mut start = buffer.iter_at_offset(offset);
+    let mark = crate::codeview::move_or_create_mark(&buffer, MEASURE_AROUND, &start);
+    #[expect(clippy::disallowed_methods)]
+    view.scroll_to_mark(&mark, 0.0, true, 0.0, 0.0);
+
+    let table = buffer.tag_table();
+    let tag = table.lookup(MEASURE_AROUND).unwrap_or_else(|| {
+        let tag = gtk::TextTag::builder().name(MEASURE_AROUND).rise(0).build();
+        table.add(&tag);
+        tag
+    });
+    let mut end = start;
+    if !end.forward_char() {
+        start.backward_char();
+    }
+    buffer.apply_tag(&tag, &start, &end);
+    buffer.remove_tag(&tag, &start, &end);
+}
+
 /// End any kinetic glide the parent `GtkScrolledWindow` of `view` is still running, so
 /// the scroll about to be issued is not undone by it. Called by every navigation that
 /// scrolls a text pane: [`scroll_to_mark_when_ready`] (the editor's jumps) and the

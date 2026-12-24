@@ -39,6 +39,9 @@ pub(crate) struct ScrollSync {
     /// redundant notifications GtkAdjustment emits during validation.
     pub(crate) ed_last: Cell<(f64, f64)>,
     pub(crate) pv_last: Cell<(f64, f64)>,
+    /// An edit has just refilled the preview, and the coming layout measures the edited
+    /// place. Until then no projection onto an unmeasured line may be written.
+    pub(crate) awaits_measuring: Cell<bool>,
     /// The reading position last WRITTEN into a pane by a view-mode hand-off, with
     /// the pane line it was written to.
     ///
@@ -139,6 +142,7 @@ impl Default for ScrollSync {
             guard: Cell::new(false),
             ed_last: Cell::new((-1.0, -1.0)),
             pv_last: Cell::new((-1.0, -1.0)),
+            awaits_measuring: Cell::new(false),
             applied_reading: Cell::new(None),
             editor_shows: Cell::new(None),
             kept_char: Cell::new(None),
