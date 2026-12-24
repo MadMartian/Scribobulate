@@ -18,8 +18,9 @@ change size, and long paragraphs export to PDF whole.
   reloaded.
 - **After jumping to a heading, link or search match near the end of a document in Preview**,
   the page no longer creeps down each time another program adds text to the file.
-- **Scrolling or paging while a document reloads**, or just after, counts. It used to be
-  undone, or to lose your place in a long document.
+- **Scrolling, paging or using the arrow keys while a document reloads**, or just after,
+  takes you exactly as far as it should. It used to be undone, or to lose your place in a long
+  document, and the cursor could jump to its end, so that what you typed next went in there.
 - **Zooming, changing the theme, resizing the window, dragging the divider or toggling the
   sidebar** keeps you on the text you were reading, near the end of a document too.
 - **Typing in Side by Side** no longer makes the preview flash another section each time you
