@@ -115,6 +115,7 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 | [385](#385-proving-the-macos-md-association-with-a-finder-open-scripted-from-the-agents-shell--it-fails-on-permission-not-on-the-association) | Proving the macOS `.md` association with a Finder open scripted from the agent's shell — it fails on permission, not on the association | C |
 | [386](#386-restoring-a-reading-position-by-its-buffer-line--a-paragraph-is-one-line-however-many-screens-it-fills) | Restoring a reading position by its buffer line — a paragraph is one line however many screens it fills | C |
 | [387](#387-reacting-to-a-selection-the-app-itself-put-back--it-looks-exactly-like-one-the-reader-made) | Reacting to a selection the app itself put back — it looks exactly like one the reader made | C |
+| [388](#388-scrolling-to-a-place-straight-after-the-preview-is-refilled--the-page-is-still-being-measured-and-the-scroll-stops-short) | Scrolling to a place straight after the preview is refilled — the page is still being measured and the scroll stops short | C |
 
 ---
 
@@ -742,3 +743,10 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 **Resolution**: the code that puts a selection back records which one it was, and the pop-up treats a selection equal to that record as already answered. Any other selection clears the record and opens the pop-up as before.
 **Lesson**: a signal says that state changed, not who changed it. When the app writes state that a handler reads as the reader's intent, the writer has to leave a mark the handler can check; a new "restore" path needs this for every listener on that state.
 **Scribobulate**: `put_back_selection` on `CodePreviewView`, `note_put_back` in `src/window/find/keepselection.rs`; test `a_selection_find_puts_back_leaves_a_closed_pop_up_closed`.
+
+## 388. Scrolling to a place straight after the preview is refilled — the page is still being measured and the scroll stops short
+**Symptom**: Find opened a closed section and read "1 of 1", but the page sometimes stayed at the top of the document (v1.3.2 release testing, 2026-12-23).
+**Root cause**: opening the section refills the preview, and GTK measures the new text in steps. An ordinary scroll to a mark is animated, and a measuring step that writes the scroll position ends the animation wherever it had got to (GTK4Rs/AP-260).
+**Resolution**: a navigation that follows an in-place refill goes through `preview::refillnav`, which takes over the restore already running, writes the place without animating after every step, and stands down when the reader scrolls.
+**Lesson**: a scroll issued after a refill needs the refill's own writer, not a second one beside it. Any new route that re-renders and then goes somewhere uses this module.
+**Scribobulate**: `src/preview/refillnav.rs`; tests in `src/window/find/foldlandtests.rs`; TDD 11.10.
