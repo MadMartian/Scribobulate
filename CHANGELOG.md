@@ -5,6 +5,27 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
+## v1.3.2 — 2026-12-23
+
+A patch release: switching tabs always puts the keyboard in the document, and a rare crash
+on opening a window is fixed.
+
+### Fixed
+
+- **Switching tabs puts the keyboard in the document you switch to**, so Page Down and the
+  arrow keys work without a click. It used to stay in the find field or the sidebar if that
+  is where you were, and a tab shown for the first time could get no keyboard at all. In a
+  split, it goes to the pane you last worked in.
+- **Opening a window** could, very rarely, crash the app when GTK was discarding an unused
+  icon at the same moment.
+- **A closed collapsible section inside a quote or a list** shows a preview of its hidden
+  text, and Find finds matches in it.
+
+### macOS and Windows
+
+- The installers carry the version of the Creative Commons licence that the Adwaita icons'
+  own notice names, Attribution-ShareAlike 3.0 United States.
+
 ## v1.3.1 — 2026-12-22
 
 A patch release: a crash fixed on Linux, find matches you can read in every theme, and

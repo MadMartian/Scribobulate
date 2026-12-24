@@ -517,6 +517,8 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51332782550 (`master`): pass (Windows only; macOS never acquired a runner)
 - run 51433532137 (`bug/issue-batch-6`, packaging): pass (Windows only; macOS never acquired a runner; the run failed on other tests)
 - run 51442058632 (`bug/issue-batch-6`, packaging, macOS attempt 3): pass
+- run 51462352003 (`bug/issue-batch-6`): pass
+- run 51469784035 (`master`): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -639,6 +641,8 @@ shows `gtk_icon_paintable_finalize` on a loader thread, in a case or in the app.
 run since 50603901797):
 - run 51433532137 (`bug/issue-batch-6`, packaging): pass (Linux only; macOS never acquired a runner; the run failed on the fix's own tests, which were wrong for newer GTK)
 - run 51442058632 (`bug/issue-batch-6`, packaging, macOS attempt 3): pass
+- run 51462352003 (`bug/issue-batch-6`): pass
+- run 51469784035 (`master`): pass
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
