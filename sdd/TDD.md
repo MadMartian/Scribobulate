@@ -9,7 +9,7 @@
 | 5 | Reconciliation (conflict handling) | 5.1 – 5.4 |
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
-| 8 | Single-instance lifecycle | 8.1 – 8.8 |
+| 8 | Single-instance lifecycle | 8.1 – 8.20 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.46 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
 | 11 | Find & replace | 11.1 – 11.25 |
@@ -1245,6 +1245,11 @@
 - **When** the user closes that window (or quits the application)
 - **Then** they are prompted once per dirty tab, sequentially — switching to that tab so the prompt is visibly about it — and choosing Cancel at any point aborts the whole close, leaving every tab exactly as it was
 
+### 7.4a Save in a close prompt saves the document the prompt is about
+- **Given** a prompt to save the unsaved changes of a tab that is closing, while another tab is in front
+- **When** the user chooses Save
+- **Then** the closing tab's changes are saved, and then it closes
+
 ### 7.5 Reading position survives a mode switch; split panes are line-accurately synced
 - **Given** the user has scrolled partway through a document in one view mode
 - **When** they switch to another mode (preview, edit, or side-by-side)
@@ -1615,6 +1620,11 @@
 - **Given** Scribobulate is the application in front, and idle
 - **When** another program or a script asks the system to open a document in it
 - **Then** the document appears without waiting for any input, focus change or timer
+
+### 8.20 A file opened while the application is quitting stays open
+- **Given** the user has quit, and a prompt about unsaved changes is still open
+- **When** another launch opens a file in a new window, and the user then answers every prompt with Save or Discard
+- **Then** that window stays open, and the next start brings back the windows open when that copy ends
 
 ## 9. Menu bar, toolbar, and actions
 

@@ -68,6 +68,10 @@ pub(crate) use lifecycle::{
     add_new_document_tab, assemble_tab_core, create_tab_in_window, host_window, resolve_tab_window,
     window_of_content_box,
 };
+/// Two of the routes to a close prompt, for the tests of what its Save writes
+/// (`window::save`).
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(in crate::window) use lifecycle::{close_other_tabs, close_specific_tab};
 pub(crate) use switch::{
     drop_background_preview, retarget_format_overlay, start_deferred_prerender_pump,
     wire_tab_switch_page,

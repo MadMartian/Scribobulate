@@ -700,17 +700,23 @@ fn save_all_next(
         });
     }
 }
-/// Save the active tab (titled: write in place; untitled: route through Save
-/// As), then run `after(window, saved)` — `saved` is `true` only on an actual
+/// Save `tab` (titled: write in place; untitled: route through Save As), then run
+/// `after(window, saved)` — `saved` is `true` only on an actual
 /// successful write. Extracted from `confirm_close`'s
 /// Accept branch so `confirm_close_tab` (window/tabs/ — the same
 /// Save/Discard/Cancel prompt, but for a single tab rather than the whole
 /// window) can share it instead of re-deriving the titled-vs-untitled branch.
+///
+/// The tab is the one the prompt asked about, never `state(window)`: a background tab's own
+/// `×` prompts without bringing it to the front, and a file opened from outside while a
+/// prompt is up can bring another tab there. Saving the tab in front would close the
+/// prompt's own with its edits unwritten (TDD 7.4a).
 pub(super) fn save_and_then(
     window: &ApplicationWindow,
+    tab: &Rc<TabState>,
     after: impl Fn(&ApplicationWindow, bool) + 'static,
 ) {
-    if state(window).map(|st| st.has_path()).unwrap_or(false) {
+    if tab.has_path() {
         // Titled: save in place; the callback decides what "success" means.
         //
         // A `Busy` outcome reports `false` — "not saved" — which the close prompt
@@ -719,7 +725,7 @@ pub(super) fn save_and_then(
         // still in flight, and closing on the strength of it would be betting the
         // user's work on a write nobody has seen finish.
         let win_weak = window.downgrade();
-        let Some(st) = state(window) else { return };
+        let st = Rc::clone(tab);
         gtk::glib::MainContext::default().spawn_local(async move {
             let Some(window) = win_weak.upgrade() else {
                 return;
@@ -735,7 +741,7 @@ pub(super) fn save_and_then(
         });
     } else {
         // Untitled: Save As (async); its own callback reports success.
-        save_as(window, after);
+        save_as_tab(window, Rc::clone(tab), after);
     }
 }
 /// Present the modal Save / Discard / Cancel dialog for a window with unsaved
@@ -791,9 +797,7 @@ fn confirm_close_tabs(
         window.close();
         return;
     };
-    // Make the tab this prompt is about the visible one (also what
-    // `save_and_then`/`state(window)` will act on below). Not a navigation
-    // (TDD 23.9).
+    // Make the tab this prompt is about the visible one. Not a navigation (TDD 23.9).
     if let Some(chrome) = winstate::chrome(window) {
         let _no_history = winstate::nav_suppress(window);
         chrome.tabs.focus_page(&tab.content_box);
@@ -814,7 +818,7 @@ fn confirm_close_tabs(
             gtk::ResponseType::Accept => {
                 let fc = force_close.clone();
                 let remaining = dirty.clone();
-                save_and_then(w, move |w2, saved| {
+                save_and_then(w, &tab, move |w2, saved| {
                     if saved {
                         confirm_close_tabs(w2, fc.clone(), remaining.clone(), original_active);
                     } else {
@@ -822,7 +826,7 @@ fn confirm_close_tabs(
                         // leave the window open with this tab (and any others) still
                         // dirty, exactly like a Cancel. Thaw session persistence in
                         // case this abort ended a coordinated quit (TDD 15.10).
-                        crate::session::set_frozen(false);
+                        crate::session::thaw();
                     }
                 });
             }
@@ -841,7 +845,7 @@ fn confirm_close_tabs(
             // Cancel / dismissed: abort the whole close. Thaw session persistence in
             // case this Cancel aborted a coordinated quit (`quit_all_windows` froze
             // it); a standalone close never froze, so this is a harmless no-op there.
-            _ => crate::session::set_frozen(false),
+            _ => crate::session::thaw(),
         },
     );
 }

@@ -446,7 +446,9 @@ fn the_close_prompt_save_path_writes_and_reports_back() {
 
         let outcome: Rc<Cell<Option<bool>>> = Rc::new(Cell::new(None));
         let sink = Rc::clone(&outcome);
-        save_and_then(&window, move |_, saved| sink.set(Some(saved)));
+        save_and_then(&window, &state(&window).expect("state"), move |_, saved| {
+            sink.set(Some(saved))
+        });
 
         assert!(
             crate::docio::settle(|| outcome.get().is_some()),
@@ -687,4 +689,136 @@ fn save_as_into_another_folder_re_resolves_the_previews_images() {
             placeholders()
         );
     });
+}
+
+/// Answer the unsaved-changes prompt that is up for `window`.
+fn answer_prompt(window: &ApplicationWindow, answer: gtk::ResponseType) {
+    let prompt = modal_transients_of(window)
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::MessageDialog>().ok())
+        .expect("a prompt is up");
+    prompt.response(answer);
+}
+
+/// The files the saved session names, sorted.
+fn session_files() -> Vec<String> {
+    let mut files: Vec<String> = crate::session::load()
+        .windows
+        .iter()
+        .flat_map(|w| &w.tabs)
+        .filter_map(|t| Some(t.path.as_ref()?.file_name()?.to_string_lossy().into_owned()))
+        .collect();
+    files.sort();
+    files
+}
+
+/// **A quit that leaves a window open ends its hold on the session (TDD 8.20)**, and not
+/// before the last of its own windows has gone (TDD 15.10). A file opened from outside while
+/// the prompts are up has a window the quit is not closing; the process that lives on in it
+/// used to save nothing for the rest of its life. Mutations: a freeze that only an abort
+/// ends (`freeze_while(|| true)`) fails the last assertion, and one that ends with the
+/// first window fails the one before.
+#[gtktest::test]
+fn a_window_opened_during_a_quit_saves_its_session_afterwards() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = test_app("quitopen");
+        let open = |name: &str| {
+            let doc = dir.path().join(name);
+            std::fs::write(&doc, "text\n").unwrap();
+            crate::window::new_window(&app, "IT", "text\n", Some(&doc))
+        };
+        let (one, two) = (open("one.md"), open("two.md"));
+        for window in [&one, &two] {
+            state(window)
+                .expect("state")
+                .editor_buf
+                .set_text("edited\n");
+        }
+
+        crate::window::quit_all_windows(&app);
+        let during = open("during.md");
+
+        answer_prompt(&one, gtk::ResponseType::Reject);
+        assert!(one.application().is_none(), "the first window has gone");
+        answer_prompt(&two, gtk::ResponseType::Reject);
+        assert!(two.application().is_none(), "the second window has gone");
+        assert_eq!(
+            session_files(),
+            ["one.md", "two.md"],
+            "the quit saves what was open when it was asked for"
+        );
+
+        during.close();
+        assert_eq!(
+            session_files(),
+            ["during.md"],
+            "the window that outlived the quit is saved like any other"
+        );
+    });
+}
+
+/// **Save in an unsaved-changes prompt writes the document the prompt is about (TDD 7.4a),
+/// whichever tab is in front.** Closing a background tab by its `×` leaves another in front,
+/// and so can a file opened from outside while a prompt is up; that one was saved instead,
+/// and the prompt's own tab then closed with its edits unwritten. Every prompt that closes a
+/// tab shares the save.
+/// Mutation: saving `state(window)` in `save_and_then` leaves the file as it was.
+#[gtktest::test]
+fn save_in_a_close_prompt_writes_the_prompts_own_tab() {
+    type Close = fn(&ApplicationWindow, Rc<TabState>, Rc<TabState>);
+    let routes: [(&str, Close); 3] = [
+        ("window", |w, _, _| w.close()),
+        ("tab", |w, edited, _| {
+            crate::window::tabs::close_specific_tab(w, edited)
+        }),
+        ("others", |w, _, other| {
+            crate::window::tabs::close_other_tabs(w, other)
+        }),
+    ];
+    for (route, close) in routes {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
+            let app = test_app(&format!("promptowntab{route}"));
+            let (doc, other_doc) = (dir.path().join("edited.md"), dir.path().join("other.md"));
+            for path in [&doc, &other_doc] {
+                std::fs::write(path, "before\n").unwrap();
+            }
+            let window = crate::window::new_window(&app, "IT", "before\n", Some(&doc));
+            let edited = state(&window).expect("state");
+            let other = crate::window::create_tab_in_window(
+                &window,
+                "before\n",
+                Some(&other_doc),
+                false,
+                false,
+            )
+            .and_then(winstate::tab_by_id)
+            .expect("tab");
+            edited.editor_buf.set_text("after\n");
+
+            close(&window, Rc::clone(&edited), Rc::clone(&other));
+            // What opening `other.md` from outside does to this window.
+            winstate::chrome(&window)
+                .expect("chrome")
+                .tabs
+                .focus_page(&other.content_box);
+            let id = edited.id;
+            drop((edited, other));
+            answer_prompt(&window, gtk::ResponseType::Accept);
+            assert!(
+                crate::docio::settle(|| {
+                    window.application().is_none() || winstate::tab_by_id(id).is_none()
+                }),
+                "{route}: the prompt's tab or window must close"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&doc).unwrap(),
+                "after\n",
+                "{route}: the edits must be on disk before their tab goes"
+            );
+        });
+    }
 }

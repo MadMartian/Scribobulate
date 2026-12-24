@@ -59,11 +59,16 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
 /// Coordinated app quit (File ▸ Exit / Ctrl+Q — `app.quit_action`): snapshot the
 /// FULL multi-window session ONCE while every window is still alive, then close
 /// each window so the per-window unsaved-changes prompt still fires. Freezing
-/// session writes (`session::set_frozen`) after the upfront snapshot stops the
+/// session writes (`session::freeze_while`) after the upfront snapshot stops the
 /// sequential per-window closes from re-persisting a SHRINKING window set — the
 /// last window to close would otherwise overwrite the session with only itself,
 /// losing every other window on restart (TDD 15.10). A cancelled close (the user
 /// aborts quit) thaws again from `confirm_close`'s Cancel arm.
+///
+/// The freeze lasts only while a window this quit is closing is still open. A file opened
+/// from outside while a prompt is up gets a window the quit knows nothing of, and that
+/// window keeps the process running once the others are gone (TDD 8.20); it saves its
+/// session like any other.
 ///
 /// NOT `app.quit()`: that destroys windows without close-request, bypassing the
 /// unsaved-changes prompt (the same reason the quit action already looped `close`).
@@ -75,7 +80,18 @@ pub(crate) fn quit_all_windows(app: &gtk::Application) {
     {
         persist_all_windows_session(&anchor);
     }
-    crate::session::set_frozen(true);
+    // Document windows only: any other toplevel need not go when it is closed.
+    let closing: Vec<glib::WeakRef<ApplicationWindow>> = windows
+        .iter()
+        .filter_map(|w| w.downcast_ref::<ApplicationWindow>())
+        .map(|w| w.downgrade())
+        .collect();
+    // A destroyed window has left its application, whoever still holds a reference to it.
+    crate::session::freeze_while(move || {
+        closing
+            .iter()
+            .any(|w| w.upgrade().is_some_and(|w| w.application().is_some()))
+    });
     for w in &windows {
         w.close();
     }

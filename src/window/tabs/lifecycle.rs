@@ -457,7 +457,7 @@ pub(super) fn close_active_tab(window: &ApplicationWindow) {
 /// `tab`, which need not be the active one — unlike [`close_active_tab`],
 /// which always reads `state(window)`. Shares the same Save/Discard/Cancel
 /// prompt (`confirm_close_tab`) and single-tab-closes-the-window rule.
-pub(super) fn close_specific_tab(window: &ApplicationWindow, tab: Rc<TabState>) {
+pub(in crate::window) fn close_specific_tab(window: &ApplicationWindow, tab: Rc<TabState>) {
     close_specific_tab_inner(window, Some(tab));
 }
 
@@ -494,7 +494,7 @@ pub(super) fn confirm_close_tab(window: &ApplicationWindow, tab: Rc<TabState>) {
         move |w, resp| match resp {
             gtk::ResponseType::Accept => {
                 let t = tab.clone();
-                save_and_then(w, move |w2, saved| {
+                save_and_then(w, &tab, move |w2, saved| {
                     if saved {
                         close_tab_now(w2, &t);
                     }
@@ -571,7 +571,7 @@ fn close_tab_now(window: &ApplicationWindow, tab: &Rc<TabState>) {
 /// dialogs at once. A Cancel (or a backed-out Save As)
 /// aborts the batch: the remaining un-prompted dirty tabs stay open, while the
 /// clean tabs and any already-resolved dirty tabs stay closed.
-pub(super) fn close_other_tabs(window: &ApplicationWindow, keep: Rc<TabState>) {
+pub(in crate::window) fn close_other_tabs(window: &ApplicationWindow, keep: Rc<TabState>) {
     // Close the clean others up front; collect only the dirty ones to prompt for.
     let mut dirty = Vec::new();
     for other in winstate::tabs_for_window(window) {
@@ -606,8 +606,7 @@ fn close_other_dirty_tabs(
         return;
     };
     // Make the tab this prompt is about the visible one, so it — and any Save As
-    // it triggers — is visibly about that tab (and `save_and_then` acts on it via
-    // `state(window)`). Mirrors `confirm_close_tabs`.
+    // it triggers — is visibly about that tab. Mirrors `confirm_close_tabs`.
     //
     // Not a navigation (TDD 23.9): the reader asked to close the other tabs, not
     // to visit each in turn, and recording the tour would make Back replay it.
@@ -631,7 +630,7 @@ fn close_other_dirty_tabs(
                 let t = tab.clone();
                 let keep = keep.clone();
                 let remaining = dirty.clone();
-                save_and_then(w, move |w2, saved| {
+                save_and_then(w, &tab, move |w2, saved| {
                     if saved {
                         close_tab_now(w2, &t);
                         close_other_dirty_tabs(w2, keep.clone(), remaining.clone());
