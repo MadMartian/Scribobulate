@@ -71,10 +71,10 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [H](#h-a-reload-in-split-near-the-end-of-a-document-moves-the-preview-back) | Any | Production | In Split near the end of a document, a reload moves the preview back by about a section | Low |
 | [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back can, rarely, return to a different section. Seen only on a busy machine | Low |
 | [O](#o-returning-to-split-can-leave-the-editor-ten-pixels-lower) | Windows | Production | After leaving Split, scrolled from the editor, and coming back, the editor stands 10 px lower | Low |
-| [P](#p-a-list-marker-beside-a-collapsible-sections-title-sits-a-little-high) | Any | Production | In a list item that begins with a collapsible section, the bullet sits about 4 px above the title's line, 10 px in the Candy theme at 175% | Low |
-| [Q](#q-in-an-export-a-tasks-second-paragraph-lines-up-under-its-box) | Any | Production | In HTML and PDF exports, the second paragraph of a task item starts under the checkbox, not under the text | Low |
-| [R](#r-at-a-large-zoom-in-the-candy-theme-a-title-can-break-inside-a-word) | Any | Production | In the Candy theme at 175%, a long title breaks inside a word ("w-ith") | Low |
 | [T](#t-typing-in-split-with-the-caret-off-screen-can-send-the-preview-to-the-end) | Any | Production | In Split, typing while the caret is scrolled off screen can send the preview to the end of the document, where it stays until the next edit | Medium |
+| [C](#c-a-reload-may-close-a-section-the-reader-had-opened) | Any | Production | After a file changes on disk, a collapsible section the reader had opened can be closed again. Seen once | Low |
+| [P](#p-a-collapsible-section-in-a-task-item-is-not-drawn-as-a-section) | Any | Production | In a task item (`- [ ] <details>`), the title of a collapsible section disappears and its body shows as plain text | Low |
+| [Q](#q-a-very-long-paragraph-full-of-underscores-is-slow-to-open) | Any | Production | A paragraph of hundreds of kilobytes made of names with underscores takes minutes of processor time to open | Low |
 
 ## Monitored issues
 
@@ -797,25 +797,6 @@ fixes. Then 0 of 176 in controlled runs, so there is no reproduction to work fro
 **Measured** (2026-12-23, Windows, v1.3.2 candidate): 4 of 4. The Linux and macOS hand checks did not report it,
 but did not measure for it.
 
-## P. A list marker beside a collapsible section's title sits a little high
-
-**Severity**: Low (cosmetic).
-
-**Observed** (2026-12-24, Windows, v1.3.2) in `tests/fixtures/item-beginnings.md`. The drawing code is shared; the
-Linux check called the markers level without measuring them.
-
-## Q. In an export, a task's second paragraph lines up under its box
-
-**Severity**: Low (cosmetic).
-
-**Observed** (2026-12-24, Windows, v1.3.2) in both exports. The export code is shared.
-
-## R. At a large zoom in the Candy theme a title can break inside a word
-
-**Severity**: Low (cosmetic).
-
-**Observed** (2026-12-23 and 2026-12-24, Linux). Not looked into; not tried in other themes or on Windows or macOS.
-
 ## T. Typing in Split with the caret off screen can send the preview to the end
 
 **Severity**: Medium (the text is right and the next edit puts the preview back, but the reader loses the place).
@@ -824,6 +805,28 @@ Linux check called the markers level without measuring them.
 letter. The editor returns to the caret; in 3 of 7 tries the preview went to section 58 of 60 while the editor
 stood at section 11, and stayed there. A Reload just before made no difference. Undo put it right each time. Not
 tried on Linux or Windows; the code is shared. Cause not known.
+
+## C. A reload may close a section the reader had opened
+
+**Severity**: Low (the reader opens it again).
+
+**Observed** once (2026-12-24, Linux, in the preview): a section opened by hand was closed after the file changed on
+disk. Not known whether it happens every time, or whether a section whose text did not change is affected. No rubric
+says what should happen; the wanted behaviour is that an opened section stays open.
+
+## P. A collapsible section in a task item is not drawn as a section
+
+**Severity**: Low (the body can be read; the title cannot).
+
+**Observed** (2026-12-24, Linux): `- [ ] <details>` in the preview. A bullet or a number in the same place is right.
+
+## Q. A very long paragraph full of underscores is slow to open
+
+**Severity**: Low (no ordinary document has such a paragraph).
+
+**Measured** (2026-12-24, Linux): 105 s of processor time for a 1 MB paragraph in v1.3.2. The time goes into GLib
+counting characters. **Inferred**: the underscores split the text into many pieces, as formatting does in CLSD-09;
+that a character count is repeated for each piece may make this one fixable.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
