@@ -40,7 +40,8 @@ pub(super) fn item_gap_above(
 }
 
 /// How much lower than an ordinary item's the text of the line at `first` stands: by a code
-/// block's padding, and on a heading's baseline rather than at its top.
+/// block's padding, and on the baseline of a heading, or of a section's control standing
+/// taller than the text, rather than at its top.
 ///
 /// `gap` is the ordinary item's space above the line and `ascent` its text's own. Read off
 /// the line's tags, which is what placed it: a tag's property holds where it has the highest
@@ -56,7 +57,10 @@ fn first_row_drop(first: &gtk::TextIter, gap: f32, ascent: f32) -> f32 {
         }
     }
     // Smaller type at the start of a line, inline code say, leaves the line's height alone.
-    (above - gap).max(0.0) + (scale - 1.0).max(0.0) * ascent
+    let taller = (scale - 1.0).max(0.0) * ascent;
+    let control = crate::widgets::disclosure::height_at(first)
+        .map_or(0.0, |height| (height as f32 - ascent).max(0.0));
+    (above - gap).max(0.0) + taller.max(control)
 }
 
 /// Paint every visible list item's marker, recording the task checkboxes' hit-boxes.

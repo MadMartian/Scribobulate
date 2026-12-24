@@ -362,6 +362,7 @@
 - **When** it is rendered or exported
 - **Then** the item's bullet, number or task box stands level with the first line of that content, never alone on a line above it; an item that begins with a list shows both markers on that line
 - **And** beside a heading it stands on the heading's baseline
+- **And** on a collapsible section's line the marker, the arrow and the caption are level with one another, whatever the theme draws the arrow as and at every zoom, and in a section outside a list the arrow and the caption are; a press anywhere on the arrow folds or unfolds the section
 - **And** two such items in a row keep the space between items clear, so two quotes that begin two items are two quotes and not one
 - **And** a heading that begins an item is exported to PDF as a heading, and a picture as the picture
 

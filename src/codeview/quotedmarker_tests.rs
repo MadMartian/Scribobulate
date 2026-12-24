@@ -75,6 +75,20 @@ fn painted<R>(md: &str, zoom: f64, read: impl FnOnce(&CodePreviewView, &Frame) -
     window.set_child(Some(&pane));
     window.present();
     until_painted(&view);
+    // The first paint comes before the view has placed what is anchored in its text.
+    crate::testpump::until(
+        crate::testpump::Clock::Frame,
+        "the arrows are placed",
+        || {
+            std::iter::successors(view.first_child(), |child| child.next_sibling())
+                .filter(|child| child.has_css_class(crate::widgets::disclosure::CSS_CLASS))
+                .all(|arrow| {
+                    arrow
+                        .first_child()
+                        .is_some_and(|picture| picture.width() > 0)
+                })
+        },
+    );
     let (w, h) = (view.width(), view.height());
     let frame = Frame {
         data: framebuffer_of(&view, f64::from(w), f64::from(h)),
@@ -467,4 +481,119 @@ fn a_marker_on_a_band_takes_the_bands_text_colour() {
     for md in ["- a\n", "- > ## h\n"] {
         assert_eq!(inks(md), (false, true), "beside no band: {md:?}");
     }
+}
+
+/// The first and the last of `rows` to hold ink that `is` picks within `cols`.
+fn ink_rows(
+    frame: &Frame,
+    rows: std::ops::Range<i32>,
+    cols: std::ops::Range<i32>,
+    is: impl Fn((u8, u8, u8)) -> bool,
+) -> Option<(i32, i32)> {
+    let held: Vec<i32> = rows
+        .filter(|&y| cols.clone().any(|x| is(frame.at(x as usize, y as usize))))
+        .collect();
+    Some((*held.first()?, *held.last()?))
+}
+
+/// On a section's line the marker, the arrow and the caption are level (TDD 2.4f). The
+/// marker against the caption is held to what it is beside plain text. The arrow is an `H`
+/// where the theme states one, and so has the caption's own rows; a picture is centred.
+///
+/// Mutation: without `OnTextRow` every case fails, the arrow and the marker being too high;
+/// without the control's height in `first_row_drop` the cases at 40 px do.
+#[gtktest::test]
+fn a_sections_marker_and_arrow_are_level_with_its_caption() {
+    use crate::window::testkit::ThemeSheet;
+    let is_black = |(r, g, b): (u8, u8, u8)| r < 128 && g < 128 && b < 128;
+    let _app = ThemeSheet::of_the_app();
+    let mut wrong = String::new();
+    let mut themes = crate::theme::themes();
+    themes.merge_over_for_test(
+        "[themes.lettered]\nbackground = \"#ffffff\"\nforeground = \"#000000\"\n\
+         disclosure_glyph = \"H\"\ndisclosure_expanded_glyph = \"H\"\n",
+    );
+    let letters = themes.resolve("lettered").disclosure_glyphs;
+    let cases = [false, true]
+        .into_iter()
+        .flat_map(|lettered| [16, 40].map(|size| (lettered, size)))
+        .flat_map(|case| ["-", "1."].map(|marker| (case, marker)))
+        .flat_map(|case| ["", " open"].map(|open| (case, open)));
+    for (((lettered, size), marker), open) in cases {
+        let _theme = page(|theme| {
+            theme.disclosure_band_color = None;
+            theme.metrics.disclosure_marker_size = size;
+            if lettered {
+                theme.disclosure_glyphs = letters.clone();
+            }
+        });
+        let _sheet = ThemeSheet::install(&crate::theme::active());
+        let step = " ".repeat(marker.len() + 1);
+        let md = format!(
+            "{marker} H\n{marker} <details{open}>\n{step}<summary>H</summary>\n\n\
+             {step}r\n\n{step}</details>\n"
+        );
+        let rows: Vec<_> = painted(&md, 1.0, |view, frame| {
+            let x_of = |iter: &gtk::TextIter| {
+                let at = view.iter_location(iter);
+                let (left, _) =
+                    view.buffer_to_window_coords(gtk::TextWindowType::Widget, at.x(), 0);
+                left..left + at.width()
+            };
+            // Where the arrow is a picture: an icon theme is not there to draw it in every test
+            // run, so its box is read and not its ink.
+            let picture = |iter: &gtk::TextIter| {
+                let control = iter.child_anchor()?.widgets().into_iter().next()?;
+                control.first_child()
+            };
+            // A press on what hangs below the control is the line's, never lost on the child.
+            for arrow in std::iter::successors(view.first_child(), |child| child.next_sibling()) {
+                let Some(b) = arrow.first_child().and_then(|p| p.compute_bounds(view)) else {
+                    continue;
+                };
+                let (x, y) = (f64::from(b.x() + 1.0), f64::from(b.y() + b.height() - 1.0));
+                let hit = view.pick(x, y, gtk::PickFlags::DEFAULT);
+                assert!(hit.is_some_and(|w| w == arrow || w == *view.upcast_ref::<gtk::Widget>()));
+            }
+            let markers = view.imp().list_markers.borrow();
+            let rows_of = |marker: &crate::renderer::ListMarker| {
+                let first = view.buffer().iter_at_offset(marker.first_line);
+                let mut caption = first;
+                while caption.char() != 'H' {
+                    assert!(caption.forward_char(), "the caption is on the page");
+                }
+                let (y, height) = view.line_yrange(&first);
+                let (_, top) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, 0, y);
+                let line = top..top + height;
+                let start = x_of(&first);
+                (
+                    ink_rows(frame, line.clone(), 0..start.start, is_marker)
+                        .expect("the item's marker is painted"),
+                    match picture(&first).filter(|_| !lettered) {
+                        Some(picture) => picture
+                            .compute_bounds(view)
+                            .map(|b| (b.y() as i32, (b.y() + b.height()) as i32 - 1)),
+                        None => ink_rows(frame, line.clone(), start, is_black),
+                    }
+                    .expect("the line begins with an arrow or a letter"),
+                    ink_rows(frame, line, x_of(&caption), is_black).expect("the caption is inked"),
+                )
+            };
+            markers.iter().map(rows_of).collect()
+        });
+        let [(plain_marker, _, plain), (marker_rows, arrow, caption)] = rows[..] else {
+            panic!("two items in {md:?}, not {}", rows.len());
+        };
+        // Twice the distance between two centres, so an odd pixel is not lost to a half.
+        let apart = |a: (i32, i32), b: (i32, i32)| a.0 + a.1 - b.0 - b.1;
+        let marker_off = apart(marker_rows, caption) - apart(plain_marker, plain);
+        let arrow_off = apart(arrow, caption);
+        if marker_off.abs() > 2 || arrow_off.abs() > 2 {
+            wrong += &format!(
+                "A letter {lettered}, {size} px, {marker:?}{open}: twice the marker's distance \
+                 {marker_off}, the arrow's {arrow_off}\n"
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
 }
