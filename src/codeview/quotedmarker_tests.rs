@@ -332,7 +332,11 @@ const LEADS: [&str; 17] = [
 /// no empty line stands between them (TDD 2.4f).
 #[gtktest::test]
 fn an_items_marker_is_level_with_whatever_the_item_begins_with() {
-    let _theme = page(|_| {});
+    // A marker on a band is drawn in the band's text colour: here the markers' own.
+    let _theme = page(|theme| {
+        theme.heading_colors = [theme.list_marker_color; crate::theme::HEADING_LEVELS];
+        theme.disclosure_fg = theme.list_marker_color;
+    });
     let mut wrong = String::new();
     for zoom in [1.0, 1.5] {
         for lead in LEADS {
@@ -353,10 +357,15 @@ fn an_items_marker_is_level_with_whatever_the_item_begins_with() {
                     // A row's own text, clear of the space the row's tags put above it.
                     let row = view.iter_location(&first);
                     let (top, bottom) = (y_of(row.y()), y_of(row.y() + row.height()));
+                    let text = view
+                        .buffer_to_window_coords(gtk::TextWindowType::Widget, row.x(), row.y())
+                        .0;
                     let (line, height) = view.line_yrange(&first);
                     let rows = y_of(line) as usize..y_of(line + height) as usize;
                     let ink: Vec<i32> = rows
-                        .filter(|&y| columns(frame, y..y + 1, is_marker).is_some())
+                        .filter(|&y| {
+                            columns(frame, y..y + 1, is_marker).is_some_and(|(left, _)| left < text)
+                        })
                         .map(|y| y as i32)
                         .collect();
                     let ends = ink.first().zip(ink.last());
@@ -418,5 +427,44 @@ fn what_begins_an_item_leaves_the_space_above_the_item_clear() {
         let alone = height("a\n\n```\nq\n```\n");
         assert_eq!(height("- a\n- ```\n  q\n  ```\n"), alone, "at {zoom}");
         assert_eq!(height("- a\n- > ```\n  > q\n  > ```\n"), alone, "at {zoom}");
+    }
+}
+
+/// A marker on a band is drawn in the band's text colour, and any other in its own.
+#[gtktest::test]
+fn a_marker_on_a_band_takes_the_bands_text_colour() {
+    let section = "<details>\n  <summary>S</summary>\n\n  b\n\n  </details>";
+    // The marker of `md`'s only item: whether it has the band's ink, and its own.
+    let inks = |md: &str| {
+        painted(md, 1.0, |view, frame| {
+            let markers = view.imp().list_markers.borrow();
+            let row = view.iter_location(&view.buffer().iter_at_offset(markers[0].first_line));
+            let (x, y) =
+                view.buffer_to_window_coords(gtk::TextWindowType::Widget, row.x(), row.y());
+            let rows = y as usize..(y + row.height()) as usize;
+            let left_of_text = |is: fn((u8, u8, u8)) -> bool| {
+                columns(frame, rows.clone(), is).is_some_and(|(left, _)| left < x)
+            };
+            (left_of_text(is_card), left_of_text(is_panel))
+        })
+    };
+    let _theme = page(|theme| {
+        // Blue: a red glyph's soft edge on the cyan band can be near magenta.
+        theme.list_bullet_colors = [Some(gtk::gdk::RGBA::BLUE); crate::theme::BULLET_TIERS];
+        theme.list_marker_color = Some(gtk::gdk::RGBA::BLUE);
+        theme.heading_colors[1] = Some(gtk::gdk::RGBA::RED);
+        theme.disclosure_fg = Some(gtk::gdk::RGBA::RED);
+    });
+    for md in [
+        "- ## h\n",
+        "100. ## h\n",
+        "> - ## h\n",
+        &format!("- {section}\n"),
+    ] {
+        assert_eq!(inks(md), (true, false), "on a band: {md:?}");
+    }
+    // The band of a heading in a listed quote begins at the quote's bar, right of the marker.
+    for md in ["- a\n", "- > ## h\n"] {
+        assert_eq!(inks(md), (false, true), "beside no band: {md:?}");
     }
 }

@@ -4038,6 +4038,11 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **When** it is rendered or exported under any installed theme
 - **Then** it is readable on that surface and still underlined: it keeps the theme's link colour where that reads there, and takes the colour of the text around it where it does not
 
+### 18.66 A list marker on a band can be read
+- **Given** a list item that begins with a heading or a collapsible section, under a theme that draws a band behind it
+- **When** it is rendered in the preview
+- **Then** a bullet, number or task box the band is drawn behind has the colour of the band's own text; a marker beside the band, and one the theme draws as a picture or a colour emoji, looks as it does elsewhere
+
 ## 19. Local document-link navigation
 
 ### 19.1 A relative link to a Markdown sibling opens as a new tab

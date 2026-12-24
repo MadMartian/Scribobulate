@@ -34,8 +34,14 @@ on opening a window is fixed.
 - **Lists and quotes inside each other.** Bullets, numbers and checkboxes in a quote inside a
   quote stand beside their own text, and a quote inside a list item has its bar beside the
   quoted text instead of at the page's left edge, in a PDF too.
-- **An exported HTML page** in a theme with its own bullets no longer shows a bullet beside a
-  nested task item's box.
+- **A list item that begins with** a quote, code block, heading, table, picture or another
+  list has its bullet or number on the same line instead of alone on the line above. In a
+  PDF, a heading or picture that begins an item is now shown as one.
+- **A bullet or number beside a heading's or section's coloured band** takes the colour of the
+  band's text, so it can be read in Pixel Quest.
+- **An exported HTML page** shows a task's text beside its box when the task has subtasks,
+  keeps long list numbers clear of a quote's bar and of the page's edge, and shows no bullet
+  beside a task's box in a theme with its own bullets.
 - **Changing the theme**, or switching the desktop between light and dark, no longer clears
   the highlighted section in the Outline, nor sends documents in other tabs back to the top.
 - **The Outline** no longer shows a second highlighted section after a file is reloaded.

@@ -164,8 +164,9 @@ pub(super) fn draw(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
             // Resolved per item, from the tier this item's depth reads —
             // a pure step over the array `Theme::resolve` already folded,
             // so nothing here re-derives the shallower-tier fallback.
-            let fg = qm
-                .marker_ink(m.kind.theme_kind(), m.depth)
+            // On a band it is that band's text colour, which is legible there.
+            let fg = super::bands::ink_behind_marker(ctx, m.first_line, content, default_fg)
+                .or_else(|| qm.marker_ink(m.kind.theme_kind(), m.depth))
                 .unwrap_or(default_fg);
             draw_list_marker(
                 snapshot,

@@ -401,7 +401,8 @@ fn the_accent_bar_lands_on_a_quoted_code_card() {
 /// `first_line` and the heading's span both start at offset 0.
 #[gtktest::test]
 fn a_list_marker_lands_on_a_heading_band_sharing_its_row() {
-    let _theme = themed("heading_band_color_h1 = \"#336699\"\nlist_marker_color = \"#ff00ff\"\n");
+    // The marker takes the band's text colour.
+    let _theme = themed("heading_band_color_h1 = \"#336699\"\nheading_color_h1 = \"#ff00ff\"\n");
     let heading = "Heading in item";
     let text = format!("{heading}\nplain second item\n");
     let view = view_with(&text);
