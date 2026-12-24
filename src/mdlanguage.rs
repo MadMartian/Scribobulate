@@ -298,7 +298,7 @@ mod gtk_integration_tests {
     /// rest of the line once per name. Emphasis of an ordinary length is unaffected.
     #[gtktest::test]
     fn the_search_for_closing_emphasis_is_bounded() {
-        for delimiter in ["_", "__"] {
+        for delimiter in ["_", "__", "*", "**"] {
             let line = |n: usize| format!("{delimiter}{}{delimiter}", "a ".repeat(n / 2) + "a");
             assert!(
                 !emphasis_mask(&line(4_000)).contains('.'),

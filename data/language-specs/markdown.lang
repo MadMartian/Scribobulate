@@ -45,7 +45,7 @@
  minutes. For the same reason a match looks at most 5000 characters ahead for
  its closing underscore: without a bound, every `_private` name with nothing to
  close it reads the rest of the line. Emphasis longer than that on one physical
- line is not coloured.
+ line is not coloured. The asterisk patterns have the same bound.
 
  Upstream-tracking duty: on a GtkSourceView upgrade, diff upstream's
  markdown.lang against 5.4.1 and carry any change into this copy, or this
@@ -380,8 +380,9 @@
          Lorem *ipsum dolor* sit amet.
          Here's an *emphasized text containing an asterisk (\*)*.
     -->
+    <!-- Scribobulate: a bounded search for the closing asterisks (header). -->
     <context id="asterisks-emphasis" style-ref="emphasis">
-      <match>(?&lt;!\*)\*[^\* \t].*?(?&lt;!\\|\*| |\t)\*(?!\*)</match>
+      <match>(?&lt;!\*)\*[^\* \t].{0,5000}?(?&lt;!\\|\*| |\t)\*(?!\*)</match>
     </context>
 
     <!-- Examples:
@@ -398,8 +399,9 @@
          Lorem **ipsum dolor** sit amet.
          Here's a **strongly emphasized text containing an asterisk (\*).**
     -->
+    <!-- Scribobulate: a bounded search for the closing asterisks (header). -->
     <context id="asterisks-strong-emphasis" style-ref="strong-emphasis">
-      <match>\*\*[^\* \t].*?(?&lt;!\\|\*| |\t)\*\*</match>
+      <match>\*\*[^\* \t].{0,5000}?(?&lt;!\\|\*| |\t)\*\*</match>
     </context>
 
     <context id="backslash-escape" style-ref="backslash-escape">
