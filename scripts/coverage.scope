@@ -85,7 +85,6 @@ src/app/openselection.rs
 src/app/shortcuts.rs
 src/app/spellmenu.rs
 src/atomic_io.rs
-src/codeview/quotedmarker_tests.rs
 src/config.rs
 src/cssfrag.rs
 src/datapaths.rs
@@ -294,15 +293,12 @@ src/widgets/table/linkink.rs
 src/widgets/textfield.rs
 src/widgets/wrapbox.rs
 src/window/find/bodytext.rs
-src/window/find/foldlandtests.rs
 src/window/find/history.rs
 src/window/find/hitanchor.rs
 src/window/find/matcher.rs
 src/window/find/options.rs
 src/window/find/plan.rs
 src/window/find/scope.rs
-src/window/outline_rerender_tests.rs
-src/window/tabs/background_place_tests.rs
 src/winstate/baseline.rs
 src/winstate/busynotice.rs
 src/winstate/chrome.rs

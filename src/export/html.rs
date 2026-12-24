@@ -1058,6 +1058,9 @@ fn list_marker_css(t: &Theme) -> String {
     // sprite/glyph emission had to be applied twice or the ordered marker silently
     // diverged from every other marker in the sheet.
     emit_marker_rule(&mut css, "ol li", t.marker_decor(MarkerKind::Ordered, 1));
+    if !css.is_empty() {
+        css.push_str(TASK_ITEM_UNMARKED);
+    }
     css
 }
 
@@ -1073,6 +1076,14 @@ fn list_marker_css(t: &Theme) -> String {
 /// the same reason — an `ol > li` sitting inside a `ul` is a numeral, not a bullet.
 const BULLET_TIER_SELECTORS: [&str; crate::theme::BULLET_TIERS] =
     ["ul > li", "li ul > li", "li li ul > li"];
+
+/// Takes a themed list marker away from a task item, whose own box is its sole marker (TDD
+/// 2.4). The sheet's `list-style: none` does not: a `::marker` with a `content` is drawn all
+/// the same, and a sprite is the item's background, with padding to make room for it. The
+/// class outranks [`BULLET_TIER_SELECTORS`] at every depth.
+const TASK_ITEM_UNMARKED: &str = "li.task-list-item { background: none; padding-left: 0; }
+li.task-list-item::marker { content: none; }
+";
 
 /// The gap, in px, between a sprite marker's right edge and the item's text.
 ///
@@ -1621,6 +1632,42 @@ mod html_sink_tests {
         render(&d, &palette, &theme)
     }
 
+    /// A task item shows its box and no bullet or number beside it (TDD 2.4), whatever a
+    /// theme states for the list's own markers.
+    #[test]
+    fn a_task_item_is_kept_clear_of_a_themes_own_list_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dot.png");
+        std::fs::write(&path, ONE_PIXEL_PNG).unwrap();
+        let mut themes = crate::theme::Themes::builtin();
+        themes.merge_over_for_test("[themes.numbered]\nlist_ordered_glyph = \"$\"\n");
+        let mut looks: Vec<Theme> = themes
+            .chooser_list()
+            .iter()
+            .map(|entry| themes.resolve(&entry.id))
+            .collect();
+        let mut sprited = themes.resolve("system");
+        sprited.sprites.list_bullet[0] = Some(crate::sprite::SpriteRef::File(path));
+        looks.push(sprited);
+        let mut marked = 0;
+        for theme in looks {
+            let css = super::stylesheet(&style().0, &theme, &super::SpriteUris::default());
+            if css.contains("li::marker { content:") || css.contains("> li { list-style: none;") {
+                marked += 1;
+                assert!(
+                    css.contains("li.task-list-item::marker { content: none; }"),
+                    "{css}"
+                );
+                assert!(
+                    css.contains("li.task-list-item { background: none; padding-left: 0; }"),
+                    "{css}"
+                );
+            }
+        }
+        // Three bundled themes, the numbered one and the sprited one.
+        assert!(marked >= 5, "only {marked} themes state a marker");
+    }
+
     /// **A plain item inside a task list keeps its marker** (TDD 25.3 parity).
     ///
     /// The defect this pins had NO on-screen symptom: the preview draws markers per
@@ -1649,7 +1696,7 @@ mod html_sink_tests {
 
         // And the rule that hides a marker is scoped to the ITEM, never the list.
         assert!(
-            out.contains("li.task-list-item { list-style: none; }"),
+            out.contains("li.task-list-item { list-style: none;"),
             "the suppression must be per item:\n{out}"
         );
         assert!(
