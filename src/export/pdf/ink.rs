@@ -397,24 +397,30 @@ pub(crate) fn draw_page(
             cr.restore().ok();
             set_ink(cr, fg);
         }
-        // A themed list-marker SPRITE, in the gutter LEFT of this line's own indent —
-        // out of the text run, exactly as the preview's drawn gutter puts it, which is
-        // also why the text carries no marker prefix when one applies (TDD 18.24/25.3).
-        if let Some(mk) = &line.marker {
-            let (nat_w, nat_h) = mk.natural;
-            cr.save().ok();
-            // Half the marker's own side as the gap to the text: derived from the thing
-            // being drawn rather than stated, so it tracks the row height at any page
-            // size and adds no literal to a file POLICY forbids them in.
-            let gap = mk.size / 2.0;
-            cr.translate(margin_pt + line.indent - mk.size - gap, y);
-            if nat_w > 0.0 && nat_h > 0.0 {
-                cr.scale(mk.size / nat_w, mk.size / nat_h);
+        // The list markers that are not in this line's text (TDD 2.4f, 18.24/25.3).
+        for marker in &line.markers {
+            let x = margin_pt + marker.x;
+            match &marker.ink {
+                super::MarkerInk::Image(mk) => {
+                    let (nat_w, nat_h) = mk.natural;
+                    cr.save().ok();
+                    cr.translate(x, y);
+                    if nat_w > 0.0 && nat_h > 0.0 {
+                        cr.scale(mk.size / nat_w, mk.size / nat_h);
+                    }
+                    if cr.set_source_surface(&mk.surface, 0.0, 0.0).is_ok() {
+                        cr.paint().ok();
+                    }
+                    cr.restore().ok();
+                }
+                super::MarkerInk::Text(layout) => {
+                    if let Some(pl) = layout.line_readonly(0) {
+                        set_ink(cr, quote_fg.filter(|_| marker.quoted).unwrap_or(fg));
+                        cr.move_to(x, y + first_baseline(&line.kind, &pl));
+                        pangocairo::functions::show_layout_line(cr, &pl);
+                    }
+                }
             }
-            if cr.set_source_surface(&mk.surface, 0.0, 0.0).is_ok() {
-                cr.paint().ok();
-            }
-            cr.restore().ok();
             set_ink(cr, fg);
         }
         match &line.kind {
@@ -608,6 +614,22 @@ struct TableRowInk<'a> {
     /// pages ever omits one — where it joins a sibling piece on the same page.
     top_edge: bool,
     bottom_edge: bool,
+}
+
+/// How far below its line's top the text of a marker beside it stands: on the baseline of the
+/// line's own first text, or at the line's top where it has none.
+fn first_baseline(kind: &LineKind, marker: &gtk::pango::LayoutLine) -> f64 {
+    let of = |line: &gtk::pango::LayoutLine| -pango_to_pt(line.extents().1.y());
+    match kind {
+        LineKind::Text { layout, index } => layout.line_readonly(*index).as_ref().map(of),
+        LineKind::TableRow { cells, scale, .. } => cells
+            .iter()
+            .flat_map(|cell| cell.lines.first())
+            .map(|line| line.baseline * scale)
+            .reduce(f64::min),
+        LineKind::Rule | LineKind::Image { .. } => None,
+    }
+    .unwrap_or_else(|| of(marker))
 }
 
 /// Draw one table row with its cell borders, header fill and text.

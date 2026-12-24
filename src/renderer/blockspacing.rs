@@ -34,9 +34,9 @@ pub(crate) enum LeadIn {
 /// call site they are indistinguishable from one another.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BlockContext {
-    /// A list item's marker has just been written and nothing follows it yet, so the
-    /// item's first paragraph must not be separated from its own marker.
-    pub(crate) list_item_open: bool,
+    /// The writer is where the innermost open list item begins, so whatever is about to be
+    /// written stands on the item's marker's row.
+    pub(crate) at_item_start: bool,
     /// The writer is inside at least one list.
     pub(crate) inside_list: bool,
     /// The next item is the first of its list, which the list's own lead-in already
@@ -66,7 +66,7 @@ pub(crate) fn lead_in(kind: BlockKind, cx: BlockContext) -> LeadIn {
         // them. Outside a list — including a blockquote's paragraphs — a full gap, which
         // is idempotent, so the first paragraph after a blockquote's own gap is free.
         BlockKind::Paragraph => {
-            if cx.list_item_open || cx.at_start {
+            if cx.at_item_start || cx.at_start {
                 // `at_start` is stated HERE, not left to the applier. `block_sep`
                 // no-ops at the start of a document, so the two agree in the running
                 // renderer either way — but this function is the thing a reader (and a
@@ -83,11 +83,12 @@ pub(crate) fn lead_in(kind: BlockKind, cx: BlockContext) -> LeadIn {
         }
         // A top-level list takes a full gap from whatever precedes it. A NESTED list is
         // inside its parent item, so one newline — a gap would put an empty line between
-        // the item's text and its sub-list.
+        // the item's text and its sub-list — and none where the sub-list is what its parent
+        // item begins with.
         BlockKind::List => {
             if !cx.inside_list {
                 LeadIn::BlockGap
-            } else if cx.at_start {
+            } else if cx.at_start || cx.at_item_start {
                 LeadIn::Nothing
             } else {
                 LeadIn::Newline
@@ -112,7 +113,7 @@ mod tests {
     /// The default: nothing open, nothing written.
     fn fresh() -> BlockContext {
         BlockContext {
-            list_item_open: false,
+            at_item_start: false,
             inside_list: false,
             list_first_item: false,
             at_start: false,
@@ -142,7 +143,7 @@ mod tests {
         // The one that is visible immediately if it breaks: the text of every list item
         // would start on the line below its own bullet.
         let cx = BlockContext {
-            list_item_open: true,
+            at_item_start: true,
             inside_list: true,
             ..fresh()
         };
@@ -153,7 +154,7 @@ mod tests {
     fn a_later_paragraph_in_a_loose_item_takes_one_newline_not_a_gap() {
         // A full gap here double-spaces every loose list.
         let cx = BlockContext {
-            list_item_open: false,
+            at_item_start: false,
             inside_list: true,
             ..fresh()
         };
@@ -173,6 +174,16 @@ mod tests {
             ..fresh()
         };
         assert_eq!(lead_in(BlockKind::List, cx), LeadIn::Newline);
+    }
+
+    #[test]
+    fn a_nested_list_an_item_begins_with_stands_on_the_items_own_row() {
+        let cx = BlockContext {
+            at_item_start: true,
+            inside_list: true,
+            ..fresh()
+        };
+        assert_eq!(lead_in(BlockKind::List, cx), LeadIn::Nothing);
     }
 
     #[test]

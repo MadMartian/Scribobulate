@@ -247,7 +247,10 @@ fn a_listed_quotes_bar_stands_beside_its_text() {
                     .max_by_key(|span| span.quote.depth)
                     .expect("the shape holds a quote")
                     .span;
-                let (top, _) = view.line_yrange(&view.buffer().iter_at_offset(inner.start));
+                // Its first text, below any space that belongs above the item it begins.
+                let top = view
+                    .iter_location(&view.buffer().iter_at_offset(inner.start))
+                    .y();
                 let mut end = view.buffer().iter_at_offset(inner.end);
                 if end.starts_line() {
                     end.backward_char();
@@ -302,4 +305,118 @@ fn a_listed_quotes_bar_stands_beside_its_text() {
         }
     }
     assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// What an item may begin with other than a paragraph.
+const LEADS: [&str; 17] = [
+    "> q",
+    "> > q",
+    "> - q",
+    "- q",
+    "1. - q",
+    "```\n  q\n  q\n  ```",
+    "> ```\n  > q\n  > ```",
+    "# q",
+    "### q",
+    "> ## q",
+    "| q |\n  |---|\n  | r |",
+    "> | q |\n  > |---|\n  > | r |",
+    "![q](missing.png)",
+    "> ![q](missing.png)",
+    "<details>\n  <summary>q</summary>\n\n  r\n\n  </details>",
+    "> <details open>\n  > <summary>q</summary>\n  >\n  > r\n  >\n  > </details>",
+    "***",
+];
+
+/// An item's marker is level with the first line of the item, whatever the item begins with:
+/// no empty line stands between them (TDD 2.4f).
+#[gtktest::test]
+fn an_items_marker_is_level_with_whatever_the_item_begins_with() {
+    let _theme = page(|_| {});
+    let mut wrong = String::new();
+    for zoom in [1.0, 1.5] {
+        for lead in LEADS {
+            let md = format!("- before\n- {lead}\n- after\n");
+            let got = painted(&md, zoom, |view, frame| {
+                let buffer = view.buffer();
+                let y_of = |y| {
+                    view.buffer_to_window_coords(gtk::TextWindowType::Widget, 0, y)
+                        .1
+                };
+                let mut found = String::new();
+                for marker in view.imp().list_markers.borrow().iter() {
+                    let first = buffer.iter_at_offset(marker.first_line);
+                    if first.ends_line() {
+                        found += &format!("; an empty line at {}", marker.first_line);
+                        continue;
+                    }
+                    // A row's own text, clear of the space the row's tags put above it.
+                    let row = view.iter_location(&first);
+                    let (top, bottom) = (y_of(row.y()), y_of(row.y() + row.height()));
+                    let (line, height) = view.line_yrange(&first);
+                    let rows = y_of(line) as usize..y_of(line + height) as usize;
+                    let ink: Vec<i32> = rows
+                        .filter(|&y| columns(frame, y..y + 1, is_marker).is_some())
+                        .map(|y| y as i32)
+                        .collect();
+                    let ends = ink.first().zip(ink.last());
+                    // Beside large type, on its baseline rather than at its top.
+                    let high = lead.contains("# ")
+                        && ends.is_some_and(|(from, to)| from + to < top + bottom - SLACK);
+                    if high || ends.is_none_or(|(&from, &to)| from < top || to > bottom) {
+                        found += &format!("; marker rows {ends:?} for text at {top}..{bottom}");
+                    }
+                }
+                found
+            });
+            if !got.is_empty() {
+                wrong += &format!("{lead:?} at {zoom}{got}\n");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// The space between two items is between them: two quotes that begin two items are two
+/// bars and two panels, and a card that begins an item keeps its padding (TDD 2.4f, 18.62).
+#[gtktest::test]
+fn what_begins_an_item_leaves_the_space_above_the_item_clear() {
+    let _theme = page(|theme| {
+        theme.blockquote_bg = Some(gtk::gdk::RGBA::BLUE);
+        theme.code_block_bg = Some(gtk::gdk::RGBA::RED);
+    });
+    // The rows `is` picks, as unbroken stretches of `(first, last)`.
+    let stretches = |frame: &Frame, is: &dyn Fn((u8, u8, u8)) -> bool| {
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        for y in (0..frame.height).filter(|&y| columns(frame, y..y + 1, is).is_some()) {
+            match found.last_mut() {
+                Some((_, last)) if *last + 1 == y => *last = y,
+                _ => found.push((y, y)),
+            }
+        }
+        found
+    };
+    for zoom in [1.0, 1.5] {
+        let gap = crate::theme::px(crate::theme::active().metrics.list_item_gap, zoom) as usize;
+        for is in [&is_bar as &dyn Fn(_) -> _, &is_panel] {
+            let two = painted("- a\n- > q\n- > r\n", zoom, |_, frame| stretches(frame, is));
+            assert_eq!(two.len(), 2, "two quotes at {zoom}: {two:?}");
+            assert_eq!(two[1].0 - two[0].1 - 1, gap, "at {zoom}: {two:?}");
+        }
+        // The inner quotes are two and the outer one is one, its bar unbroken.
+        let outer = painted("> - > q\n> - > r\n", zoom, |_, frame| {
+            stretches(frame, &is_bar)
+        });
+        assert_eq!(outer.len(), 1, "one outer quote at {zoom}: {outer:?}");
+        let height = |md| {
+            painted(md, zoom, |_, frame| {
+                let card = stretches(frame, &is_card);
+                assert_eq!(card.len(), 1, "one card at {zoom}: {card:?}");
+                card[0].1 - card[0].0
+            })
+        };
+        let alone = height("a\n\n```\nq\n```\n");
+        assert_eq!(height("- a\n- ```\n  q\n  ```\n"), alone, "at {zoom}");
+        assert_eq!(height("- a\n- > ```\n  > q\n  > ```\n"), alone, "at {zoom}");
+    }
 }

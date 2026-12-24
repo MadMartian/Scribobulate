@@ -29,6 +29,7 @@ pub(super) fn draw(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
     // it, and already the shared reading for the bands, the quote bar and the copy
     // button (`bandpaint`).
     let zoom = ctx.imp.gutter_zoom.get();
+    let markers = ctx.imp.list_markers.borrow();
     let theme = crate::theme::active();
     for (bi, &crate::span::CodeBlockSpan { span: block, quote }) in blocks.iter().enumerate() {
         if block.is_empty() {
@@ -58,6 +59,11 @@ pub(super) fn draw(snapshot: &gtk::Snapshot, ctx: &PaintCtx) {
         // ends and fills the visible height. The extent is the block's own
         // line range with NO extra pad (GTK4Rs/AP-127 — see `span_card_y_extent`).
         let (top, bottom) = span_card_y_extent(view, buffer, block, vis_start, vis_end, vtop, vbot);
+        let top = if block.start >= vis_start {
+            top + super::listmarkers::item_gap_above(&markers, block.start, zoom, |_| true)
+        } else {
+            top
+        };
         if bottom > top {
             let rect = graphene::Rect::new(lm, top, card_w, bottom - top);
             snapshot.append_color(&bg, &rect);

@@ -24,7 +24,7 @@ impl Renderer {
     /// rather than only by rendering a document and reading the text back.
     fn apply_lead_in(&mut self, kind: blockspacing::BlockKind) {
         let cx = blockspacing::BlockContext {
-            list_item_open: self.inter.list_item_open,
+            at_item_start: self.at_item_start(),
             inside_list: !self.inter.lists.is_empty(),
             list_first_item: self.inter.list_first_item,
             at_start: self.inter.at_start,
@@ -53,11 +53,8 @@ impl Renderer {
                 self.heading_text.clear();
             }
             Tag::Paragraph => {
-                // The RULE is `blockspacing`'s; this arm only carries it out. Setting
-                // the flag unconditionally is equivalent to the old first-branch-only
-                // clear: the other branches are reached only when it is already false.
+                // The RULE is `blockspacing`'s; this arm only carries it out.
                 self.apply_lead_in(blockspacing::BlockKind::Paragraph);
-                self.inter.list_item_open = false;
             }
             Tag::BlockQuote(_) => {
                 if self.inter.blockquote_depth == 0 {
@@ -84,8 +81,8 @@ impl Renderer {
             }
             Tag::Item => {
                 // Tag::List already separated the first item; `blockspacing` holds that
-                // rule. Clearing the flag unconditionally is equivalent to the old
-                // first-branch-only clear, for the same reason as `Tag::Paragraph`.
+                // rule. Clearing the flag unconditionally is equivalent to clearing it for
+                // the first item only: for every later one it is already false.
                 self.apply_lead_in(blockspacing::BlockKind::Item);
                 self.inter.list_first_item = false;
                 // Record where this item starts (after the leading newline) so
@@ -113,7 +110,6 @@ impl Renderer {
                     first_line: item_start,
                     quote: self.quote_place(),
                 });
-                self.inter.list_item_open = true;
                 // NO inline marker text is inserted: a bullet /
                 // number / task checkbox is drawn in a left gutter in Phase 2 and occupies
                 // ZERO buffer chars, so an item's content starts immediately with its text.
@@ -641,15 +637,7 @@ impl Renderer {
                 .unwrap_or_else(|| DEFAULT_SUMMARY_LABEL.to_owned()),
         );
 
-        // The first child of a list item starts ON the marker's row, as a paragraph does
-        // (`blockspacing`). A `block_sep()` here wrote the gap the marker is drawn beside,
-        // leaving the bullet on an empty row and the summary on the next. Cleared
-        // either way: this block is now the item's content, not its marker's neighbour.
-        if self.inter.list_item_open {
-            self.inter.list_item_open = false;
-        } else {
-            self.block_sep();
-        }
+        self.block_sep();
         let mut iter = self.tip();
         // Where the line starts, recorded on the frame before anything is written
         // into it: this is the offset every consumer that must address content

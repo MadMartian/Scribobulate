@@ -432,9 +432,19 @@ impl Renderer {
         }
     }
 
-    /// Insert a blank line between top-level blocks (skipped at document start).
+    /// Is the writer where the innermost open list item begins, nothing of it written yet?
+    ///
+    /// Read off the buffer rather than kept as a flag: whatever an item begins with stands on
+    /// its marker's row (TDD 2.4f), a quote or a table as much as a paragraph, and a flag has
+    /// to be cleared by each of them.
+    pub(super) fn at_item_start(&self) -> bool {
+        self.inter.item_starts.last() == Some(&self.end_offset())
+    }
+
+    /// Insert a blank line between top-level blocks (skipped at document start, and where a
+    /// list item begins: its first block stands on its marker's row).
     pub(super) fn block_sep(&mut self) {
-        if self.inter.at_start {
+        if self.inter.at_start || self.at_item_start() {
             return;
         }
         for _ in self.inter.trailing_newlines..2 {
@@ -535,11 +545,12 @@ impl Renderer {
         // covers the expanded area, so the padding is filled with the block colour.
         let mut first_end = self.buf().iter_at_offset(block_start);
         first_end.forward_line();
-        self.apply(
-            TagName::CodeBlockTop,
-            &self.buf().iter_at_offset(block_start),
-            &first_end,
-        );
+        let top = if self.inter.item_starts.last() == Some(&block_start) {
+            TagName::CodeBlockItemTop
+        } else {
+            TagName::CodeBlockTop
+        };
+        self.apply(top, &self.buf().iter_at_offset(block_start), &first_end);
         let mut last_start = self.tip();
         last_start.backward_line();
         self.apply(TagName::CodeBlockBottom, &last_start, &self.tip());

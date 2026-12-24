@@ -751,11 +751,14 @@ fn a_listed_quotes_bars_stand_beside_their_text_on_the_page() {
     let list = px_to_pt(t.metrics.list_step);
     for (md, columns) in [
         ("> q\n", vec![0.0]),
-        ("- > q\n", vec![list]),
-        ("- a\n  - > q\n", vec![2.0 * list]),
-        ("- > > q\n", vec![list, list + quote]),
-        ("> - > q\n", vec![0.0, quote + list]),
-        ("- > - > q\n", vec![list, 2.0 * list + quote]),
+        ("- a\n\n  > q\n", vec![list]),
+        ("- a\n  - b\n\n    > q\n", vec![2.0 * list]),
+        ("- a\n\n  > > q\n", vec![list, list + quote]),
+        ("> - a\n>\n>   > q\n", vec![0.0, quote + list]),
+        (
+            "- a\n\n  > - b\n  >\n  >   > q\n",
+            vec![list, 2.0 * list + quote],
+        ),
     ] {
         let rows = colour_rows(drawn_page(md, &t, &p, MARGIN), BAR);
         // The row with the most bar on it: a partly covered row at an end shows less.
@@ -2646,11 +2649,16 @@ fn a_list_item_that_opens_with_a_code_block_still_carries_its_marker() {
     let line_text = |laid: &crate::export::pdf::Laid| -> String {
         laid.lines
             .iter()
-            .filter_map(|l| match &l.kind {
-                crate::export::pdf::LineKind::Text { layout, .. } => {
-                    Some(layout.text().to_string())
-                }
-                _ => None,
+            .flat_map(|l| {
+                let beside = l.markers.iter().filter_map(|m| match &m.ink {
+                    crate::export::pdf::MarkerInk::Text(layout) => Some(layout),
+                    crate::export::pdf::MarkerInk::Image(_) => None,
+                });
+                let own = match &l.kind {
+                    crate::export::pdf::LineKind::Text { layout, .. } => Some(layout),
+                    _ => None,
+                };
+                beside.chain(own).map(|layout| layout.text().to_string())
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -2673,7 +2681,7 @@ fn a_list_item_that_opens_with_a_code_block_still_carries_its_marker() {
     ));
     let laid = lay_out(&d, &ctx(), PAGE_WIDTH_PT, PAGE_HEIGHT_PT, &sprited);
     assert!(
-        laid.lines.iter().any(|l| l.marker.is_some()),
+        laid.lines.iter().any(|l| !l.markers.is_empty()),
         "an item opening with a code block lost its sprite marker — it was decoded and \
          then discarded because the attachment sat inside the block-kind guard"
     );
@@ -2687,6 +2695,83 @@ fn a_list_item_that_opens_with_a_code_block_still_carries_its_marker() {
         first.contains('1') && first.contains("prose"),
         "a paragraph-first item must keep its marker on its own first line: {first}"
     );
+}
+
+/// An item's marker stands on the first line of what the item begins with, whatever that is
+/// (TDD 2.4f), in the column every marker of the list stands in.
+#[test]
+fn an_items_marker_stands_on_its_first_line_whatever_the_item_begins_with() {
+    const MARGIN: f64 = 54.0;
+    const MARK: (u8, u8, u8) = (0xd2, 0x00, 0x7f);
+    let mut t = theme();
+    t.list_marker_color = crate::theme::parse_color("#d2007f");
+    t.list_bullet_colors = [t.list_marker_color; 3];
+    let p = palette(&t);
+    let marks = |md: &str| -> Vec<(usize, usize)> {
+        colour_rows(drawn_page(md, &t, &p, MARGIN), MARK)
+            .iter()
+            .enumerate()
+            .filter_map(|(y, row)| row.first().map(|&x| (y, x)))
+            .collect()
+    };
+    let plain = marks("- q\n");
+    let column = plain.iter().map(|&(_, x)| x).min().expect("a bullet");
+    let mut wrong = String::new();
+    for lead in [
+        "> q",
+        "> > q",
+        "> - q",
+        "- q",
+        "```\n  q\n  ```",
+        "# q",
+        "| q |\n  |---|\n  | r |",
+        "![q](missing.png)",
+        "<details>\n  <summary>q</summary>\n\n  r\n\n  </details>",
+        "***",
+    ] {
+        let md = format!("- {lead}\n");
+        let d = doc::build(&md, &RenderOptions::default());
+        let laid = lay_out(&d, &ctx(), PAGE_WIDTH_PT, PAGE_HEIGHT_PT, &t);
+        let alone = laid.lines.iter().any(|line| match &line.kind {
+            super::LineKind::Text { layout, .. } => layout.text().trim() == "•",
+            _ => false,
+        });
+        if alone {
+            wrong += &format!("{lead:?}: the bullet has a line of its own\n");
+            continue;
+        }
+        let bottom = MARGIN + laid.lines.first().expect("the item has a line").height;
+        let drawn = marks(&md);
+        // The item's own bullet: the leftmost, where a list in it has another.
+        let left = drawn.iter().map(|&(_, x)| x).min();
+        if left != Some(column) || drawn.iter().any(|&(y, _)| y as f64 > bottom) {
+            wrong += &format!("{lead:?}: {drawn:?}, column {column}, bottom {bottom}\n");
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// A picture an item begins with is drawn as the picture, beside the item's marker.
+#[test]
+fn an_item_that_begins_with_a_picture_shows_the_picture() {
+    let t = theme();
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("q.png"), png_4x4()).expect("write");
+    let options = RenderOptions {
+        doc_dir: Some(dir.path().to_path_buf()),
+        ..RenderOptions::default()
+    };
+    let picture = |md: &str| {
+        let d = doc::build(md, &options);
+        lay_out(&d, &ctx(), PAGE_WIDTH_PT, PAGE_HEIGHT_PT, &t)
+            .lines
+            .iter()
+            .filter(|line| matches!(line.kind, super::LineKind::Image { .. }))
+            .count()
+    };
+    assert_eq!(picture("![q](q.png)\n"), 1, "the control");
+    assert_eq!(picture("- ![q](q.png)\n"), 1);
+    assert_eq!(picture("- words ![q](q.png)\n"), 1);
 }
 
 /// **`Paged` is the only way to reach the drawing stage, and it holds the

@@ -514,23 +514,10 @@ struct InterBlock {
     /// Where a closed disclosure left off: its summary line has already ended, so what
     /// follows it in a list starts there and not a line further down (TDD 2.4a).
     closed_line_end: Option<i32>,
-    /// True immediately after a list marker is emitted; cleared by the first
-    /// `Tag::Paragraph` inside the item so that paragraph does not get a
-    /// `block_sep()` inserted between the marker and the item text.
-    ///
-    /// **Here rather than on the renderer, because `apply_lead_in` reads it for every
-    /// paragraph, list and item — which makes it inter-block state by the definition
-    /// this struct's doc gives.** It lived on `Renderer` and so was not seeded: a
-    /// region beginning inside a list item whose first block is the disclosure met
-    /// `false` where the full walk had `true`, and emitted one newline the full render
-    /// does not. The release guard caught the divergence and refused the splice as
-    /// `RegionLost`, so the reader was never shown a corrupted map — but the refusal
-    /// degrades the toggle to the whole-document re-render the splice exists to avoid,
-    /// and logs an error saying it should be unreachable (F-SPEC-A-002).
-    list_item_open: bool,
     /// Set by `Tag::List` and cleared by the first `Tag::Item` it fires; tells
     /// `Tag::Item` not to prepend a newline (`Tag::List` already provided one).
-    /// Seeded for the same reason as [`Self::list_item_open`].
+    /// Seeded because `apply_lead_in` reads it for every list and item, which makes it
+    /// inter-block state by the definition this struct's doc gives.
     list_first_item: bool,
     /// One frame per `<details>` currently open, innermost last — the disclosure
     /// pairing state, carried ACROSS events for the same reason `picture_open` is.

@@ -352,6 +352,14 @@
 - **When** it is rendered in the preview
 - **Then** each number is followed by the mark the author wrote (an exported page numbers its lists `1.` throughout: HTML has no way to state the other)
 
+### 2.4f A marker stands on the first line of whatever its item begins with
+- **Given** a list item that begins with something other than plain text: a quote, a code block, a heading, a list of its own, a table, a picture or a collapsible section, at any depth
+- **When** it is rendered or exported
+- **Then** the item's bullet, number or task box stands level with the first line of that content, never alone on a line above it; an item that begins with a list shows both markers on that line
+- **And** beside a heading it stands on the heading's baseline
+- **And** two such items in a row keep the space between items clear, so two quotes that begin two items are two quotes and not one
+- **And** a heading that begins an item is exported to PDF as a heading, and a picture as the picture
+
 ### 2.5 Inline images
 - **Given** a document referencing an image by a path relative to the document's folder (e.g. `![](logo.png)` or `![](img/logo.png)`)
 - **When** it is rendered with "Show Unsafe Images" off (the default)

@@ -98,12 +98,12 @@ pub(crate) struct Line {
     /// because that is the unit this sink paginates in: consecutive lines produce
     /// abutting rects, which is one continuous fill for a block that wrapped.
     fill: Option<BlockFill>,
-    /// A themed list-marker SPRITE to draw in the gutter left of this line (TDD 18.24).
-    /// A glyph marker needs nothing here — it is text, so it rides inside the line's own
-    /// Pango markup like the bullet and numeral it replaces. An image cannot, which is
-    /// the whole reason this field exists rather than a fourth `LineKind`: the line is
-    /// still ordinary text, with a picture beside it.
-    marker: Option<MarkerImage>,
+    /// The list markers drawn beside this line rather than in its text: a themed SPRITE,
+    /// which is a picture and cannot ride in Pango markup (TDD 18.24), and the glyph or
+    /// numeral of an item that begins with something other than prose — a quote, a table, a
+    /// list of its own (TDD 2.4f). Several where a list is what another list's item begins
+    /// with. An item that begins with prose carries its glyph or numeral in the text.
+    markers: Vec<GutterMarker>,
     /// The level's themed marker, drawn immediately AFTER this line's text (TDD 18.55).
     /// Attached to a heading's LAST line only, which is where the preview puts it: Pango
     /// places the shape past the final glyph run, so a wrapped heading carries it on the
@@ -203,6 +203,23 @@ struct MarkerImage {
     natural: (f64, f64),
     /// The square side it is drawn at, in points.
     size: f64,
+}
+
+/// A list marker drawn beside its item's first line.
+struct GutterMarker {
+    ink: MarkerInk,
+    /// Its left edge, in points from the page margin.
+    x: f64,
+    /// Whether the ITEM is in a quote, whose ink its marker then takes. The line may be in a
+    /// quote where the item is not: the one the item begins with.
+    quoted: bool,
+}
+
+/// What a [`GutterMarker`] is drawn from.
+enum MarkerInk {
+    Image(MarkerImage),
+    /// One line, drawn on the baseline of the text it stands beside.
+    Text(pango::Layout),
 }
 
 /// What a drawable line actually is.
@@ -485,7 +502,7 @@ impl Line {
                 .as_ref()
                 .map(|f| format!("{}/{:.3}", wash_digest(&f.wash), f.padding))
                 .unwrap_or_default(),
-            self.marker.is_some()
+            self.markers.len()
         )
     }
 
@@ -497,7 +514,7 @@ impl Line {
     /// unassertable.
     #[cfg(test)]
     fn has_marker_for_test(&self) -> bool {
-        self.marker.is_some()
+        !self.markers.is_empty()
     }
 }
 

@@ -152,9 +152,9 @@ const IN_BLOCKQUOTE: &str = concat!(
 /// A disclosure that is the FIRST BLOCK OF A LIST ITEM — the shape F-SPEC-A-002 was
 /// found on, and the one neither container test used to contain.
 ///
-/// The full walk stands at the region with `list_item_open == true`; a region walk
-/// that did not seed it stood there with `false`, and `lead_in(Paragraph, …)` answered
-/// `Newline` where the full render answers `Nothing`. One character, and every map
+/// The full walk once stood at the region with a flag set for "nothing of the item is
+/// written yet"; a region walk that did not seed it stood there without, and
+/// `lead_in(Paragraph, …)` answered `Newline` where the full render answers `Nothing`. One character, and every map
 /// below the splice offset by it — which the release guard turned into a `RegionLost`
 /// refusal and a whole-document re-render.
 const IN_LIST_ITEM: &str = concat!(

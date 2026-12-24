@@ -238,6 +238,9 @@ pub(crate) enum TagName {
     },
     /// Top-inner-padding tag for a code block's first line.
     CodeBlockTop,
+    /// [`TagName::CodeBlockTop`] where the block is what a list item begins with: the same
+    /// padding, and above it the space between two items.
+    CodeBlockItemTop,
     /// Bottom-inner-padding tag for a code block's last line.
     CodeBlockBottom,
     /// A link, on the surface it sits on: its ink is the surrounding text's where the
@@ -328,6 +331,7 @@ impl TagName {
                 d => CODE_BLOCK_BQ_NAMES[usize::from(d.min(MAX_QUOTE_DEPTH)) - 1],
             },
             TagName::CodeBlockTop => "code-block-top",
+            TagName::CodeBlockItemTop => "code-block-item-top",
             TagName::CodeBlockBottom => "code-block-bottom",
             TagName::Link { on } => match on {
                 CodeRunSurface::Page => "link",
@@ -851,6 +855,10 @@ pub(crate) fn setup_tags_with_theme(buf: &TextBuffer, palette: &Palette, zoom: f
             t.set_pixels_inside_wrap(0);
         });
     }
+    // After the list tags, whose own space above the line it holds and has to outrank.
+    add(TagName::CodeBlockItemTop.name(), &|t| {
+        t.set_pixels_above_lines(li_gap + code_pad)
+    });
 
     // Raise the annotation highlight to the HIGHEST priority so its wash is
     // always visible, even over a span that carries its own opaque background

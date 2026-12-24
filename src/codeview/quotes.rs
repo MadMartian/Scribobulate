@@ -23,12 +23,15 @@ use gtk::{graphene, TextBuffer};
 pub(super) fn visible_extents(
     view: &super::CodePreviewView,
     buffer: &TextBuffer,
-    blockquotes: &[crate::span::QuoteSpan],
+    imp: &super::imp::CodePreviewView,
     vis_start: i32,
     vis_end: i32,
     vtop: f32,
     vbot: f32,
 ) -> Vec<QuoteExtent> {
+    let blockquotes = imp.blockquotes.borrow();
+    let markers = imp.list_markers.borrow();
+    let zoom = imp.gutter_zoom.get();
     // One `QuoteSpan` per blockquote LEVEL (`renderer::end` closes and records at every
     // `TagEnd::BlockQuote`, not only the outermost), so a level's extent spans its intro
     // paragraph, any nested list or quote and its closing paragraph as ONE run, with the
@@ -54,6 +57,15 @@ pub(super) fn visible_extents(
         .filter_map(|&crate::span::QuoteSpan { span, quote }| {
             let (top, bottom) =
                 span_card_y_extent(view, buffer, span, vis_start, vis_end, vtop, vbot);
+            // A quote an item begins with stands clear of the item before it. An item
+            // INSIDE the quote opens its space within the quote.
+            let top = if span.start >= vis_start {
+                top + super::listmarkers::item_gap_above(&markers, span.start, zoom, |m| {
+                    m.quote.depth < quote.depth
+                })
+            } else {
+                top
+            };
             (bottom > top).then_some(QuoteExtent { top, bottom, quote })
         })
         .collect()
