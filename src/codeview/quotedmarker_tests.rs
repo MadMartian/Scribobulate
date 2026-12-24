@@ -547,7 +547,7 @@ fn placement(control: &gtk::Widget) -> String {
 /// where the theme states one, and so has the caption's own rows; a picture is centred.
 ///
 /// Mutation: without `OnTextRow` every case fails, the arrow and the marker being too high;
-/// without the control's height in `first_row_drop` the cases at 40 px do.
+/// without the control's height in `firstrow` the cases at 40 px do.
 #[gtktest::test]
 fn a_sections_marker_and_arrow_are_level_with_its_caption() {
     section_is_level(None);
@@ -695,4 +695,130 @@ fn section_is_level(language: Option<&str>) {
         }
     }
     assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// Texts whose first row stands on a baseline of its own: a script the page's first face does
+/// not draw, a larger or a smaller size, and a picture.
+const ROWS: [&str; 17] = [
+    "H",
+    "H 한국어",
+    "H 日本語",
+    "H हिन्दी",
+    "H اردو نستعلیق",
+    "H ภาษาไทย",
+    "H မြန်မာ",
+    "H བོད་ཡིག",
+    "H ಕನ್ನಡ",
+    "H 😀",
+    "H `code`",
+    "H **हिन्दी** *한국어*",
+    "H <sup>2</sup>",
+    "H <sub>2</sub>",
+    "# H",
+    "### H हिन्दी",
+    "H ![q](missing.png)",
+];
+
+/// How far below the last row of the letter that begins the first item's text its marker is:
+/// the last row of a number, and the middle of any other.
+fn off_its_letter(view: &CodePreviewView, frame: &Frame, is_number: bool) -> Option<i32> {
+    // A heading's letters are in the markers' colour, as a marker on its band is.
+    let is_ink = |p: (u8, u8, u8)| is_marker(p) || (p.0 < 200 && p.1 < 200 && p.2 < 200);
+    let first = view.imp().list_markers.borrow()[0].first_line;
+    let row = view.iter_location(&view.buffer().iter_at_offset(first));
+    let (x, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, row.x(), row.y());
+    let (rows, cols) = (y..y + row.height(), x..x + row.width());
+    let (top, bottom) = ink_rows(frame, rows.clone(), 0..x, is_marker)?;
+    // Down to the letter's end: the next row's marks may reach up to it.
+    let (from, _) = ink_rows(frame, rows.clone(), cols.clone(), is_ink)?;
+    let end = (from..rows.end)
+        .take_while(|&y| ink_rows(frame, y..y + 1, cols.clone(), is_ink).is_some())
+        .last()?;
+    Some(
+        if is_number {
+            bottom
+        } else {
+            (top + bottom) / 2
+        } - end,
+    )
+}
+
+/// A marker stands on the baseline of its item's first row, whatever that row is written in
+/// and however many rows follow it (TDD 2.4a). Read off the `H` that begins each text.
+///
+/// Mutation: with the baseline taken from the page's font, the rows in a script drawn by
+/// another face fail; with the whole line laid out and not its first row, those whose last
+/// word alone is in one do.
+#[gtktest::test]
+fn a_marker_stands_on_its_first_rows_baseline_in_every_script() {
+    let _theme = page(|theme| {
+        theme.heading_colors = [theme.list_marker_color; crate::theme::HEADING_LEVELS];
+    });
+    let tails = [
+        String::new(),
+        " wrap".repeat(40),
+        " मिश्रित".repeat(40),
+        " wrap".repeat(40) + " བོད",
+    ];
+    let mut wrong = String::new();
+    for marker in ["-", "1.", "- [ ]"] {
+        let off = |text: &str| {
+            painted(&format!("{marker} {text}\n"), 1.0, |view, frame| {
+                off_its_letter(view, frame, marker == "1.")
+            })
+        };
+        let plain = off("H").expect("a marker and its text are painted");
+        if marker == "1." && plain.abs() > 1 {
+            wrong += &format!("{marker} H: {plain} px off the baseline\n");
+        }
+        for (text, tail) in ROWS
+            .iter()
+            .flat_map(|text| tails.iter().map(move |tail| (text, tail)))
+        {
+            // A task's text begins a paragraph, where a heading's hashes are only text.
+            if marker == "- [ ]" && text.starts_with('#') {
+                continue;
+            }
+            let got = off(&format!("{text}{tail}"));
+            if got.is_none_or(|got| (got - plain).abs() > 1) {
+                wrong += &format!("{marker} {text}{tail:.10}: {got:?} and not {plain}\n");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// The place found for a marker is found again when a view that is already painted wraps its
+/// text elsewhere: narrowing puts the taller script on a later row, and widening puts it back
+/// on the first.
+///
+/// Mutation: with a place kept whatever it was found for, this fails.
+#[gtktest::test]
+fn a_marker_follows_its_row_when_the_page_is_resized() {
+    let _theme = page(|_| ());
+    let md = format!("1. H{} བོད\n", " wrap".repeat(6));
+    painted(&md, 1.0, |view, _| {
+        let window = view.root().and_downcast::<gtk::Window>().expect("shown");
+        let mut on_first_row = Vec::new();
+        for wide in [700, 200, 700] {
+            window.set_default_size(wide, WINDOW.1);
+            crate::testpump::until(crate::testpump::Clock::Frame, "the page is resized", || {
+                (view.width() - wide).abs() < 60
+            });
+            until_painted(view);
+            let (w, h) = (view.width(), view.height());
+            let frame = Frame {
+                data: framebuffer_of(view, f64::from(w), f64::from(h)),
+                width: w as usize,
+                height: h as usize,
+            };
+            let off = off_its_letter(view, &frame, true).expect("a number and its text");
+            assert!(off.abs() <= 1, "{off} px off the baseline at {wide}");
+            let y_of = |iter: &gtk::TextIter| view.iter_location(iter).y();
+            let (start, mut last) = view.buffer().bounds();
+            last.backward_chars(3);
+            on_first_row.push((y_of(&start) - y_of(&last)).abs() < 9);
+        }
+        assert_eq!(on_first_row, [true, false, true]);
+    });
 }

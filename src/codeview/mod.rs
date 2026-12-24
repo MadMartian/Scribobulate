@@ -51,6 +51,7 @@ mod cardscroll;
 mod chips;
 mod copybutton;
 mod disclosurebands;
+mod firstrow;
 mod geometry;
 mod gutter;
 mod listmarkers;
@@ -228,6 +229,8 @@ mod imp {
         /// the item's first line. Not buffer text (so selection/copy skip them);
         /// painted live in `snapshot_layer(BelowText)` with cache-free `line_yrange`.
         pub(crate) list_markers: RefCell<Vec<crate::renderer::ListMarker>>,
+        /// Where the first rows beside them stand; emptied with them.
+        pub(crate) first_rows: super::firstrow::FirstRows,
         /// The zoom factor the current `list_markers` were laid out at — stored
         /// alongside them so the drawn marker x (`px(depth*28)`) tracks the `li-{depth}`
         /// content margin at any zoom (the content margin scales; the marker must too).
@@ -443,6 +446,7 @@ mod imp {
                 put_back_selection: Cell::new(None),
                 markers: RefCell::new(Vec::new()),
                 list_markers: RefCell::new(Vec::new()),
+                first_rows: Default::default(),
                 gutter_zoom: Cell::new(1.0),
                 image_zoom: Cell::new(1.0),
                 code_block_rects: RefCell::new(Vec::new()),
@@ -1548,6 +1552,7 @@ impl CodePreviewView {
         use gtk::subclass::prelude::*;
         let imp = self.imp();
         imp.list_markers.replace(markers);
+        imp.first_rows.clear();
         imp.gutter_zoom.set(zoom);
         // A new marker set invalidates the old checkbox hit-boxes and any hover
         // identity (indices shift; a checkbox may be gone) — clear both so a stale
