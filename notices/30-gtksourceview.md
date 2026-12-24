@@ -10,7 +10,8 @@ Scribobulate's editor highlights Markdown with a modified copy of GtkSourceView'
   later version. The full text follows.
 - Modified by Scribobulate on 2026-11-23: the patterns that match link text, image
   alternate text and link labels no longer run across brackets, so text before a
-  link on the same line is not highlighted as part of it. The modified file, with
+  link on the same line is not highlighted as part of it. Modified again on
+  2026-12-24: underscores inside a word no longer mark emphasis. The modified file, with
   its changes marked, is `data/language-specs/markdown.lang` in Scribobulate's
   source repository, <https://github.com/MadMartian/Scribobulate>.
 
