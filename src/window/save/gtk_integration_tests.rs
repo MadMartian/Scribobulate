@@ -823,6 +823,56 @@ fn save_in_a_close_prompt_writes_the_prompts_own_tab() {
     }
 }
 
+/// **A close prompt names its document as the tab does (TDD 7.4c)**, on every route, though
+/// another tab is in front. Mutation: naming `state(window)` fails on the tab's own `×`.
+#[gtktest::test]
+fn a_close_prompt_names_the_document_it_asks_about() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (window, edited, other) = edited_behind_another("promptname", dir.path());
+        let untitled = crate::window::create_tab_in_window(&window, "", None, false, true)
+            .and_then(winstate::tab_by_id)
+            .expect("tab");
+        untitled.editor_buf.set_text("typed\n");
+        let asked = || {
+            modal_transients_of(&window)
+                .into_iter()
+                .find_map(|w| w.downcast::<gtk::MessageDialog>().ok())
+                .and_then(|d| d.text())
+                .expect("a prompt is up")
+                .to_string()
+        };
+        for (tab, name) in [(&edited, "first.md"), (&untitled, "Untitled")] {
+            crate::window::tabs::close_specific_tab(&window, Rc::clone(tab));
+            assert_eq!(
+                asked(),
+                format!("Save changes to “{name}” before closing this tab?")
+            );
+            answer_prompt(&window, gtk::ResponseType::Cancel);
+        }
+        crate::window::tabs::close_other_tabs(&window, Rc::clone(&other));
+        let question = |name| format!("Save changes to “{name}” before closing this tab?");
+        assert_eq!(asked(), question("Untitled"));
+        answer_prompt(&window, gtk::ResponseType::Reject);
+        assert_eq!(asked(), question("first.md"));
+        answer_prompt(&window, gtk::ResponseType::Cancel);
+        window.close();
+        assert_eq!(asked(), "Save changes to “first.md” before closing?");
+        answer_prompt(&window, gtk::ResponseType::Cancel);
+
+        // A name is one word however long: whole, it put Save off the screen.
+        edited.path.replace(Some(dir.path().join("n".repeat(200))));
+        window.close();
+        let shown = format!("{}…", "n".repeat(47));
+        assert_eq!(
+            asked(),
+            format!("Save changes to “{shown}” before closing?")
+        );
+        answer_prompt(&window, gtk::ResponseType::Cancel);
+    });
+}
+
 /// Two saved documents in one window: `first`, with `after` typed over it, and `second`,
 /// in front and unedited.
 fn edited_behind_another(

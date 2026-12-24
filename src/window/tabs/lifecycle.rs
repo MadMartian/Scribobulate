@@ -483,7 +483,7 @@ pub(super) fn confirm_close_tab(window: &ApplicationWindow, tab: Rc<TabState>) {
     confirm_dialog(
         window,
         gtk::MessageType::Question,
-        "Save changes before closing this tab?",
+        &close_question(&tab, "closing this tab"),
         "If you don't save, your changes will be lost.",
         &[
             ("Cancel", gtk::ResponseType::Cancel),
@@ -637,7 +637,7 @@ fn close_other_dirty_tabs(
     confirm_dialog(
         window,
         gtk::MessageType::Question,
-        "Save changes before closing this tab?",
+        &close_question(&tab, "closing this tab"),
         "If you don't save, your changes will be lost.",
         &[
             ("Cancel", gtk::ResponseType::Cancel),

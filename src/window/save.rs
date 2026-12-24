@@ -764,6 +764,18 @@ pub(super) fn save_and_then(
         save_as_tab(window, Rc::clone(tab), after);
     }
 }
+/// How much of a document's name a close prompt shows. Its question wraps only between words,
+/// so a longer name without spaces would push the buttons off the screen.
+const CLOSE_QUESTION_NAME_CHARS: usize = 48;
+
+/// The question a close prompt asks about `tab`, naming it as its tab does: another tab can
+/// be the one in front (TDD 7.4c).
+pub(super) fn close_question(tab: &TabState, act: &str) -> String {
+    let name = super::tabs::tab_display_name(tab);
+    let name = super::tabs::ellipsize(&name, CLOSE_QUESTION_NAME_CHARS);
+    format!("Save changes to “{name}” before {act}?")
+}
+
 /// One window's close, from its first question to its last (TDD 7.4, 7.4b).
 struct CloseSweep {
     /// Set right before the final `close()`, so the close-request handler lets that second
@@ -833,7 +845,7 @@ fn confirm_next_tab(window: &ApplicationWindow, sweep: Rc<CloseSweep>) {
     confirm_dialog(
         window,
         gtk::MessageType::Question,
-        "Save changes before closing?",
+        &close_question(&tab, "closing"),
         "If you don't save, your changes will be lost.",
         // Order: Cancel (left), Discard, Save (right / default).
         &[

@@ -1275,6 +1275,12 @@
 - **When** they type in any document that is closing
 - **Then** that text is asked about before its tab or window closes
 
+### 7.4c A close prompt names the document it asks about
+- **Given** a document with unsaved changes, in front or not
+- **When** closing its tab, the other tabs, its window or the application asks about those changes
+- **Then** the question names the document as its tab does, "Untitled" included
+- **And** a very long name is cut short, so the prompt's buttons stay on the screen
+
 ### 7.5 Reading position survives a mode switch; split panes are line-accurately synced
 - **Given** the user has scrolled partway through a document in one view mode
 - **When** they switch to another mode (preview, edit, or side-by-side)
