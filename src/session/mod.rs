@@ -80,6 +80,43 @@ thread_local! {
     /// prevent. (Worst case under the current design is bounded: a stale phantom
     /// window restored next launch, never lost edits.)
     static FROZEN: Cell<bool> = const { Cell::new(false) };
+
+    /// Set in a process started because the running instance did not answer (TDD 8.7) —
+    /// see [`leave_to_running_instance`].
+    static HELD_ELSEWHERE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Leave the saved session to the running instance, which holds its windows and may only be
+/// frozen: from here on this process does not start from it ([`is_held_elsewhere`]) and
+/// [`save`] writes nothing. Otherwise closing this process's one window would replace every
+/// window of the other's. Not undone by thawing [`FROZEN`], and [`amend`] still works.
+#[cfg(any(target_os = "linux", windows, test))]
+pub(crate) fn leave_to_running_instance() {
+    HELD_ELSEWHERE.with(|h| h.set(true));
+}
+
+/// Whether another instance holds the saved session — see [`leave_to_running_instance`].
+pub(crate) fn is_held_elsewhere() -> bool {
+    HELD_ELSEWHERE.with(|h| h.get())
+}
+
+/// Undoes [`leave_to_running_instance`], which production never does, when a test ends.
+#[cfg(test)]
+pub(crate) struct HeldElsewhereGuard;
+
+#[cfg(test)]
+impl HeldElsewhereGuard {
+    pub(crate) fn set() -> Self {
+        leave_to_running_instance();
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for HeldElsewhereGuard {
+    fn drop(&mut self) {
+        HELD_ELSEWHERE.with(|h| h.set(false));
+    }
 }
 
 /// Freeze (`true`) or thaw (`false`) session persistence — see [`FROZEN`].
@@ -184,6 +221,10 @@ pub(crate) fn save(session: &Session) {
     // Suppressed during a coordinated quit's window-close sequence so the upfront
     // full-session snapshot is not overwritten by a shrinking set (see [`FROZEN`]).
     if FROZEN.with(|f| f.get()) {
+        return;
+    }
+    if is_held_elsewhere() {
+        log::info!("session not saved: another instance holds it");
         return;
     }
     write(session);
@@ -393,6 +434,30 @@ mod tests {
                 "save() should create <state>/scribobulate/session.toml"
             );
             assert_eq!(load(), s);
+        });
+    }
+
+    /// TDD 8.7: a process started beside a frozen instance leaves that one's windows saved.
+    #[test]
+    fn a_session_another_instance_holds_is_never_saved_over() {
+        let dir = tempfile::tempdir().unwrap();
+        with_state_home(dir.path(), || {
+            let theirs = sample_session();
+            save(&theirs);
+            let held = super::HeldElsewhereGuard::set();
+            save(&Session::default());
+            super::set_frozen(true);
+            super::set_frozen(false);
+            save(&Session::default());
+            assert_eq!(load(), theirs, "thawing does not take the session over");
+
+            super::amend(|session| session.spell_check = !theirs.spell_check);
+            assert_eq!(load().spell_check, !theirs.spell_check);
+            assert_eq!(load().windows, theirs.windows);
+
+            drop(held);
+            save(&Session::default());
+            assert_eq!(load(), Session::default());
         });
     }
 

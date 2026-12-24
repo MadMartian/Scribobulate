@@ -67,7 +67,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [C](#c-a-file-opened-while-the-running-copy-is-frozen-may-be-lost) | Linux | Production | When the running copy does not answer, a file opened from the file manager is probably lost after about 25 seconds instead of opening in a window of its own. Read in the GLib source, not tried | Medium |
 | [D](#d-entering-edit-from-a-scrolled-preview-leaves-the-caret-at-the-top) | Any | Production | After scrolling in Preview and switching to Edit, the editor shows the right place but the caret stays on line 1, off screen, so typing goes in there and Page Down jumps back towards the top | Medium |
 | [H](#h-a-reload-in-split-near-the-end-of-a-document-moves-the-preview-back) | Any | Production | In Split near the end of a document, a reload moves the preview back by about a section | Low |
 | [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back can, rarely, return to a different section. Seen only on a busy machine | Low |
@@ -761,18 +760,6 @@ outside presses ourselves (more code, loses the popover's grab).
 **Not yet checked**: Linux and Windows.
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
-
-## C. A file opened while the running copy is frozen may be lost
-
-**Severity**: Medium (the file itself is untouched, but nothing opens and nothing is said; it needs a
-frozen copy to happen at all).
-
-**Inferred, not reproduced** (2026-12-24): GLib hands the file to the running instance over the session
-bus and gives up after its default 25 s call timeout. On Windows the same loss was measured and fixed: an
-unanswered hand-over opens the file in a process of its own (`src/platform/win32/handoff.rs`, TDD 8.7).
-
-**Next**: suspend a running copy on a private display and bus, open a second file, and see whether it is
-lost. If it is, give Linux the Windows fallback. macOS hands files over by another route; not checked.
 
 ## D. Entering Edit from a scrolled Preview leaves the caret at the top
 

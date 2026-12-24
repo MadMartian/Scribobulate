@@ -10,6 +10,8 @@ mod application;
 mod argglob;
 pub(crate) mod coldstart;
 mod commands;
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) mod handoff;
 mod menubar;
 mod mnemonics;
 mod open;

@@ -79,6 +79,7 @@ src/annotations_view.rs
 src/app/argglob.rs
 src/app/coldstart.rs
 src/app/commands.rs
+src/app/handoff.rs
 src/app/mnemonics.rs
 src/app/mod.rs
 src/app/openselection.rs
@@ -184,6 +185,7 @@ src/palette/mod.rs
 src/palette/suggestion.rs
 src/pangospan.rs
 src/platform/linux/automount.rs
+src/platform/linux/handoff.rs
 src/platform/linux/process.rs
 src/platform/mod.rs
 src/platform/tooltipinput.rs
