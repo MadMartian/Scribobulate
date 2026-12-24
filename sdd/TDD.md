@@ -1207,6 +1207,9 @@
 - **And given** side-by-side split with a document of uneven block heights (headings/code/tables mixed with prose)
 - **When** the user scrolls either pane
 - **Then** the other follows so the **same document position** stays aligned across both panes (the heading/line at the top of one is at the top of the other) — **line-accurate**, not merely the same 0–1 fraction, which drifts when a source line renders taller than the next; typing (which re-renders the preview) neither breaks the alignment nor blanks the preview
+- **And given** any edit made there, with the caret on screen or scrolled out of view
+- **When** the preview has re-rendered
+- **Then** it shows the place the editor shows, and stays there; it never comes to rest at the end of the document
 - **And** in edit/split the outline highlights the heading at the **caret** (the working position), tracked live as the caret moves
 - **And given** a mode switch or an explicit Reload rebuilds the preview
 - **Then** the rebuilt preview is never scrolled sideways — its content starts at the pane's left padding with no horizontal scrollbar, on every rebuild and not merely on most of them

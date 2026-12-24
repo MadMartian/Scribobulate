@@ -475,6 +475,37 @@ pub(super) fn rerender_split_preview_driven_by_editor(window: &ApplicationWindow
     }
     super::reloadplace::note_following(&st);
     queue_scroll_sync(window);
+    sync_once_measured(st.id, &preview_sw);
+}
+
+/// Project the editor onto a just refilled preview once more, when GTK has measured all of
+/// its lines.
+///
+/// The first projection after a refill can run before GTK has measured one new line: the
+/// tick is a frame-clock callback, and a frame already due (the editor is still animating
+/// to its caret) runs before GTK's validation idle. The range is then still the old page's,
+/// every new line reads as lying below all of it, and the write is clamped to the END.
+/// `pv_last` records that place. When the edit left the page as tall as it was (one
+/// letter), GTK reports exactly the same value and range after measuring, so
+/// [`note_adj_change`] drops the report as an echo and the preview stays at the end.
+/// MEASURED (GTK 4.6.9 and 4.22.5): a target line at y 16304 clamped to 15724, then a report
+/// of `(15724, 16336)` against a `pv_last` of `(15724, 16336)`.
+///
+/// So the last projection does not depend on a report. It stands down if the reader has
+/// since taken the preview: that would move the editor.
+fn sync_once_measured(tab: crate::winstate::TabId, preview_sw: &gtk::ScrolledWindow) {
+    let Some(view) = preview_sw.child().and_downcast::<gtk::TextView>() else {
+        return;
+    };
+    crate::farscroll::after_line_heights_validated(&view, move |view| {
+        let Some(window) = host_window(view) else {
+            return;
+        };
+        let leads = |st: &TabState| st.id == tab && st.scroll.driver.get() == ScrollDriver::Editor;
+        if state(&window).is_some_and(|st| leads(&st)) {
+            queue_scroll_sync(&window);
+        }
+    });
 }
 
 /// Blank-overlay heal: after the first content-bearing re-render since a fresh preview mount,
@@ -1139,6 +1170,69 @@ mod gtk_integration_tests {
         }
 
         assert_no_accumulation(&geometry, start, &seen, "preview↔edit");
+    }
+
+    /// TDD 7.5 — an edit in Side by Side leaves the preview at the place being edited, even
+    /// when the first projection after the re-render beats GTK's measuring of the new page.
+    ///
+    /// Two things the app does by timing are done here by hand. The projection runs in the
+    /// same turn as the re-render, in place of its tick: in the app that is a frame already
+    /// due while the editor animates to its caret. And the preview's own reports are ignored
+    /// (the `guard`) until the next projection: in the app GTK reports exactly the value and
+    /// range the bad projection recorded, and the de-dup drops it. On this short fixture it
+    /// reports others on the way, so without that half the test could not fail.
+    #[gtktest::test]
+    fn an_edit_whose_first_projection_beats_the_measuring_still_shows_the_edited_place() {
+        const LIMIT: std::time::Duration = std::time::Duration::from_millis(8000);
+        const QUIET: std::time::Duration = std::time::Duration::from_millis(300);
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (window, st) = windowed("com.extollit.scribobulate.integrationtest.editjump");
+        crate::window::change_action_state(&window, "view-mode", &"split".to_variant());
+        settle(&st, "the split's editor");
+        let editor = st.split.editor_scroller().vadjustment();
+        crate::saferizer::scrollpos::jump(&editor, editor.upper() * 0.3);
+        let preview = st
+            .split
+            .preview_scroller()
+            .expect("the preview")
+            .vadjustment();
+        let page = preview.page_size();
+        let end = preview.upper() - page;
+        crate::testpump::until_for(
+            crate::testpump::Clock::Frame,
+            LIMIT,
+            "the preview to follow the editor to mid-document",
+            || preview.value() > page && preview.value() < end - page,
+        );
+        let settled = |what: &str| {
+            let seen =
+                crate::testpump::until_stable(crate::testpump::Clock::Frame, LIMIT, QUIET, || {
+                    Some(preview.value() as i64)
+                });
+            assert!(seen.converged, "{what}: the preview never settled");
+            preview.value()
+        };
+        let before = settled("before the edit");
+
+        // As long as the text it replaces, so the editor's top stays the same position.
+        let text = st.editor_text().replacen("Some prose", "Some prosy", 1);
+        rerender_split_preview_driven_by_editor(&window, &text);
+        if let Some(tick) = st.scroll.tick.take() {
+            tick.remove();
+        }
+        project_scroll(&window);
+        assert_eq!(
+            preview.value(),
+            end,
+            "precondition: the projection ran on the old page's range and was clamped to its end"
+        );
+        st.scroll.guard.set(true);
+
+        let after = settled("after the edit");
+        assert_eq!(
+            after, before,
+            "the preview left the place being edited (its end is {end})"
+        );
     }
 
     /// TDD 2.26h — a disclosure toggle's sync hold belongs to the TAB it was taken on.
