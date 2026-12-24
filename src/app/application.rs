@@ -1,7 +1,7 @@
 //! `ScribobulateApplication`: `gtk::Application` with the `local_command_line` vfunc
 //! overridden, so the command line GLib actually parses is shaped by
-//! [`super::shape_argv`] on every platform (TDD 8.8, 8.5, 8.9). Windows overrides one more
-//! (last section).
+//! [`super::shape_argv`] on every platform (TDD 8.8, 8.5, 8.9). Windows overrides two more:
+//! `add_platform_data` (last section) and `handle_local_options` (`platform::win32::handoff`).
 //!
 //! # Why the argv handed to `run_with_args` is not enough
 //!
@@ -75,7 +75,17 @@ mod imp {
     }
 
     impl ObjectImpl for ScribobulateApplication {}
-    impl ApplicationImpl for ScribobulateApplication {}
+    impl ApplicationImpl for ScribobulateApplication {
+        /// GLib calls this once the switches are parsed and before it registers.
+        #[cfg(windows)]
+        fn handle_local_options(
+            &self,
+            options: &glib::VariantDict,
+        ) -> std::ops::ControlFlow<glib::ExitCode> {
+            crate::platform::win32::handoff::register(gtk::prelude::Cast::upcast_ref(&*self.obj()));
+            self.parent_handle_local_options(options)
+        }
+    }
     impl GtkApplicationImpl for ScribobulateApplication {}
 
     /// `GApplicationClass::local_command_line`: shape `*arguments`, then chain.

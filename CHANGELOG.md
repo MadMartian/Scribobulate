@@ -61,6 +61,10 @@ on opening a window is fixed.
 
 - **A file opened from Explorer** while Scribobulate is running brings its window to the
   front, also when it was minimized. It used to stay behind Explorer.
+- **Starting the app about three seconds after closing it** no longer makes the next file you
+  open start a second copy.
+- **A file opened while the running copy is frozen** opens in a copy of its own after about
+  25 seconds, instead of being lost.
 
 ### macOS and Windows
 

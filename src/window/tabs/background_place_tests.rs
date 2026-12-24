@@ -4,7 +4,7 @@
 
 use super::super::*;
 use crate::saferizer::viewport::ViewportTopIter;
-use crate::testpump::{drain_for, until, Clock};
+use crate::testpump::{drain_for, until, until_started_then_stable, Clock};
 use std::time::Duration;
 
 fn document() -> String {
@@ -30,7 +30,39 @@ struct Tabs {
 
 fn show(tab: &Rc<TabState>) {
     tab.chrome().tabs.focus_page(&tab.content_box);
-    drain_for(Clock::Frame, Duration::from_millis(400));
+    until(Clock::Frame, "the tab to show", || {
+        tab.content_box.is_mapped()
+    });
+    // The place is put back in steps while the page is measured, so both must hold still.
+    until_started_then_stable(
+        Clock::Frame,
+        "the shown page to be laid out",
+        Duration::from_secs(30),
+        || {
+            panes(tab)
+                .iter()
+                .all(|sw| sw.vadjustment().page_size() > 1.0)
+        },
+        Duration::from_millis(400),
+        || {
+            panes(tab)
+                .iter()
+                .map(|sw| (sw.vadjustment().upper(), sw.vadjustment().value()))
+                .collect::<Vec<_>>()
+        },
+    );
+}
+
+/// The panes of `tab` on screen.
+fn panes(tab: &TabState) -> Vec<gtk::ScrolledWindow> {
+    [
+        Some(tab.split.editor_scroller()),
+        tab.split.preview_scroller(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|sw| sw.is_mapped())
+    .collect()
 }
 
 fn preview(tab: &TabState) -> crate::codeview::CodePreviewView {
@@ -51,7 +83,19 @@ fn editor_top(tab: &TabState) -> i32 {
 
 /// Drag `sw`'s scrollbar to `share` of the way down: the signal a drag emits, which is
 /// what tells the preview that the reader, and not the app, moved it.
+///
+/// Waits for the whole page to be measured first: a share of a page still growing is a
+/// place further up than the test asked for.
 fn drag_to(sw: &gtk::ScrolledWindow, share: f64) {
+    let adj = sw.vadjustment();
+    until_started_then_stable(
+        Clock::Frame,
+        "the page to be measured",
+        Duration::from_secs(30),
+        || adj.page_size() > 1.0 && adj.upper() > 4.0 * adj.page_size(),
+        Duration::from_millis(400),
+        || adj.upper(),
+    );
     let bar: gtk::Range = sw
         .vscrollbar()
         .first_child()
