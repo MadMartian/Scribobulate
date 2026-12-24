@@ -363,3 +363,59 @@ fn a_scroll_that_misses_the_new_page_still_scrolls_it() {
     );
     window.close();
 }
+
+/// Page Down in the pane, which hears of the key before GTK's binding acts on it.
+fn page_down(st: &TabState, mode: &str) {
+    for c in pane(st, mode).observe_controllers().iter::<glib::Object>() {
+        if let Some(keys) = c.ok().and_downcast::<gtk::EventControllerKey>() {
+            let none = gdk::ModifierType::empty();
+            let _: bool = keys.emit_by_name(
+                "key-pressed",
+                &[&gdk::ffi::GDK_KEY_Page_Down.unsigned_abs(), &0u32, &none],
+            );
+        }
+    }
+    let (step, count) = (gtk::MovementStep::Pages, 1i32);
+    view(st, mode).emit_by_name::<()>("move-cursor", &[&step, &count, &false]);
+}
+
+/// The caret at the top of what the pane shows, as a reader has it who clicked there.
+fn caret_in_view(st: &TabState, mode: &str) {
+    let view = view(st, mode);
+    let at = view.iter_at_location(20, view.visible_rect().y() + 100);
+    view.buffer().place_cursor(&at.expect("text in view"));
+    settle(st, mode);
+}
+
+#[gtktest::test]
+fn page_down_while_a_reload_is_measured_goes_on_from_the_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let _motion = crate::testmotion::AnimatedScrolls::pin();
+    for mode in ["edit", "split", "preview"] {
+        for (when, presses) in [("coming", 1), ("shown", 1), ("shown", 3)] {
+            let (window, st, _) = open(&format!("page{when}{presses}"), mode);
+            caret_in_view(&st, mode);
+            let place = value(&st, mode);
+            reload(&window);
+            if when == "shown" {
+                until_back(&st, mode);
+            }
+            for _ in 0..presses {
+                assert!(
+                    crate::preview::is_place_being_measured(&view(&st, mode)),
+                    "precondition: {mode}: GTK is still measuring"
+                );
+                page_down(&st, mode);
+                glib::MainContext::default().iteration(true);
+            }
+            settle(&st, mode);
+            let page = pane(&st, mode).vadjustment().page_increment();
+            let (now, due) = (value(&st, mode), place + f64::from(presses) * page);
+            assert!(
+                (now - due).abs() < 4.0,
+                "{mode}, {when}: the place was {place}, due at {due} after {presses}, now {now}"
+            );
+            window.close();
+        }
+    }
+}

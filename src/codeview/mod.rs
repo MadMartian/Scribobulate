@@ -877,6 +877,7 @@ impl CodePreviewView {
 
     pub(crate) fn new() -> Self {
         let obj: Self = glib::Object::new();
+        crate::preview::wire_keys_during_restore(&obj);
         // Ctrl+Home / Ctrl+End. Read-only does not exempt this view: GTK's
         // buffer-ends key bindings are on GtkTextView, not on editability, and a
         // rendered document is exactly the kind that is still being laid out when

@@ -370,7 +370,7 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
         }
     );
 
-    // A wheel turn, or a press that may start a drag of the scrollbar, on a pane that a
+    // A wheel turn, a key, or a press that may start a drag of the scrollbar, on a pane that a
     // reload has not brought back to the reader's place yet moves it from nowhere they
     // know: that must not end the hold which brings it back.
     let on_scroll_input = glib::clone!(
@@ -406,7 +406,7 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     let click = gtk::GestureClick::new();
     click.set_button(0); // any button
     click.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let f = on_scroll_input;
+    let f = on_scroll_input.clone();
     click.connect_pressed(move |_, _, _, _| f());
     pane.add_controller(click);
 
@@ -415,7 +415,7 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     // then pulled straight back (TDD 3.2b).
     let key = gtk::EventControllerKey::new();
     key.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let f = on_input.clone();
+    let f = on_scroll_input;
     let modifier = set_driver.clone();
     key.connect_key_pressed(move |key, _, _, _| {
         // Ctrl alone scrolls nothing, and is held down through a burst of zooms, each of

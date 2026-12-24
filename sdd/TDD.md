@@ -839,7 +839,7 @@
 
 ### 3.2e The reader's own scroll around a reload is kept
 - **Given** a long document in Edit, Preview or Side by Side, scrolled to some place, which reloads because its file changed, once or several times in quick succession
-- **When** the reader turns the wheel, before, during or after the reload
+- **When** the reader turns the wheel or presses Page Down, Page Up or an arrow key, before, during or after the reload
 - **Then** the page ends at the place they were at, moved on by their scroll: the reload neither undoes the scroll nor loses the place
 
 ### 3.3 Rapid successive external edits

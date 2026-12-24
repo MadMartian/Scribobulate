@@ -213,6 +213,7 @@ pub(crate) fn build_tab_editor(md: &str) -> (sourceview::Buffer, sourceview::Vie
     // Ctrl+Home / Ctrl+End aim past the part of the document GTK has laid out, so
     // they need re-issuing once it has (GTK4Rs/AP-260). Wired here because this is the
     // one place every editor view is built.
+    crate::preview::wire_keys_during_restore(&sv_view);
     crate::farscroll::wire_buffer_ends_scroll(sv_view.upcast_ref());
 
     // A keystroke the application binds, whose command declined it, stops at the pane

@@ -415,6 +415,11 @@ impl ReaderPlace {
         }
     }
 
+    /// Whether the text has not been rebuilt between the two.
+    pub(crate) fn same_render(self, other: Self) -> bool {
+        self.generation == other.generation
+    }
+
     /// Whether the reader is still where they were when this was taken: a deferred
     /// scroll that captured it may still run.
     pub(crate) fn still_holds(self, view: &gtk::TextView) -> bool {
