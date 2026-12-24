@@ -542,6 +542,9 @@ mod imp {
             // queue_resizes; re-issuing every frame would thrash. Only on a real change.
             if content > 0 && content != self.last_content_width.get() {
                 self.last_content_width.set(content);
+                // Before the chain-up, which wraps the text: a word a paragraph could not
+                // break at the last width may need breaking at this one, or no longer.
+                crate::tags::fit_to_pane(&view.buffer().tag_table(), width);
                 let bound = content - ANCHORED_LINE_END_SLACK;
                 for (w, inset) in self.width_bounded.borrow().iter() {
                     let target = (bound - inset).max(1);

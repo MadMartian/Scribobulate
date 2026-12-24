@@ -44,17 +44,39 @@ fn tag_ranges(buf: &gtk::TextBuffer, name: &str) -> Vec<(i32, i32)> {
     out
 }
 
+/// Every paragraph switched to character wrapping, as its first character's offset and the
+/// tag's name, which states the pane width the paragraph needs.
+fn wrap_marks(buf: &gtk::TextBuffer) -> Vec<(i32, String)> {
+    let marks = |offset| {
+        let tags = buf.iter_at_offset(offset).tags().into_iter();
+        tags.filter_map(|t| t.name())
+            .filter(|n| crate::tags::is_wrap_char(n))
+            .map(move |n| (offset, n.to_string()))
+    };
+    (0..buf.char_count()).flat_map(marks).collect()
+}
+
 /// One tag's ranges, as the SPLICE produced them and as a fresh full render of the
 /// same fold state produces them. Named rather than a bare tuple so the two are never
 /// read in the wrong order — the spliced side is the subject and the fresh side is the
 /// oracle, and a transposed comparison would still be an equality that passes.
-struct BothWays {
-    spliced: Vec<(i32, i32)>,
-    fresh: Vec<(i32, i32)>,
+struct BothWays<T = Vec<(i32, i32)>> {
+    spliced: T,
+    fresh: T,
 }
 
 /// Splice `md` from `before` to `after` and report `name`'s ranges either way.
 fn ranges_both_ways(md: &str, before: &FoldState, after: &FoldState, name: &str) -> BothWays {
+    read_both_ways(md, before, after, |buf| tag_ranges(buf, name))
+}
+
+/// Splice `md` from `before` to `after` and report what `read` finds either way.
+fn read_both_ways<T>(
+    md: &str,
+    before: &FoldState,
+    after: &FoldState,
+    read: impl Fn(&gtk::TextBuffer) -> T,
+) -> BothWays<T> {
     let starting = crate::preview::build::build_render_products_with_theme(
         None,
         md,
@@ -97,8 +119,8 @@ fn ranges_both_ways(md: &str, before: &FoldState, after: &FoldState, name: &str)
         after,
     );
     BothWays {
-        spliced: tag_ranges(&starting.buf, name),
-        fresh: tag_ranges(&full.buf, name),
+        spliced: read(&starting.buf),
+        fresh: read(&full.buf),
     }
 }
 
@@ -423,8 +445,8 @@ fn a_highlight_inside_a_body_survives_a_spliced_fold_and_expand() {
 }
 
 /// **A spliced region decides each paragraph's wrap mode the way a full render does**
-/// (TDD 2.2·a11y). Below GTK 4.7 a paragraph holding a run too wide to fit is switched to
-/// character wrapping by the `wrap-char` tag; expanding a block must give its paragraphs
+/// (TDD 2.2·wrap). Below GTK 4.7 a paragraph holding a run too wide to fit is switched to
+/// character wrapping by a `wrap-char` tag naming the width it needs; expanding a block must give its paragraphs
 /// the same answer a fresh render gives them, and a body that gains a long run must flip
 /// from none to some.
 #[gtktest::test]
@@ -441,7 +463,7 @@ fn a_spliced_expand_switches_exactly_the_paragraphs_a_full_render_does() {
         .fold_key();
         let mut opened = FoldState::default();
         opened.toggle(key);
-        ranges_both_ways(&md, &FoldState::default(), &opened, "wrap-char")
+        read_both_ways(&md, &FoldState::default(), &opened, wrap_marks)
     };
 
     let prose = render("an ordinary sentence of short words only");
@@ -452,17 +474,20 @@ fn a_spliced_expand_switches_exactly_the_paragraphs_a_full_render_does() {
         prose.spliced
     );
 
-    let wide = render(&format!("before {} after", "b".repeat(200)));
-    assert_eq!(
-        wide.spliced, wide.fresh,
-        "the splice must mark the paragraph a full render marks"
-    );
-    assert_eq!(
-        !wide.spliced.is_empty(),
-        policy.char_for_wide_runs,
-        "a body gaining a 200-character run flips to Char below GTK 4.7, and from 4.7 \
-         stays untouched (policy {policy:?})"
-    );
+    // One run some pane can hold, and one that no pane can.
+    for length in [60, 2000] {
+        let wide = render(&format!("before {} after", "b".repeat(length)));
+        assert_eq!(
+            wide.spliced, wide.fresh,
+            "the splice must mark the paragraph a full render marks"
+        );
+        assert_eq!(
+            !wide.spliced.is_empty(),
+            policy.char_for_wide_runs,
+            "a body gaining a {length}-character run is marked below GTK 4.7, and from \
+             4.7 stays untouched (policy {policy:?})"
+        );
+    }
 }
 
 /// **Expanding a block whose body holds a paragraph too long for one Pango item cuts it

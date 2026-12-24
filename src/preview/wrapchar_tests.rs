@@ -1,10 +1,10 @@
-//! **The preview wraps prose at spaces and never overflows the pane** (TDD 2.2·a11y),
+//! **The preview wraps prose at spaces and never overflows the pane** (TDD 2.2·wrap),
 //! on whichever GTK this runs on.
 //!
 //! Test-only, and carrying `gtk-integration-tests` for the reason
 //! `preview::altsuppression` gives: laying a paragraph out needs a realized view. Both
 //! paths are asserted, neither is skipped: below GTK 4.7 the paragraph holding the wide
-//! run must carry `wrap-char` and the prose must not; from 4.7 no paragraph carries it
+//! run must carry a `wrap-char` tag and the prose must not; from 4.7 no paragraph carries one
 //! and `WordChar` does the work. The layout assertions are the same on both, which is
 //! the contract: lines end at spaces, and nothing is wider than the pane.
 
@@ -74,16 +74,16 @@ fn prose_breaks_at_spaces_and_a_wide_run_stays_inside_the_pane() {
 
     // Which path this GTK takes, asserted rather than assumed.
     assert_eq!(view.wrap_mode(), policy.mode);
-    let wrap_char = buf
-        .tag_table()
-        .lookup(crate::tags::TagName::WrapChar.name())
-        .expect("the wrap-char tag is registered on every GTK");
     let text = buf.slice(&buf.start_iter(), &buf.end_iter(), true);
     let wide_start = text
         .find(&wide)
         .map(|byte| text[..byte].chars().count() as i32)
         .expect("the wide run is in the buffer");
-    let has_tag = |offset: i32| buf.iter_at_offset(offset).has_tag(&wrap_char);
+    let has_tag = |offset: i32| {
+        let tags = buf.iter_at_offset(offset).tags();
+        let mut names = tags.iter().filter_map(|t| t.name());
+        names.any(|n| crate::tags::is_wrap_char(&n))
+    };
     assert_eq!(
         has_tag(wide_start),
         policy.char_for_wide_runs,
@@ -150,4 +150,118 @@ fn prose_breaks_at_spaces_and_a_wide_run_stays_inside_the_pane() {
             r.x() + r.width()
         );
     }
+}
+
+/// An ordinary word, long enough that a heading holding it cannot be sure of fitting the
+/// narrowest pane.
+const LONG_WORD: &str = "internationalization";
+
+/// Wait for `window`'s preview to be laid out for a window `width` wide, less what a
+/// scrollbar takes.
+fn resize(window: &gtk::Window, view: &CodePreviewView, width: i32) {
+    window.set_default_size(width, 500);
+    until(Clock::Frame, "the preview takes the window's width", || {
+        (width - 40..=width).contains(&view.width())
+    });
+    drain_for(Clock::Frame, Duration::from_millis(100));
+}
+
+/// TDD 2.2·wrap: a paragraph breaks inside words only in a pane too narrow for its longest
+/// word, in any theme and at any zoom, and the answer follows the pane as it is resized both ways.
+///
+/// At 175% because that is where the limit derived from the narrowest pane is shortest: a
+/// heading with one ten-letter word used to break mid-word however wide the window was.
+#[gtktest::test]
+fn a_heading_breaks_inside_a_word_only_where_its_longest_word_cannot_fit() {
+    let mut themes = crate::theme::themes();
+    // A reader's own theme, in a face wider than any the shipped ones name.
+    themes.merge_over_for_test(
+        "[themes.wide]\nfont_family = \"monospace\"\nheading_font = \"monospace\"\n\
+         heading_scale_h1 = 1.8\n",
+    );
+    for id in ["system", "candy", "pixelquest", "wide"] {
+        words_stay_whole_where_they_fit(id, themes.resolve(id));
+    }
+}
+
+fn words_stay_whole_where_they_fit(id: &str, theme: crate::theme::Theme) {
+    const ZOOM: f64 = 1.75;
+    let text = format!(
+        "How every {LONG_WORD} of these headings lines up with the bars that stand beside \
+         them in all of the themes"
+    );
+    let _sheet = crate::window::testkit::ThemeSheet::install(&theme);
+    let _active = crate::theme::activate_for_test(theme);
+    let md = format!("# {text}\n\n## {text}\n\n{text}\n\n- {text}\n\n> {text}\n");
+    let pane = crate::preview::render(
+        None,
+        &md,
+        None,
+        ZOOM,
+        false,
+        &crate::fold::FoldState::default(),
+    );
+    let view = crate::preview::view_of(&pane).expect("the preview tree render() built");
+    // The reader's zoom is a style sheet's font size (`window::zoom`).
+    let zoomed = gtk::CssProvider::new();
+    zoomed.load_from_data(&format!("textview {{ font-size: {ZOOM}em; }}"));
+    #[allow(deprecated)]
+    view.style_context()
+        .add_provider(&zoomed, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    let window = gtk::Window::new();
+    window.set_default_size(900, 500);
+    window.set_child(Some(&pane));
+    window.present();
+    until(Clock::Frame, "the preview is allocated", || {
+        view.width() > 0
+    });
+
+    let buf = view.buffer();
+    // Paragraphs with a break inside a word, after checking none leaves the pane.
+    let broken = || {
+        let width = view.width();
+        let mut broken = 0;
+        for line in 0..buf.line_count() {
+            let start = buf.iter_at_line(line).expect("a line of the buffer");
+            if start.ends_line() {
+                continue;
+            }
+            let starts = display_line_starts(&view, start.offset());
+            assert!(
+                starts.len() >= 2,
+                "precondition: {id} line {line} wraps at {width}px"
+            );
+            let mid_word = |&s: &i32| !buf.iter_at_offset(s - 1).char().is_whitespace();
+            broken += i32::from(starts[1..].iter().any(mid_word));
+            let mut it = start;
+            while !it.ends_line() {
+                let r = view.iter_location(&it);
+                assert!(
+                    it.char().is_whitespace() || r.x() + r.width() <= width,
+                    "{id}: {:?} on line {line} ends at x={} past the {width}px pane",
+                    it.char(),
+                    r.x() + r.width()
+                );
+                it.forward_char();
+            }
+        }
+        broken
+    };
+
+    for width in [900, 700] {
+        resize(&window, &view, width);
+        assert_eq!(
+            broken(),
+            0,
+            "{id}: every word fits a line of a {width}px pane"
+        );
+    }
+    let floor = crate::window::MIN_WINDOW_WIDTH;
+    resize(&window, &view, floor);
+    assert!(
+        broken() >= 1,
+        "precondition: {id}'s first heading's longest word is wider than a {floor}px pane"
+    );
+    resize(&window, &view, 900);
+    assert_eq!(broken(), 0, "{id}: widening the pane mends the words again");
 }

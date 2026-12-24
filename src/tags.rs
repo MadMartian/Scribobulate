@@ -22,7 +22,9 @@
 mod spec;
 mod wrap;
 pub(crate) use spec::{list_indent_px, quote_bar_px, quote_indent_px, quote_text_px};
-pub(crate) use wrap::{longest_unbreakable_run, policy as wrap_policy, run_limit};
+pub(crate) use wrap::{
+    fit_to_pane, is_wrap_char, policy as wrap_policy, run_limit, runs_longer_than, tag_for_need,
+};
 
 use crate::config::config;
 use crate::palette::{to_hex_opaque, CodeRunSurface, Palette};
@@ -54,7 +56,7 @@ const LI_NAMES: [&str; MAX_LIST_DEPTH as usize] = ["li-1", "li-2", "li-3", "li-4
 /// on BOTH sides (unlike a list, which takes only the left), so an uncapped indent
 /// narrows the reading column twice as fast as nesting deepens and would eventually
 /// collapse it to nothing — or, worse, push the preview over-wide and re-arm the
-/// h-scrollbar churn that the no-over-wide invariant exists to prevent (TDD 2.2·a11y,
+/// h-scrollbar churn that the no-over-wide invariant exists to prevent (TDD 2.2·wrap,
 /// GTK4Rs/AP-22/GTK4Rs/AP-23). Past the cap a level renders at the cap's indent, which is what
 /// keeps a pathologically nested document (TDD 1.4b: thousands of levels) merely
 /// unusual-looking rather than broken.
@@ -252,6 +254,8 @@ pub(crate) enum TagName {
     /// Applied over the paragraph's first character only, because GTK reads a
     /// paragraph's wrap mode from the style at its first visible segment. Registered
     /// on every GTK so the vocabulary does not vary by version, applied on none from 4.7.
+    /// This one is for a paragraph no pane is wide enough for; [`wrap`] makes the tags
+    /// that switch with the pane's width.
     WrapChar,
     /// A blockquote's content-margin tag for one nesting `depth`
     /// (1..=[`MAX_QUOTE_DEPTH`]), carrying that depth's FULL indent on both sides.
