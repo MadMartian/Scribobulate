@@ -67,7 +67,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [C](#c-a-pdf-export-drops-most-of-a-very-long-paragraph-without-a-word) | Any | Production | A PDF export of a one-line paragraph of 400 KB holds only its first hundred or so characters, and nothing says so | High |
 
 ## Monitored issues
 
@@ -98,6 +97,7 @@ reused, and run in a series of their own apart from the IDs above.
 | [CLSD-08](#clsd-08-after-an-update-on-macos-the-app-waits-on-a-documents-folder-prompt) | Mac | Upstream | After an update, a restored document under ~/Documents raises macOS's folder-access prompt, and the app waits on it until answered |
 | [CLSD-09](#clsd-09-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Upstream | One paragraph of many differently formatted pieces draws in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s |
 | [CLSD-10](#clsd-10-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it |
+| [CLSD-11](#clsd-11-one-very-long-line-of-links-turns-the-editors-colours-off) | Any | Upstream | GtkSourceView stops highlighting a document when one line takes it over two seconds, for example 200 KB of links on one line; the text is unaffected |
 
 ## CLSD-01. Tables are selection islands
 
@@ -777,15 +777,6 @@ outside presses ourselves (more code, loses the popover's grab).
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
 
-## C. A PDF export drops most of a very long paragraph without a word
-
-**Severity**: High (text is missing from the exported file and nothing says so; only a paragraph of hundreds of
-kilobytes on one source line is affected).
-
-**Measured** (2026-12-24, Linux): a one-line paragraph of 400 KB exports as one page holding about its first 95
-characters, with no error; one of 200 KB exports whole, on 65 pages. **Inferred**: Pango's limit on one line, as in
-CLSD-10, which counts the PDF export among the places not measured. The code is shared; Windows and macOS not tried.
-
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
 **Status**: Closed (no public API at the GTK 4.6 floor makes the layout report a width the
@@ -1084,6 +1075,18 @@ or deletion when that line is past the bound — about a millisecond per keystro
 nothing elsewhere. To settle first: whether the editor's syntax highlighting re-tagging interacts
 with it, and that applying it never enters the undo history.
 
-**Not measured, same limit likely**: a table cell of several hundred thousand characters (a
-label with its own layout), one code-block line that long, and the PDF export, which lays each
-paragraph out in one layout.
+**Not measured, same limit likely**: in the preview, a table cell of several hundred thousand
+characters (a label with its own layout) and one code-block line that long. The PDF export had
+the limit too and no longer does: it cuts long runs as the preview does (TDD 25.27).
+
+## CLSD-11. One very long line of links turns the editor's colours off
+
+**Symptom**: a document with one line of about 200 KB of links, images or `[name]` loses its highlighting in the
+editor, with `Highlighting a single line took too much time` in the log. The text is unaffected.
+
+**Measured** (2026-12-24, Linux, GtkSourceView 5.4.1): the library gives up on a line after two seconds. Each match
+on the line is real, so no bound in our highlighting rules helps; the one rule change that did also took the colour
+off real images.
+
+**Upstream ticket**: none searched for or filed (2026-12-24). The limit is deliberate, so a ticket would ask for a
+faster highlighter.
