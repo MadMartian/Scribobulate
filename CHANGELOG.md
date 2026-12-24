@@ -34,6 +34,11 @@ on opening a window is fixed.
 - **Changing the theme**, or switching the desktop between light and dark, no longer clears
   the highlighted section in the Outline.
 
+### macOS
+
+- **A file opened by another program or a script** while Scribobulate is in front appears at
+  once. It could take up to 15 seconds.
+
 ### Linux
 
 - The `.rpm` carries Scribobulate's own licence text beside the third-party notices.

@@ -1463,6 +1463,11 @@
 - **When** the app starts, or a running instance receives the launch
 - **Then** the pattern opens every file it matches, sorted, in one window; a pattern that matches nothing opens no tab, and the window the launch opens or brings forward says `No files match <pattern>` — a launch naming only such patterns opens the window a launch naming nothing would, and a notice too long for the window shortens in the middle with "…" while the status bar keeps it whole; a file that exists under a name with those characters still opens as itself, and a missing name without them is still a new document
 
+### 8.19 A file asked for while the application is in front opens at once
+- **Given** Scribobulate is the application in front, and idle
+- **When** another program or a script asks the system to open a document in it
+- **Then** the document appears without waiting for any input, focus change or timer
+
 ## 9. Menu bar, toolbar, and actions
 
 ### 9.1 File ▸ New Document opens a tab in the current window

@@ -200,7 +200,8 @@ Platform-specific notes that shape the architecture:
   requirement — GEP-39). macOS is the only platform with no transport of its
   own, and `platform/mac/single_instance.rs` substitutes one. macOS also has an
   independent LaunchServices reuse path that is not ours; GTK's Quartz backend
-  routes it into the same `open` handler.
+  routes it into the same `open` handler, from inside the main loop's own wait, so
+  `platform/mac/openwake.rs` ends that wait after each request.
   Reuse is keyed by the application ID, so `--instance NAME` gives a separate,
   reusable copy by giving it its own ID (`com.extollit.scribobulate.<name>`), and
   its own state folder, program name and title suffix with it (`instance.rs`). On

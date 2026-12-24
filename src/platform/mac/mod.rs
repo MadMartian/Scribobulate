@@ -13,6 +13,7 @@ pub(crate) mod fullscreenmenu;
 pub(crate) mod fullscreenreveal;
 pub(crate) mod language;
 pub(crate) mod menubar;
+pub(crate) mod openwake;
 pub(crate) mod pasteboard;
 pub(crate) mod pointercrossing;
 pub(crate) mod process;

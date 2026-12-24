@@ -106,6 +106,11 @@ pub(crate) fn setup_app(app: &Application) {
     app.connect_startup(on_startup);
     app.connect_activate(on_activate);
     app.connect_open(super::openbatch::on_open);
+    // Ends the main loop's wait after each of the two above. macOS delivers a file to open
+    // from inside that wait, and without this the file appears only at the next input
+    // event. After both handlers, so what they start is there to be run.
+    #[cfg(target_os = "macos")]
+    crate::platform::mac::openwake::install(app);
 }
 
 /// GApplication `startup`: register the bundled icon GResource + CSS, wire the
