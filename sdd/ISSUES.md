@@ -75,7 +75,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [P](#p-a-list-marker-beside-a-collapsible-sections-title-sits-a-little-high) | Any | Production | In a list item that begins with a collapsible section, the bullet sits about 4 px above the title's line, 10 px in the Candy theme at 175% | Low |
 | [Q](#q-in-an-export-a-tasks-second-paragraph-lines-up-under-its-box) | Any | Production | In HTML and PDF exports, the second paragraph of a task item starts under the checkbox, not under the text | Low |
 | [R](#r-at-a-large-zoom-in-the-candy-theme-a-title-can-break-inside-a-word) | Any | Production | In the Candy theme at 175%, a long title breaks inside a word ("w-ith") | Low |
-| [S](#s-a-pdf-export-on-macos-can-log-a-failed-poll) | Mac | Production | A PDF export can log `GLib: poll(2) failed`; the PDFs are correct | Low |
 | [T](#t-typing-in-split-with-the-caret-off-screen-can-send-the-preview-to-the-end) | Any | Production | In Split, typing while the caret is scrolled off screen can send the preview to the end of the document, where it stays until the next edit | Medium |
 
 ## Monitored issues
@@ -106,7 +105,6 @@ reused, and run in a series of their own apart from the IDs above.
 | [CLSD-08](#clsd-08-after-an-update-on-macos-the-app-waits-on-a-documents-folder-prompt) | Mac | Upstream | After an update, a restored document under ~/Documents raises macOS's folder-access prompt, and the app waits on it until answered |
 | [CLSD-09](#clsd-09-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Upstream | One paragraph of many differently formatted pieces draws in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s |
 | [CLSD-10](#clsd-10-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it |
-
 
 ## CLSD-01. Tables are selection islands
 
@@ -830,12 +828,6 @@ Linux check called the markers level without measuring them.
 **Severity**: Low (cosmetic).
 
 **Observed** (2026-12-23 and 2026-12-24, Linux). Not looked into; not tried in other themes or on Windows or macOS.
-
-## S. A PDF export on macOS can log a failed poll
-
-**Severity**: Low (a log line; no effect seen).
-
-**Observed** (2026-12-23, macOS), and present in the log of 1.3.0. Not looked into.
 
 ## T. Typing in Split with the caret off screen can send the preview to the end
 

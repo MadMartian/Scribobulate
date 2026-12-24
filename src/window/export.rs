@@ -146,8 +146,33 @@ fn run_export(window: &ApplicationWindow, st: Rc<TabState>, target: ExportTarget
     );
     match target {
         ExportTarget::Html => export_html(window, st, path),
-        ExportTarget::Pdf => super::export_pdf::export_pdf(window, st, path),
+        ExportTarget::Pdf => start_pdf_export(window, st, path),
     }
+}
+
+/// Start the PDF render on a turn of the main loop of its own, never in the caller's.
+///
+/// The render runs a nested main loop, and the caller is the chooser's response. On
+/// macOS that response arrives in a native callback, inside GDK's poll function; a loop
+/// nested there makes that poll return its internal "still waiting" value (-1), which
+/// GLib logs as `poll(2) failed` with whatever `errno` was left over. One export, one
+/// false error. From a source of its own the loop nests outside the poll.
+///
+/// `HIGH_IDLE`, so a long document still being laid out does not hold it back, and a
+/// wake-up, because a source added inside that native callback does not end the wait.
+fn start_pdf_export(window: &ApplicationWindow, st: Rc<TabState>, path: PathBuf) {
+    let win_weak = window.downgrade();
+    let mut job = Some((st, path));
+    gtk::glib::idle_add_local_full(gtk::glib::Priority::HIGH_IDLE, move || {
+        if let Some((st, path)) = job.take() {
+            match win_weak.upgrade() {
+                Some(window) => super::export_pdf::export_pdf(&window, st, path),
+                None => log::warn!("export to {}: its window is gone", path.display()),
+            }
+        }
+        gtk::glib::ControlFlow::Break
+    });
+    gtk::glib::MainContext::default().wakeup();
 }
 
 fn export_html(window: &ApplicationWindow, st: Rc<TabState>, path: PathBuf) {
@@ -321,6 +346,48 @@ mod device_name_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod pdf_start_tests {
+    use super::run_export;
+    use crate::export::ExportTarget;
+    use crate::winstate::state;
+    use gtk::prelude::*;
+
+    /// **The PDF render never runs inside the chooser's response**, which on macOS is
+    /// inside GDK's poll (see [`super::start_pdf_export`]). `run_export` is what the
+    /// response calls, so nothing may be written when it returns, and the file must
+    /// follow once the loop turns. Mutation: call `export_pdf` directly, and the file
+    /// is already there on return.
+    #[gtktest::test]
+    fn a_pdf_export_starts_after_the_choosers_response_has_returned() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = gtk::Application::new(
+            Some("com.extollit.scribobulate.integrationtest.pdfstart"),
+            gtk::gio::ApplicationFlags::NON_UNIQUE,
+        );
+        app.register(gtk::gio::Cancellable::NONE)
+            .expect("register before building a window");
+        let window = crate::window::new_window(&app, "IT", "# Start\n\ntext\n", None);
+        window.present();
+        let pump = |what: &str, done: &mut dyn FnMut() -> bool| {
+            crate::testpump::until_for(
+                crate::testpump::Clock::Idle,
+                std::time::Duration::from_secs(20),
+                what,
+                done,
+            )
+        };
+        pump("toplevel to map", &mut || window.is_mapped());
+        let st = state(&window).expect("state after new_window");
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("start.pdf");
+
+        run_export(&window, st, ExportTarget::Pdf, path.clone());
+        assert!(!path.exists(), "the render ran inside the response");
+        pump("the exported file", &mut || path.is_file());
     }
 }
 
