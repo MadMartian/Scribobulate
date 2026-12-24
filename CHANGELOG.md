@@ -46,6 +46,8 @@ change size, and long paragraphs export to PDF whole.
   many seconds.
 - **Exported pages and PDFs** line up a list item's later lines and paragraphs with its text,
   and stand ticked and empty boxes level in Candy.
+- **A ticked task's box in a PDF** is a plain ☑ in the colour of the text, the same size as the
+  empty box, and is copied with its task. It was a small colour picture that copying lost.
 - **Copying part of a task list** keeps every checkbox.
 - **Names with underscores**, such as `my_long_name`, are no longer shown as emphasis in the
   editor, and a very long line of them opens in seconds instead of minutes.
