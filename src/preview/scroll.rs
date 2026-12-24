@@ -327,13 +327,13 @@ pub(crate) fn editor_restore_in_flight(view: &TextView) -> Option<i32> {
 /// whole document (seconds on a long one). It then took the reader back from where they had
 /// scrolled to, and a view-mode switch in the meantime handed on the place the restore was
 /// for instead of theirs.
-pub(crate) fn reader_scrolled_editor(view: &TextView) {
-    abandon_far_restore(view);
+pub(crate) fn reader_scrolled_editor(view: &TextView, by: HandScroll) {
     if editor_restore_in_flight(view).is_some() {
         let next = RESTORE_GENERATION.get(view).unwrap_or(0).wrapping_add(1);
         RESTORE_GENERATION.set(view, next);
         RESTORE_IN_FLIGHT.set(view, None);
     }
+    take_over_by_scroll(view, by);
 }
 
 /// Clear [`editor_restore_in_flight`] once the scroll the restore just issued has played
@@ -573,8 +573,12 @@ pub(crate) struct PageTop {
 
 impl PageTop {
     pub(crate) fn of(view: &CodePreviewView) -> Self {
-        let at = view.reading_anchor();
         let top = ViewportTopIter::of(view);
+        let at = if restore_follows_reader(view) {
+            LineAnchor::line_start(top.line())
+        } else {
+            view.reading_anchor()
+        };
         // The page can stand elsewhere than the recorded line while a resize wraps it anew;
         // the character is then all there is to go by.
         let into = if top.line() == at.line() {
@@ -701,8 +705,25 @@ pub(crate) fn abandon_far_restore(view: &impl IsA<TextView>) {
 /// whole page. It outlasts [`FAR_RESTORE_IN_FLIGHT`]: a restore first counts as landed as
 /// soon as the line is at the top, and GTK can still move the page off it and the restore
 /// put it back (MEASURED on GTK 4.6.9: 11662 px, then 1528, then 11662 again).
-const PLACE_BEING_MEASURED: crate::saferizer::qdata_key::QdataKey<Option<(u64, LineAnchor)>> =
+const PLACE_BEING_MEASURED: crate::saferizer::qdata_key::QdataKey<Option<PlaceSought>> =
     crate::saferizer::qdata_key::QdataKey::new("scrib-place-being-measured");
+
+/// See [`PLACE_BEING_MEASURED`].
+#[derive(Clone, Copy, Debug)]
+struct PlaceSought {
+    generation: u64,
+    at: LineAnchor,
+    /// Pixels of the line above the top edge, where the restore goes by them.
+    into: i32,
+    /// Where the reader's caret was: once they move it the place is no longer sought.
+    reader: crate::farscroll::ReaderPlace,
+    /// Whether line and pixels are the whole of it, so that a distance can be added.
+    exact: bool,
+    /// How far the reader has scrolled by hand since the restore began, and the position
+    /// the last such scroll set out from and the distance it asked for, until it is counted.
+    scrolled: f64,
+    scrolling_from: Option<(f64, Option<f64>)>,
+}
 
 /// The line the reader is being put back to on a page GTK is still measuring, unless they
 /// have moved it since. What the viewport shows meanwhile is a step on the way, read
@@ -711,14 +732,149 @@ pub(crate) fn line_being_restored(view: &CodePreviewView) -> Option<i32> {
     PLACE_BEING_MEASURED
         .get(view.upcast_ref::<TextView>())
         .flatten()
-        .filter(|(_, at)| !viewport_was_taken(view.upcast_ref(), *at))
-        .map(|(_, at)| at.line())
+        .filter(|place| !viewport_was_taken(view.upcast_ref(), place.at))
+        .map(|place| place.at.line())
+}
+
+/// Test-only: whether GTK is still measuring the page the newest restore on `view` was
+/// issued for, so that restore can still write.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) fn is_place_being_measured(view: &impl IsA<TextView>) -> bool {
+    PLACE_BEING_MEASURED
+        .get(view.upcast_ref::<TextView>())
+        .flatten()
+        .is_some()
+}
+
+/// The reader's place on a refilled page that does not show it yet, as the line and the
+/// pixels of it above the edge. `None` once it is at the top edge, and when no restore is
+/// under way. Until then the page stands wherever the heights known so far let it, and a
+/// scroll would start from there.
+pub(crate) fn place_still_to_come(view: &impl IsA<TextView>) -> Option<(LineAnchor, i32)> {
+    let view = view.upcast_ref::<TextView>();
+    let place = PLACE_BEING_MEASURED.get(view).flatten()?;
+    if !place.reader.still_holds(view) || viewport_was_taken(view, place.at) {
+        return None;
+    }
+    // Read off the page, not remembered from the restore's last step: GTK can still move
+    // the page off the place.
+    let edge = view.visible_rect().y();
+    let start = LineAnchor::line_start(place.at.line()).iter_in(&view.buffer());
+    let (y, height) = view.line_yrange(&start);
+    let depth = place.into.min(height - 1);
+    let shown = if place.scrolled == 0.0 {
+        let row = view.iter_location(&place.at.iter_in(&view.buffer())).y();
+        ViewportTopIter::of(view).line() == place.at.line()
+            && row <= edge + 1
+            && edge - y >= depth - 1
+    } else {
+        (f64::from(edge - y - depth) - place.scrolled).abs() < 2.0
+    };
+    (height == 0 || !shown).then_some((place.at, place.into))
+}
+
+/// A scroll by the reader's hand.
+#[derive(Clone, Copy)]
+pub(crate) enum HandScroll {
+    /// The wheel or a touchpad, and the distance it asks for, where that is known.
+    Wheel(Option<f64>),
+    Scrollbar,
+}
+
+/// The reader scrolls `view` by hand; called before the scroll is made. Whether the view is
+/// theirs from here on, with no restore under way any more.
+///
+/// It is not while GTK is still measuring the page a restore was issued on (seconds on a
+/// long one). The restore then goes on with the place moved by what the wheel scrolls. Left
+/// to its last steps it would take the reader back, and ended it would lose them the place,
+/// also once that is on screen: the text above has no height yet, and GTK does not keep the
+/// page on its line when it gets one (MEASURED on GTK 4.6.9: from line 804 to line 20).
+///
+/// The scrollbar goes to a place in the document, not on from this one, so from the
+/// reader's place it does end the restore.
+pub(crate) fn take_over_by_scroll(view: &impl IsA<TextView>, by: HandScroll) -> bool {
+    let view = view.upcast_ref::<TextView>();
+    count_early_scroll(view);
+    let Some(place) = PLACE_BEING_MEASURED.get(view).flatten() else {
+        return true;
+    };
+    let sought = place.reader.still_holds(view) && !viewport_was_taken(view, place.at);
+    let goes_on = sought
+        && match by {
+            HandScroll::Wheel(_) if place.exact => true,
+            _ => place_still_to_come(view).is_some(),
+        };
+    if !goes_on {
+        abandon_far_restore(view);
+        return true;
+    }
+    let asked = match by {
+        HandScroll::Wheel(asked) => asked,
+        HandScroll::Scrollbar => None,
+    };
+    if let Some(adj) = view.vadjustment().filter(|_| place.exact) {
+        PLACE_BEING_MEASURED.set(
+            view,
+            Some(PlaceSought {
+                scrolling_from: Some((adj.value(), asked)),
+                ..place
+            }),
+        );
+        // The scroll is made in this event; this runs before anything after it.
+        let weak = view.downgrade();
+        gtk::glib::idle_add_local_full(gtk::glib::Priority::HIGH, move || {
+            if let Some(view) = weak.upgrade() {
+                count_early_scroll(&view);
+            }
+            gtk::glib::ControlFlow::Break
+        });
+    }
+    false
+}
+
+/// Whether the restore under way on `view` is taking the reader's own scroll along
+/// ([`take_over_by_scroll`]), so that ending it would lose their place.
+pub(crate) fn restore_follows_reader(view: &impl IsA<TextView>) -> bool {
+    PLACE_BEING_MEASURED
+        .get(view.upcast_ref::<TextView>())
+        .flatten()
+        .is_some_and(|place| place.scrolled != 0.0 || place.scrolling_from.is_some())
+}
+
+/// Add the scroll [`take_over_by_scroll`] was told of to the place, now that it is made.
+/// Returns the distance the place has been moved by so far.
+fn count_early_scroll(view: &TextView) -> f64 {
+    let Some(mut place) = PLACE_BEING_MEASURED.get(view).flatten() else {
+        return 0.0;
+    };
+    if let (Some((from, asked)), Some(adj)) = (place.scrolling_from.take(), view.vadjustment()) {
+        let moved = adj.value() - from;
+        // While a long document is parsed the page stands at the end of a range far too
+        // short (MEASURED on a 2.6 MB file: at 598 of 598 px for 0.9 s), so nothing moves.
+        let cut_short = |asked: &f64| {
+            let max = adj.upper() - adj.page_size();
+            let at_an_end = adj.value() <= 0.0 || adj.value() >= max - 1.0;
+            at_an_end && moved * asked >= 0.0 && moved.abs() < asked.abs()
+        };
+        place.scrolled += asked.filter(cut_short).unwrap_or(moved);
+        PLACE_BEING_MEASURED.set(view, Some(place));
+    }
+    place.scrolled
 }
 
 /// The page `generation`'s restore was issued on is measured.
 fn note_place_measured(view: &TextView, generation: u64) {
-    if PLACE_BEING_MEASURED.get(view).flatten().map(|(g, _)| g) == Some(generation) {
+    if PLACE_BEING_MEASURED
+        .get(view)
+        .flatten()
+        .map(|p| p.generation)
+        == Some(generation)
+    {
+        let scrolled = count_early_scroll(view) != 0.0;
         PLACE_BEING_MEASURED.set(view, None);
+        if let Some(view) = view.downcast_ref::<CodePreviewView>().filter(|_| scrolled) {
+            view.record_reading_line();
+        }
     }
 }
 
@@ -881,7 +1037,20 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
         .wrapping_add(1);
     FAR_RESTORE_GENERATION.set(view, generation);
     FAR_RESTORE_IN_FLIGHT.set(view, Some(anchor));
-    PLACE_BEING_MEASURED.set(view, Some((generation, anchor)));
+    let pixels = match &into {
+        Within::Pixels(into) => Some(*into),
+        Within::CellRow { .. } => None,
+    };
+    let sought = PlaceSought {
+        generation,
+        at: anchor,
+        into: pixels.filter(|_| target == at.line()).unwrap_or(0),
+        reader: crate::farscroll::ReaderPlace::of(view),
+        exact: pixels.is_some_and(|into| into > 0 || anchor.is_line_start()),
+        scrolled: 0.0,
+        scrolling_from: None,
+    };
+    PLACE_BEING_MEASURED.set(view, Some(sought));
     if let Some(cpv) = view.downcast_ref::<CodePreviewView>() {
         cpv.adopt_programmatic_target(anchor);
     }
@@ -986,16 +1155,23 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
                 true,
             ),
         };
+        let scrolled = count_early_scroll(&view);
+        let value = value + scrolled;
         crate::saferizer::scrollpos::jump(&vadj, value.clamp(0.0, max)); // NON-animating
         let (top, _) = view.line_at_y(ViewportTopIter::top_y_for_value(&view, vadj.value()));
         // Held back at the end of the range, or by the line's own height, is an arrival
         // only once those are real. Text not yet measured counts as no height, so after a
         // refill the range can end short of the target and a deep line can look shallow;
         // stopping there left the page up to 61 px off (TDD 2.26i, macOS).
-        let landed = if measured_step.get() {
-            top.line() == target || vadj.value() >= max
+        let there = if scrolled == 0.0 {
+            top.line() == target
         } else {
-            until == Until::Placed && top.line() == target && depth_fits
+            height > 0 && (vadj.value() - value).abs() < 1.0
+        };
+        let landed = if measured_step.get() {
+            there || vadj.value() >= max
+        } else {
+            until == Until::Placed && there && depth_fits
         };
         #[cfg(all(test, feature = "gtk-integration-tests"))]
         probe_step.last_landed.set(landed);

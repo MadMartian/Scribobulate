@@ -104,6 +104,9 @@ pub(crate) struct ScrollSync {
     /// Whether the reader has used the wheel, a button or a key in either pane since the
     /// place hold began, which tells their scroll from the restore's own writes.
     pub(crate) input_since_hold: Cell<bool>,
+    /// Whether the reader scrolled a pane before the reload had brought it back. The restore
+    /// adds that to the pane's place, so the other pane has to follow when the hold ends.
+    pub(crate) scrolled_early: Cell<bool>,
     /// The last generation issued, to a hold or to a render ([`Self::following_render`])
     /// or to a command ([`Self::navigating`]).
     pub(crate) hold_gen: Cell<u64>,
@@ -196,6 +199,7 @@ impl Default for ScrollSync {
             tops_queued: Cell::new(false),
             following_render: Cell::new(None),
             input_since_hold: Cell::new(false),
+            scrolled_early: Cell::new(false),
             hold_gen: Cell::new(0),
         }
     }

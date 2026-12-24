@@ -364,8 +364,31 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
         }
     );
 
+    // A wheel turn, or a press that may start a drag of the scrollbar, on a pane that a
+    // reload has not brought back to the reader's place yet moves it from nowhere they
+    // know: that must not end the hold which brings it back.
+    let on_scroll_input = glib::clone!(
+        #[weak(rename_to = sw)]
+        pane,
+        #[strong]
+        set_driver,
+        #[strong]
+        on_input,
+        move || {
+            let view = sw.child().and_downcast::<gtk::TextView>();
+            if view.is_some_and(|v| crate::preview::place_still_to_come(&v).is_some()) {
+                set_driver();
+                if let Some(st) = host_window(&sw).and_then(|w| state(&w)) {
+                    st.scroll.scrolled_early.set(true);
+                }
+            } else {
+                on_input();
+            }
+        }
+    );
+
     let scroll_ctrl = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
-    let f = on_input.clone();
+    let f = on_scroll_input.clone();
     scroll_ctrl.connect_scroll(move |_, _, _| {
         f();
         glib::Propagation::Proceed
@@ -377,7 +400,7 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     let click = gtk::GestureClick::new();
     click.set_button(0); // any button
     click.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let f = on_input.clone();
+    let f = on_scroll_input;
     click.connect_pressed(move |_, _, _, _| f());
     pane.add_controller(click);
 
@@ -460,12 +483,19 @@ pub(super) fn wire_persistent_editor_scroll_sync(split: &crate::window::SplitVie
 /// a click in the trough and the wheel over it, and never for a write by the app. The keys
 /// that scroll the editor move its caret, which the restore watches for itself.
 fn stand_restore_down_on_scroll(editor_sw: &gtk::ScrolledWindow) {
+    use crate::preview::HandScroll;
     let stand_down = glib::clone!(
         #[weak]
         editor_sw,
-        move || {
+        move |wheel: Option<(&gtk::EventControllerScroll, f64)>| {
             if let Some(view) = editor_sw.child().and_downcast::<gtk::TextView>() {
-                crate::preview::reader_scrolled_editor(&view);
+                let by = match wheel {
+                    Some((wheel, dy)) => {
+                        HandScroll::Wheel(super::wheelcoalesce::distance_asked(&view, wheel, dy))
+                    }
+                    None => HandScroll::Scrollbar,
+                };
+                crate::preview::reader_scrolled_editor(&view, by);
             }
         }
     );
@@ -473,8 +503,8 @@ fn stand_restore_down_on_scroll(editor_sw: &gtk::ScrolledWindow) {
     // Before the scroller's own handling: the scroll it makes is what this is about.
     wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
     let f = stand_down.clone();
-    wheel.connect_scroll(move |_, _, _| {
-        f();
+    wheel.connect_scroll(move |wheel, _, dy| {
+        f(Some((wheel, dy)));
         glib::Propagation::Proceed
     });
     editor_sw.add_controller(wheel);
@@ -482,7 +512,7 @@ fn stand_restore_down_on_scroll(editor_sw: &gtk::ScrolledWindow) {
     match bar.and_downcast::<gtk::Range>() {
         Some(range) => {
             range.connect_change_value(move |_, _, _| {
-                stand_down();
+                stand_down(None);
                 glib::Propagation::Proceed
             });
         }

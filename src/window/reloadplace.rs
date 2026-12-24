@@ -135,6 +135,7 @@ pub(super) fn restore(st: &TabState, place: SplitPlace, leader: ScrollDriver) {
 pub(super) fn hold(st: &TabState, place: HeldPlace) -> u64 {
     let generation = scrollsync::hold_split_sync(st);
     st.scroll.input_since_hold.set(false);
+    st.scroll.scrolled_early.set(false);
     st.scroll
         .place_hold
         .set(Some(PlaceHold { generation, place }));
@@ -184,6 +185,13 @@ fn release(tab: crate::winstate::TabId, generation: u64) {
         st.scroll.pv_last.set(stand(&sw));
     }
     end(&st);
+    if st.scroll.scrolled_early.replace(false) {
+        if let Some(window) = super::tabs::window_of_content_box(&st.content_box) {
+            if state(&window).is_some_and(|front| front.id == tab) {
+                scrollsync::queue_scroll_sync(&window);
+            }
+        }
+    }
 }
 
 fn end(st: &TabState) {
@@ -196,7 +204,7 @@ fn end(st: &TabState) {
 /// The caller has seen that pane move; no other hold ends this way.
 pub(super) fn yield_to_reader(st: &TabState) {
     if current_hold(st).is_some() && st.scroll.input_since_hold.get() {
-        give_up(st);
+        give_up(st, Some(st.scroll.driver.get()));
     }
 }
 
@@ -204,14 +212,21 @@ pub(super) fn yield_to_reader(st: &TabState) {
 pub(super) fn yield_to_navigation(st: &TabState) {
     let place = current_hold(st).map(|hold| hold.place);
     if matches!(place, Some(HeldPlace::SameText(_))) {
-        give_up(st);
+        give_up(st, None);
     }
 }
 
-fn give_up(st: &TabState) {
+/// `follow` is the pane the reader is scrolling: a restore there that takes their scroll
+/// along goes on, or they would lose their place (`preview::take_over_by_scroll`).
+fn give_up(st: &TabState, follow: Option<ScrollDriver>) {
+    let abandon = |view: &gtk::TextView, pane: ScrollDriver| {
+        if follow != Some(pane) || !crate::preview::restore_follows_reader(view) {
+            crate::preview::abandon_far_restore(view);
+        }
+    };
     if let Some(view) = preview_view(st) {
-        crate::preview::abandon_far_restore(&view);
+        abandon(view.upcast_ref(), ScrollDriver::Preview);
     }
-    crate::preview::abandon_far_restore(&st.editor);
+    abandon(st.editor.upcast_ref(), ScrollDriver::Editor);
     end(st);
 }

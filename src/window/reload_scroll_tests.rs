@@ -1,0 +1,264 @@
+//! TDD 3.2e: a scroll by the reader around a live reload. Once the page is back at their
+//! place a scroll is theirs and nothing undoes it; before that it starts from wherever the
+//! refilled page happens to stand, and must not end the restore that brings them back.
+//!
+//! The notches are given to every scroll controller of the pane, GTK's own among them, so
+//! the pane scrolls as it does for a wheel.
+
+use super::*;
+use crate::testpump::{until, until_stable, Clock};
+use std::time::Duration;
+
+/// Enough text that GTK measures for many turns of the loop after the place is back, in
+/// paragraphs of many rows: over those the editor too stands short of the place at first.
+const SECTIONS: usize = 400;
+
+fn document() -> String {
+    let words = "Some words that wrap. ".repeat(100);
+    (1..=SECTIONS).fold("# Guide\n\n".to_string(), |doc, n| {
+        doc + &format!("## Section {n}\n\n{words}\n\n")
+    })
+}
+
+fn pane(st: &TabState, mode: &str) -> gtk::ScrolledWindow {
+    if mode == "preview" {
+        st.split.preview_scroller().expect("a preview")
+    } else {
+        st.split.editor_scroller()
+    }
+}
+
+fn view(st: &TabState, mode: &str) -> gtk::TextView {
+    pane(st, mode).child().and_downcast().expect("a text view")
+}
+
+fn value(st: &TabState, mode: &str) -> f64 {
+    pane(st, mode).vadjustment().value()
+}
+
+/// One notch of the wheel over the pane.
+fn notch(st: &TabState, mode: &str) {
+    let sw = pane(st, mode);
+    for widget in [view(st, mode).upcast::<gtk::Widget>(), sw.upcast()] {
+        for c in widget.observe_controllers().iter::<glib::Object>() {
+            if let Some(wheel) = c.ok().and_downcast::<gtk::EventControllerScroll>() {
+                let _: bool = wheel.emit_by_name("scroll", &[&0.0f64, &1.0f64]);
+            }
+        }
+    }
+}
+
+/// Until the pane stands still and GTK has measured all of it.
+fn settle(st: &TabState, mode: &str) {
+    until(Clock::Frame, "the page to be measured", || {
+        !crate::preview::is_place_being_measured(&view(st, mode))
+    });
+    let still = until_stable(
+        Clock::Frame,
+        Duration::from_secs(10),
+        Duration::from_millis(400),
+        || {
+            let adj = pane(st, mode).vadjustment();
+            Some((adj.value() as i64, adj.upper() as i64))
+        },
+    );
+    assert!(still.converged, "{mode}: the page never settled");
+}
+
+/// The document open in `mode` and scrolled to its middle, and where that is.
+fn open(id: &str, mode: &str) -> (ApplicationWindow, Rc<TabState>, f64) {
+    let app = crate::window::testkit::test_app_suffixed(&format!("reloadscroll{id}{mode}"));
+    let window = crate::window::new_window(&app, "IT-reloadscroll", &document(), None);
+    window.set_default_size(900, 600);
+    window.present();
+    until(Clock::Frame, "the window to map", || window.is_mapped());
+    window.change_action_state("view-mode", &mode.to_variant());
+    let st = state(&window).expect("a tab");
+    settle(&st, mode);
+    // The notch says that the jump is the reader's.
+    notch(&st, mode);
+    let adj = pane(&st, mode).vadjustment();
+    crate::saferizer::scrollpos::jump(&adj, adj.upper() / 2.0);
+    settle(&st, mode);
+    let at = value(&st, mode);
+    assert!(at > 3000.0, "precondition: {mode}: scrolled, to {at}");
+    (window, st, at)
+}
+
+fn reload(window: &ApplicationWindow) {
+    super::reload::apply_external_reload(window, &format!("{}A last line.\n", document()));
+}
+
+/// Turn the loop until the restore has put the pane back at its place.
+fn until_back(st: &TabState, mode: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while crate::preview::place_still_to_come(&view(st, mode)).is_some() {
+        let adj = pane(st, mode).vadjustment();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{mode}: never back, at {} of {} for {:?}, mapped {}",
+            adj.value(),
+            adj.upper(),
+            crate::preview::place_still_to_come(&view(st, mode)),
+            view(st, mode).is_mapped()
+        );
+        glib::MainContext::default().iteration(true);
+    }
+}
+
+#[gtktest::test]
+fn a_scroll_begun_when_the_place_shows_again_moves_on_from_it() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for mode in ["edit", "split", "preview"] {
+        let (window, st, place) = open("after", mode);
+        reload(&window);
+        until_back(&st, mode);
+        let back = value(&st, mode);
+        assert!(
+            crate::preview::is_place_being_measured(&view(&st, mode)),
+            "precondition: {mode}: GTK is still measuring"
+        );
+        notch(&st, mode);
+        let scrolled = value(&st, mode);
+        assert!(scrolled > back + 10.0, "precondition: {mode}: it scrolled");
+        settle(&st, mode);
+        // Not against `scrolled`: the text above the place had no height yet then.
+        let (now, due) = (value(&st, mode), place + scrolled - back);
+        assert!(
+            (now - due).abs() < 3.0,
+            "{mode}: the place was {place}, due at {due}, now {now}"
+        );
+        window.close();
+    }
+}
+
+#[gtktest::test]
+fn a_scroll_under_way_when_a_reload_arrives_does_not_lose_the_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    // Not in Preview: it paints its new page at the place from the first frame.
+    for mode in ["edit", "split"] {
+        let (window, st, place) = open("during", mode);
+        reload(&window);
+        // Turning for as long as the page stands short of the place. One that lost its
+        // place would not come back, hence the limit.
+        let (mut early, mut low) = (0, place);
+        while early < 200 && crate::preview::is_place_being_measured(&view(&st, mode)) {
+            let at = value(&st, mode);
+            low = low.min(at);
+            // No wheel is over a view that has no size yet.
+            if at < place - 60.0 && view(&st, mode).height() > 0 {
+                notch(&st, mode);
+                early += 1;
+            }
+            glib::MainContext::default().iteration(true);
+        }
+        assert!(
+            early > 0,
+            "precondition: {mode}: a notch before it was back"
+        );
+        settle(&st, mode);
+        let step = crate::window::wheelcoalesce::wheel_step(
+            pane(&st, mode).vadjustment().page_size(),
+            false,
+        );
+        let (now, due) = (value(&st, mode), place + f64::from(early) * step);
+        assert!(
+            (now - due).abs() < 3.0,
+            "{mode}: the place was {place}, due at {due}, now {now}, after {early} notches \
+             from {low} up"
+        );
+        window.close();
+    }
+}
+
+/// A reload of a long document keeps the app busy, and what the reader did meanwhile comes
+/// all at once, before the restore's first step. It still counts, from their place.
+#[gtktest::test]
+fn a_scroll_that_comes_before_the_restore_has_begun_is_added_to_the_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for mode in ["edit", "split"] {
+        let (window, st, place) = open("burst", mode);
+        reload(&window);
+        for _ in 0..3 {
+            notch(&st, mode);
+        }
+        let scrolled = value(&st, mode);
+        assert!(
+            scrolled > place + 100.0,
+            "precondition: {mode}: from {place} to {scrolled}"
+        );
+        settle(&st, mode);
+        let now = value(&st, mode);
+        assert!(
+            (now - scrolled).abs() < 2.0,
+            "{mode}: scrolled from {place} to {scrolled}, now {now}"
+        );
+        window.close();
+    }
+}
+
+/// A page that is not measured yet ends far too soon, and a notch there moves nothing.
+#[gtktest::test]
+fn a_scroll_the_unmeasured_page_has_no_room_for_is_added_to_the_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for mode in ["edit", "split", "preview"] {
+        let (window, st, place) = open("cut", mode);
+        reload(&window);
+        let adj = pane(&st, mode).vadjustment();
+        until(Clock::Frame, "the page to stand at a false end", || {
+            adj.value() < place - 60.0 && adj.value() >= adj.upper() - adj.page_size() - 1.0
+        });
+        let stood = adj.value();
+        for _ in 0..3 {
+            notch(&st, mode);
+        }
+        assert!(
+            (adj.value() - stood).abs() < 1.0,
+            "precondition: {mode}: no room to scroll"
+        );
+        let step = crate::window::wheelcoalesce::wheel_step(adj.page_size(), false);
+        settle(&st, mode);
+        let (now, due) = (value(&st, mode), place + 3.0 * step);
+        assert!(
+            (now - due).abs() < 3.0,
+            "{mode}: the place was {place}, due at {due}, now {now}"
+        );
+        window.close();
+    }
+}
+
+/// A flick on a touchpad coasts on GTK's own ticks, with no input to tell it by.
+#[gtktest::test]
+fn a_page_still_coasting_when_a_reload_arrives_does_not_lose_the_place() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for mode in ["edit", "split", "preview"] {
+        let (window, st, _) = open("coast", mode);
+        let coast = || {
+            let from = value(&st, mode);
+            notch(&st, mode);
+            for c in pane(&st, mode).observe_controllers().iter::<glib::Object>() {
+                if let Some(wheel) = c.ok().and_downcast::<gtk::EventControllerScroll>() {
+                    wheel.emit_by_name::<()>("decelerate", &[&0.0f64, &20.0f64]);
+                }
+            }
+            until(Clock::Frame, "the page to coast", || {
+                value(&st, mode) > from + 150.0
+            });
+            from
+        };
+        let from = coast();
+        settle(&st, mode);
+        let far = value(&st, mode) - from;
+        assert!(far > 300.0, "precondition: {mode}: it coasted {far}");
+        coast();
+        let place = value(&st, mode);
+        reload(&window);
+        settle(&st, mode);
+        let now = value(&st, mode);
+        assert!(
+            now >= place - 2.0 && now <= place + far + 2.0,
+            "{mode}: coasting at {place}, now {now}; a coast goes {far}"
+        );
+        window.close();
+    }
+}

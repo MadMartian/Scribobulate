@@ -239,18 +239,26 @@ fn a_live_reload_in_preview_keeps_the_keyboard_where_it_was() {
 /// Scroll one pane of the split as the wheel does: the input marks it as the one that
 /// leads, then its position changes.
 fn wheel_to(st: &Rc<TabState>, leads: ScrollDriver, value: f64) {
+    let pane = turn_wheel(st, leads, 1.0);
+    crate::saferizer::scrollpos::jump(&pane.vadjustment(), value);
+    settle();
+}
+
+/// Turn the wheel over the text of a pane, which scrolls it as GTK does.
+fn turn_wheel(st: &Rc<TabState>, leads: ScrollDriver, notches: f64) -> gtk::ScrolledWindow {
     let pane = match leads {
         ScrollDriver::Editor => st.split.editor_scroller(),
         ScrollDriver::Preview => st.split.preview_scroller().expect("a preview"),
     };
-    for controller in pane.observe_controllers().into_iter().flatten() {
-        if let Ok(scroll) = controller.downcast::<gtk::EventControllerScroll>() {
-            scroll.emit_by_name::<bool>("scroll", &[&0.0f64, &1.0f64]);
+    for widget in pane.child().into_iter().chain([pane.clone().upcast()]) {
+        for controller in widget.observe_controllers().into_iter().flatten() {
+            if let Ok(scroll) = controller.downcast::<gtk::EventControllerScroll>() {
+                scroll.emit_by_name::<bool>("scroll", &[&0.0f64, &notches]);
+            }
         }
     }
     assert_eq!(st.scroll.driver.get(), leads, "the input was taken");
-    crate::saferizer::scrollpos::jump(&pane.vadjustment(), value);
-    settle();
+    pane
 }
 
 fn furthest(pane: &gtk::ScrolledWindow) -> f64 {
@@ -430,7 +438,10 @@ fn the_split_follows_the_reader_again_after_a_reload() {
                     o.st.scroll.held.get().is_none()
                 });
             }
-            wheel_to(&o.st, leads, 600.0);
+            // By notches: where the page stands during a reload is no place to jump from.
+            turn_wheel(&o.st, leads, -40.0);
+            settle();
+            settle();
             let now = stand(&o.st);
             assert!(o.st.scroll.held.get().is_none(), "the hold is over");
             assert!(

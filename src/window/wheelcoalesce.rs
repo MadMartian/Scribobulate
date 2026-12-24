@@ -78,6 +78,28 @@ pub(crate) fn event_step(
     wheel_step(scroller.vadjustment().page_size(), wayland_smooth)
 }
 
+/// How far the event `controller` is handling now, `dy` of it, asks GTK to scroll the
+/// scroller around `view`, before the end of the range cuts it short. `None` where that is
+/// not known: sideways with Shift, and a smooth event from GTK 4.8 on ([`event_step`]).
+pub(crate) fn distance_asked(
+    view: &impl IsA<gtk::Widget>,
+    controller: &gtk::EventControllerScroll,
+    dy: f64,
+) -> Option<f64> {
+    let scroller = view
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .and_downcast::<gtk::ScrolledWindow>()?;
+    let sideways = controller
+        .current_event_state()
+        .contains(gdk::ModifierType::SHIFT_MASK);
+    let scaled_by_unit = (gtk::major_version(), gtk::minor_version()) >= (4, 8)
+        && controller
+            .current_event()
+            .and_then(|event| event.downcast::<gdk::ScrollEvent>().ok())
+            .is_some_and(|event| event.direction() == gdk::ScrollDirection::Smooth);
+    (!sideways && !scaled_by_unit).then(|| dy * event_step(&scroller, controller))
+}
+
 /// Whether the running GTK still has the #2971 defect — i.e. is older than 4.10.1.
 ///
 /// Asked of the RUNTIME, not the build: the crate's `v4_6` feature floor says what we

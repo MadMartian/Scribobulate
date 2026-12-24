@@ -65,6 +65,8 @@ mod refill_scroll_tests;
 mod reload;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod reload_place_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod reload_scroll_tests;
 mod reloadplace;
 mod rename;
 mod save;

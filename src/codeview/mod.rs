@@ -876,7 +876,6 @@ impl CodePreviewView {
     }
 
     pub(crate) fn new() -> Self {
-        use gtk::subclass::prelude::*;
         let obj: Self = glib::Object::new();
         // Ctrl+Home / Ctrl+End. Read-only does not exempt this view: GTK's
         // buffer-ends key bindings are on GtkTextView, not on editability, and a
@@ -902,11 +901,12 @@ impl CodePreviewView {
             obj,
             #[upgrade_or]
             glib::Propagation::Proceed,
-            move |_, _, _| {
+            move |wheel, _, dy| {
                 // The user is now driving: subsequent `value-changed`s record the
                 // settled top line (see `wire_scroll_position_tracking`), so a later
                 // zoom re-anchors to where they left off.
-                o.imp().user_scrolling.set(true);
+                let asked = crate::window::wheelcoalesce::distance_asked(&o, wheel, dy);
+                o.note_hand_scroll(crate::preview::HandScroll::Wheel(asked));
                 glib::Propagation::Proceed
             }
         ));
@@ -988,21 +988,9 @@ impl CodePreviewView {
         scroller.vadjustment().connect_value_changed(glib::clone!(
             #[weak(rename_to = o)]
             self,
-            move |adj| {
+            move |_| {
                 if o.imp().user_scrolling.get() {
-                    // The line at the top EDGE, which is a margin above `value` in buffer
-                    // space — the line the reload restore will put back there
-                    // (`ViewportTopIter::value_for_top_y`).
-                    let top_y = crate::saferizer::viewport::ViewportTopIter::top_y_for_value(
-                        &o,
-                        adj.value(),
-                    );
-                    let (it, _) = o.line_at_y(top_y);
-                    o.imp().restore_target.set(Some(
-                        crate::preview::lineanchor::LineAnchor::line_start(it.line()),
-                    ));
-                    o.imp().restore_target_char_unread.set(true);
-                    o.read_reading_char_soon();
+                    o.record_reading_line();
                 }
                 // The document moved under the pointer; the hover state is derived from
                 // where the pointer is relative to the CONTENT, so it has to be re-derived
@@ -1027,7 +1015,7 @@ impl CodePreviewView {
                     #[upgrade_or]
                     glib::Propagation::Proceed,
                     move |_, _, _| {
-                        o.imp().user_scrolling.set(true);
+                        o.note_hand_scroll(crate::preview::HandScroll::Scrollbar);
                         glib::Propagation::Proceed
                     }
                 ));
@@ -1052,6 +1040,34 @@ impl CodePreviewView {
         self.connect_move_cursor(|o, _, _, _| {
             o.imp().user_scrolling.set(true);
         });
+    }
+
+    /// Record the line at the top of the viewport as where the reader is.
+    pub(crate) fn record_reading_line(&self) {
+        use gtk::subclass::prelude::*;
+        let Some(adj) = self.vadjustment() else {
+            return;
+        };
+        // The line at the top EDGE, which is a margin above `value` in buffer space — the
+        // line the reload restore will put back there (`ViewportTopIter::value_for_top_y`).
+        let top_y = crate::saferizer::viewport::ViewportTopIter::top_y_for_value(self, adj.value());
+        let (it, _) = self.line_at_y(top_y);
+        self.imp()
+            .restore_target
+            .set(Some(crate::preview::lineanchor::LineAnchor::line_start(
+                it.line(),
+            )));
+        self.imp().restore_target_char_unread.set(true);
+        self.read_reading_char_soon();
+    }
+
+    /// The wheel or the scrollbar: the reader drives from here on, unless a restore is
+    /// still under way and takes their scroll along ([`crate::preview::take_over_by_scroll`]).
+    fn note_hand_scroll(&self, by: crate::preview::HandScroll) {
+        use gtk::subclass::prelude::*;
+        if crate::preview::take_over_by_scroll(self, by) {
+            self.imp().user_scrolling.set(true);
+        }
     }
 
     /// The current top reading line, robust to a rapid re-render burst: the cached
