@@ -53,6 +53,12 @@ pub(crate) struct ScrollSync {
     /// it is handed back unchanged and a round trip is exact. A user scroll changes
     /// the top line and the stored value is discarded.
     pub(crate) applied_reading: Cell<Option<(crate::readingpos::DocPosition, i32)>>,
+    /// Where the reader and the caret (a character offset) were when Preview last hid the
+    /// editor, so that coming straight back moves neither (`window::caretcarry`, TDD 7.34).
+    pub(crate) editor_left: Cell<Option<(crate::readingpos::DocPosition, i32)>>,
+    /// The wait for a layout to measure the caret against, while one is pending
+    /// (`window::caretcarry`).
+    pub(crate) caret_check: RefCell<Option<gtk::TickCallbackId>>,
     /// The generation of the hold suspending the sync, or `None` while it runs.
     ///
     /// A disclosure toggle in split mode holds the reader's place in the PREVIEW (the
@@ -125,6 +131,8 @@ impl Default for ScrollSync {
             ed_last: Cell::new((-1.0, -1.0)),
             pv_last: Cell::new((-1.0, -1.0)),
             applied_reading: Cell::new(None),
+            editor_left: Cell::new(None),
+            caret_check: RefCell::new(None),
             held: Cell::new(None),
             reload_hold: Cell::new(None),
             following_render: Cell::new(None),

@@ -167,6 +167,9 @@ pub(crate) use zoom::{rerender_after_toggle, rerender_preview_in_place};
 
 // Decomposed window sub-builders (see TECH.md module map).
 mod backingloss;
+mod caretcarry;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod caretcarry_tests;
 mod chrome;
 mod chrome_fit;
 mod copylink;

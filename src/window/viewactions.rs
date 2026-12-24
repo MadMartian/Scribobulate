@@ -205,6 +205,14 @@ fn register_view_mode_action(window: &ApplicationWindow) {
                 setup_split_scroll_sync(&window);
             }
 
+            // The caret goes with the reader into an editor that Preview had hidden, and
+            // before the scroll below, which stands down for a caret that moves after it.
+            match (old_mode.is_editor_visible(), new_mode.is_editor_visible()) {
+                (false, true) => super::caretcarry::carry_caret(&st, old_pos),
+                (true, false) => super::caretcarry::note_editor_left(&st, old_pos),
+                _ => {}
+            }
+
             // Carry the reading position across the mode switch.
             apply_content_reading_position(&window, new_mode, old_pos, PreviewState::Warm);
 

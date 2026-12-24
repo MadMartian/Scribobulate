@@ -169,7 +169,8 @@ fn toggle_button(window: &ApplicationWindow, action: &str, target: Option<&str>)
 
 /// A deep reading place and the caret come through the round trip, and the focus given at
 /// the end moves neither: the caret is at the top of the document, far off screen, which
-/// is where a grab that scrolled to it would go.
+/// is where a grab that scrolled to it would go. Leaving Preview is what brings the caret
+/// to the reader's place (TDD 7.34), and there it is that section it must be in.
 #[gtktest::test]
 fn giving_the_keyboard_to_a_pane_scrolls_nothing() {
     let _teardown = crate::window::testkit::Teardown::new();
@@ -225,7 +226,17 @@ fn giving_the_keyboard_to_a_pane_scrolls_nothing() {
             (line(to) - 30).abs() <= 1,
             "{from} -> {to}: section 30 did not stay at the top"
         );
-        assert_eq!(buffer.cursor_position(), 0, "{from} -> {to}: the caret");
+        let caret = buffer.iter_at_offset(buffer.cursor_position()).line();
+        if from == "preview" {
+            // Each section is six source lines after the first two.
+            let section = (caret - 2) / 6 + 1;
+            assert!(
+                (section - 30).abs() <= 1,
+                "{from} -> {to}: the caret is on line {caret}, away from the reader"
+            );
+        } else {
+            assert_eq!(caret, 0, "{from} -> {to}: the caret");
+        }
     }
 }
 

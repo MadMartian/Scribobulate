@@ -1395,6 +1395,12 @@
 - **And when** the user reloads the document explicitly in a split
 - **Then** the keyboard stays with the pane last worked in, the editor or the preview
 
+### 7.34 Typing after leaving Preview goes in where the reader is
+- **Given** a document scrolled in Preview, and nothing selected in the editor
+- **When** the user changes to Edit or Side by Side, and the editor's caret would be out of view there
+- **Then** the caret is on the line put at the top of the editor, so typing and Page Down act on what is shown
+- **And** a caret that is in view does not move, nor does any caret when the user came from the editor and did not scroll in Preview
+
 ## 8. Single-instance lifecycle
 
 > One process, many windows. Launching the app repeatedly must not spawn
