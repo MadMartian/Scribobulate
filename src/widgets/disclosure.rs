@@ -260,14 +260,26 @@ mod text_row {
 
     impl ObjectImpl for OnTextRow {}
 
-    /// How much of `indicator`, `height` tall, stands above the text's baseline when it is
-    /// centred on the row, as a list's marker is. A glyph in the text's own face then stands
-    /// on the baseline, its box being a row of the same height.
+    /// How much of `indicator`, `height` tall, stands above the text's baseline when a row of
+    /// its text is centred in it, as a list's marker is. A glyph is that row, and so stands on
+    /// the baseline as it would in the text, whichever face draws it.
+    ///
+    /// Read off a laid-out row, never off `PangoFontMetrics`: those are the tallest of the
+    /// stack's first face and every face a sample of the reader's language needs, and on macOS
+    /// come from Core Text while the row's come from HarfBuzz, so a glyph placed by them misses
+    /// its baseline. A picture's row is a letter's: a digit is drawn in the language's face.
     fn above_baseline(indicator: &gtk::Widget, height: i32) -> i32 {
-        let metrics = indicator.pango_context().metrics(None, None);
-        let centre =
-            f64::from(metrics.ascent() - metrics.descent()) / f64::from(2 * gtk::pango::SCALE);
-        (centre + f64::from(height) / 2.0).round() as i32
+        let label = indicator.downcast_ref::<gtk::Label>();
+        let row = label.map_or_else(
+            || indicator.create_pango_layout(Some("H")),
+            gtk::Label::layout,
+        );
+        let mut top = f64::from(height - row.pixel_size().1) / 2.0;
+        if label.is_some() {
+            // A label puts its row on a whole pixel (`gtk_label_get_layout_location`).
+            top = top.floor();
+        }
+        (top + f64::from(row.baseline()) / f64::from(gtk::pango::SCALE)).round() as i32
     }
 
     impl LayoutManagerImpl for OnTextRow {

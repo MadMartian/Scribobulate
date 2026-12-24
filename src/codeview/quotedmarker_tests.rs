@@ -55,6 +55,22 @@ fn columns(
 
 /// `md` painted at `zoom`, and what `read` makes of the view and its frame.
 fn painted<R>(md: &str, zoom: f64, read: impl FnOnce(&CodePreviewView, &Frame) -> R) -> R {
+    painted_as(md, zoom, |_| (), read)
+}
+
+/// The sections' controls in `view`.
+fn arrows(view: &CodePreviewView) -> impl Iterator<Item = gtk::Widget> {
+    std::iter::successors(view.first_child(), |child| child.next_sibling())
+        .filter(|child| child.has_css_class(crate::widgets::disclosure::CSS_CLASS))
+}
+
+/// As [`painted`], with `prepare` run on the view before it is first laid out.
+fn painted_as<R>(
+    md: &str,
+    zoom: f64,
+    prepare: impl FnOnce(&CodePreviewView),
+    read: impl FnOnce(&CodePreviewView, &Frame) -> R,
+) -> R {
     let pane = crate::preview::render(
         None,
         md,
@@ -70,6 +86,7 @@ fn painted<R>(md: &str, zoom: f64, read: impl FnOnce(&CodePreviewView, &Frame) -
         .and_then(|scroller| scroller.child())
         .and_downcast::<CodePreviewView>()
         .expect("the pane is an overlay on a scroller on the preview");
+    prepare(&view);
     let window = gtk::Window::new();
     window.set_default_size(WINDOW.0, WINDOW.1);
     window.set_child(Some(&pane));
@@ -80,13 +97,11 @@ fn painted<R>(md: &str, zoom: f64, read: impl FnOnce(&CodePreviewView, &Frame) -
         crate::testpump::Clock::Frame,
         "the arrows are placed",
         || {
-            std::iter::successors(view.first_child(), |child| child.next_sibling())
-                .filter(|child| child.has_css_class(crate::widgets::disclosure::CSS_CLASS))
-                .all(|arrow| {
-                    arrow
-                        .first_child()
-                        .is_some_and(|picture| picture.width() > 0)
-                })
+            arrows(&view).all(|arrow| {
+                arrow
+                    .first_child()
+                    .is_some_and(|picture| picture.width() > 0)
+            })
         },
     );
     let (w, h) = (view.width(), view.height());
@@ -496,6 +511,37 @@ fn ink_rows(
     Some((*held.first()?, *held.last()?))
 }
 
+/// What placed a section's indicator, for a failure on a machine that is not at hand.
+fn placement(control: &gtk::Widget) -> String {
+    let indicator = control.first_child().expect("a control has an indicator");
+    let page = control.parent().expect("a control is on the page");
+    let font = |of: &gtk::Widget| of.pango_context().font_description().map(|d| d.to_string());
+    let metrics = indicator.pango_context().metrics(None, None);
+    let row = match indicator.downcast_ref::<gtk::Label>() {
+        Some(label) => label.layout(),
+        None => indicator.create_pango_layout(Some("H")),
+    };
+    let px = |units: i32| f64::from(units) / f64::from(gtk::pango::SCALE);
+    format!(
+        "page font {:?}, arrow font {:?} on {:?}, metrics {:.2} above and {:.2} below the \
+         baseline, row {:.2} and {:.2}, \
+         control {} px, indicator {:?}",
+        font(&page),
+        font(&indicator),
+        indicator
+            .downcast_ref::<gtk::Label>()
+            .map(gtk::Label::layout_offsets),
+        px(metrics.ascent()),
+        px(metrics.descent()),
+        px(row.baseline()),
+        px(row.size().1 - row.baseline()),
+        control.height(),
+        indicator
+            .compute_bounds(control)
+            .map(|b| (b.y(), b.height())),
+    )
+}
+
 /// On a section's line the marker, the arrow and the caption are level (TDD 2.4f). The
 /// marker against the caption is held to what it is beside plain text. The arrow is an `H`
 /// where the theme states one, and so has the caption's own rows; a picture is centred.
@@ -504,8 +550,47 @@ fn ink_rows(
 /// without the control's height in `first_row_drop` the cases at 40 px do.
 #[gtktest::test]
 fn a_sections_marker_and_arrow_are_level_with_its_caption() {
+    section_is_level(None);
+}
+
+/// The same where the font's metrics are not those of the row it draws, as wherever the
+/// reader's language takes a second face. The arrow is given such a language.
+///
+/// Mutation: with `above_baseline` read off `PangoFontMetrics` every case fails.
+#[gtktest::test]
+fn an_arrow_is_level_whatever_the_fonts_metrics_say() {
+    let probe = gtk::Label::new(Some("H"));
+    let context = probe.pango_context();
+    // How far the metrics put the middle of a row from where it is, in Pango units.
+    let astray = |language: &str| {
+        context.set_language(Some(&gtk::pango::Language::from_string(language)));
+        let (metrics, row) = (
+            context.metrics(None, None),
+            probe.create_pango_layout(Some("H")),
+        );
+        ((metrics.ascent() - metrics.descent()) - (2 * row.baseline() - row.size().1)).abs() / 2
+    };
+    let languages = [
+        "ja", "zh-cn", "ko", "th", "ar", "hi", "my", "km", "bo", "ur",
+    ];
+    let most = languages
+        .into_iter()
+        .max_by_key(|language| astray(language));
+    let language = most.expect("there are languages");
+    if astray(language) < 2 * gtk::pango::SCALE {
+        println!(
+            "SKIPPED [TDD 2.4f second face]: no installed face is far from the first's metrics"
+        );
+        return;
+    }
+    section_is_level(Some(language));
+}
+
+/// Hold a listed section's line level, with its arrow's text in `language`.
+fn section_is_level(language: Option<&str>) {
     use crate::window::testkit::ThemeSheet;
-    let is_black = |(r, g, b): (u8, u8, u8)| r < 128 && g < 128 && b < 128;
+    // Dark enough for the stems of an `H` that fall between two columns, not its bar alone.
+    let is_black = |(r, g, b): (u8, u8, u8)| r < 200 && g < 200 && b < 200;
     let _app = ThemeSheet::of_the_app();
     let mut wrong = String::new();
     let mut themes = crate::theme::themes();
@@ -533,7 +618,20 @@ fn a_sections_marker_and_arrow_are_level_with_its_caption() {
             "{marker} H\n{marker} <details{open}>\n{step}<summary>H</summary>\n\n\
              {step}r\n\n{step}</details>\n"
         );
-        let rows: Vec<_> = painted(&md, 1.0, |view, frame| {
+        let speak = |view: &CodePreviewView| {
+            let language = language.map(gtk::pango::Language::from_string);
+            for indicator in arrows(view).filter_map(|arrow| arrow.first_child()) {
+                if let Some(language) = &language {
+                    indicator.pango_context().set_language(Some(language));
+                    indicator.queue_resize();
+                }
+            }
+        };
+        let mut measured = String::new();
+        let rows: Vec<_> = painted_as(&md, 1.0, speak, |view, frame| {
+            for control in arrows(view) {
+                measured = placement(&control);
+            }
             let x_of = |iter: &gtk::TextIter| {
                 let at = view.iter_location(iter);
                 let (left, _) =
@@ -547,7 +645,7 @@ fn a_sections_marker_and_arrow_are_level_with_its_caption() {
                 control.first_child()
             };
             // A press on what hangs below the control is the line's, never lost on the child.
-            for arrow in std::iter::successors(view.first_child(), |child| child.next_sibling()) {
+            for arrow in arrows(view) {
                 let Some(b) = arrow.first_child().and_then(|p| p.compute_bounds(view)) else {
                     continue;
                 };
@@ -591,7 +689,8 @@ fn a_sections_marker_and_arrow_are_level_with_its_caption() {
         if marker_off.abs() > 2 || arrow_off.abs() > 2 {
             wrong += &format!(
                 "A letter {lettered}, {size} px, {marker:?}{open}: twice the marker's distance \
-                 {marker_off}, the arrow's {arrow_off}\n"
+                 {marker_off}, the arrow's {arrow_off}; marker rows {marker_rows:?}, arrow \
+                 {arrow:?}, caption {caption:?}; {measured}\n"
             );
         }
     }
