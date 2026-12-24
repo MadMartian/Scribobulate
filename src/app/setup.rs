@@ -122,6 +122,16 @@ fn on_startup(app: &Application) {
     #[cfg(target_os = "macos")]
     crate::platform::mac::bundle::configure_language_path();
 
+    // Lets a second launch find this process, to pass it the right to come to the front.
+    // `startup` runs only in the instance that keeps the files, and a `--new-instance`
+    // process is never handed any.
+    #[cfg(windows)]
+    if !app.flags().contains(gtk::gio::ApplicationFlags::NON_UNIQUE) {
+        if let Some(id) = app.application_id() {
+            crate::platform::win32::foreground::publish_primary(&id);
+        }
+    }
+
     init_resources_and_css();
     connect_theme_change(app);
     // Supplies the SOURCE for the channel just subscribed to: GTK never reads the
@@ -419,10 +429,14 @@ pub(super) fn bare_launch(
                 if !crate::window::restore_session(&app).await {
                     new_window(&app, "Scribobulate", WELCOME, None);
                 }
+                if let Some(window) = front_window(&app) {
+                    crate::platform::raise_for_second_launch(&window);
+                }
                 after(&app);
             });
         } else {
-            new_window(app, "Scribobulate", WELCOME, None);
+            let window = new_window(app, "Scribobulate", WELCOME, None);
+            crate::platform::raise_for_second_launch(&window);
             after(app);
         }
         return;

@@ -71,6 +71,7 @@ pub(super) fn on_open(app: &Application, files: &[gtk::gio::File], hint: &str) {
             }
             if let Some((win, tab)) = find_open_tab_for_path(app, &p) {
                 focus_tab(&win, &tab);
+                raise_if_forwarded(&win, hint, cold_start);
                 focused_any = true;
                 continue;
             }
@@ -160,6 +161,20 @@ fn display_pattern(path: &std::path::Path) -> String {
 /// The `open` hint File ▸ Open passes, which marks a batch as the user acting from a window.
 pub(super) const INTERACTIVE_HINT: &str = "interactive";
 
+/// Bring `window` to the front when its file came from a second launch (TDD 8.2).
+fn raise_if_forwarded(window: &ApplicationWindow, hint: &str, cold_start: bool) {
+    if is_forwarded(hint, cold_start) {
+        crate::platform::raise_for_second_launch(window);
+    }
+}
+
+/// Did a second launch hand this batch over? Not File ▸ Open, made from a window already
+/// in front, nor the launch that started this process, whose own first window the platform
+/// puts there.
+fn is_forwarded(hint: &str, cold_start: bool) -> bool {
+    hint != INTERACTIVE_HINT && !cold_start
+}
+
 /// The "Opening…" notice for an interactive open, armed on the active window's footer;
 /// `None` for any other hint, or when no document window is active.
 fn busy_notice_for(app: &Application, hint: &str) -> Option<crate::winstate::BusyNotice> {
@@ -234,6 +249,7 @@ async fn build_opened_batch(app: &Application, docs: Vec<LoadedDoc>, hint: &str,
             .and_then(|p| find_open_tab_for_path(app, p))
         {
             focus_tab(&win, &tab);
+            raise_if_forwarded(&win, hint, cold_start);
             continue;
         }
 
@@ -327,6 +343,9 @@ async fn build_opened_batch(app: &Application, docs: Vec<LoadedDoc>, hint: &str,
         }
         target_window = Some(window);
     }
+    if let Some(window) = &target_window {
+        raise_if_forwarded(window, hint, cold_start);
+    }
 
     // Crash recovery before the pump, exactly as the bare-launch path does — a launch
     // carrying a file argument is the MOST likely way a user reopens the document they
@@ -339,6 +358,23 @@ async fn build_opened_batch(app: &Application, docs: Vec<LoadedDoc>, hint: &str,
     // pump session restore uses (`window::restore_session`), so a multi-file
     // `open` and a session restore share one deferral + warming path.
     start_deferred_prerender_pump(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// TDD 8.2: only a second launch's files may bring a window to the front.
+    #[test]
+    fn only_a_second_launch_counts_as_forwarded() {
+        assert!(is_forwarded("", false), "a file from Explorer, app running");
+        assert!(
+            !is_forwarded("", true),
+            "the launch that started the process"
+        );
+        assert!(!is_forwarded(INTERACTIVE_HINT, false), "File > Open");
+        assert!(!is_forwarded(INTERACTIVE_HINT, true));
+    }
 }
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]

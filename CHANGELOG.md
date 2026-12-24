@@ -44,6 +44,11 @@ on opening a window is fixed.
 
 - The `.rpm` carries Scribobulate's own licence text beside the third-party notices.
 
+### Windows
+
+- **A file opened from Explorer** while Scribobulate is running brings its window to the
+  front, also when it was minimized. It used to stay behind Explorer.
+
 ### macOS and Windows
 
 - The installers carry the version of the Creative Commons licence that the Adwaita icons'
