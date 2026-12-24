@@ -583,11 +583,14 @@ pub(crate) fn content_reading_position(window: &ApplicationWindow) -> DocPositio
             // the live top reads the line it is leaving until it has played out.
             let in_flight = crate::preview::editor_restore_in_flight(st.editor.upcast_ref());
             if line == top || in_flight == Some(line) {
+                st.scroll.editor_shows.set(Some(pos));
                 return pos;
             }
         }
         // The editor buffer IS the original source, so no map is involved.
-        return readingpos::from_editor_char(&st.editor_text(), view_top_offset(&st.editor));
+        let pos = readingpos::from_editor_char(&st.editor_text(), view_top_offset(&st.editor));
+        st.scroll.editor_shows.set(Some(pos));
+        return pos;
     }
     if let Some((pos, line)) = stored {
         if st
@@ -655,11 +658,13 @@ pub(super) fn apply_content_reading_position(
         let char_off = readingpos::to_editor_char(&st.editor_text(), pos);
         let line = st.editor_buf.iter_at_offset(char_off).line();
         written_line = Some(line);
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "a reading-position restore: a mode switch re-applies the reader's place and must not lead (Reading-Position Preservation CAM); the navigating route is panescroll::preview_to_line"
-        )]
-        restore_preview_scroll_to_line(&st.split.editor_scroller(), line);
+        if !super::editorstay::already_shows(&st, pos, line) {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a reading-position restore: a mode switch re-applies the reader's place and must not lead (Reading-Position Preservation CAM); the navigating route is panescroll::preview_to_line"
+            )]
+            restore_preview_scroll_to_line(&st.split.editor_scroller(), line);
+        }
     }
     if mode.is_preview_visible() {
         if let Some(preview_sw) = st.split.preview_scroller() {

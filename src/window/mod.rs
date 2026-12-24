@@ -174,6 +174,9 @@ mod chrome;
 mod chrome_fit;
 mod copylink;
 mod editoractions;
+mod editorstay;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod editorstay_tests;
 mod export;
 mod export_pdf;
 mod findbar;

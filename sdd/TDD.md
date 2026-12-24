@@ -1213,6 +1213,9 @@
 - **And** in edit/split the outline highlights the heading at the **caret** (the working position), tracked live as the caret moves
 - **And given** a mode switch or an explicit Reload rebuilds the preview
 - **Then** the rebuilt preview is never scrolled sideways — its content starts at the pane's left padding with no horizontal scrollbar, on every rebuild and not merely on most of them
+- **And given** the editor is scrolled so that its top line is partly out of view
+- **When** the user changes the view mode, or picks another theme from another tab, and is shown the editor again without having scrolled in between
+- **Then** its text has not moved, unless the pane's new width wraps the paragraph at the top differently; that paragraph's text then stays at the top
 
 ### 7.6 A tab dragged into another window moves there
 - **Given** two Scribobulate windows are open

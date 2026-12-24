@@ -97,20 +97,28 @@ fn off_screen_however_wrapped(caret: i32, top: i32, lines: i32, rows: Option<i32
     caret > top.saturating_add(rows) || (caret < top && caret.saturating_add(rows) < lines)
 }
 
-/// Decide a caret that may be on screen once the editor has been laid out at its new size:
-/// the first frame on which it has the size it had on the frame before.
+/// Whether a view a switch has just resized or shown has been laid out, asked once a frame:
+/// it has a height, and the size it had on the frame before.
+pub(super) fn laid_out() -> impl Fn(&gtk::TextView) -> bool {
+    let last = Cell::new((0, 0));
+    move |view| {
+        let shown = view.visible_rect();
+        let size = (shown.width(), shown.height());
+        shown.height() > 0 && last.replace(size) == size
+    }
+}
+
+/// Decide a caret that may be on screen once the editor has been laid out at its new size.
 fn measure_when_laid_out(st: &Rc<TabState>, top: i32) {
     let place = ReaderPlace::of(st.editor.upcast_ref());
     let deadline = glib::monotonic_time() + AWAIT_LAYOUT_US;
-    let last = Cell::new((0, 0));
+    let is_laid_out = laid_out();
     let weak = Rc::downgrade(st);
     let tick = st.editor.add_tick_callback(move |view, _| {
         let Some(st) = weak.upgrade() else {
             return glib::ControlFlow::Break;
         };
-        let shown = view.visible_rect();
-        let size = (shown.width(), shown.height());
-        let laid_out = shown.height() > 0 && last.replace(size) == size;
+        let laid_out = is_laid_out(view.upcast_ref());
         // The reader has put the caret somewhere, or edited: it is theirs.
         let moved_on = !place.still_holds(view.upcast_ref()) || st.editor_buf.has_selection();
         if !laid_out && !moved_on && glib::monotonic_time() < deadline {
@@ -118,7 +126,7 @@ fn measure_when_laid_out(st: &Rc<TabState>, top: i32) {
         }
         // Ends by returning `Break`; only the handle is dropped here.
         let _ = st.scroll.caret_check.borrow_mut().take();
-        if laid_out && !moved_on && !caret_is_shown(view.upcast_ref(), top, shown.height()) {
+        if laid_out && !moved_on && !caret_is_shown(view.upcast_ref(), top, view.visible_rect().height()) {
             place_at_line(&st, top);
             // The restore stands down for a caret that moves, so it is issued again.
             if crate::preview::editor_restore_in_flight(view.upcast_ref()).is_some() {

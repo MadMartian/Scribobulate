@@ -53,6 +53,15 @@ pub(crate) struct ScrollSync {
     /// it is handed back unchanged and a round trip is exact. A user scroll changes
     /// the top line and the stored value is discarded.
     pub(crate) applied_reading: Cell<Option<(crate::readingpos::DocPosition, i32)>>,
+    /// The place last read from the editor, so that a hand-off carrying it back does not
+    /// scroll an editor that never left it (`window::editorstay`, TDD 7.5).
+    pub(crate) editor_shows: Cell<Option<crate::readingpos::DocPosition>>,
+    /// The character held at the top of the editor across changes of width
+    /// (`window::editorstay`). Used only while it is still on the top row.
+    pub(crate) kept_char: Cell<Option<crate::preview::lineanchor::LineAnchor>>,
+    /// The wait for a layout to check that against, while one is pending
+    /// (`window::editorstay`).
+    pub(crate) stay_check: RefCell<Option<gtk::TickCallbackId>>,
     /// Where the reader and the caret (a character offset) were when Preview last hid the
     /// editor, so that coming straight back moves neither (`window::caretcarry`, TDD 7.34).
     pub(crate) editor_left: Cell<Option<(crate::readingpos::DocPosition, i32)>>,
@@ -131,6 +140,9 @@ impl Default for ScrollSync {
             ed_last: Cell::new((-1.0, -1.0)),
             pv_last: Cell::new((-1.0, -1.0)),
             applied_reading: Cell::new(None),
+            editor_shows: Cell::new(None),
+            kept_char: Cell::new(None),
+            stay_check: RefCell::new(None),
             editor_left: Cell::new(None),
             caret_check: RefCell::new(None),
             held: Cell::new(None),

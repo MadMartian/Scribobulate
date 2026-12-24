@@ -225,7 +225,12 @@ pub(crate) fn preview_reading_anchor(sw: &ScrolledWindow) -> Option<LineAnchor> 
 /// halves plus coalescing and a cancel-on-reschedule from its
 /// `schedule_scroll_idle` choke point; a base `GtkTextView` (the source editor)
 /// has no `imp` slot to cancel through, so the two halves are applied here.
-fn restore_textview_scroll_to_line(sw: &ScrolledWindow, view: &TextView, line: i32) {
+fn restore_textview_scroll_to_line(
+    sw: &ScrolledWindow,
+    view: &TextView,
+    at: impl Into<LineAnchor>,
+) {
+    let at: LineAnchor = at.into();
     // Newest restore wins: one still waiting for an allocation stands down once a later
     // one has been issued, so a slow first layout can never land an OLD line over the
     // position a later switch or navigation asked for.
@@ -237,11 +242,11 @@ fn restore_textview_scroll_to_line(sw: &ScrolledWindow, view: &TextView, line: i
     // or pressed a key meanwhile is somewhere this restore must not drag them from
     // (Ctrl+End, a click mid-document, then this restore's line 0).
     let place = crate::farscroll::ReaderPlace::of(view);
-    RESTORE_IN_FLIGHT.set(view, Some(line));
+    RESTORE_IN_FLIGHT.set(view, Some(at.line().max(0)));
     let settle_or_drop = move |view: &TextView, landed: bool| {
         if current(view) {
             if landed {
-                watch_restore_arrival(view, generation, place);
+                watch_restore_arrival(view, generation, place, at);
             } else {
                 RESTORE_IN_FLIGHT.set(view, None);
             }
@@ -289,13 +294,13 @@ fn restore_textview_scroll_to_line(sw: &ScrolledWindow, view: &TextView, line: i
                 if view.visible_rect().height() <= 0 {
                     return gtk::glib::ControlFlow::Continue;
                 }
-                scroll_textview_to_line(&sw, view, line);
+                scroll_textview_to_line(&sw, view, at);
                 settle_or_drop(view, true);
                 gtk::glib::ControlFlow::Break
             });
             return;
         }
-        scroll_textview_to_line(&sw, &view, line);
+        scroll_textview_to_line(&sw, &view, at);
         settle_or_drop(&view, true);
     });
 }
@@ -326,7 +331,12 @@ pub(crate) fn editor_restore_in_flight(view: &TextView) -> Option<i32> {
 /// height can be lost: the adjustment is reconfigured once more and never moves (MEASURED, GTK 4.6.9 on X11, a release build: the first switch
 /// from Preview to Split left both panes at the top in 3 of 8 launches). The reader's own
 /// scroll or caret move ends it, as it does the restore.
-fn watch_restore_arrival(view: &TextView, generation: u64, place: crate::farscroll::ReaderPlace) {
+fn watch_restore_arrival(
+    view: &TextView,
+    generation: u64,
+    place: crate::farscroll::ReaderPlace,
+    at: LineAnchor,
+) {
     let target = RESTORE_IN_FLIGHT.get(view).flatten();
     let deadline = gtk::glib::monotonic_time()
         + i64::try_from(RESTORE_AWAIT_ALLOC.as_micros()).unwrap_or(i64::MAX);
@@ -365,8 +375,8 @@ fn watch_restore_arrival(view: &TextView, generation: u64, place: crate::farscro
                 unstarted.set(0);
                 reissues.set(reissues.get() + 1);
                 let sw = view.parent().and_downcast::<ScrolledWindow>();
-                if let (Some(sw), Some(line)) = (sw, target) {
-                    scroll_textview_to_line(&sw, view, line);
+                if let Some(sw) = sw {
+                    scroll_textview_to_line(&sw, view, at);
                 }
             }
         }
@@ -405,12 +415,9 @@ const RESTORE_IN_FLIGHT: crate::saferizer::qdata_key::QdataKey<Option<i32>> =
     crate::saferizer::qdata_key::QdataKey::new("scrib-scroll-restore-in-flight");
 
 /// The scroll itself, on an allocated view: see [`restore_textview_scroll_to_line`].
-fn scroll_textview_to_line(sw: &ScrolledWindow, view: &TextView, line: i32) {
+fn scroll_textview_to_line(sw: &ScrolledWindow, view: &TextView, at: LineAnchor) {
     let buffer = view.buffer();
-    let clamped = line.clamp(0, (buffer.line_count() - 1).max(0));
-    let iter = buffer
-        .iter_at_line(clamped)
-        .unwrap_or_else(|| buffer.end_iter());
+    let iter = at.iter_in(&buffer);
     // Reuse a single persistent mark (moved, never recreated) — mirrors
     // `CodePreviewView::scroll_to_buffer_offset` exactly; a create+delete each
     // call raced GTK's first-paragraph pinning and left the view at the top.
@@ -457,7 +464,6 @@ fn scroll_textview_to_line(sw: &ScrolledWindow, view: &TextView, line: i32) {
 /// row is not where a reader inside it was.
 pub(crate) fn restore_preview_scroll_to_line(sw: &ScrolledWindow, at: impl Into<LineAnchor>) {
     let at: LineAnchor = at.into();
-    let line = at.line().max(0);
     let Some(child) = sw.child() else { return };
     // The preview is a CodePreviewView — reuse its proven, coalesced,
     // validation-forcing scroll (GTK4Rs/AP-22), targeting the buffer offset of `line`.
@@ -475,7 +481,7 @@ pub(crate) fn restore_preview_scroll_to_line(sw: &ScrolledWindow, at: impl Into<
     }
     // Any other GtkTextView scroller — generic validation-safe restore.
     if let Ok(view) = child.downcast::<TextView>() {
-        restore_textview_scroll_to_line(sw, &view, line);
+        restore_textview_scroll_to_line(sw, &view, at);
     }
 }
 
