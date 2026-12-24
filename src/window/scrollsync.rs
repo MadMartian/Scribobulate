@@ -330,21 +330,27 @@ fn view_top_offset(view: &impl IsA<gtk::TextView>) -> i32 {
     crate::saferizer::viewport::ViewportTopIter::top_offset(view)
 }
 
+/// The tab `pane` is in. Not the window's active tab: a tab being shown takes the keyboard
+/// before it is the active one, and the focus arriving would mark the tab being left.
+fn tab_of_pane(pane: &gtk::ScrolledWindow) -> Option<Rc<TabState>> {
+    crate::winstate::tabs_for_window(&host_window(pane)?)
+        .into_iter()
+        .find(|tab| pane.is_ancestor(&tab.split))
+}
+
 /// Mark `pane` as the active sync driver whenever the user genuinely interacts with
 /// it — wheel/touchpad (`EventControllerScroll`), a press anywhere in the pane incl.
 /// the scrollbar (`GestureClick`, capture phase), a key (`EventControllerKey`), or keyboard
 /// focus (`EventControllerFocus`). This is how the bidirectional loop is broken by input
 /// source rather than by guessing which `value-changed` was user-driven (GTK4Rs/AP-16).
 fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
-    // Resolve the host window from the pane at input time (not a captured weak
-    // window ref), so a re-homed tab's driver marks the destination window's per-tab
-    // scroll state — same reason `wire_adj_sync` resolves dynamically.
+    // Resolve the tab from the pane at input time, not captured, so that it is found in
+    // the window it has since been moved to — as `wire_adj_sync` does.
     let set_driver = glib::clone!(
         #[weak(rename_to = sw)]
         pane,
         move || {
-            let Some(w) = host_window(&sw) else { return };
-            if let Some(st) = state(&w) {
+            if let Some(st) = tab_of_pane(&sw) {
                 st.scroll.driver.set(driver);
             }
         }
@@ -358,7 +364,7 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
         set_driver,
         move || {
             set_driver();
-            if let Some(st) = host_window(&sw).and_then(|w| state(&w)) {
+            if let Some(st) = tab_of_pane(&sw) {
                 st.scroll.input_since_hold.set(true);
             }
         }
@@ -436,9 +442,9 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
 /// align the preview to the editor's current position. Replaces the old
 /// synchronous, `value-changed`-only mirroring (GTK4Rs/AP-16).
 pub(super) fn setup_split_scroll_sync(window: &ApplicationWindow) {
-    let Some((_editor_sw, preview_sw)) = split_scrollers(window) else {
+    if split_scrollers(window).is_none() {
         return;
-    };
+    }
     if let Some(st) = state(window) {
         st.scroll.driver.set(ScrollDriver::Editor);
         st.scroll.guard.set(false);
@@ -448,17 +454,22 @@ pub(super) fn setup_split_scroll_sync(window: &ApplicationWindow) {
         // A fresh preview: any toggle hold belonged to the pane it replaced.
         st.scroll.held.set(None);
     }
-    // Only the PREVIEW scroller is wired here: it is a fresh widget on every
-    // entry into a preview-visible mode, so its handlers/controllers die with it
-    // and never accumulate. The EDITOR scroller is persistent for the tab's whole
-    // life, so its sync handlers + input-driver controllers are wired exactly
-    // once, at tab construction (`wire_persistent_editor_scroll_sync`) — re-wiring
-    // it here on every split entry would stack duplicate handlers on the same
-    // widget (a leak + double-firing).
-    wire_adj_sync(&preview_sw, false);
-    mark_driver_on_input(&preview_sw, ScrollDriver::Preview);
+    // Neither scroller is wired here: the editor's lives as long as the tab and is wired
+    // once (`wire_persistent_editor_scroll_sync`), the preview's when it is mounted
+    // (`wire_mounted_preview_scroll`). Again here would double every handler.
     // Align the preview to the editor's current position now.
     queue_scroll_sync(window);
+}
+
+/// Wire the scroll-sync handlers and input-driver controllers on a preview just mounted in
+/// `split`. Every mount is a fresh widget, so they die with it and never accumulate. In
+/// Preview mode too, where there is nothing to sync: a new layout keeps that pane's place
+/// as well (`window::panestay`), and has to know where it was scrolled to, and by whom.
+pub(super) fn wire_mounted_preview_scroll(split: &crate::window::SplitView) {
+    if let Some(preview_sw) = split.preview_scroller() {
+        wire_adj_sync(&preview_sw, false);
+        mark_driver_on_input(&preview_sw, ScrollDriver::Preview);
+    }
 }
 
 /// Wire the split scroll-sync handlers and input-driver controllers on the tab's

@@ -473,6 +473,15 @@ impl CodePreviewView {
         self.set_reading_target(at);
     }
 
+    /// The place the app last sent this view to, unless a hand scroll came after it.
+    pub(crate) fn programmatic_target(&self) -> Option<crate::preview::lineanchor::LineAnchor> {
+        use gtk::subclass::prelude::*;
+        let imp = self.imp();
+        (!imp.user_scrolling.get())
+            .then(|| imp.restore_target.get())
+            .flatten()
+    }
+
     /// Record `at` as where the reader is, character included.
     pub(crate) fn set_reading_target(&self, at: crate::preview::lineanchor::LineAnchor) {
         use gtk::subclass::prelude::*;

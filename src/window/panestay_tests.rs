@@ -4,7 +4,7 @@
 use super::panestay::shown_places;
 use super::*;
 use crate::preview::lineanchor::{is_on_top_row, LineAnchor};
-use crate::testpump::{drain_for, until, Clock};
+use crate::testpump::{drain_for, until, until_for, Clock};
 use std::time::Duration;
 
 const WIDE: i32 = 1000;
@@ -71,9 +71,12 @@ fn furthest(st: &TabState, pane: ScrollDriver) -> f64 {
 fn wheel_to(st: &TabState, pane: ScrollDriver, value: f64) {
     let view = view(st, pane);
     let scroller = view.parent().expect("a scroller");
-    for controller in scroller.observe_controllers().into_iter().flatten() {
-        if let Ok(scroll) = controller.downcast::<gtk::EventControllerScroll>() {
-            scroll.emit_by_name::<bool>("scroll", &[&0.0f64, &1.0f64]);
+    // Both have a say in it, as the event passes through both.
+    for widget in [view.upcast_ref::<gtk::Widget>(), &scroller] {
+        for controller in widget.observe_controllers().into_iter().flatten() {
+            if let Ok(scroll) = controller.downcast::<gtk::EventControllerScroll>() {
+                scroll.emit_by_name::<bool>("scroll", &[&0.0f64, &1.0f64]);
+            }
         }
     }
     crate::saferizer::scrollpos::jump(&view.vadjustment().expect("a scroller"), value);
@@ -411,4 +414,60 @@ fn a_taller_window_keeps_each_split_pane_on_its_text() {
         landed(&st);
     };
     there_and_back(&st, split_places(&st), &|| to(HEIGHT + 60), &|| to(HEIGHT));
+}
+
+/// The preview on its own: it wrote down where the reader was from scrolls GTK makes while
+/// it lays the text out anew, so near the end it came back at the start of a paragraph, and
+/// a taller window that ran out of document left it higher up when it was made shorter.
+#[gtktest::test]
+fn a_new_size_keeps_the_preview_on_its_own_on_its_text() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open("alone", "preview");
+    let end = furthest(&st, ScrollDriver::Preview);
+    let places = || {
+        vec![
+            ("the end", ScrollDriver::Preview, end),
+            ("near the end", ScrollDriver::Preview, end - 60.0),
+            ("the middle", ScrollDriver::Preview, end * 0.45),
+        ]
+    };
+    let to = |width: i32, height: i32| {
+        let before = (st.split.width(), st.split.height());
+        crate::window::testkit::resize_mapped_window(&window, width, height);
+        until(Clock::Frame, "the pane to take the new size", || {
+            (st.split.width(), st.split.height()) != before
+        });
+        // Waiting for the hidden editor to settle as well took ten seconds.
+        until_for(
+            Clock::Frame,
+            Duration::from_secs(4),
+            "the hold to end",
+            || st.scroll.held.get().is_none(),
+        );
+        landed(&st);
+    };
+    there_and_back(&st, places(), &|| to(NARROW, HEIGHT), &|| to(WIDE, HEIGHT));
+    there_and_back(&st, places(), &|| to(WIDE, HEIGHT + 60), &|| {
+        to(WIDE, HEIGHT)
+    });
+}
+
+/// The same hold gives way to the reader when there is no other pane to follow them.
+#[gtktest::test]
+fn a_scroll_straight_after_a_resize_of_the_preview_on_its_own_is_not_undone() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open("aloneyield", "preview");
+    let end = furthest(&st, ScrollDriver::Preview);
+    wheel_to(&st, ScrollDriver::Preview, end);
+    crate::window::testkit::resize_mapped_window(&window, NARROW, HEIGHT);
+    until(Clock::Frame, "the hold to begin", || {
+        st.scroll.held.get().is_some()
+    });
+    wheel_to(&st, ScrollDriver::Preview, 0.0);
+    landed(&st);
+    let value = view(&st, ScrollDriver::Preview)
+        .vadjustment()
+        .expect("a scroller")
+        .value();
+    assert!(value < 40.0, "the preview is at {value}, not the top");
 }

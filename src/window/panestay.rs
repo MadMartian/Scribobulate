@@ -15,6 +15,10 @@
 //! the one at the top, though another may start its row: reading the row's first one each
 //! time would walk the reader up the paragraph, and one that could not reach the top, near
 //! the end, would be lost.
+//!
+//! Edit and Preview have one pane, kept the same way. The preview also re-anchors itself
+//! when its width changes (`CodePreviewView::reanchor_to_reading_line`), to the place it is
+//! given here: its own record follows the scrolls GTK makes while it re-wraps.
 
 use super::*;
 use crate::preview::lineanchor::{is_on_top_row, put_on_top_row, viewport_anchor, LineAnchor};
@@ -78,10 +82,8 @@ fn editor(st: &TabState) -> Option<Pane<'_>> {
     })
 }
 
-/// The preview of a split. On its own the preview keeps its place itself
-/// (`CodePreviewView::reanchor_to_reading_line`).
 fn preview(st: &TabState) -> Option<Pane<'_>> {
-    if st.view_mode.get() != ViewMode::Split {
+    if !st.view_mode.get().is_preview_visible() {
         return None;
     }
     let view = st.split.preview_scroller()?.child()?;
@@ -207,11 +209,15 @@ pub(super) fn panes_resize(split: &SplitView) {
         None => PaneTops {
             editor: editor(&st).map(|pane| pane.recorded()),
             preview: preview(&st)
-                .filter(|_| st.scroll.following_render.get().is_none())
-                .map(|pane| pane.recorded()),
+                .filter(|pane| {
+                    // On its way to a place already, which its own re-anchor joins.
+                    st.scroll.following_render.get().is_none()
+                        && crate::preview::far_restore_in_flight(&pane.view).is_none()
+                })
+                .map(|pane| heading_for(&st, &pane.view).unwrap_or_else(|| pane.recorded())),
         },
     };
-    if tops.editor.is_none() {
+    if tops.editor.is_none() && tops.preview.is_none() {
         return;
     }
     // The preview re-anchors itself when its width changes, to the place it was last told.
@@ -237,6 +243,16 @@ pub(super) fn panes_resize(split: &SplitView) {
         }
         glib::ControlFlow::Continue
     });
+}
+
+/// Where the app last sent the preview on its own, which it may still be on its way to; a
+/// restore is queued, then animated. `None` once the reader has scrolled it by hand, and in
+/// a split, where it follows the editor without a target of its own.
+fn heading_for(st: &TabState, view: &gtk::TextView) -> Option<LineAnchor> {
+    let view = view.downcast_ref::<crate::codeview::CodePreviewView>()?;
+    (st.view_mode.get() == ViewMode::Preview)
+        .then(|| view.programmatic_target())
+        .flatten()
 }
 
 fn put_back(st: &TabState, tops: PaneTops) {

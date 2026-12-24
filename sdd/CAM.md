@@ -407,7 +407,7 @@ see.
 | 4 | Runtime theme switch | rebuild | — | ✓ | ✓ the active tab through row 1's `rerender_and_restore_scroll`; a background tab's preview is dropped and rebuilt, and `drop_background_preview` keeps its line and character for the one built in its place (`TabState::dropped_place`), whether the pre-render pump builds it or the tab's next showing does. In Split the editor keeps its own place; a tab last read in its preview also carries that pane's. Zoom re-renders a background preview in place, through row 1 |
 | 5 | View-mode switch (edit↔split↔preview) | rebuild | ✓ | ✓ | ✓ `content_reading_position` / `apply_content_reading_position` — a `readingpos::DocPosition`, which is stronger than the line anchor this row asked for: the two panes hold different text, so a line is meaningful in one and wrong in the other, whereas a document position each pane resolves for itself crosses the boundary. From Preview the **caret** goes along when it would be off screen (`window::caretcarry`, TDD 7.34), and is moved before the scroll is issued, which stands down for a caret that moves after it. An editor the place was read from is not scrolled at all (`window::editorstay`): a restore by line sets the line flush and loses the pixels of it above the edge. When the new width wraps the text at the top anew, the character that was there is put back. The editor's restore waits until GTK has measured the whole document, so anything the reader does there meanwhile ends it: a caret they move (`farscroll::ReaderPlace`), and a scroll by the wheel or the scrollbar, which moves none (`preview::reader_scrolled_editor`) |
 | 6 | Tab switch / deferred materialize / session restore | host | ✓ | ✓ | ✓ (materialize path) |
-| 7 | **Horizontal resize / window maximize-restore** | geometry | ✓ | ✓ | ✓ (preview) `size_allocate` raw-width re-anchor (GTK4Rs/AP-153) to the recorded line and character; the editor, and both panes of a split, through `window::panestay` (below). A re-anchor that lands while a progressive restore (a reload's rebuilt view, a disclosure toggle's refill) is still travelling JOINS that restore under a new generation instead of starting a second writer (TDD 7.15, last bullet) |
+| 7 | **Horizontal resize / window maximize-restore** | geometry | ✓ | ✓ | ✓ (preview) `size_allocate` raw-width re-anchor (GTK4Rs/AP-153) to the recorded line and character; both panes, alone and in a split, through `window::panestay` (below), which gives that re-anchor its place. A re-anchor that lands while a progressive restore (a reload's rebuilt view, a disclosure toggle's refill) is still travelling JOINS that restore under a new generation instead of starting a second writer (TDD 7.15, last bullet) |
 | 8 | **Split-pane drag** (divider move → the preview pane's width changes) | geometry | ✓ | ✓ | ✓ the same as #7: both keys are **cause-agnostic** |
 | 9 | **Sidebar toggle** (show/hide outline / annotations → the preview pane's width changes) | geometry | ✓ | ✓ | ✓ the same as #7 |
 | 10 | **Crash recovery applies a snapshot** (buffer replaced with recovered content) | rebuild | n/a | n/a | n/a **by position in the lifecycle, not by exemption** — see below |
@@ -423,8 +423,10 @@ A geometry event that changes the preview's *height* but not its *width* (an
 `Always`) does **not** re-wrap the text, so it never triggers the clamp and needs no
 re-anchor — which is why "scrollbar-policy flip" was dropped from #9 as a non-cause.
 
-**The editor, and the two panes of a split** are kept by `window::panestay`. The
-`SplitView` allocates both panes, so it is the one place that sees either about to change
+**The editor and the preview**, alone and in a split, are kept by `window::panestay`; the
+preview's own re-anchor aims at the place that gives it. On its own the preview read that
+place from the scrolls GTK makes while it re-wraps, and came back at the start of a
+paragraph. The `SplitView` allocates both panes, so it is the one place that sees either about to change
 size, whatever the cause; it is also inside `size_allocate`, where a character may not be
 looked up (GTK4Rs/AP-22), so the character at each pane's top is recorded on an idle after
 every scroll. The panes are put back on every frame until GTK has measured the new layout:
@@ -433,10 +435,12 @@ or more until a drag of the window's edge was over. The recorded character is ke
 since, so repeated changes do not walk the reader up a paragraph, and a pane that could not
 reach its place near the end returns to it when the change is undone. A change of view mode
 is not a change of size here: its hand-off places the panes (row 5). A change of height
-wraps nothing but moves a pane that is at its end, so in Split it goes the same way. While a
+wraps nothing but moves a pane that is at its end, so it goes the same way. While a
 command is taking a pane somewhere, its target counts and not what the panes show. **Not
-covered:** the editor re-wrapping at an unchanged pane size (its line-number gutter growing
-by a digit), and the preview alone at its end when the window grows taller.
+covered, as too small to see:** the editor re-wrapping when its line-number gutter grows by
+a digit. MEASURED in the app (line 999 to 1000, one Enter), the text moves by 0 to 30
+characters of its top row under paragraphs of up to 160 words, by one row a hundred rows
+into a single paragraph, and undoing the Enter puts it back exactly.
 
 **Why row 10 is `n/a` and what would end that.** Crash recovery genuinely swaps a text
 pane's buffer, so the recognition trigger below fires and it belongs in this matrix. It
@@ -583,7 +587,7 @@ The invalidation classes (matrix columns):
 | 21 | The misspelled word a context menu was opened on (`src/window/spelling.rs`, `Word`) | editor buffer chars + the word | ✓ | n/a | ✓ | n/a | Compared with the text at that place, and with the characters either side, at the click. Unresolvable ⇒ nothing is corrected (TDD 31.14); it is never looked for elsewhere, since the word may be repeated |
 | 22 | Where the reader and the caret were when Preview hid the editor (`TabState::scroll`'s `editor_left`, `window::caretcarry`) | source byte + editor buffer char | ✓ | n/a | ✓ | n/a | Only ever compared for equality with the same pair read at the switch back, never resolved: a text changed in between makes them differ, or at worst leaves the caret where it was |
 | 23 | The sections the reader opened or closed (`TabState::folds`, `src/fold.rs`) | **cleaned** source bytes | ✓ | n/a | ✓ | ✓ | An edit drops the whole map (TDD 2.26l). A reload re-keys it (TDD 2.26p, `src/fold/carry.rs`): `TabState::across_reload` takes the map and the text it indexes before the replacement and pairs the sections of the two texts after it, by title path and then by unchanged content. **Unresolvable ⇒ the document's own state**, never the nearest section |
-| 24 | The text at the top of each split pane, kept for the next change of size (`TabState::scroll`'s `ed_top` and `pv_top`, `window::panestay`) | buffer line + character, with the scroll position it was read at | ✓ | ✓ | ✓ | ✓ | Used only while the pane is still at that position, or while the character is still in the top row; a change of text above the edge moves the position, and a render moves the preview through its top. A drifted one mis-positions the viewport by as much as it drifted, the bargain row 5 makes |
+| 24 | The text at the top of each shown pane, kept for the next change of size (`TabState::scroll`'s `ed_top` and `pv_top`, `window::panestay`) | buffer line + character, with the scroll position it was read at | ✓ | ✓ | ✓ | ✓ | Used only while the pane is still at that position, or while the character is still in the top row; a change of text above the edge moves the position, and a render moves the preview through its top. A drifted one mis-positions the viewport by as much as it drifted, the bargain row 5 makes |
 
 **Row 6's `◑` under content mutation is the one deliberate weakness in this matrix,
 and it is bounded rather than unnoticed.** A slug survives an edit (class A) by

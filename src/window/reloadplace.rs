@@ -148,7 +148,10 @@ pub(super) fn release_when_landed(st: &TabState, generation: u64) {
     let tab = st.id;
     let landed = Rc::new(OnSettled::new(move || release(tab, generation)));
     let preview = preview_view(st).map(|view| view.upcast::<gtk::TextView>());
-    for pane in preview.iter().chain([st.editor.upcast_ref()]) {
+    // Not a hidden editor: it settles only at the wait's deadline, seconds later.
+    let editor = st.view_mode.get().is_editor_visible();
+    let editor = editor.then(|| st.editor.upcast_ref());
+    for pane in preview.iter().chain(editor) {
         let landed = Rc::clone(&landed);
         crate::farscroll::after_scroll_settles(pane, move |_| drop(landed));
     }
@@ -226,6 +229,8 @@ fn give_up(st: &TabState, follow: Option<ScrollDriver>) {
     };
     if let Some(view) = preview_view(st) {
         abandon(view.upcast_ref(), ScrollDriver::Preview);
+        // Its own re-anchor after a change of width, which may not have run yet.
+        view.cancel_scheduled_scroll();
     }
     abandon(st.editor.upcast_ref(), ScrollDriver::Editor);
     end(st);

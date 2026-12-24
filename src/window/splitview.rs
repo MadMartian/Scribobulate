@@ -235,7 +235,10 @@ mod imp {
                     self.note_pane_sizes([Some((width, height)), None]);
                     self.edpane().size_allocate(&full, baseline);
                 }
-                ViewMode::Preview => self.holder().size_allocate(&full, baseline),
+                ViewMode::Preview => {
+                    self.note_pane_sizes([None, Some((width, height))]);
+                    self.holder().size_allocate(&full, baseline);
+                }
                 ViewMode::Split => {
                     let vertical = self.vertical.get();
                     let axis = self.split_axis();
@@ -472,6 +475,7 @@ impl SplitView {
         if let Some(p) = preview {
             holder.append(p);
             self.install_annotation_sink(p);
+            super::scrollsync::wire_mounted_preview_scroll(self);
             // A freshly-mounted preview is empty-or-mount-content-validated; its FIRST
             // live re-render (`set_buffer` while already visible) is the one that can
             // blank the overlay. Arm the one-shot heal for that render.
