@@ -62,6 +62,8 @@ change size, and long paragraphs export to PDF whole.
   the screen to the top with some fonts and languages.
 - **The first Page Down after Ctrl+Home**, and the first Page Up after Ctrl+End, move the page
   and not only the cursor.
+- **At the very top of a document**, changing the theme, the zoom or the view no longer moves
+  the page down a little and cuts off the top of the first heading.
 - **The end of a document just opened in Preview** no longer sometimes has extra empty space
   below it.
 - **Exporting a very long paragraph to PDF** keeps all of its text. A paragraph, table cell or
