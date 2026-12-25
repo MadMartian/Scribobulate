@@ -27,21 +27,29 @@
 //! and however it is chosen. It asks which window is key **at that moment**
 //! ([`command_for`]):
 //!
-//! * a GTK window, or none: GTK's own methods run, as if this module did not exist;
+//! * a GTK window: GTK's own methods run, as if this module did not exist;
 //! * any other window: the standard editing keys (⌘Z ⇧⌘Z ⌘X ⌘C ⌘V ⌘A) go to that window's
 //!   text field as the AppKit actions a Mac application's Edit menu sends, ⌘Q still quits,
-//!   and every other item is disabled.
+//!   and every other item is disabled;
+//! * none: as for a GTK window, unless a file panel is on screen, when it is as for a
+//!   panel. Dismissing a sheet of the panel's own (Go to Folder, or the question about
+//!   replacing a file) leaves the panel on screen, looking focused, and MEASURED (macOS
+//!   27.3) ⌘Z then undid the edit in the document. That no window is key then is INFERRED:
+//!   the document's title bar stays inactive, and the keys reach only the menu bar.
 //!
 //! Nothing is remembered, so there is nothing to restore when a panel closes, and clicking
 //! the document while the panel stays open gives the document its shortcuts back.
 //!
-//! The editing keys are recognised by the item's shortcut, not its action, which GTK does
-//! not expose: a reader who moves Undo to another key loses ⌘Z in the panel, not in the
-//! document.
+//! The menu alone cannot carry the editing keys: Cut and Paste have no shortcut in the
+//! keymap, because the text widget has its own, so no item answers ⌘X or ⌘V. The third
+//! method, the menu's `performKeyEquivalent:`, therefore takes the editing keys itself, by
+//! the same rule and only while a panel has the keyboard. Giving the two items a shortcut
+//! instead would change the document: GDK passes a key no widget took on to the menu bar
+//! (`gdkmacoseventsource.c:744`), so ⌘V in the outline would paste into the editor.
 //!
-//! Method replacement, because both methods belong to a private class of GTK's and no
-//! public call reaches them. If a GTK release renames either, or the class GDK's windows
-//! have, nothing is replaced and a warning says so.
+//! Method replacement, because the classes are private to GTK and no public call reaches
+//! them. If a GTK release renames one, or a method, or the class GDK's windows have,
+//! nothing is replaced and a warning says so.
 
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::OnceLock;
@@ -59,6 +67,13 @@ unsafe extern "C" {
     fn method_getImplementation(method: Method) -> *const c_void;
     fn method_setImplementation(method: Method, imp: *const c_void) -> *const c_void;
     fn method_getNumberOfArguments(method: Method) -> u32;
+    fn method_getTypeEncoding(method: Method) -> *const c_char;
+    fn class_replaceMethod(
+        class: Id,
+        name: Sel,
+        imp: *const c_void,
+        types: *const c_char,
+    ) -> *const c_void;
     /// Untyped on purpose; see `fullscreen.rs`. Each use transmutes it to the exact
     /// signature of the selector it sends, which aarch64 requires.
     fn objc_msgSend();
@@ -73,10 +88,14 @@ type ValidateImp = extern "C-unwind" fn(Id, Sel, Id) -> bool;
 /// `-[GNSMenuItem didSelectItem:]`.
 type SelectImp = extern "C-unwind" fn(Id, Sel, Id);
 
-/// GTK's own two methods, which run whenever a GTK window, or none, is key.
+/// `-[NSMenu performKeyEquivalent:]`.
+type PerformImp = extern "C-unwind" fn(Id, Sel, Id) -> bool;
+
+/// The methods as they were, which run whenever the document has the keyboard.
 struct Originals {
     validate: ValidateImp,
     select: SelectImp,
+    perform: PerformImp,
 }
 
 static ORIGINALS: OnceLock<Originals> = OnceLock::new();
@@ -84,11 +103,12 @@ static ORIGINALS: OnceLock<Originals> = OnceLock::new();
 /// Whose window has the keyboard.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum KeyWindow {
-    /// No window of this application is key.
+    /// No window of this application is key, and no file panel is on screen.
     None,
     /// One of GDK's: a document window or a GTK dialog.
     Gtk,
-    /// Anything else: a panel of AppKit's.
+    /// Anything else: a panel of AppKit's. Also a file panel that is on screen while no
+    /// window is key.
     Native,
 }
 
@@ -132,21 +152,26 @@ pub(crate) fn install() {
         return;
     }
     // SAFETY: the names are NUL-terminated literals, and the runtime returns null for a
-    // class or method it does not have. Both methods take one object besides self and
-    // _cmd, checked here, and have the return types `ValidateImp` and `SelectImp` declare
-    // (`gtkapplication-quartz-menu.c:302,319`). `ORIGINALS` is set before either is
-    // replaced, so the replacements always find it.
+    // class or method it does not have. Each method takes one object besides self and
+    // _cmd, checked here, and has the return type `ValidateImp`, `SelectImp` or
+    // `PerformImp` declares (`gtkapplication-quartz-menu.c:302,319`; `NSMenu.h`).
+    // `ORIGINALS` is set before any is replaced, so the replacements always find it.
+    // `class_replaceMethod` gives GTK's menu class a method of its own where it only
+    // inherits one, so no other menu's changes.
     let installed = unsafe {
         let item = objc_getClass(c"GNSMenuItem".as_ptr());
-        let method = |name: &CStr| -> Option<Method> {
-            let method = class_getInstanceMethod(item, sel(name));
+        let menu = objc_getClass(c"GNSMenu".as_ptr());
+        let method = |class: Id, name: &CStr| -> Option<Method> {
+            let method = class_getInstanceMethod(class, sel(name));
             (!method.is_null() && method_getNumberOfArguments(method) == 3).then_some(method)
         };
-        if item.is_null() || gdk_window_class().is_null() {
+        if item.is_null() || menu.is_null() || gdk_window_class().is_null() {
             false
-        } else if let (Some(validate), Some(select)) =
-            (method(c"validateMenuItem:"), method(c"didSelectItem:"))
-        {
+        } else if let (Some(validate), Some(select), Some(perform)) = (
+            method(item, c"validateMenuItem:"),
+            method(item, c"didSelectItem:"),
+            method(menu, c"performKeyEquivalent:"),
+        ) {
             let originals = Originals {
                 validate: std::mem::transmute::<*const c_void, ValidateImp>(
                     method_getImplementation(validate),
@@ -154,10 +179,19 @@ pub(crate) fn install() {
                 select: std::mem::transmute::<*const c_void, SelectImp>(method_getImplementation(
                     select,
                 )),
+                perform: std::mem::transmute::<*const c_void, PerformImp>(
+                    method_getImplementation(perform),
+                ),
             };
             if ORIGINALS.set(originals).is_ok() {
                 method_setImplementation(validate, validate_item as ValidateImp as *const c_void);
                 method_setImplementation(select, select_item as SelectImp as *const c_void);
+                class_replaceMethod(
+                    menu,
+                    sel(c"performKeyEquivalent:"),
+                    perform_key as PerformImp as *const c_void,
+                    method_getTypeEncoding(perform),
+                );
             }
             true
         } else {
@@ -196,23 +230,73 @@ extern "C-unwind" fn select_item(this: Id, cmd: Sel, sender: Id) {
                 (gtk.select)(this, cmd, sender);
             }
         }
-        // SAFETY: as in `validate_item`; the signature is that of
-        // `-[NSApplication sendAction:to:from:]` (SEL, id, id → BOOL).
+        // SAFETY: as in `validate_item`.
         Command::Field(action) => sealed((), || unsafe {
-            with_sender(action, |sender| {
-                if let Some(field) = field_for(action, sender) {
-                    let send: extern "C" fn(Id, Sel, Sel, Id, Id) -> bool = typed();
-                    send(
-                        application(),
-                        sel(c"sendAction:to:from:"),
-                        sel(action),
-                        field,
-                        sender,
-                    );
-                }
-            });
+            send_to_field(action);
         }),
         Command::Nothing => {}
+    }
+}
+
+/// `-[GNSMenu performKeyEquivalent:]`: an editing key pressed in a panel goes to the
+/// panel's text field, whether or not an item of the menu has that key.
+extern "C-unwind" fn perform_key(this: Id, cmd: Sel, event: Id) -> bool {
+    // SAFETY: AppKit sends this on the main thread with a live key event.
+    let taken = sealed(false, || unsafe {
+        let key_window = key_window();
+        key_window == KeyWindow::Native
+            && match command_of_event(key_window, event) {
+                Command::Field(action) => send_to_field(action),
+                Command::App | Command::Nothing => false,
+            }
+    });
+    taken
+        || ORIGINALS
+            .get()
+            .is_some_and(|appkit| (appkit.perform)(this, cmd, event))
+}
+
+/// What the key in `event` does while `key_window` is key.
+///
+/// # Safety
+/// `event` must be a live key event.
+unsafe fn command_of_event(key_window: KeyWindow, event: Id) -> Command {
+    // SAFETY: per the contract; `-[NSEvent characters]` (→ NSString*) and `-modifierFlags`
+    // (→ NSUInteger). `characters` has Command applied, so it is the Latin letter on a
+    // keyboard layout of another script too.
+    unsafe {
+        let id: extern "C" fn(Id, Sel) -> Id = typed();
+        let flags: extern "C" fn(Id, Sel) -> usize = typed();
+        command_for(
+            key_window,
+            &text(id(event, sel(c"characters"))).to_lowercase(),
+            flags(event, sel(c"modifierFlags")),
+        )
+    }
+}
+
+/// Have the key window's text field do `action`; false if nothing there would.
+///
+/// # Safety
+/// Main thread only.
+unsafe fn send_to_field(action: &CStr) -> bool {
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    gtk_integration_tests::SENT.with(|sent| sent.borrow_mut().push(action.to_owned()));
+    // SAFETY: per the contract; the signature is that of
+    // `-[NSApplication sendAction:to:from:]` (SEL, id, id → BOOL).
+    unsafe {
+        with_sender(action, |sender| {
+            field_for(action, sender).is_some_and(|field| {
+                let send: extern "C" fn(Id, Sel, Sel, Id, Id) -> bool = typed();
+                send(
+                    application(),
+                    sel(c"sendAction:to:from:"),
+                    sel(action),
+                    field,
+                    sender,
+                )
+            })
+        })
     }
 }
 
@@ -229,9 +313,8 @@ fn sealed<R>(fallback: R, f: impl FnOnce() -> R) -> R {
 unsafe fn command_of(item: Id) -> Command {
     sealed(Command::App, || {
         // SAFETY: per the contract; the signatures are those of `-[NSMenuItem hasSubmenu]`
-        // (→ BOOL), `-keyEquivalent` (→ NSString*), `-keyEquivalentModifierMask`
-        // (→ NSUInteger) and `-[NSString UTF8String]` (→ const char*, valid until the
-        // autorelease pool drains, which is after this call).
+        // (→ BOOL), `-keyEquivalent` (→ NSString*) and `-keyEquivalentModifierMask`
+        // (→ NSUInteger).
         unsafe {
             let key_window = key_window();
             let has_submenu: extern "C" fn(Id, Sel) -> bool = typed();
@@ -240,36 +323,81 @@ unsafe fn command_of(item: Id) -> Command {
             }
             let id: extern "C" fn(Id, Sel) -> Id = typed();
             let mask: extern "C" fn(Id, Sel) -> usize = typed();
-            let utf8: extern "C" fn(Id, Sel) -> *const c_char = typed();
-            let key = utf8(id(item, sel(c"keyEquivalent")), sel(c"UTF8String"));
-            let key = if key.is_null() {
-                c""
-            } else {
-                CStr::from_ptr(key)
-            };
             command_for(
                 key_window,
-                &key.to_string_lossy(),
+                &text(id(item, sel(c"keyEquivalent"))),
                 mask(item, sel(c"keyEquivalentModifierMask")),
             )
         }
     })
 }
 
-/// Whose window is key now.
+/// The text of an `NSString`; empty for null.
+///
+/// # Safety
+/// `string` must be null or a live `NSString`.
+unsafe fn text(string: Id) -> String {
+    // SAFETY: per the contract; `-[NSString UTF8String]` (→ const char*, valid until the
+    // autorelease pool drains, which is after this call). Messaging null answers null.
+    unsafe {
+        let utf8: extern "C" fn(Id, Sel) -> *const c_char = typed();
+        let chars = utf8(string, sel(c"UTF8String"));
+        if chars.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(chars).to_string_lossy().into_owned()
+        }
+    }
+}
+
+/// Whose window has the keyboard now.
 ///
 /// # Safety
 /// Main thread only.
 unsafe fn key_window() -> KeyWindow {
     #[cfg(all(test, feature = "gtk-integration-tests"))]
-    if let Some(window) = gtk_integration_tests::STAND_IN.with(std::cell::Cell::get) {
+    if let Some((window, panel)) = gtk_integration_tests::STAND_IN.with(std::cell::Cell::get) {
         // SAFETY: the test keeps it alive while it is set.
-        return unsafe { owner_of(window) };
+        return holder(unsafe { owner_of(window) }, || panel);
     }
     // SAFETY: `-[NSApplication keyWindow]` (→ id), on the process's singleton.
     unsafe {
         let id: extern "C" fn(Id, Sel) -> Id = typed();
-        owner_of(id(application(), sel(c"keyWindow")))
+        holder(owner_of(id(application(), sel(c"keyWindow"))), || {
+            file_panel_on_screen()
+        })
+    }
+}
+
+/// Whose the keyboard is, given the key window's owner: with no key window, a file panel
+/// on screen counts as having it, since that is where the reader sees the focus.
+fn holder(owner: KeyWindow, file_panel_on_screen: impl FnOnce() -> bool) -> KeyWindow {
+    if owner == KeyWindow::None && file_panel_on_screen() {
+        KeyWindow::Native
+    } else {
+        owner
+    }
+}
+
+/// Whether a save, open or folder panel of this application is on screen.
+///
+/// # Safety
+/// Main thread only.
+unsafe fn file_panel_on_screen() -> bool {
+    // SAFETY: `-[NSApplication windows]` (→ NSArray*), `-[NSArray count]` (→ NSUInteger),
+    // `-objectAtIndex:` (NSUInteger → id) within that count, and `-[NSWindow isVisible]`
+    // (→ BOOL). `NSOpenPanel` is a kind of `NSSavePanel`.
+    unsafe {
+        let id: extern "C" fn(Id, Sel) -> Id = typed();
+        let count: extern "C" fn(Id, Sel) -> usize = typed();
+        let at: extern "C" fn(Id, Sel, usize) -> Id = typed();
+        let visible: extern "C" fn(Id, Sel) -> bool = typed();
+        let panel = objc_getClass(c"NSSavePanel".as_ptr());
+        let windows = id(application(), sel(c"windows"));
+        (0..count(windows, sel(c"count"))).any(|i| {
+            let window = at(windows, sel(c"objectAtIndex:"), i);
+            is_kind_of(window, panel) && visible(window, sel(c"isVisible"))
+        })
     }
 }
 
@@ -427,36 +555,39 @@ mod tests {
         assert_eq!(command_for(KeyWindow::Native, "q", COMMAND), Command::App);
     }
 
-    /// **The GTK this is built with still has what the rule is put into**: both methods, with
+    /// **The GTK this is built with still has what the rule is put into**: its methods, with
     /// the signatures assumed, and GDK's window and view classes. Opens nothing: it asks
     /// the Objective-C runtime, and needs neither GTK nor AppKit started. Mutation: a
     /// misspelt method or class name fails it.
     #[test]
-    fn the_rule_takes_the_place_of_gtks_own_two_methods() {
-        #[link(name = "objc")]
-        unsafe extern "C" {
-            fn method_getTypeEncoding(method: Method) -> *const c_char;
-        }
+    fn the_rule_takes_the_place_of_the_menus_own_methods() {
         install();
         assert!(ORIGINALS.get().is_some(), "the rule was not put in place");
-        for (name, ours, returns) in [
+        for (class, name, ours, returns) in [
             (
+                c"GNSMenuItem",
                 c"validateMenuItem:",
                 validate_item as ValidateImp as *const c_void,
                 // BOOL: `bool` on arm64, `signed char` on x86_64.
                 &["B", "c"][..],
             ),
             (
+                c"GNSMenuItem",
                 c"didSelectItem:",
                 select_item as SelectImp as *const c_void,
                 &["v"][..],
             ),
+            (
+                c"GNSMenu",
+                c"performKeyEquivalent:",
+                perform_key as PerformImp as *const c_void,
+                &["B", "c"][..],
+            ),
         ] {
-            // SAFETY: `install` found the class and both methods; the encoding is a live
+            // SAFETY: `install` found the classes and methods; the encoding is a live
             // NUL-terminated string the runtime owns.
             let (now, encoding) = unsafe {
-                let method =
-                    class_getInstanceMethod(objc_getClass(c"GNSMenuItem".as_ptr()), sel(name));
+                let method = class_getInstanceMethod(objc_getClass(class.as_ptr()), sel(name));
                 (
                     method_getImplementation(method),
                     CStr::from_ptr(method_getTypeEncoding(method)).to_string_lossy(),
@@ -468,9 +599,33 @@ mod tests {
                 "{name:?} is {encoding}"
             );
         }
+        // The rest of the process's menus keep AppKit's.
+        // SAFETY: NUL-terminated literals; AppKit is linked, so the class is there.
+        let others = unsafe {
+            method_getImplementation(class_getInstanceMethod(
+                objc_getClass(c"NSMenu".as_ptr()),
+                sel(c"performKeyEquivalent:"),
+            ))
+        };
+        assert_ne!(others, perform_key as PerformImp as *const c_void);
         // SAFETY: a NUL-terminated literal.
         let view = unsafe { objc_getClass(c"GdkMacosBaseView".as_ptr()) };
         assert!(!view.is_null(), "GDK's view class has another name");
+    }
+
+    /// **A file panel on screen has the keyboard when no window does**, which is how a panel
+    /// is left when a sheet of its own is dismissed; a document window that is key keeps it,
+    /// panel or not. Mutation: answering `owner` for the first case fails it.
+    #[test]
+    fn a_file_panel_has_the_keyboard_when_no_window_is_key() {
+        for (owner, panel, expected) in [
+            (KeyWindow::None, true, KeyWindow::Native),
+            (KeyWindow::None, false, KeyWindow::None),
+            (KeyWindow::Gtk, true, KeyWindow::Gtk),
+            (KeyWindow::Native, false, KeyWindow::Native),
+        ] {
+            assert_eq!(holder(owner, || panel), expected, "{owner:?} {panel}");
+        }
     }
 
     /// With one of GTK's windows key, or none, every item is GTK's.
@@ -491,13 +646,16 @@ mod tests {
 mod gtk_integration_tests {
     use super::*;
     use gtk::prelude::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     thread_local! {
-        /// Stands in for the key window, so the test neither shows a panel nor needs the
-        /// keyboard focus.
-        pub(super) static STAND_IN: Cell<Option<Id>> = const { Cell::new(None) };
+        /// Every action offered to the panel's text field, in order.
+        pub(super) static SENT: RefCell<Vec<std::ffi::CString>> =
+            const { RefCell::new(Vec::new()) };
+        /// Stands in for the key window and for whether a file panel is on screen, so the
+        /// test neither shows a panel nor needs the keyboard focus.
+        pub(super) static STAND_IN: Cell<Option<(Id, bool)>> = const { Cell::new(None) };
     }
 
     #[repr(C)]
@@ -557,8 +715,11 @@ mod gtk_integration_tests {
     /// **A shortcut pressed in a native panel does not reach the window behind it**, through
     /// the real menu bar and AppKit's own key-equivalent search, and does again as soon as
     /// the panel is not key. No window is shown. The first and last counts are the control:
-    /// they fail if the key never reaches the menu at all. Mutation: without the call to
-    /// `install` in `menubar::track_active_window`, the panel's half fails.
+    /// they fail if the key never reaches the menu at all. The same holds with no window key
+    /// and a file panel on screen. The panel's text field is offered each editing key,
+    /// ⌘X and ⌘V included, which no menu item has. Mutation: without the call to `install`
+    /// in `menubar::track_active_window`, the panel's half fails; without `perform_key`'s
+    /// answer for a `Field`, the field is not offered ⌘X or ⌘V.
     #[gtktest::test]
     fn a_shortcut_in_a_native_panel_leaves_the_window_behind_alone() {
         let previous = gtk::gio::Application::default();
@@ -594,11 +755,20 @@ mod gtk_integration_tests {
         };
 
         // A null stand-in is "no key window", whatever this process's real one is.
-        STAND_IN.with(|s| s.set(Some(std::ptr::null_mut())));
+        let nothing = std::ptr::null_mut();
+        STAND_IN.with(|s| s.set(Some((nothing, false))));
         let before = press_both();
-        STAND_IN.with(|s| s.set(Some(panel)));
+        SENT.with(|sent| sent.borrow_mut().clear());
+        STAND_IN.with(|s| s.set(Some((panel, true))));
         let during = press_both();
-        STAND_IN.with(|s| s.set(Some(std::ptr::null_mut())));
+        press(c"x");
+        press(c"v");
+        let mut offered = SENT.with(|sent| sent.borrow_mut().split_off(0));
+        // Nothing here takes them, so AppKit may go on to offer one key to each submenu.
+        offered.dedup();
+        STAND_IN.with(|s| s.set(Some((nothing, true))));
+        let sheet_dismissed = press_both();
+        STAND_IN.with(|s| s.set(Some((nothing, false))));
         let after = press_both();
 
         STAND_IN.with(|s| s.set(None));
@@ -608,9 +778,11 @@ mod gtk_integration_tests {
             previous.set_default();
         }
         assert_eq!(
-            (before, during, after),
-            (2, 0, 2),
-            "undo and save must run before and after a native panel is key, not during"
+            (before, during, sheet_dismissed, after),
+            (2, 0, 0, 2),
+            "undo and save must run before and after a native panel has the keyboard, not \
+             while it is key nor while it is on screen and no window is"
         );
+        assert_eq!(offered, [c"undo:", c"cut:", c"paste:"].map(CStr::to_owned));
     }
 }
