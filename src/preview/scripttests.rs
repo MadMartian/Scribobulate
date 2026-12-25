@@ -184,7 +184,7 @@ fn hangul_in_themed_prose_headings_and_tables_draws_in_a_face_that_has_its_glyph
 #[gtktest::test]
 fn hangul_in_the_editor_draws_in_a_face_that_has_its_glyphs() {
     if !crate::pangospan::host_has_a_face_for('한') {
-        println!("SKIPPED [TDD 25.18a]: no installed face on this host draws Hangul");
+        println!("SKIPPED [TDD 4.15]: no installed face on this host draws Hangul");
         return;
     }
     const HANGUL: &str = "한국어 텍스트";

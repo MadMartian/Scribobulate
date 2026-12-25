@@ -96,6 +96,10 @@ change size, and long paragraphs export to PDF whole.
   again, or opening a file, straight after quitting now works.
 - **Exporting a PDF** no longer logs a false error.
 
+### Windows
+
+- **Korean and Thai text in the editor** no longer shows as boxes.
+
 ### Linux and macOS
 
 - **A file opened while the running copy is frozen** opens in a copy of its own after about

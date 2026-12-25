@@ -5,7 +5,7 @@
 | 1 | Opening & displaying documents | 1.1 – 1.12 |
 | 2 | Rendering fidelity | 2.1 – 2.27 |
 | 3 | Live reload (external edits) | 3.1 – 3.6 |
-| 4 | Editing & saving | 4.1 – 4.14 |
+| 4 | Editing & saving | 4.1 – 4.15 |
 | 5 | Reconciliation (conflict handling) | 5.1 – 5.8 |
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
@@ -1018,6 +1018,13 @@
 - **Given** the editor pane holding a document longer than the pane, in any view mode
 - **When** the reader edits it in a way that changes its length or scrolls it, such as pressing Enter to add a line
 - **Then** the editor's scrollbar is still drawn whenever it would be drawn for an unedited document — on hover and while scrolling — without needing the window or the splitter to be resized to bring it back
+
+### 4.15 The editor draws every script the preview draws
+- **Given** a document with Latin, Japanese and Korean text, on a host with a face installed for each
+- **When** it is shown in the editor, under any reading theme
+- **Then** no character draws as a missing-glyph box
+- **And** Latin and Japanese keep the faces, widths and line height the platform's `monospace` gives them
+- **And** where the platform already falls back over every installed face, the editor's font is left as GTK sets it
 
 ## 5. Reconciliation (conflict handling)
 
