@@ -19,6 +19,8 @@ change size, and long paragraphs export to PDF whole.
   now act on the document you started them from.
 - **Text typed while a window or tab is being saved and closed** is asked about instead of
   lost, and Save All no longer writes changes you discarded while it was running.
+- **After a crash before any session was saved**, your recovered document no longer comes back
+  beside an empty Untitled tab.
 - **Choosing Discard for one document and then Cancel** no longer leaves that document without
   crash recovery, and "Discard recovery" works for a document that was never saved.
 - **Insert Link, Image and Table** go where you started them, even if the file changed on disk
