@@ -503,6 +503,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51610695183 (`bug/issue-batch-7`): pass (Windows; the job failed on two other tests, macOS never acquired a runner)
 - run 51626212203 (`bug/issue-batch-7`, macOS attempt 2): pass (the macOS job failed on another test)
 - run 51650545508 (`bug/issue-batch-7`): pass (all three jobs failed on other tests)
+- run 51686560082 (`bug/issue-batch-7`): pass (Windows, macOS; both jobs failed on other tests)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -637,6 +638,7 @@ run since 50603901797):
 - run 51610695183 (`bug/issue-batch-7`): pass (Linux; the job failed on another test, macOS never acquired a runner)
 - run 51626212203 (`bug/issue-batch-7`, macOS attempt 2): pass (the macOS job failed on another test)
 - run 51650545508 (`bug/issue-batch-7`): pass (all three jobs failed on other tests)
+- run 51686560082 (`bug/issue-batch-7`): pass (macOS; the Linux job ran out of time in the GTK suite, without the message)
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
