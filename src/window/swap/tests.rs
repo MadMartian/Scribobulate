@@ -321,6 +321,52 @@ fn discarding_a_dirty_tab_removes_its_snapshot() {
     });
 }
 
+/// **A tab discarded in a close that is then called off is backed up again (TDD 22.2a)**,
+/// with no edit in between. Mutation: without the resync in `CloseSweep::call_off` the tab
+/// stays open and unsaved with no snapshot.
+#[gtktest::test]
+fn a_tab_discarded_in_a_cancelled_close_gets_its_snapshot_back() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app =
+            super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapcalledoff");
+        let win = new_window(&app, "IT", "original", None);
+        let first = winstate::state(&win).expect("the window has a tab");
+        let second = crate::window::create_tab_in_window(&win, "", None, false, true)
+            .and_then(winstate::tab_by_id)
+            .expect("tab");
+        for tab in [&first, &second] {
+            tab.editor_buf.set_text("unsaved work");
+            flush_now(tab);
+        }
+        assert!(
+            pump_until(|| swap_files(dir.path()).len() == 2),
+            "precondition: both have a snapshot"
+        );
+        let answer = |response| {
+            toplevels_for_test()
+                .into_iter()
+                .filter(|w| w.is_visible() && w.transient_for().as_ref() == Some(win.upcast_ref()))
+                .find_map(|w| w.downcast::<gtk::MessageDialog>().ok())
+                .expect("a prompt is up")
+                .response(response);
+        };
+
+        win.close();
+        answer(gtk::ResponseType::Reject);
+        assert_eq!(swap_files(dir.path()).len(), 1, "precondition: discarded");
+        answer(gtk::ResponseType::Cancel);
+
+        // After the ordinary pause, which is longer than `pump_until` waits.
+        crate::testpump::until(
+            crate::testpump::Clock::Worker,
+            "the tab, still open and unsaved, to be backed up again",
+            || swap_files(dir.path()).len() == 2,
+        );
+    });
+}
+
 /// **A Discard wins over a snapshot write already in flight** (TDD 22.18). The write
 /// is handed to GIO and its completion can only arrive on a later main-context turn,
 /// so discarding in the same turn as the flush puts the Discard deterministically

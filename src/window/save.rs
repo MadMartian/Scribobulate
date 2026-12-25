@@ -801,6 +801,14 @@ impl CloseSweep {
     fn call_off(&self) {
         self.asking.set(false);
         crate::session::thaw();
+        // A tab the user discarded is still open after all, unsaved, and its recovery copy
+        // went with the answer. Asked for again here: waiting for the next edit would leave
+        // the text unprotected for as long as nobody types (TDD 22.2a).
+        for (id, _) in self.discarded.take() {
+            if let Some(tab) = winstate::tab_by_id(id) {
+                crate::window::sync_tab_swap(&tab);
+            }
+        }
     }
 }
 

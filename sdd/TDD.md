@@ -4571,6 +4571,11 @@ buffer holds the only copy.
 - **Then** the recovery data for that document is gone immediately, so a later launch never resurrects work the user explicitly threw away
 - **And** because every dirty tab leaves by this route or by being saved, a cleanly quit session leaves nothing to recover at all
 
+### 22.2a A close that is called off protects the discarded tab again
+- **Given** a window with two unsaved documents, both snapshotted, being closed
+- **When** the user chooses Discard for one and then Cancel for the other
+- **Then** both documents are still open and unsaved, and both come back after a crash, with no further typing needed
+
 ### 22.3 Saving removes the document's recovery data
 - **Given** a dirty document that has been snapshotted
 - **When** the user saves it, including under a new name
