@@ -300,11 +300,14 @@ fn theme_provider() -> gtk::CssProvider {
 
 /// Regenerate the reading theme's CSS for the ACTIVE theme and reload it into the
 /// app-wide provider. Call after any change to the active theme or the desktop
-/// theme; every preview re-cascades without being touched individually.
+/// theme; every preview re-cascades without being touched individually. The editor's face
+/// ([`crate::window::editor_face_css`]) rides the same provider: it is no part of the
+/// reading theme, but it too is read from the desktop and stale after a change to it.
 pub(crate) fn reload_theme_css() {
     let theme = crate::theme::active();
     let palette = crate::palette::Palette::for_theme(&theme);
-    theme_provider().load_from_data(&theme_css(&theme, &palette));
+    let sheet = theme_css(&theme, &palette) + &crate::window::editor_face_css();
+    theme_provider().load_from_data(&sheet);
 }
 
 /// Re-render all windows when the desktop switches dark↔light theme.

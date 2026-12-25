@@ -65,8 +65,8 @@ pub(crate) use documents::{
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use lifecycle::build_tab_editor;
 pub(crate) use lifecycle::{
-    add_new_document_tab, assemble_tab_core, create_tab_in_window, host_window, resolve_tab_window,
-    window_of_content_box,
+    add_new_document_tab, assemble_tab_core, create_tab_in_window, editor_face_css, host_window,
+    resolve_tab_window, window_of_content_box,
 };
 /// Two of the routes to a close prompt, for the tests of what its Save writes
 /// (`window::save`).

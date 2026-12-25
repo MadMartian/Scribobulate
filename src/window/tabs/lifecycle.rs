@@ -232,10 +232,36 @@ pub(crate) fn build_tab_editor(md: &str) -> (sourceview::Buffer, sourceview::Vie
     sv_view.set_editable(true);
     sv_view.set_wrap_mode(gtk::WrapMode::Word);
     sv_view.set_show_line_numbers(true);
+    // GTK's `.monospace` rule names the bare generic; `editor_face_css` follows it with
+    // the platform's script fallback.
     sv_view.set_monospace(true);
     attach_context_menu(sv_view.upcast_ref());
 
     (sv_buffer, sv_view)
+}
+
+/// The editor's face as CSS: `monospace` with the platform's script fallback after it.
+/// Empty where the platform supplies none, which leaves GTK's own rule in force.
+///
+/// `set_monospace` gives the view GTK's `.monospace` class, whose rule names the bare
+/// generic, and on Windows that reaches no Korean face a stock install has, so Hangul
+/// in the source drew as hex boxes while the preview beside it drew
+/// (`platform::win32::script_fallback`). The fallback goes last, so the text `monospace`
+/// already draws keeps its face, and only the family is stated, so the size stays GTK's.
+///
+/// `textview.monospace` is the editor alone: the preview is not given the class, and
+/// `widgets::textfield` takes it off a text field. Loaded by `app::reload_theme_css`, so
+/// it reads the desktop's face when the preview's sheet does. It carries nothing of the
+/// reading theme, which stops at the preview (TDD 18.7).
+pub(crate) fn editor_face_css() -> String {
+    let Some(face) = crate::theme::sanitize_font_family(crate::pangospan::MONOSPACE) else {
+        return String::new();
+    };
+    let covered = face.with_script_fallback();
+    if covered == face {
+        return String::new();
+    }
+    format!("textview.monospace {{ font-family: {covered}; }}\n")
 }
 
 /// Build a fresh tab's `GtkSourceSearchContext`/`SearchSettings` pair (wrap
