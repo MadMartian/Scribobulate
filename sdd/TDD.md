@@ -1062,11 +1062,11 @@
 - **Then** the file is read again rather than judged against a baseline the read predates — the user is never asked whether to overwrite changes that are their own
 - **And** the re-read is bounded, and a genuine external change found by it still raises the 5.2 warning: nothing is ever written on the assumption that a mismatch must have been self-inflicted
 
-### 5.8 A Reload prompt reloads the document it asks about
-- **Given** the prompt to discard a document's unsaved changes and reload it is open
+### 5.8 The question before a reload reloads the document it asks about
+- **Given** the question whether to discard a document's unsaved changes and reload it is open
 - **When** another tab comes to the front, such as for a file opened from outside, and the user then chooses Reload
-- **Then** the document the prompt asked about is reloaded and shown, and the other keeps its unsaved changes
-- **And** the prompt names the document it asks about, a very long name cut short as in 7.4c
+- **Then** the document the question asked about is reloaded and shown, and the other keeps its unsaved changes
+- **And** the question names the document it asks about, a very long name cut short as in 7.4c
 
 ## 6. Resource footprint (viability gate)
 
@@ -1266,21 +1266,23 @@
 - **When** the user closes that window (or quits the application)
 - **Then** they are prompted once per dirty tab, sequentially — switching to that tab so the prompt is visibly about it — and choosing Cancel at any point aborts the whole close, leaving every tab exactly as it was
 
-### 7.4a Save in a close prompt saves the document the prompt is about
-- **Given** a prompt to save the unsaved changes of a tab that is closing, while another tab is in front
+### 7.4a Choosing Save while closing a tab saves that tab's document
+- **Given** an action to save the unsaved changes of a tab that is closing, while another tab is in front
 - **When** the user chooses Save
 - **Then** the closing tab's changes are saved, and then it closes
+- **And** no other document is written, and the tab in front keeps its own unsaved changes until such time as an action to save that tab is invoked
+- **And** if the save fails or is cancelled, the closing tab stays open with its changes
 
 ### 7.4b Text typed while a close is saving is asked about
-- **Given** the user chose Save in a close prompt, and the Save As chooser is still open or the file is still being written
+- **Given** the user chose Save when asked about a closing document, and the Save As chooser is still open or the file is still being written
 - **When** they type in any document that is closing
 - **Then** that text is asked about before its tab or window closes
 
-### 7.4c A close prompt names the document it asks about
+### 7.4c The question on closing names the document it asks about
 - **Given** a document with unsaved changes, in front or not
 - **When** closing its tab, the other tabs, its window or the application asks about those changes
 - **Then** the question names the document as its tab does, "Untitled" included
-- **And** a very long name is cut short, so the prompt's buttons stay on the screen
+- **And** a very long name is cut short, so the question's buttons stay on the screen
 
 ### 7.4d A second quit while the first is still asking changes nothing
 - **Given** the user has quit with two or more windows open, chose Save for an untitled document, and the Save As chooser is still open
@@ -1664,8 +1666,8 @@
 - **Then** the document appears without waiting for any input, focus change or timer
 
 ### 8.20 A file opened while the application is quitting stays open
-- **Given** the user has quit, and a prompt about unsaved changes is still open
-- **When** another launch opens a file in a new window, and the user then answers every prompt with Save or Discard
+- **Given** the user has quit, and a question about unsaved changes is still open
+- **When** another launch opens a file in a new window, and the user then answers every question with Save or Discard
 - **Then** that window stays open, and the next start brings back the windows open when that copy ends
 
 ### 8.20a Quitting again does not lose a window opened since
