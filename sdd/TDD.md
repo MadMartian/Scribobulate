@@ -10,7 +10,7 @@
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
 | 8 | Single-instance lifecycle | 8.1 – 8.20 |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.47 |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.48 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
 | 11 | Find & replace | 11.1 – 11.25 |
 | 12 | Document outline | 12.1 – 12.29 |
@@ -2103,6 +2103,12 @@
 - **Given** the form of Insert Link, Insert Image, Insert Table or Go To Line is open
 - **When** another tab comes to the front, such as for a file opened from outside, and the user then confirms the form
 - **Then** it acts on the document it was opened over, and that document is shown
+
+### 9.48 An insert form keeps its place when its document is reloaded
+- **Given** the form of Insert Link, Insert Image or Insert Table is open over a document without unsaved changes
+- **When** the document reloads because another process changed it, and the user then confirms the form
+- **Then** the text goes where the selection or caret was in the text around it, wherever that text is now
+- **And** if that text is gone, it goes in at the caret, and nothing in the document is replaced
 
 ## 10. Markdown formatting commands
 

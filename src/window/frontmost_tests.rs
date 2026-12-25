@@ -166,6 +166,69 @@ fn a_form_acts_on_the_document_it_was_opened_over() {
     });
 }
 
+/// TDD 9.48, for a selection, a bare caret, a selection that is gone, and a line that the
+/// document only has since. Mutation: splicing at the offsets the form opened with
+/// overwrites the lines another process put above.
+#[gtktest::test]
+fn a_form_keeps_its_place_when_the_document_is_reloaded_under_it() {
+    const OLD: &str = "alpha\n\nold TARGET é word\n\nomega\n";
+    // What is selected, the file's new text, and the document after the insertion.
+    let cases = [
+        (
+            "TARGET",
+            format!("nëw\nnew\n\n{OLD}"),
+            "nëw\nnew\n\nalpha\n\nold [CAP](URL) é word\n\nomega\n",
+        ),
+        (
+            "",
+            format!("nëw\nnew\n\n{OLD}"),
+            "nëw\nnew\n\nalpha\n\nold [CAP](URL)TARGET é word\n\nomega\n",
+        ),
+        (
+            "TARGET",
+            "alpha\n\nchanged\n\nomega\n".to_string(),
+            "alpha\n\nchanged[CAP](URL)\n\nomega\n",
+        ),
+    ];
+    for (n, (selected, reloaded, expected)) in cases.into_iter().enumerate() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = testkit::Teardown::new();
+            let pair = Pair::open(&format!("reloadedform{n}"), dir.path(), OLD);
+            apply_tab_layout(&pair.window, ViewMode::Edit);
+            let buf = &pair.one.editor_buf;
+            let from = buf.iter_at_offset("alpha\n\nold ".chars().count() as i32);
+            let mut to = from;
+            to.forward_chars(selected.chars().count() as i32);
+            buf.select_range(&to, &from);
+
+            insert_link(&pair.window);
+            reload::apply_external_reload(&pair.window, &reloaded);
+            confirm_form(
+                &dialog(&pair.window, "Insert Link").expect("the form"),
+                &["CAP", "URL"],
+            );
+            assert_eq!(pair.one.editor_text(), expected, "case {n}");
+        });
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        let pair = Pair::open("reloadedgoto", dir.path(), "1\n2");
+        apply_tab_layout(&pair.window, ViewMode::Edit);
+        go_to_line(&pair.window);
+        reload::apply_external_reload(&pair.window, "1\n2\n3\n4\n5");
+        confirm_form(
+            &dialog(&pair.window, "Go To Line").expect("the form"),
+            &["4"],
+        );
+        let buf = &pair.one.editor_buf;
+        let caret = buf.iter_at_offset(buf.property::<i32>("cursor-position"));
+        assert_eq!(caret.line() + 1, 4, "a line the document has now");
+    });
+}
+
 /// TDD 14.11, for a followed link and for File ▸ Open. Mutation: asking the tab in front once
 /// the file has been read gives the new document `two.md`'s consent.
 #[gtktest::test]
