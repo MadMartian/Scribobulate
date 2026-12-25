@@ -660,6 +660,12 @@ FLOOR_FULL=95
 # killed at 1800 s in the last few tests of the second half with nothing failed.
 FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-2700}"
 
+# What the second of leg B's two passes leaves out. Cargo runs every GTK case twice, in the
+# library's test binary and in `gtk_suite`, and these modules are the longest: they wait for
+# GTK to measure long documents. The first pass has run them over the same lines, and the
+# integration step runs them in `gtk_suite`. The suite refuses a name that matches no case.
+SECOND_PASS_SKIPS="window::reload_scroll_tests window::reload_place_tests window::panestay_tests"
+
 # IGNORE — the scope. Excluded: GTK signal-wiring that cannot be exercised
 # headlessly (including it would make the number meaningless). Included, always:
 # pure decision logic. Every entry below is one half of a deliberate split — the
@@ -1182,7 +1188,8 @@ fi
 # --------------------------------------------------------------------------------------
 echo
 echo "coverage: leg B — measuring the same scope with the GTK integration suite..."
-if ! "$(dirname "$0")/gtk-run.sh" coverage "$FULL_BUDGET" \
+if ! SCRIB_GTK_SUITE_SKIP="$SECOND_PASS_SKIPS" \
+        "$(dirname "$0")/gtk-run.sh" coverage "$FULL_BUDGET" \
         cargo llvm-cov "${PACKAGES[@]}" --summary-only --features gtk-integration-tests \
         --ignore-filename-regex "$IGNORE|$IGNORE_TESTONLY"; then
     echo "coverage: LEG B REFUSED — the instrumented integration run did not succeed, so" >&2

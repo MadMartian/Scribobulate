@@ -204,6 +204,11 @@ const REPORT_FLAG: &str = "--report";
 /// completion from one that died.
 const CHILD_FAILED: i32 = 1;
 
+/// Modules to leave out, separated by spaces: `--skip` for a caller that cannot give this
+/// target arguments of its own. Cargo hands what follows `--` to every test binary, and
+/// `scripts/coverage.sh` must have the library harness run what it leaves out here.
+const SKIP_ENV: &str = "SCRIB_GTK_SUITE_SKIP";
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let list_only = args.iter().any(|a| a == "--list");
@@ -239,9 +244,22 @@ fn main() {
         run_child(&cases, &run_cases, report);
     }
 
+    let left_out = std::env::var(SKIP_ENV).unwrap_or_default();
+    let left_out: Vec<&str> = left_out.split_whitespace().collect();
+    for module in &left_out {
+        let count = cases.iter().filter(|c| c.name.contains(module)).count();
+        // A renamed module would be run again with nobody the wiser.
+        if count == 0 {
+            eprintln!("gtk_suite: {SKIP_ENV} names `{module}`, which matches no case");
+            std::process::exit(2);
+        }
+        println!("gtk_suite: leaving out the {count} cases of {module} ({SKIP_ENV})");
+    }
+
     let selected: Vec<&Case> = cases
         .iter()
         .copied()
+        .filter(|c| !left_out.iter().any(|s| c.name.contains(s)))
         .filter(|c| filters.is_empty() || filters.iter().any(|f| c.name.contains(f)))
         .filter(|c| !skips.iter().any(|s| c.name.contains(s)))
         .collect();
