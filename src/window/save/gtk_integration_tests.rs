@@ -759,6 +759,40 @@ fn a_window_opened_during_a_quit_saves_its_session_afterwards() {
     });
 }
 
+/// **An untitled document saved during a quit is in the session it leaves (TDD 15.10g)**,
+/// though the quit saved the session before asking about it. Mutation: without
+/// `note_saved_as` its tab is saved with no file, and comes back blank.
+#[gtktest::test]
+fn an_untitled_document_saved_during_a_quit_is_in_the_saved_session() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = test_app("quitsaveas");
+        let doc = dir.path().join("titled.md");
+        std::fs::write(&doc, "text\n").unwrap();
+        let _titled = crate::window::new_window(&app, "IT", "text\n", Some(&doc));
+        let window = crate::window::new_window(&app, "IT", "", None);
+        let tab = state(&window).expect("state");
+        tab.editor_buf.set_text("typed\n");
+
+        crate::window::quit_all_windows(&app);
+        assert_eq!(session_files(), ["titled.md"], "precondition: no file yet");
+        // What the Save As chooser does with the name the user gives it.
+        let to = dir.path().join("new.md");
+        let saving = window.clone();
+        gtk::glib::MainContext::default().spawn_local(async move {
+            adopt_and_save(&saving, &tab, to).await;
+        });
+        assert!(
+            crate::docio::settle(|| session_files() == ["new.md", "titled.md"]),
+            "{:?}",
+            session_files()
+        );
+        assert_eq!(crate::session::load().windows.len(), 2, "each in its place");
+        answer_prompt(&window, gtk::ResponseType::Cancel);
+    });
+}
+
 /// **A second quit while the first is still asking changes nothing (TDD 7.4d)**: no second
 /// prompt, and the session the first quit saved is kept. The Save As chooser a prompt leads
 /// to is not modal, so the second quit can arrive; a slow write stands in for it here.

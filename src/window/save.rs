@@ -494,6 +494,7 @@ pub(super) async fn adopt_and_save(
     let window = &window_now(st, window);
     match result {
         Ok(SaveOutcome::Written) => {
+            crate::session::note_saved_as(st.doc_id().as_str(), &path);
             // The tab is the one Save As was invoked for, carried through rather
             // than re-resolved — see `attach_file_backing`'s doc comment for why
             // this function takes an explicit tab at all.

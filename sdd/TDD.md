@@ -3038,6 +3038,11 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **When** the session is saved and restored
 - **Then** size, maximized and full screen are restored as on X11; the window otherwise opens where the desktop places new windows, the X11-only parts of a saved place are ignored without error, and every other part of the restore (15.10) is unaffected
 
+### 15.10g A document first saved while quitting comes back with its file
+- **Given** an untitled document with text, and the user quits
+- **When** they choose Save and give it a name
+- **Then** the next start opens that file in the tab's place, not a blank tab
+
 ### 15.11 Closing a window with several dirty tabs prompts sequentially
 - **Given** a window with three tabs, two of them dirty
 - **When** the user closes the window (or quits the application)

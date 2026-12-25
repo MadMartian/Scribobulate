@@ -225,6 +225,21 @@ pub(crate) fn amend(change: impl FnOnce(&mut Session)) {
     write(&session);
 }
 
+/// A document was saved to `path`. Outside a quit there is nothing to do, because the
+/// session is saved as each window closes; but a quit saved it before asking about unsaved
+/// changes, when the untitled document it is now saving had no file (TDD 15.10g).
+pub(crate) fn note_saved_as(doc_id: &str, path: &std::path::Path) {
+    if !is_frozen() || is_held_elsewhere() {
+        return;
+    }
+    amend(|session| {
+        let mut tabs = session.windows.iter_mut().flat_map(|w| &mut w.tabs);
+        if let Some(tab) = tabs.find(|t| t.doc_id.as_deref() == Some(doc_id)) {
+            tab.path = Some(path.to_path_buf());
+        }
+    });
+}
+
 /// Persist the session (best effort — a write failure is non-fatal, but is
 /// now logged rather than silently swallowed, QA round-1 L1: a permissions or
 /// full-disk problem used to fail invisibly, leaving no trace for a future bug
