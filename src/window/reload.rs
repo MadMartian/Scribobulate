@@ -11,6 +11,20 @@ pub(crate) fn reload_from_disk(window: &ApplicationWindow) {
     }
 }
 
+/// The recovery notice's "Discard recovery" (TDD 22.9): put the active tab back to what it
+/// was before the recovered text went in. That is its file, read again; or, for a document
+/// that never had one, the page its tab was opened on (TDD 22.9a). Either leaves the tab
+/// clean, which is what removes the recovery data.
+pub(super) fn discard_recovery(window: &ApplicationWindow) {
+    let Some(st) = state(window) else { return };
+    if st.has_path() {
+        reload_tab_from_disk(window, &st);
+    } else {
+        let before = st.saved_baseline().clone();
+        apply_reload_from_disk(window, &st, before);
+    }
+}
+
 /// [`reload_from_disk`] for a named tab, which the caller has made the active one.
 fn reload_tab_from_disk(window: &ApplicationWindow, st: &Rc<TabState>) {
     let Some(path) = st.path.borrow().clone() else {
@@ -644,8 +658,11 @@ fn replace_with_disk_text(window: &ApplicationWindow, st: &Rc<TabState>, content
     // disconnects the stale handler before rewiring — same pairing as the
     // mode-switch handler in viewactions.rs.
     wire_scroll_spy(window);
-    // A clean reload just replaced the content under the user — flag it (D13).
-    super::toast::show_reload_toast(window);
+    // A clean reload just replaced the content under the user — flag it (D13). Discarding the
+    // recovery of an untitled document comes this way too, and has no file to speak of.
+    if st.has_path() {
+        super::toast::show_reload_toast(window);
+    }
 }
 /// How long after a preview-mode live reload [`log_preview_reload_settle`] reads the
 /// rebuilt view: past the restore and the first layout passes, so what it records is

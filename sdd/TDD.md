@@ -4622,6 +4622,11 @@ buffer holds the only copy.
 - **When** the user chooses to discard the recovery
 - **Then** the tab reloads from disk, becoming clean and showing the on-disk content, and no recovery data remains for it
 
+### 22.9a Discarding the recovery of a never-saved document discards its text
+- **Given** a recovered untitled document showing its notice
+- **When** the user chooses to discard the recovery
+- **Then** the recovered text is gone, the tab is untitled still, showing the page it was opened on without unsaved changes, and no recovery data remains for it
+
 ### 22.10 A foreign file in the recovery location is left strictly alone
 - **Given** an unrelated file sitting where recovery data is kept
 - **When** the application starts and scans
