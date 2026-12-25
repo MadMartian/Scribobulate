@@ -764,6 +764,7 @@ pub(super) fn save_and_then(
         save_as_tab(window, Rc::clone(tab), after);
     }
 }
+
 /// How much of a document's name a close prompt shows. Its question wraps only between words,
 /// so a longer name without spaces would push the buttons off the screen.
 const CLOSE_QUESTION_NAME_CHARS: usize = 48;
@@ -781,6 +782,9 @@ struct CloseSweep {
     /// Set right before the final `close()`, so the close-request handler lets that second
     /// close through without asking again.
     force_close: Rc<Cell<bool>>,
+    /// Set from the first question until the close is called off. A close that goes through
+    /// leaves it set: `force_close` is what counts by then.
+    asking: Rc<Cell<bool>>,
     /// The tabs the user chose to discard, each at the edit it was discarded at: text typed
     /// into one of them afterwards is work nobody has been asked about.
     discarded: std::cell::RefCell<Vec<(winstate::TabId, u64)>>,
@@ -788,6 +792,16 @@ struct CloseSweep {
     /// forward, and the session persists "which tab was active" per window: it should be the
     /// user's own last choice, not whichever tab was asked about last.
     original_active: Option<winstate::TabId>,
+}
+
+impl CloseSweep {
+    /// The user called the close off: the window can be closed anew, and the session is
+    /// saved again in case this was part of a coordinated quit (TDD 15.10). A standalone
+    /// close never froze it, so thawing is then a harmless no-op.
+    fn call_off(&self) {
+        self.asking.set(false);
+        crate::session::thaw();
+    }
 }
 
 /// Present the modal Save / Discard / Cancel dialog for a window with unsaved
@@ -799,9 +813,15 @@ struct CloseSweep {
 /// triggers — is visibly about that tab, until none remain, at which point the window is
 /// actually closed. Any single Cancel (or backing out of a Save As) aborts the
 /// whole close, leaving the window open with whichever tabs are still dirty.
-pub(super) fn confirm_close(window: &ApplicationWindow, force_close: &Rc<Cell<bool>>) {
+pub(super) fn confirm_close(
+    window: &ApplicationWindow,
+    force_close: &Rc<Cell<bool>>,
+    asking: &Rc<Cell<bool>>,
+) {
+    asking.set(true);
     let sweep = CloseSweep {
         force_close: Rc::clone(force_close),
+        asking: Rc::clone(asking),
         discarded: std::cell::RefCell::default(),
         original_active: state(window).map(|st| st.id),
     };
@@ -863,9 +883,8 @@ fn confirm_next_tab(window: &ApplicationWindow, sweep: Rc<CloseSweep>) {
                     } else {
                         // Not saved (e.g. a Save As the user backed out of): abort —
                         // leave the window open with this tab (and any others) still
-                        // dirty, exactly like a Cancel. Thaw session persistence in
-                        // case this abort ended a coordinated quit (TDD 15.10).
-                        crate::session::thaw();
+                        // dirty, exactly like a Cancel.
+                        sweep.call_off();
                     }
                 });
             }
@@ -883,10 +902,8 @@ fn confirm_next_tab(window: &ApplicationWindow, sweep: Rc<CloseSweep>) {
                 sweep.discarded.borrow_mut().push(answered);
                 confirm_next_tab(w, Rc::clone(&sweep));
             }
-            // Cancel / dismissed: abort the whole close. Thaw session persistence in
-            // case this Cancel aborted a coordinated quit (`quit_all_windows` froze
-            // it); a standalone close never froze, so this is a harmless no-op there.
-            _ => crate::session::thaw(),
+            // Cancel / dismissed: abort the whole close.
+            _ => sweep.call_off(),
         },
     );
 }

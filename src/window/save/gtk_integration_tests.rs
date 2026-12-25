@@ -759,6 +759,51 @@ fn a_window_opened_during_a_quit_saves_its_session_afterwards() {
     });
 }
 
+/// **A second quit while the first is still asking changes nothing (TDD 7.4d)**: no second
+/// prompt, and the session the first quit saved is kept. The Save As chooser a prompt leads
+/// to is not modal, so the second quit can arrive; a slow write stands in for it here.
+/// Mutations: without the `asking` check a second prompt opens, whose Cancel lets the last
+/// window save a session without `clean.md`; without clearing it in `call_off` the window
+/// can never be closed again.
+#[gtktest::test]
+fn a_second_quit_while_the_first_is_asking_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = test_app("secondquit");
+        let open = |name: &str| {
+            let doc = dir.path().join(name);
+            std::fs::write(&doc, "text\n").unwrap();
+            crate::window::new_window(&app, "IT", "text\n", Some(&doc))
+        };
+        let (clean, edited) = (open("clean.md"), open("edited.md"));
+        let tab = state(&edited).expect("state");
+        tab.editor_buf.set_text("edited\n");
+
+        // Called off once first: the window must still be closable afterwards.
+        edited.close();
+        answer_prompt(&edited, gtk::ResponseType::Cancel);
+
+        crate::window::quit_all_windows(&app);
+        assert!(clean.application().is_none(), "precondition: this one went");
+        let slow = crate::docio::slow_io(std::time::Duration::from_millis(500));
+        answer_prompt(&edited, gtk::ResponseType::Accept);
+        assert!(
+            crate::docio::settle(|| tab.write_gate.claim().is_none()),
+            "precondition: the write is out"
+        );
+        crate::window::quit_all_windows(&app);
+        assert!(!a_prompt_is_up(&edited), "no second question");
+
+        assert!(
+            crate::docio::settle(|| edited.application().is_none()),
+            "the first quit finishes"
+        );
+        drop(slow);
+        assert_eq!(session_files(), ["clean.md", "edited.md"]);
+    });
+}
+
 /// **Save in an unsaved-changes prompt writes the document the prompt is about (TDD 7.4a),
 /// whichever tab is in front.** Closing a background tab by its `×` leaves another in front,
 /// and so can a file opened from outside while a prompt is up; that one was saved instead,

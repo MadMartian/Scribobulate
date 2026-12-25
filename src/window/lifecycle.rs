@@ -6,6 +6,7 @@ use super::*;
 /// dirty document, prompt before closing.
 pub(super) fn wire_close_request(window: &ApplicationWindow) {
     let force_close = Rc::new(Cell::new(false));
+    let asking = Rc::new(Cell::new(false));
     window.connect_close_request(move |win| {
         // A close during a PDF export cancels the export and closes once it has
         // stopped, rather than destroying the window beneath it.
@@ -37,6 +38,13 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
         if force_close.get() {
             return glib::Propagation::Proceed;
         }
+        // Already asking. A prompt is modal, but the Save As chooser one leads to is not, so
+        // a second quit can arrive while it is up. A second round of questions would end the
+        // first quit's hold on the session when cancelled, and the windows that quit had
+        // closed would be missing from the next start (TDD 7.4d).
+        if asking.get() {
+            return glib::Propagation::Stop;
+        }
         // Prompt when ANY of the window's tabs needs guarding — not just the
         // active one (a background at-risk tab must not be silently discarded
         // just because the tab the user happens to be looking at is clean).
@@ -51,7 +59,7 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
         if !needs_prompt {
             return glib::Propagation::Proceed;
         }
-        confirm_close(win, &force_close);
+        confirm_close(win, &force_close, &asking);
         glib::Propagation::Stop
     });
 }

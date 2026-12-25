@@ -1281,6 +1281,11 @@
 - **Then** the question names the document as its tab does, "Untitled" included
 - **And** a very long name is cut short, so the prompt's buttons stay on the screen
 
+### 7.4d A second quit while the first is still asking changes nothing
+- **Given** the user has quit with two or more windows open, chose Save for an untitled document, and the Save As chooser is still open
+- **When** they quit again, and then finish the chooser
+- **Then** no second question opens, and the next start brings back every window that was open at the first quit
+
 ### 7.5 Reading position survives a mode switch; split panes are line-accurately synced
 - **Given** the user has scrolled partway through a document in one view mode
 - **When** they switch to another mode (preview, edit, or side-by-side)
