@@ -5,7 +5,7 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
-## v1.3.3 — unreleased
+## v1.3.3 — 2026-12-25
 
 A patch release, and an important one: closing an unsaved tab with its × while another tab was
 in front, and choosing Save, lost that tab's changes. Every earlier version does this, so
