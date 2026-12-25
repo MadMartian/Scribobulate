@@ -1550,6 +1550,11 @@
 - **And** the comparison is the same one that decides whether a file is already open, so two spellings are one file here exactly as they are there
 - **Rationale:** deduplicating against already-open tabs answers a different question and leaves this one open. Two tabs on one document each carry their own baseline, file monitor and swap file, so saving in one raises an external-change decision in the other
 
+### 8.2c Following a slow link twice opens its document once
+- **Given** a link to a document that is not open, whose file is slow to read
+- **When** the user follows the link again before the document appears
+- **Then** the document opens in one tab, which is shown
+
 ### 8.3 Independent window lifecycle
 - **Given** multiple document windows are open in the one process
 - **When** the user closes one window

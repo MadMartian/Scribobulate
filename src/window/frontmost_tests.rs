@@ -267,6 +267,39 @@ fn a_document_opened_slowly_takes_consent_from_the_one_it_was_opened_from() {
     }
 }
 
+/// TDD 8.2c. Mutation: asking whether the document is open only before the read gives it a
+/// tab for every click.
+#[gtktest::test]
+fn two_clicks_on_a_slow_link_open_one_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    crate::session::with_state_home_for_test(&root, || {
+        let _teardown = testkit::Teardown::new();
+        let pair = Pair::open("slowlinktwice", &root, "text\n");
+        let target = root.join("target.md");
+        std::fs::write(&target, "target\n").unwrap();
+
+        let slow = slow_io(SLOW);
+        for _ in 0..2 {
+            linknav::open_doc_link_target(&pair.window, &target, None);
+        }
+        // A third document asked for after both, so that both have landed once it has.
+        let last = root.join("last.md");
+        std::fs::write(&last, "last\n").unwrap();
+        let open = |path: &Path| {
+            winstate::tabs_for_window(&pair.window)
+                .iter()
+                .filter(|t| t.path.borrow().as_deref() == Some(path))
+                .count()
+        };
+        assert!(settle(|| open(&target) > 0), "the link opens");
+        linknav::open_doc_link_target(&pair.window, &last, None);
+        assert!(settle(|| open(&last) > 0), "the later one opens");
+        drop(slow);
+        assert_eq!(open(&target), 1);
+    });
+}
+
 /// TDD 4.12a. Mutation: without the check, the batch writes the text the user discarded.
 #[gtktest::test]
 fn save_all_does_not_write_a_document_closed_while_it_ran() {
