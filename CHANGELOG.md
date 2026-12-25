@@ -14,6 +14,17 @@ change size, and long paragraphs export to PDF whole.
 
 - **Closing an unsaved tab and choosing Save** saves that tab. If another tab was in front,
   that one was saved instead and your changes were lost.
+- **Reload could discard another tab's unsaved changes** when a file opened from outside came
+  to the front while the app was asking. Reload, Insert Link, Image and Table and Go To Line
+  now act on the document you started them from.
+- **Text typed while a window or tab is being saved and closed** is asked about instead of
+  lost, and Save All no longer writes changes you discarded while it was running.
+- **The question about unsaved changes** names the document.
+- **After a Save As that failed**, a document still belongs to its own file, and a tab moved
+  to another window while it is being saved or renamed shows the right name and state there.
+- **A document that opens slowly** no longer takes the unsafe-images setting of another tab.
+- **Quitting a second time with the Save As window open** no longer loses windows from the
+  next start.
 - **Opening a file while the app asks about unsaved changes as you quit** no longer stops that
   copy from remembering its windows. The file stays open.
 - **A document that reloads** stays exactly where you were reading, in every view, without
