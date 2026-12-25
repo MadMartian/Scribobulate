@@ -44,6 +44,8 @@ change size, and long paragraphs export to PDF whole.
   Korean, Japanese, Urdu, Burmese or Tibetan they stood a few pixels too high.
 - **Going from Preview to Edit or Side by Side** no longer moves a cursor near the bottom of
   the screen to the top with some fonts and languages.
+- **The first Page Down after Ctrl+Home**, and the first Page Up after Ctrl+End, move the page
+  and not only the cursor.
 - **The end of a document just opened in Preview** no longer sometimes has extra empty space
   below it.
 - **Exporting a very long paragraph to PDF** keeps all of its text. A paragraph, table cell or
