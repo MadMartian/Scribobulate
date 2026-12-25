@@ -7,8 +7,10 @@ Known issues, Requirements and the signing disclosure.
 
 ## v1.3.3 — unreleased
 
-A patch release: the page stays where you are reading while documents reload and windows
-change size, and long paragraphs export to PDF whole.
+A patch release, and an important one: closing an unsaved tab with its × while another tab was
+in front, and choosing Save, lost that tab's changes. Every earlier version does this, so
+please update. The page also stays where you are reading while documents reload, and long
+paragraphs export to PDF whole.
 
 ### Fixed
 
