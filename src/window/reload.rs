@@ -463,7 +463,7 @@ pub(super) fn reload_command(window: &ApplicationWindow) {
     confirm_dialog(
         window,
         gtk::MessageType::Question,
-        "Reload from disk?",
+        &format!("Reload {} from disk?", name_in_question(&st)),
         "Discard your unsaved changes and reload the file from disk?",
         &[
             ("Cancel", gtk::ResponseType::Cancel),

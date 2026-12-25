@@ -1066,6 +1066,7 @@
 - **Given** the prompt to discard a document's unsaved changes and reload it is open
 - **When** another tab comes to the front, such as for a file opened from outside, and the user then chooses Reload
 - **Then** the document the prompt asked about is reloaded and shown, and the other keeps its unsaved changes
+- **And** the prompt names the document it asks about, a very long name cut short as in 7.4c
 
 ## 6. Resource footprint (viability gate)
 

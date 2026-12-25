@@ -766,16 +766,20 @@ pub(super) fn save_and_then(
     }
 }
 
-/// How much of a document's name a close prompt shows. Its question wraps only between words,
-/// so a longer name without spaces would push the buttons off the screen.
-const CLOSE_QUESTION_NAME_CHARS: usize = 48;
+/// How much of a document's name a question about it shows. The question wraps only between
+/// words, so a longer name without spaces would push the buttons off the screen.
+const QUESTION_NAME_CHARS: usize = 48;
+
+/// `tab`'s name as its tab shows it, quoted and cut to fit a question.
+pub(super) fn name_in_question(tab: &TabState) -> String {
+    let name = super::tabs::tab_display_name(tab);
+    format!("“{}”", super::tabs::ellipsize(&name, QUESTION_NAME_CHARS))
+}
 
 /// The question a close prompt asks about `tab`, naming it as its tab does: another tab can
 /// be the one in front (TDD 7.4c).
 pub(super) fn close_question(tab: &TabState, act: &str) -> String {
-    let name = super::tabs::tab_display_name(tab);
-    let name = super::tabs::ellipsize(&name, CLOSE_QUESTION_NAME_CHARS);
-    format!("Save changes to “{name}” before {act}?")
+    format!("Save changes to {} before {act}?", name_in_question(tab))
 }
 
 /// One window's close, from its first question to its last (TDD 7.4, 7.4b).

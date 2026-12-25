@@ -104,6 +104,9 @@ fn a_reload_prompt_reloads_the_document_it_asked_about() {
         pair.two.editor_buf.set_text("edited two\n");
 
         reload::reload_command(&pair.window);
+        let asked = dialog::<gtk::MessageDialog>(&pair.window, winstate::APP_NAME)
+            .and_then(|prompt| prompt.text());
+        assert_eq!(asked.as_deref(), Some("Reload “one.md” from disk?"));
         pair.bring_two_forward();
         answer(&pair.window, gtk::ResponseType::Accept);
 
