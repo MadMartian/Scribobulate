@@ -467,12 +467,18 @@ pub(super) fn bare_launch(
     let app = app.clone();
     gtk::glib::MainContext::default().spawn_local(async move {
         let _hold = hold;
-        if !crate::window::restore_session(&app).await {
-            new_window(&app, "Scribobulate", WELCOME, None);
-        }
+        let blank = if crate::window::restore_session(&app).await {
+            None
+        } else {
+            let window = new_window(&app, "Scribobulate", WELCOME, None);
+            crate::winstate::state(&window).map(|tab| tab.id)
+        };
         // `cold_start`, not a literal: the two must not be able to drift, and this
         // path is reached only when the claim succeeded.
         recover_if_cold_start(&app, cold_start).await;
+        if let Some(blank) = blank {
+            crate::window::close_blank_beside_recovery(blank);
+        }
         after(&app);
     });
 }

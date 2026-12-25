@@ -4628,6 +4628,12 @@ buffer holds the only copy.
 - **When** the application dies uncleanly and restarts
 - **Then** its content returns in a tab identified as a recovered untitled document, carrying no path — so a later save cannot silently write it somewhere
 
+### 22.5a A recovered document takes the place of the blank tab the start opened
+- **Given** an unclean exit left unsaved work, and no saved session to come back to
+- **When** the application starts with no file named
+- **Then** the window holds the recovered documents only, without a blank Untitled tab beside them
+- **And** a blank tab the user has already typed in, or one that came back with a saved session, stays
+
 ### 22.6 A document the session did not restore is still recovered
 - **Given** an unclean exit that landed between the snapshot and the session record, so the restored layout does not contain the document
 - **When** the application restarts

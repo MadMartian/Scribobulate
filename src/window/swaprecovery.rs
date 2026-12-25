@@ -139,6 +139,32 @@ pub(crate) async fn recover_after_restore(app: &Application) {
     }
 }
 
+/// Close the blank tab a start with no saved session opened, once a recovered document
+/// stands beside it (TDD 22.5a). Kept, it was saved with the session and came back at
+/// every start.
+///
+/// Run after [`recover_after_restore`], so it decides nothing about what is recovered or
+/// when a snapshot goes. The tab is asked about as it is now, not as it was made: the
+/// recovery's reads let the main loop run, so the user can have typed in it or opened a
+/// file into it meanwhile.
+pub(crate) fn close_blank_beside_recovery(blank: winstate::TabId) {
+    let Some(tab) = winstate::tab_by_id(blank) else {
+        return;
+    };
+    if !winstate::is_blank_welcome(tab.has_path(), &tab.editor_text(), crate::app::WELCOME) {
+        return;
+    }
+    let Some(window) = tabs::window_of_content_box(&tab.content_box) else {
+        return;
+    };
+    let recovered_beside_it = winstate::tabs_for_window(&window)
+        .iter()
+        .any(|other| other.id != blank && other.recovered_at.get().is_some());
+    if recovered_beside_it {
+        tabs::close_specific_tab(&window, tab);
+    }
+}
+
 /// Whether the file this snapshot names already holds exactly its content (TDD 22.19).
 async fn holds_nothing_new_on_disk(swap: &FoundSwap) -> bool {
     let Some(path) = swap
@@ -730,5 +756,7 @@ mod owner_is_live_tests {
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod conflict_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod start_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod tests;
