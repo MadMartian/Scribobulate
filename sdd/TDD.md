@@ -1421,6 +1421,12 @@
 - **And** if the user scrolls away after typing, the editor stays where they scrolled it
 - **And** Page Down and Page Up in a layout at rest move the page by a whole page, wherever on it the caret is, and so does the first press after Ctrl+Home or Ctrl+End
 
+### 7.15d A page at its top keeps the space above its first line
+- **Given** a document in Preview or Side by Side, with its page at the very top or so little scrolled that part of the empty space above the first line still shows
+- **When** the text is laid out anew by any change 7.15a names, the document reloads, or the user changes between Preview and Side by Side
+- **Then** the page stands where it stood: that space is neither scrolled away nor brought back, and only grows and shrinks with the zoom
+- **And** in Side by Side, scrolling the editor back to its very top brings the page to its very top
+
 ### 7.16 Dragging a tab onto the desktop opens a new window (macOS)
 - **Given** a macOS desktop
 - **When** the user drags a tab off its window's strip and releases it over empty desktop space

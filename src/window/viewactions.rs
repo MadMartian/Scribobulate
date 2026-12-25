@@ -144,6 +144,12 @@ fn register_view_mode_action(window: &ApplicationWindow) {
             // heights, so a fraction re-derived on each crossing loses precision at
             // both ends and ACCUMULATES over repeated round trips (TDD 7.5).
             let old_pos = content_reading_position(&window);
+            let first_line = st
+                .split
+                .preview_scroller()
+                .map_or(crate::preview::FirstLine::VERY_TOP, |sw| {
+                    crate::preview::FirstLine::of(&sw)
+                });
 
             // ScrAP-58: the reused editor is NEVER
             // reparented on a mode switch (that was the use-after-free — reparenting
@@ -214,7 +220,8 @@ fn register_view_mode_action(window: &ApplicationWindow) {
             }
 
             // Carry the reading position across the mode switch.
-            apply_content_reading_position(&window, new_mode, old_pos, PreviewState::Warm);
+            let preview = PreviewState::Warm(first_line);
+            apply_content_reading_position(&window, new_mode, old_pos, preview);
 
             // Leaving edit/split flushed in-buffer edits to source (D7), so the
             // outline may differ from what it showed in the old mode; rebuild it.

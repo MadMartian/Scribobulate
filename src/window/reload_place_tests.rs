@@ -816,3 +816,86 @@ fn a_reload_while_a_jump_is_on_its_way_still_reaches_its_target() {
         assert_eq!(title(), want, "{what}: it stays there");
     }
 }
+
+/// Above the first line is the page's top margin, which that line put back by itself hides.
+#[gtktest::test]
+fn a_page_at_its_top_keeps_its_margin_through_every_new_layout() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for (mode, other) in [("preview", "split"), ("split", "preview")] {
+        for start in [0.0, 7.0] {
+            let o = open(&format!("margin{mode}{start}"), mode, 0);
+            wheel_to(&o.st, ScrollDriver::Preview, 200.0);
+            wheel_to(&o.st, ScrollDriver::Preview, start);
+            let app = o.window.application().expect("an application");
+            let still_there = |after: &str| {
+                settle_panes(&o.st);
+                let now = stand(&o.st).1;
+                assert!(
+                    (now - start).abs() <= 1.0,
+                    "{mode}, {start} px down: {now} px after {after}"
+                );
+            };
+            still_there("the scroll");
+            crate::app::re_render_all_windows(&app);
+            still_there("a theme change");
+            for _ in 0..3 {
+                crate::app::re_render_all_windows(&app);
+            }
+            still_there("three theme changes in a row");
+            super::zoom::apply_zoom(&o.window, 1.5);
+            settle_panes(&o.st);
+            super::zoom::apply_zoom(&o.window, 1.0);
+            still_there("a zoom and back");
+            let longer = format!("{}more\n", document());
+            super::reload::apply_external_reload(&o.window, &longer);
+            still_there("a reload");
+            for to in [other, mode] {
+                o.window.change_action_state("view-mode", &to.to_variant());
+                still_there(to);
+            }
+            o.window.close();
+        }
+    }
+}
+
+#[gtktest::test]
+fn the_preview_follows_the_editor_back_to_the_very_top() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("followtop", "split", 0);
+    wheel_to(&o.st, ScrollDriver::Editor, 400.0);
+    settle_panes(&o.st);
+    assert!(stand(&o.st).1 > 100.0, "precondition: it follows");
+    wheel_to(&o.st, ScrollDriver::Editor, 0.0);
+    settle_panes(&o.st);
+    assert_eq!(stand(&o.st), (0.0, 0.0));
+}
+
+/// Edit has no such margin to go by, and a zoom reaches a tab that is not on screen.
+#[gtktest::test]
+fn a_page_left_at_its_top_comes_back_at_its_top() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for mode in ["preview", "split"] {
+        let o = open(&format!("left{mode}"), mode, 0);
+        wheel_to(&o.st, ScrollDriver::Preview, 200.0);
+        wheel_to(&o.st, ScrollDriver::Preview, 0.0);
+        for to in ["edit", mode] {
+            o.window.change_action_state("view-mode", &to.to_variant());
+            settle_panes(&o.st);
+        }
+        assert_eq!(stand(&o.st).1, 0.0, "{mode}: back from Edit");
+
+        super::tabs::add_new_document_tab(&o.window);
+        drain_for(Clock::Frame, Duration::from_millis(300));
+        for zoom in [1.25, 1.5] {
+            super::zoom::apply_zoom(&o.window, zoom);
+        }
+        drain_for(Clock::Frame, Duration::from_millis(300));
+        o.st.chrome().tabs.focus_page(&o.st.content_box);
+        until(Clock::Frame, "the tab to show", || {
+            o.st.content_box.is_mapped()
+        });
+        settle_panes(&o.st);
+        assert_eq!(stand(&o.st).1, 0.0, "{mode}: zoomed in the background");
+        o.window.close();
+    }
+}

@@ -158,12 +158,13 @@ fn rerender_and_restore_scroll(
     let top_line = own_place
         .or_else(|| crate::preview::preview_reading_anchor(preview_sw))
         .unwrap_or(crate::preview::lineanchor::LineAnchor::line_start(0));
+    let first_line = crate::preview::FirstLine::of(preview_sw);
     re_render_preview(tab, preview_sw, mode, zoom, allow_unsafe);
     #[expect(
         clippy::disallowed_methods,
         reason = "a reading-position restore: a re-render preserves the reader's place and must not lead (Reading-Position Preservation CAM); the navigating route is panescroll::preview_to_line"
     )]
-    crate::preview::restore_rerendered_preview(preview_sw, top_line);
+    crate::preview::restore_rerendered_preview(preview_sw, top_line, first_line);
     match kept {
         Some(HeldPlace::SameText(tops)) => super::panestay::keep_over_render(tab, tops, leader),
         // A reload still putting the panes back starts again over the new render.

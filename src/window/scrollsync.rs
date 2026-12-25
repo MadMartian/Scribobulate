@@ -256,8 +256,15 @@ fn project_scroll(window: &ApplicationWindow) {
     if height == 0 && st.scroll.awaits_measuring.get() {
         return;
     }
-    let target =
+    let line_flush =
         crate::saferizer::viewport::ViewportTopIter::value_for_top_y(&dst_view, y).clamp(0.0, max);
+    // The page's top margin goes with its first line, which put flush would hide it: a page
+    // showing some of that margin stays, and any other goes to the very top (TDD 7.15d).
+    let target = match iter.line() {
+        0 if dst_adj.value() <= line_flush => dst_adj.value(),
+        0 => 0.0,
+        _ => line_flush,
+    };
 
     // One-stack-frame guard: set_value emits the follower's value-changed
     // synchronously; the guard makes note_adj_change ignore exactly that echo.
@@ -782,8 +789,9 @@ pub(crate) fn content_reading_position(window: &ApplicationWindow) -> DocPositio
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PreviewState {
     /// The preview's line heights are as GTK last validated them (a mode switch onto a
-    /// preview that was already laid out): the warm one-shot line restore lands.
-    Warm,
+    /// preview that was already laid out): the warm one-shot line restore lands. With where
+    /// a page at its top stood before the switch: its line alone hides the page's margin.
+    Warm(crate::preview::FirstLine),
     /// The preview's buffer was just emptied and refilled in place (a disclosure
     /// toggle's full re-render): heights are unvalidated and a scroll parked inside GTK
     /// before the rebuild is still pending, so only the evicting progressive restore
@@ -850,7 +858,10 @@ pub(super) fn apply_content_reading_position(
                 written_line = Some(line);
             }
             match preview {
-                PreviewState::Warm => {
+                PreviewState::Warm(first_line) if line == 0 => {
+                    first_line.restore_new_page(&preview_sw);
+                }
+                PreviewState::Warm(_) => {
                     #[expect(
                         clippy::disallowed_methods,
                         reason = "a reading-position restore: a mode switch re-applies the reader's place and must not lead (Reading-Position Preservation CAM); the navigating route is panescroll::preview_to_line"

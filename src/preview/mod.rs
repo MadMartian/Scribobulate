@@ -86,7 +86,7 @@ pub(crate) use scroll::{
     restore_preview_scroll_to_line, restore_preview_scroll_to_line_fresh,
     restore_refilled_preview_to_line, restore_reloaded_editor_to_line, restore_reloaded_preview,
     restore_rerendered_preview, restore_under_way, scroll_preview_to_fragment,
-    scroll_preview_to_heading, take_over_by_scroll, HandScroll, PageTop,
+    scroll_preview_to_heading, take_over_by_scroll, FirstLine, HandScroll, PageTop,
 };
 /// Test-only completion counter for the reload's deferred restore (`scroll`'s
 /// `RESTORES_LANDED`).

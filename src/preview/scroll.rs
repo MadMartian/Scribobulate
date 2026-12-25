@@ -542,13 +542,22 @@ pub(crate) fn restore_preview_scroll_to_line_fresh(sw: &ScrolledWindow, at: Line
 /// Put the preview back at `at` after it was rendered again from the same text (a zoom, a
 /// theme change), from the first frame it paints. [`restore_preview_scroll_to_line`] glides
 /// there instead, and the page showed its top, and all it passed on the way, for some 15
-/// frames (MEASURED on GTK 4.6.9). It still serves a page that is not on screen, and one at
-/// the very top, which has nowhere to go.
-pub(crate) fn restore_rerendered_preview(sw: &ScrolledWindow, at: LineAnchor) {
+/// frames (MEASURED on GTK 4.6.9). It still serves a page that is not on screen.
+///
+/// `first_line` is what [`FirstLine::of`] read before the render, for a page at its top.
+pub(crate) fn restore_rerendered_preview(
+    sw: &ScrolledWindow,
+    at: LineAnchor,
+    first_line: FirstLine,
+) {
+    if at == LineAnchor::line_start(0) {
+        first_line.restore(sw);
+        return;
+    }
     let view = sw
         .child()
         .and_downcast::<CodePreviewView>()
-        .filter(|view| view.is_mapped() && at != LineAnchor::line_start(0));
+        .filter(|view| view.is_mapped());
     let Some(view) = view else {
         #[expect(
             clippy::disallowed_methods,
@@ -563,8 +572,97 @@ pub(crate) fn restore_rerendered_preview(sw: &ScrolledWindow, at: LineAnchor) {
     restore_textview_scroll_to_line_progressive(sw, view.upcast_ref(), at, into, Until::Settled);
 }
 
+/// Where the page stands against its first line, for a restore to that line.
+///
+/// The line alone is not the place there. Above it is the page's top margin, and a line put
+/// back by itself goes flush with the edge: a page at the very top came back one margin down,
+/// with the band of its first heading cut (MEASURED on GTK 4.6.9 and 4.22.5: 0 px, then 16,
+/// after a theme change, a zoom and a change of view alike).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FirstLine {
+    /// Pixels of the line above the edge; negative while some of the margin shows.
+    into: i32,
+    /// The margin they were read against, which a zoom scales as it does the text.
+    margin: i32,
+}
+
+impl FirstLine {
+    /// The very top of the page, all of its margin showing.
+    pub(crate) const VERY_TOP: Self = Self {
+        into: -1,
+        margin: 1,
+    };
+
+    /// As `sw`'s page stands or is being put; the very top for a page showing other text.
+    pub(crate) fn of(sw: &ScrolledWindow) -> Self {
+        let Some(view) = sw.child().and_downcast::<TextView>() else {
+            return Self::VERY_TOP;
+        };
+        let margin = view.top_margin();
+        let top = ViewportTopIter::of(&view);
+        let into = match place_still_to_come(&view) {
+            Some((at, into)) if at == LineAnchor::line_start(0) => into,
+            None if crate::saferizer::viewport::has_viewport(&view) && top.line() == 0 => {
+                view.visible_rect().y() - view.line_yrange(&top).0
+            }
+            _ => -margin,
+        };
+        Self { into, margin }
+    }
+
+    /// Put `sw`'s page back there, from the first frame it paints.
+    pub(crate) fn restore(self, sw: &ScrolledWindow) {
+        let Some(view) = sw.child().and_downcast::<CodePreviewView>() else {
+            return;
+        };
+        let into = self.into_of(view.upcast_ref());
+        view.cancel_scheduled_scroll();
+        refillnav::refilled(view.upcast_ref());
+        restore_textview_scroll_to_line_progressive(
+            sw,
+            view.upcast_ref(),
+            LineAnchor::line_start(0),
+            Within::Pixels(into),
+            Until::Settled,
+        );
+        if !view.is_mapped() {
+            // That waits for the page to be shown and measured anew, and one measured in the
+            // background is not: GTK has put its first line flush by then.
+            crate::farscroll::after_scroll_settles(view.upcast_ref(), move |view| {
+                if !view.is_mapped() && !viewport_was_taken(view, LineAnchor::line_start(0)) {
+                    self.jump(view);
+                }
+            });
+        }
+    }
+
+    /// Put a page just built in `sw` there, with one scroll that any newer one replaces. A
+    /// search or the split's scroll sync may move a new page at once, and a restore that held
+    /// on until the page was measured undid that.
+    pub(crate) fn restore_new_page(self, sw: &ScrolledWindow) {
+        let Some(view) = sw.child().and_downcast::<CodePreviewView>() else {
+            return;
+        };
+        view.adopt_programmatic_target(LineAnchor::line_start(0));
+        view.schedule_scroll_idle(move |view| self.jump(view.upcast_ref()));
+    }
+
+    fn jump(self, view: &TextView) {
+        if let Some(vadj) = view.vadjustment() {
+            let value = view.top_margin() + self.into_of(view);
+            crate::saferizer::scrollpos::jump(&vadj, f64::from(value.max(0)));
+        }
+    }
+
+    fn into_of(self, view: &TextView) -> i32 {
+        let scale = f64::from(view.top_margin()) / f64::from(self.margin.max(1));
+        (f64::from(self.into) * scale).round() as i32
+    }
+}
+
 /// What a reload in Preview puts back: the line at the top of the page with the character
-/// there, and how many of the line's pixels are above the edge.
+/// there, and how many of the line's pixels are above the edge: fewer than none on the first
+/// line, while some of the page's top margin shows.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PageTop {
     pub(crate) at: LineAnchor,
@@ -589,10 +687,7 @@ impl PageTop {
         } else {
             0
         };
-        Self {
-            at,
-            into: into.max(0),
-        }
+        Self { at, into }
     }
 }
 
@@ -607,7 +702,8 @@ pub(crate) fn restore_reloaded_preview(sw: &ScrolledWindow, top: PageTop) {
     let Some(view) = sw.child().and_then(|c| c.downcast::<TextView>().ok()) else {
         return;
     };
-    if top.at.line() > 0 || top.into > 0 {
+    // A new page is at the very top already.
+    if top.at.line() > 0 || top.into > -view.top_margin() {
         let into = Within::Pixels(top.into);
         restore_textview_scroll_to_line_progressive(sw, &view, top.at, into, Until::Settled);
     }
@@ -947,6 +1043,7 @@ pub(crate) fn place_still_to_come(view: &impl IsA<TextView>) -> Option<(LineAnch
         ViewportTopIter::of(view).line() == place.at.line()
             && row <= edge + 1
             && edge - y >= depth - 1
+            && (depth >= 0 || edge - y <= depth + 1)
     } else {
         (f64::from(edge - y - depth) - place.scrolled).abs() < 2.0
     };
@@ -1085,7 +1182,11 @@ pub(crate) fn rejoin_far_restore(sw: &ScrolledWindow, target: LineAnchor) {
         } else {
             Until::Placed
         };
-        let into = refillnav::within(&view, target);
+        let into = if target == LineAnchor::line_start(0) {
+            Within::Pixels(FirstLine::of(sw).into)
+        } else {
+            refillnav::within(&view, target)
+        };
         restore_textview_scroll_to_line_progressive(sw, &view, target, into, until);
     }
 }
