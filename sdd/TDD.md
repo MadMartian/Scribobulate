@@ -23,7 +23,7 @@
 | 19 | Local document-link navigation | 19.1 – 19.13 |
 | 20 | Annotations viewer | 20.1 – 20.25 |
 | 21 | Crash forensics | 21.1 – 21.12 |
-| 22 | Crash recovery (swap files) | 22.1 – 22.18 |
+| 22 | Crash recovery (swap files) | 22.1 – 22.20 |
 | 23 | Back / Forward navigation history | 23.1 – 23.16 |
 | 24 | Renaming an open document | 24.1 – 24.14 |
 | 25 | Exporting a document | 25.1 – 25.26 |
