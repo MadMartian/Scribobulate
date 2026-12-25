@@ -166,7 +166,7 @@ fn a_modal_confirmation_carries_a_window_title() {
 }
 
 /// Every modal toplevel that is transient for `window`, in `toplevels()` order.
-fn modal_transients_of(window: &ApplicationWindow) -> Vec<gtk::Window> {
+pub(super) fn modal_transients_of(window: &ApplicationWindow) -> Vec<gtk::Window> {
     let parent: &gtk::Window = window.upcast_ref();
     let toplevels = gtk::Window::toplevels();
     (0..toplevels.n_items())
@@ -692,7 +692,7 @@ fn save_as_into_another_folder_re_resolves_the_previews_images() {
 }
 
 /// Answer the unsaved-changes prompt that is up for `window`.
-fn answer_prompt(window: &ApplicationWindow, answer: gtk::ResponseType) {
+pub(super) fn answer_prompt(window: &ApplicationWindow, answer: gtk::ResponseType) {
     let prompt = modal_transients_of(window)
         .into_iter()
         .find_map(|w| w.downcast::<gtk::MessageDialog>().ok())
@@ -850,70 +850,6 @@ fn a_second_quit_while_the_first_is_asking_changes_nothing() {
     });
 }
 
-/// **Save in an unsaved-changes prompt writes the document the prompt is about (TDD 7.4a),
-/// whichever tab is in front.** Closing a background tab by its `×` leaves another in front,
-/// and so can a file opened from outside while a prompt is up; that one was saved instead,
-/// and the prompt's own tab then closed with its edits unwritten. Every prompt that closes a
-/// tab shares the save.
-/// Mutation: saving `state(window)` in `save_and_then` leaves the file as it was.
-#[gtktest::test]
-fn save_in_a_close_prompt_writes_the_prompts_own_tab() {
-    type Close = fn(&ApplicationWindow, Rc<TabState>, Rc<TabState>);
-    let routes: [(&str, Close); 3] = [
-        ("window", |w, _, _| w.close()),
-        ("tab", |w, edited, _| {
-            crate::window::tabs::close_specific_tab(w, edited)
-        }),
-        ("others", |w, _, other| {
-            crate::window::tabs::close_other_tabs(w, other)
-        }),
-    ];
-    for (route, close) in routes {
-        let dir = tempfile::tempdir().unwrap();
-        crate::session::with_state_home_for_test(dir.path(), || {
-            let _teardown = crate::window::testkit::Teardown::new();
-            let app = test_app(&format!("promptowntab{route}"));
-            let (doc, other_doc) = (dir.path().join("edited.md"), dir.path().join("other.md"));
-            for path in [&doc, &other_doc] {
-                std::fs::write(path, "before\n").unwrap();
-            }
-            let window = crate::window::new_window(&app, "IT", "before\n", Some(&doc));
-            let edited = state(&window).expect("state");
-            let other = crate::window::create_tab_in_window(
-                &window,
-                "before\n",
-                Some(&other_doc),
-                false,
-                false,
-            )
-            .and_then(winstate::tab_by_id)
-            .expect("tab");
-            edited.editor_buf.set_text("after\n");
-
-            close(&window, Rc::clone(&edited), Rc::clone(&other));
-            // What opening `other.md` from outside does to this window.
-            winstate::chrome(&window)
-                .expect("chrome")
-                .tabs
-                .focus_page(&other.content_box);
-            let id = edited.id;
-            drop((edited, other));
-            answer_prompt(&window, gtk::ResponseType::Accept);
-            assert!(
-                crate::docio::settle(|| {
-                    window.application().is_none() || winstate::tab_by_id(id).is_none()
-                }),
-                "{route}: the prompt's tab or window must close"
-            );
-            assert_eq!(
-                std::fs::read_to_string(&doc).unwrap(),
-                "after\n",
-                "{route}: the edits must be on disk before their tab goes"
-            );
-        });
-    }
-}
-
 /// **A close prompt names its document as the tab does (TDD 7.4c)**, on every route, though
 /// another tab is in front. Mutation: naming `state(window)` fails on the tab's own `×`.
 #[gtktest::test]
@@ -985,7 +921,7 @@ fn edited_behind_another(
     (window, edited, other)
 }
 
-fn a_prompt_is_up(window: &ApplicationWindow) -> bool {
+pub(super) fn a_prompt_is_up(window: &ApplicationWindow) -> bool {
     modal_transients_of(window)
         .iter()
         .any(|w| w.is::<gtk::MessageDialog>())

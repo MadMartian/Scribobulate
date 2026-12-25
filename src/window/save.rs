@@ -625,7 +625,7 @@ fn save_as_tab(
     let after = Rc::new(std::cell::RefCell::new(Some(after)));
     crate::saferizer::native_dialog::NativeDialogHolder::show(&chooser, move |ch, resp| {
         let chosen = (resp == ResponseType::Accept)
-            .then(|| ch.file().and_then(|f| f.path()))
+            .then(|| crate::saferizer::native_dialog::chosen_path(ch))
             .flatten()
             .map(normalize_md_extension);
         // Destroyed before the write, exactly as before: the chooser's own teardown
@@ -1036,3 +1036,8 @@ mod normalize_md_extension_tests {
 /// tests") for the save path now that the write leaves the main thread.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests;
+
+/// Which document a save made while closing writes, and what a save that does not happen
+/// leaves behind (TDD 7.4a), on every route.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod close_save_tests;

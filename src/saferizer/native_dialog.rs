@@ -46,6 +46,75 @@ impl NativeDialogHolder {
             on_response(d, resp);
             holder.borrow_mut().take();
         });
+        #[cfg(all(test, feature = "gtk-integration-tests"))]
+        if testkit::withhold(dialog.upcast_ref()) {
+            return;
+        }
         dialog.show();
+    }
+}
+
+/// The path of the file the user chose in `chooser`.
+pub(crate) fn chosen_path(chooser: &gtk::FileChooserNative) -> Option<std::path::PathBuf> {
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    if let Some(path) = testkit::chosen() {
+        return Some(path);
+    }
+    chooser.file().and_then(|f| f.path())
+}
+
+/// Lets a GTK test answer a native dialog, which on macOS and Windows is the system's own
+/// and out of a test's reach once shown: it is kept unshown, and otherwise wired as ever.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) mod testkit {
+    use super::*;
+    use gtk::glib::translate::IntoGlib;
+
+    thread_local! {
+        static WITHHELD: RefCell<Option<Vec<gtk::NativeDialog>>> = const { RefCell::new(None) };
+        static CHOSEN: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// The file a test is answering with: a chooser that was never shown has none to give.
+    pub(super) fn chosen() -> Option<std::path::PathBuf> {
+        CHOSEN.with_borrow(Clone::clone)
+    }
+
+    /// Whether a test is keeping dialogs back, `dialog` now among them.
+    pub(super) fn withhold(dialog: &gtk::NativeDialog) -> bool {
+        WITHHELD.with_borrow_mut(|held| {
+            held.as_mut()
+                .map(|dialogs| dialogs.push(dialog.clone()))
+                .is_some()
+        })
+    }
+
+    /// Native dialogs are kept unshown while this is alive.
+    pub(crate) struct Withheld(());
+
+    impl Withheld {
+        pub(crate) fn new() -> Self {
+            WITHHELD.set(Some(Vec::new()));
+            Self(())
+        }
+
+        /// Answer the one dialog that was asked for: with `file` chosen, or cancelled.
+        pub(crate) fn answer(&self, file: Option<&std::path::Path>) {
+            let dialogs = WITHHELD.replace(Some(Vec::new())).unwrap_or_default();
+            assert_eq!(dialogs.len(), 1, "exactly one native dialog was asked for");
+            let response = match file {
+                Some(_) => gtk::ResponseType::Accept,
+                None => gtk::ResponseType::Cancel,
+            };
+            CHOSEN.set(file.map(Into::into));
+            dialogs[0].emit_by_name::<()>("response", &[&response.into_glib()]);
+            CHOSEN.set(None);
+        }
+    }
+
+    impl Drop for Withheld {
+        fn drop(&mut self) {
+            WITHHELD.set(None);
+        }
     }
 }
