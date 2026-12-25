@@ -154,6 +154,9 @@ mod tests {
     /// control meaningful: every save on a local disk finishes in well under the
     /// delay, and a footer that blinked on each one would be noise the eye learns to
     /// ignore — at which point the notice stops working for the slow case too.
+    ///
+    /// Mutation: a clone of `inner` that outlives the guard (`mem::forget` in `arm`)
+    /// shows the notice after all.
     #[gtktest::test]
     fn an_operation_that_finishes_quickly_never_shows_a_notice() {
         let win = window("fast");
@@ -162,13 +165,18 @@ mod tests {
             let notice = BusyNotice::arm(&ch, "Saving…");
             assert!(!notice.is_showing(), "nothing appears immediately");
         }
-        // Pump well past the delay: the guard is gone, so the armed timer must have
-        // been cancelled rather than firing into an empty stack.
-        assert!(!crate::docio::settle(|| ch
-            .status
-            .borrow()
-            .label_text()
-            .contains("Saving")));
+        // A timer of the notice's own length, set after it: this one going off means the
+        // notice's would have by now, had dropping the guard not cancelled it.
+        let past = Rc::new(Cell::new(false));
+        gtk::glib::timeout_add_local_once(
+            BUSY_NOTICE_DELAY + Duration::from_millis(50),
+            gtk::glib::clone!(
+                #[strong]
+                past,
+                move || past.set(true)
+            ),
+        );
+        assert!(crate::docio::settle(|| past.get()));
         assert!(
             !ch.status.borrow().label_text().contains("Saving"),
             "a cancelled notice must never reach the label"

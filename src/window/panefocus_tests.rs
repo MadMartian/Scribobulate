@@ -4,7 +4,7 @@
 //! `tabs/switch_focus_tests.rs`.
 
 use super::*;
-use crate::testpump::{drain_for, until, Clock};
+use crate::testpump::{drain_for, until, until_or_for, Clock};
 use std::time::Duration;
 
 const MODES: [&str; 3] = ["preview", "edit", "split"];
@@ -37,9 +37,23 @@ fn set_mode(window: &ApplicationWindow, mode: &str) {
     window.change_action_state("view-mode", &mode.to_variant());
 }
 
-/// Past the frame after which GTK moves the focus off a hidden widget by itself.
+/// Past a scroll or a restore that a step may have started.
 fn settle() {
     drain_for(Clock::Frame, Duration::from_millis(300));
+}
+
+/// Past the frame after which GTK moves the focus off a hidden widget by itself: three
+/// painted ones, or 300 ms where the window is covered and paints none.
+fn past_gtks_choice(window: &ApplicationWindow) {
+    let clock = window.frame_clock().expect("a window on screen");
+    let painted = Rc::new(Cell::new(0));
+    let seen = painted.clone();
+    let hook = clock.connect_after_paint(move |_| seen.set(seen.get() + 1));
+    until_or_for(Clock::Frame, Duration::from_millis(300), || {
+        window.queue_draw();
+        painted.get() >= 3
+    });
+    clock.disconnect(hook);
 }
 
 fn preview_of(st: &Rc<TabState>) -> gtk::Widget {
@@ -59,7 +73,7 @@ fn pane_for(st: &Rc<TabState>, mode: &str) -> gtk::Widget {
 }
 
 fn assert_focus(window: &ApplicationWindow, want: &gtk::Widget, when: &str) {
-    settle();
+    past_gtks_choice(window);
     let got = GtkWindowExt::focus(window);
     assert!(
         got.as_ref() == Some(want),
@@ -84,7 +98,7 @@ fn every_mode_change_from_the_document_focuses_the_shown_pane() {
     let (window, st) = open("doc", "preview");
     for (from, to) in pairs() {
         set_mode(&window, from);
-        settle();
+        past_gtks_choice(&window);
         pane_for(&st, from).grab_focus();
         set_mode(&window, to);
         assert_focus(&window, &pane_for(&st, to), &format!("{from} -> {to}"));
@@ -101,7 +115,7 @@ fn every_mode_change_from_outside_the_document_focuses_the_shown_pane() {
         let ch = st.chrome();
         for place in ["toolbar", "find", "replace", "filter", "nowhere"] {
             set_mode(&window, from);
-            settle();
+            past_gtks_choice(&window);
             let holder = match place {
                 "toolbar" => Some(toggle_button(&window, "win.view-mode", Some(to))),
                 "find" => {
@@ -125,7 +139,7 @@ fn every_mode_change_from_outside_the_document_focuses_the_shown_pane() {
             match &holder {
                 Some(w) => {
                     until(Clock::Frame, "the control to map", || w.is_mapped());
-                    settle();
+                    past_gtks_choice(&window);
                     w.grab_focus();
                     assert!(
                         super::panefocus::focus_is_within(&window, w),
@@ -411,6 +425,7 @@ fn rebuilding_a_split_keeps_the_keyboard_in_its_pane() {
         assert!(before > 100, "precondition: deep in the document");
         set_mode(&window, "split");
         assert_focus(&window, &preview_of(&st), "the preview had it");
+        settle();
         let after = top(st.editor.upcast_ref());
         assert!(
             (after - before).abs() <= 2,

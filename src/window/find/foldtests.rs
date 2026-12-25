@@ -341,14 +341,11 @@ fn assert_same_closed_as_open(app: &str, shapes: &[(&str, i32)]) {
     for (md, want) in shapes.iter().copied() {
         let win = crate::window::new_window(&app, "IT-findfoldcount", md, None);
         win.change_action_state("view-mode", &"preview".to_variant());
-        crate::testpump::drain_for(
-            crate::testpump::Clock::Frame,
-            std::time::Duration::from_millis(200),
-        );
         search(&win, "note");
-        let closed = super::testkit::readout_after_quiet(&win);
+        // The count is in when the search has run, and again when the last section is open.
+        let closed = readout(&win);
         open_everything(&win);
-        let open = super::testkit::readout_after_quiet(&win);
+        let open = readout(&win);
         let total = |readout: &str| -> i32 {
             readout
                 .split(|c: char| !c.is_ascii_digit())
