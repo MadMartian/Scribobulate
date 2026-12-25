@@ -66,6 +66,8 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
+| [C](#c-a-theme-switch-at-the-very-top-of-preview-leaves-the-page-some-pixels-down) | Windows | Production | Preview at the very top, then a theme switch: the page ends about 16 px down, so the first heading's band is cut at its top | Low |
+| [D](#d-hangul-shows-as-boxes-in-the-editor-on-windows) | Windows | Production | Korean text shows as missing-glyph boxes in the editor, while the preview draws it | Low |
 
 ## Monitored issues
 
@@ -760,6 +762,23 @@ outside presses ourselves (more code, loses the popover's grab).
 **Not yet checked**: Linux and Windows.
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
+
+## C. A theme switch at the very top of Preview leaves the page some pixels down
+
+**Severity**: Low (one notch of the wheel puts it right).
+
+**Observed** (2026-12-24, Windows seat, GTK 4.24.1, the same in 1.3.2): Preview scrolled to the very top, another theme
+chosen: the page stands about 16 px down, which cuts the top of the first heading's band in Candy and Pixel Quest, and
+stays so after switching back to System. Not tried on Linux or macOS. **Inferred**: the restore puts the first line's
+text at the edge and loses the page's top margin, as a reload in Side by Side once did (TDD 3.2c).
+
+## D. Hangul shows as boxes in the editor on Windows
+
+**Severity**: Low (display only).
+
+**Observed** (2026-12-24, Windows seat, Windows 10, GTK 4.24.1, the same in 1.3.2): a line of Korean shows as
+missing-glyph boxes in the editor; Japanese on the same page is right, and the preview draws both. **Suspected**, not
+measured: the fallback for the editor's monospace font.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
