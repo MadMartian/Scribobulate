@@ -9,7 +9,7 @@
 | 5 | Reconciliation (conflict handling) | 5.1 – 5.8 |
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
-| 8 | Single-instance lifecycle | 8.1 – 8.20 |
+| 8 | Single-instance lifecycle | 8.1 – 8.20a |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.48 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
 | 11 | Find & replace | 11.1 – 11.25 |
@@ -1666,6 +1666,11 @@
 - **Given** the user has quit, and a prompt about unsaved changes is still open
 - **When** another launch opens a file in a new window, and the user then answers every prompt with Save or Discard
 - **Then** that window stays open, and the next start brings back the windows open when that copy ends
+
+### 8.20a Quitting again does not lose a window opened since
+- **Given** the user has quit, a question about unsaved changes or its Save As chooser is still open, and another launch has opened a file in a new window
+- **When** the user quits again before answering
+- **Then** the second quit does nothing: the new window stays open, as in 8.20, and closes at a quit made after the first has finished
 
 ## 9. Menu bar, toolbar, and actions
 

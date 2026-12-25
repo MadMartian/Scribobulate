@@ -135,7 +135,8 @@ pub(crate) fn thaw() {
     FROZEN.with(|f| *f.borrow_mut() = None);
 }
 
-fn is_frozen() -> bool {
+/// Whether a coordinated quit is still under way — see [`FROZEN`].
+pub(crate) fn is_frozen() -> bool {
     FROZEN.with(|f| f.borrow().as_ref().is_some_and(|quitting| quitting()))
 }
 

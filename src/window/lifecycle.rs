@@ -81,6 +81,13 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
 /// NOT `app.quit()`: that destroys windows without close-request, bypassing the
 /// unsaved-changes prompt (the same reason the quit action already looped `close`).
 pub(crate) fn quit_all_windows(app: &gtk::Application) {
+    // Already quitting, and asking. A window opened since is the one thing a second round
+    // could still close, and it is not in the session the first round saved: closing it
+    // would lose it from the next start (TDD 8.20a).
+    if crate::session::is_frozen() {
+        log::info!("quit ignored: an earlier one is still asking about unsaved changes");
+        return;
+    }
     let windows = app.windows();
     if let Some(anchor) = windows
         .iter()

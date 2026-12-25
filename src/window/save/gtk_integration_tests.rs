@@ -762,8 +762,9 @@ fn a_window_opened_during_a_quit_saves_its_session_afterwards() {
 /// **A second quit while the first is still asking changes nothing (TDD 7.4d)**: no second
 /// prompt, and the session the first quit saved is kept. The Save As chooser a prompt leads
 /// to is not modal, so the second quit can arrive; a slow write stands in for it here.
-/// Mutations: without the `asking` check a second prompt opens, whose Cancel lets the last
-/// window save a session without `clean.md`; without clearing it in `call_off` the window
+/// Mutations: without the `asking` check the window's own × opens a second prompt, whose
+/// Cancel lets the last window save a session without `clean.md`; without the `is_frozen`
+/// check in `quit_all_windows`, `during.md` closes and no session has it; without clearing it in `call_off` the window
 /// can never be closed again.
 #[gtktest::test]
 fn a_second_quit_while_the_first_is_asking_changes_nothing() {
@@ -792,8 +793,15 @@ fn a_second_quit_while_the_first_is_asking_changes_nothing() {
             crate::docio::settle(|| tab.write_gate.claim().is_none()),
             "precondition: the write is out"
         );
+        let during = open("during.md");
         crate::window::quit_all_windows(&app);
         assert!(!a_prompt_is_up(&edited), "no second question");
+        edited.close();
+        assert!(!a_prompt_is_up(&edited), "nor from the window's own ×");
+        assert!(
+            during.application().is_some(),
+            "a window opened since stays: the saved session does not have it (TDD 8.20a)"
+        );
 
         assert!(
             crate::docio::settle(|| edited.application().is_none()),
@@ -801,6 +809,10 @@ fn a_second_quit_while_the_first_is_asking_changes_nothing() {
         );
         drop(slow);
         assert_eq!(session_files(), ["clean.md", "edited.md"]);
+
+        crate::window::quit_all_windows(&app);
+        assert!(during.application().is_none(), "a quit after it is obeyed");
+        assert_eq!(session_files(), ["during.md"]);
     });
 }
 
