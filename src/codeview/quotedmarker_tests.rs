@@ -722,13 +722,15 @@ const ROWS: [&str; 17] = [
 /// How far below the last row of the letter that begins the first item's text its marker is:
 /// the last row of a number, and the middle of any other.
 fn off_its_letter(view: &CodePreviewView, frame: &Frame, is_number: bool) -> Option<i32> {
-    // A heading's letters are in the markers' colour, as a marker on its band is.
-    let is_ink = |p: (u8, u8, u8)| is_marker(p) || (p.0 < 200 && p.1 < 200 && p.2 < 200);
+    // Black or magenta, on the white page or a heading's cyan band: only the ink takes green
+    // away, by as much as it covers. `is_marker` reads red as well, which the band has none of,
+    // so on a band it can miss the thin stem of a `1` and see no more than the flag at its top.
+    let is_ink = |(_, g, _): (u8, u8, u8)| g < 200;
     let first = view.imp().list_markers.borrow()[0].first_line;
     let row = view.iter_location(&view.buffer().iter_at_offset(first));
     let (x, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, row.x(), row.y());
     let (rows, cols) = (y..y + row.height(), x..x + row.width());
-    let (top, bottom) = ink_rows(frame, rows.clone(), 0..x, is_marker)?;
+    let (top, bottom) = ink_rows(frame, rows.clone(), 0..x, is_ink)?;
     // Down to the letter's end: the next row's marks may reach up to it.
     let (from, _) = ink_rows(frame, rows.clone(), cols.clone(), is_ink)?;
     let end = (from..rows.end)
@@ -801,7 +803,7 @@ fn a_marker_follows_its_row_when_the_page_is_resized() {
         let window = view.root().and_downcast::<gtk::Window>().expect("shown");
         let mut on_first_row = Vec::new();
         for wide in [700, 200, 700] {
-            window.set_default_size(wide, WINDOW.1);
+            crate::window::testkit::resize_mapped_window(&window, wide, WINDOW.1);
             crate::testpump::until(crate::testpump::Clock::Frame, "the page is resized", || {
                 (view.width() - wide).abs() < 60
             });
@@ -814,10 +816,11 @@ fn a_marker_follows_its_row_when_the_page_is_resized() {
             };
             let off = off_its_letter(view, &frame, true).expect("a number and its text");
             assert!(off.abs() <= 1, "{off} px off the baseline at {wide}");
-            let y_of = |iter: &gtk::TextIter| view.iter_location(iter).y();
             let (start, mut last) = view.buffer().bounds();
             last.backward_chars(3);
-            on_first_row.push((y_of(&start) - y_of(&last)).abs() < 9);
+            // The two are in different faces, so their tops differ on one row as well.
+            let (start, last) = (view.iter_location(&start), view.iter_location(&last));
+            on_first_row.push(last.y() < start.y() + start.height());
         }
         assert_eq!(on_first_row, [true, false, true]);
     });
