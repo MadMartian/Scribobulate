@@ -2,9 +2,9 @@
 //! (TDD 7.5): to the pixel, because a scroll to the line it is on loses the part of that
 //! line above the edge.
 
+use super::testkit::settle_panes;
 use super::*;
-use crate::testpump::{until, until_stable, Clock};
-use std::time::Duration;
+use crate::testpump::{until, Clock};
 
 /// How far into its top line the editor is parked. Less than a row, so no line wraps there.
 const INTO: i32 = 7;
@@ -23,7 +23,7 @@ fn open(id: &str, md: &str) -> (ApplicationWindow, Rc<TabState>) {
     window.present();
     let st = state(&window).expect("a tab");
     set_mode(&window, "split");
-    settle(&st);
+    settle_panes(&st);
     (window, st)
 }
 
@@ -42,32 +42,13 @@ fn show(st: &TabState) {
     st.chrome().tabs.focus_page(&st.content_box);
 }
 
-fn settle(st: &TabState) {
-    until(Clock::Frame, "the editor to be laid out", || {
-        crate::saferizer::viewport::has_viewport(st.editor.upcast_ref())
-    });
-    let still = until_stable(
-        Clock::Frame,
-        Duration::from_secs(8),
-        Duration::from_millis(400),
-        || {
-            (
-                st.editor.visible_rect(),
-                st.split.editor_scroller().vadjustment().upper() as i64,
-                st.scroll.stay_check.borrow().is_some(),
-            )
-        },
-    );
-    assert!(still.converged, "the editor never came to rest");
-}
-
 /// Park the editor, as the wheel leaves it, [`INTO`] pixels into `line`.
 fn park(st: &TabState, line: i32, into: i32) {
     let at = st.editor_buf.iter_at_line(line).expect("a line");
     let (y, _) = st.editor.line_yrange(&at);
     let adj = st.split.editor_scroller().vadjustment();
     crate::saferizer::scrollpos::jump(&adj, f64::from(y + into));
-    settle(st);
+    settle_panes(st);
     assert_eq!(
         top(st),
         (line, into),
@@ -92,7 +73,7 @@ fn a_mode_switch_leaves_the_editor_on_the_same_pixel() {
         park(&st, 150, INTO);
         for mode in route {
             set_mode(&window, mode);
-            settle(&st);
+            settle_panes(&st);
         }
         assert_eq!(top(&st), (150, INTO), "after {route:?}");
     }
@@ -117,7 +98,7 @@ fn a_theme_change_behind_another_tab_leaves_the_editor_on_the_same_pixel() {
     until(Clock::Frame, "the preview to be rebuilt", || {
         !st.needs_render.get() && st.split.preview_scroller().is_some()
     });
-    settle(&st);
+    settle_panes(&st);
     assert_eq!(top(&st), (150, INTO));
 }
 
@@ -137,7 +118,7 @@ fn a_paragraph_that_wraps_anew_keeps_its_text_at_the_top() {
         .offset_in(st.editor_buf.upcast_ref());
     for mode in ["edit", "split", "edit", "split", "edit", "split"] {
         set_mode(&window, mode);
-        settle(&st);
+        settle_panes(&st);
         let shown = st.editor.visible_rect().y();
         let row = st.editor.iter_location(&st.editor_buf.iter_at_offset(at));
         assert!(
@@ -159,7 +140,7 @@ fn a_place_from_preview_still_starts_at_its_line() {
     st.scroll.applied_reading.set(None);
     st.scroll.editor_shows.set(None);
     set_mode(&window, "split");
-    settle(&st);
+    settle_panes(&st);
     assert_eq!(top(&st).1, 0);
 }
 
@@ -203,7 +184,7 @@ fn a_scroll_by_the_reader_ends_a_restore_still_waiting() {
         let (y, _) = st.editor.line_yrange(&at);
         crate::saferizer::scrollpos::jump(&sw.vadjustment(), f64::from(y));
         assert_eq!(top(&st).0, 40, "precondition: {by}: the scroll took");
-        settle(&st);
+        settle_panes(&st);
         assert_eq!(
             top(&st).0,
             40,
@@ -221,20 +202,7 @@ fn a_scroll_by_the_reader_ends_a_restore_still_waiting() {
 /// The reader scrolls the page, so that the editor has somewhere to go.
 fn scroll_preview_away(st: &TabState) {
     use gtk::subclass::prelude::*;
-    let range = || {
-        let adj = st.split.preview_scroller()?.vadjustment();
-        (adj.page_size() > 0.0 && adj.upper() > adj.page_size() * 4.0).then(|| adj.upper() as i64)
-    };
-    until(Clock::Frame, "the preview to have a range", || {
-        range().is_some()
-    });
-    let measured = until_stable(
-        Clock::Frame,
-        Duration::from_secs(8),
-        Duration::from_millis(300),
-        range,
-    );
-    assert!(measured.converged, "the preview's height never settled");
+    settle_panes(st);
     let sw = st.split.preview_scroller().expect("a preview");
     let view = sw
         .child()

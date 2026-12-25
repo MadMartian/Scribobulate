@@ -6,6 +6,7 @@
 //! the caret on the first line, and only then re-issue the view mode, which read the place
 //! from the editor and put both panes at the top.
 
+use super::testkit::settle_panes;
 use super::*;
 use crate::testpump::{drain_for, until, Clock};
 use glib::translate::IntoGlib;
@@ -41,8 +42,8 @@ fn open(id: &str, mode: &str, caret_line: i32) -> Opened {
     window.present();
     until(Clock::Frame, "the window to map", || window.is_mapped());
     window.change_action_state("view-mode", &mode.to_variant());
-    settle();
     let st = state(&window).expect("a tab");
+    settle_panes(&st);
     let caret = st.editor_buf.iter_at_line(caret_line).expect("a line");
     st.editor_buf.place_cursor(&caret);
     if mode == "preview" {
@@ -53,17 +54,13 @@ fn open(id: &str, mode: &str, caret_line: i32) -> Opened {
             editor_top(&st) == PLACE
         });
     }
-    settle();
+    settle_panes(&st);
     Opened {
         window,
         st,
         path,
         _dir: dir,
     }
-}
-
-fn settle() {
-    drain_for(Clock::Frame, Duration::from_millis(400));
 }
 
 fn editor_top(st: &Rc<TabState>) -> i32 {
@@ -88,8 +85,7 @@ fn reload(o: &Opened) {
     until(Clock::Worker, "the reload to land", || {
         !o.st.doc_epoch.explicit_outstanding()
     });
-    settle();
-    settle();
+    settle_panes(&o.st);
 }
 
 fn caret_line(st: &Rc<TabState>) -> i32 {
@@ -116,7 +112,7 @@ fn an_explicit_reload_keeps_the_place_and_the_caret_in_the_editor_modes() {
             if case == "unsaved edits" {
                 let mut end = o.st.editor_buf.end_iter();
                 o.st.editor_buf.insert(&mut end, "typed, never saved\n");
-                settle();
+                settle_panes(&o.st);
             }
             reload(&o);
             assert_eq!(o.st.editor_text(), on_disk, "{mode}, {case}: it reloaded");
@@ -145,7 +141,7 @@ fn an_explicit_reload_keeps_a_split_reader_in_the_preview() {
     for from_toolbar in [false, true] {
         preview(&o.st).grab_focus();
         super::panescroll::preview_to_heading(&o.st, 40);
-        settle();
+        settle_panes(&o.st);
         let (ed, pv) = (editor_top(&o.st), preview_top(&o.st));
         assert!(ed > PLACE, "precondition: the editor followed, at {ed}");
         if from_toolbar {
@@ -178,7 +174,7 @@ fn a_key_in_the_split_preview_scrolls_it_after_a_reload() {
     let o = open("key", "split", 0);
     preview(&o.st).grab_focus();
     super::panescroll::preview_to_heading(&o.st, 20);
-    settle();
+    settle_panes(&o.st);
     reload(&o);
     let before = preview_top(&o.st);
     let pane = o.st.split.preview_scroller().expect("a preview");
@@ -199,7 +195,7 @@ fn a_key_in_the_split_preview_scrolls_it_after_a_reload() {
     }
     // What the key's binding does on the view (`GtkTextView::move-cursor`).
     preview(&o.st).emit_by_name::<()>("move-cursor", &[&gtk::MovementStep::Pages, &1i32, &false]);
-    settle();
+    settle_panes(&o.st);
     let after = preview_top(&o.st);
     assert!(after > before + 5, "paged from line {before} to {after}");
 }
@@ -213,7 +209,7 @@ fn a_live_reload_in_preview_keeps_the_keyboard_where_it_was() {
     let old = preview(&o.st);
     old.grab_focus();
     super::reload::apply_external_reload(&o.window, &format!("{}more\n", document()));
-    settle();
+    settle_panes(&o.st);
     assert!(old != preview(&o.st), "precondition: the page was replaced");
     drop(old);
     assert!(
@@ -229,7 +225,7 @@ fn a_live_reload_in_preview_keeps_the_keyboard_where_it_was() {
     });
     ch.find_entry.grab_focus();
     super::reload::apply_external_reload(&o.window, &document());
-    settle();
+    settle_panes(&o.st);
     assert!(
         super::panefocus::focus_is_within(&o.window, ch.find_entry.upcast_ref()),
         "a reload the reader did not ask for leaves the find field alone"
@@ -241,7 +237,7 @@ fn a_live_reload_in_preview_keeps_the_keyboard_where_it_was() {
 fn wheel_to(st: &Rc<TabState>, leads: ScrollDriver, value: f64) {
     let pane = turn_wheel(st, leads, 1.0);
     crate::saferizer::scrollpos::jump(&pane.vadjustment(), value);
-    settle();
+    settle_panes(st);
 }
 
 /// Turn the wheel over the text of a pane, which scrolls it as GTK does.
@@ -316,16 +312,14 @@ fn a_reload_keeps_each_split_pane_where_it_was_near_the_end() {
             stand(&o.st)
         );
         super::reload::apply_external_reload(&o.window, &format!("{}A last line.\n", document()));
-        settle();
-        settle();
+        settle_panes(&o.st);
         assert!(
             same_place(before, stand(&o.st)),
             "{back_from_the_end} from the end, a live reload: {before:?}, now {:?}",
             stand(&o.st)
         );
         super::reload::apply_external_reload(&o.window, &document());
-        settle();
-        settle();
+        settle_panes(&o.st);
     }
 }
 
@@ -352,8 +346,7 @@ fn a_reload_keeps_the_part_of_the_editors_top_line_above_the_edge() {
         );
         let text = format!("{}A last line.\n", document());
         super::reload::apply_external_reload(&o.window, &text);
-        settle();
-        settle();
+        settle_panes(&o.st);
         assert!(
             (pane.value() - before).abs() < 2.0,
             "{mode}, a live reload: from {before} to {}",
@@ -387,8 +380,7 @@ fn a_reload_while_the_split_preview_follows_an_edit_keeps_the_place() {
     o.st.editor_buf.insert(&mut end, "typed, never saved\n");
     super::scrollsync::rerender_split_preview_driven_by_editor(&o.window, &o.st.editor_text());
     super::reload::apply_external_reload(&o.window, &document());
-    settle();
-    settle();
+    settle_panes(&o.st);
     assert!(
         same_place(before, stand(&o.st)),
         "{before:?}, now {:?}",
@@ -410,8 +402,7 @@ fn a_second_reload_before_the_first_has_landed_keeps_the_split_place() {
         super::reload::apply_external_reload(&o.window, &text);
         assert!(o.st.scroll.held.get().is_some(), "{n}: still on its way");
     }
-    settle();
-    settle();
+    settle_panes(&o.st);
     assert!(
         same_place(before, stand(&o.st)),
         "{before:?}, now {:?}",
@@ -440,8 +431,7 @@ fn the_split_follows_the_reader_again_after_a_reload() {
             }
             // By notches: where the page stands during a reload is no place to jump from.
             turn_wheel(&o.st, leads, -40.0);
-            settle();
-            settle();
+            settle_panes(&o.st);
             let now = stand(&o.st);
             assert!(o.st.scroll.held.get().is_none(), "the hold is over");
             assert!(
@@ -481,8 +471,7 @@ fn drawn_astray(o: &Opened, mode: &'static str, act: impl FnOnce()) -> Vec<Strin
         move |_| painted.borrow_mut().push(shown(&st))
     ));
     act();
-    settle();
-    settle();
+    settle_panes(&o.st);
     clock.disconnect(watch);
     let painted = painted.borrow();
     assert!(!painted.is_empty(), "precondition: frames were painted");
@@ -534,15 +523,14 @@ fn a_reload_shows_the_whole_of_a_page_that_fits() {
     let o = open("fits", "preview", 0);
     let short = "# Guide\n\nOne.\n\n## Middle\n\nTwo.\n\n## Last\n\nThree.\n";
     super::reload::apply_external_reload(&o.window, short);
-    settle();
+    settle_panes(&o.st);
     super::panescroll::preview_to_heading(&o.st, 2);
-    settle();
+    settle_panes(&o.st);
     let whole = drawn_at_top(preview(&o.st).upcast_ref());
     assert_eq!(whole.0, 0, "the page fits, so its first line shows");
     for n in 1..=3 {
         super::reload::apply_external_reload(&o.window, &format!("{short}\nMore {n}.\n"));
-        settle();
-        settle();
+        settle_panes(&o.st);
         let now = drawn_at_top(preview(&o.st).upcast_ref());
         assert_eq!(now, whole, "reload {n}");
     }
@@ -568,8 +556,7 @@ fn a_scroll_before_a_restores_first_frame_is_not_undone() {
     );
     preview(&o.st).imp().user_scrolling.set(true);
     crate::saferizer::scrollpos::jump(&sw.vadjustment(), to);
-    settle();
-    settle();
+    settle_panes(&o.st);
     assert_eq!(sw.vadjustment().value(), to);
 }
 
@@ -612,13 +599,12 @@ fn reloads_in_preview_leave_the_page_on_the_same_pixel() {
             preview(&o.st).imp().user_scrolling.set(true); // a scroll by the reader
         }
         wheel_to(&o.st, ScrollDriver::Preview, to.min(furthest(&pane())));
-        settle();
+        settle_panes(&o.st);
         let before = pane().vadjustment().value();
         for n in 0..3 {
             let last = if n % 2 == 0 { "Changed.\n" } else { "" };
             super::reload::apply_external_reload(&o.window, &format!("{text}{last}"));
-            settle();
-            settle();
+            settle_panes(&o.st);
             let now = pane().vadjustment().value();
             assert!(
                 (now - before).abs() < 2.0,
@@ -646,7 +632,7 @@ fn a_live_reload_in_preview_paints_no_other_place_while_the_page_is_measured() {
         doc + &format!("## Section {n}\n\n{words}\n\n")
     });
     super::reload::apply_external_reload(&o.window, &text);
-    settle();
+    settle_panes(&o.st);
     let measured = |st: &Rc<TabState>| {
         let done = Rc::new(std::cell::Cell::new(false));
         let when = done.clone();
@@ -663,7 +649,7 @@ fn a_live_reload_in_preview_paints_no_other_place_while_the_page_is_measured() {
     }
     let pane = o.st.split.preview_scroller().expect("a preview");
     wheel_to(&o.st, ScrollDriver::Preview, furthest(&pane) / 2.0);
-    settle();
+    settle_panes(&o.st);
     let before = pane.vadjustment().value();
 
     super::reload::apply_external_reload(&o.window, &format!("{text}Changed.\n"));
@@ -687,7 +673,7 @@ fn a_live_reload_in_preview_paints_no_other_place_while_the_page_is_measured() {
         }
     ));
     until(Clock::Frame, "the page to be measured again", || done.get());
-    settle();
+    settle_panes(&o.st);
     clock.disconnect(handler);
     let painted = painted.borrow();
     let elsewhere = painted
@@ -734,11 +720,11 @@ fn jump_to_the_end(o: &Opened, how: &str, last: usize) {
             super::panescroll::preview_to_heading(&o.st, last);
         }
     }
-    settle();
+    settle_panes(&o.st);
     if how == "outline, then wheel" {
         view.note_hand_scroll(crate::preview::HandScroll::Wheel(None));
     }
-    settle();
+    settle_panes(&o.st);
 }
 
 /// TDD 3.2h: a jump whose target could not reach the top of the page, because the page
@@ -757,19 +743,19 @@ fn reloads_after_a_jump_that_fell_short_leave_the_page_where_it_came_to_rest() {
         for how in JUMPS {
             // A page of its own, not one still on an earlier jump's place.
             super::reload::apply_external_reload(&o.window, "# Guide\n");
-            settle();
+            settle_panes(&o.st);
             let mut text = sections(count);
             super::reload::apply_external_reload(&o.window, &text);
-            settle();
-            settle();
+            settle_panes(&o.st);
             jump_to_the_end(&o, how, count);
             let rest = value();
             assert_eq!(rest > 0.0, page == "long", "precondition: {page}, {how}");
             let mut moved = Vec::new();
-            for n in 1..=14 {
-                text += &format!("Appended {n}.\n\n");
+            // Each gives the page some more of the room it lacked.
+            for n in 1..=4 {
+                text += &format!("Appended {n}.\n\n").repeat(4);
                 super::reload::apply_external_reload(&o.window, &text);
-                settle();
+                settle_panes(&o.st);
                 moved.push((value() - rest) as i64);
             }
             let pane = o.st.split.preview_scroller().expect("a preview");
@@ -795,11 +781,10 @@ fn a_reload_while_a_jump_is_on_its_way_still_reaches_its_target() {
     ] {
         let text = sections(count);
         super::reload::apply_external_reload(&o.window, "# Guide\n");
-        settle();
+        settle_panes(&o.st);
         super::reload::apply_external_reload(&o.window, &text);
         if count == 60 {
-            settle();
-            settle();
+            settle_panes(&o.st);
         }
         let to = count / 2;
         super::panescroll::preview_to_heading(&o.st, to);
@@ -827,7 +812,7 @@ fn a_reload_while_a_jump_is_on_its_way_still_reaches_its_target() {
         until(Clock::Frame, &format!("{what}: the jump to land"), || {
             title() == want
         });
-        settle();
+        settle_panes(&o.st);
         assert_eq!(title(), want, "{what}: it stays there");
     }
 }

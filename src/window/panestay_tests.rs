@@ -2,6 +2,7 @@
 //! leaves each pane of a split, and the editor alone, on the text it was showing.
 
 use super::panestay::shown_places;
+use super::testkit::settle_panes;
 use super::*;
 use crate::preview::lineanchor::{is_on_top_row, LineAnchor};
 use crate::testpump::{drain_for, until, until_for, Clock};
@@ -39,25 +40,10 @@ fn open_with(id: &str, mode: &str, sections: usize) -> (ApplicationWindow, Rc<Ta
     window.present();
     until(Clock::Frame, "the window to map", || window.is_mapped());
     window.change_action_state("view-mode", &mode.to_variant());
-    settle();
     let st = state(&window).expect("a tab");
     // A place read, or scrolled to, before all the text has its height is another one after.
-    let shown = shown_places(&st);
-    let panes = [
-        shown.editor.map(|_| ScrollDriver::Editor),
-        shown.preview.map(|_| ScrollDriver::Preview),
-    ];
-    for pane in panes.into_iter().flatten() {
-        let measured = Rc::new(Cell::new(false));
-        let done = Rc::clone(&measured);
-        crate::farscroll::after_scroll_settles(&view(&st, pane), move |_| done.set(true));
-        until(Clock::Frame, "the pane to be measured", || measured.get());
-    }
+    settle_panes(&st);
     (window, st)
-}
-
-fn settle() {
-    drain_for(Clock::Frame, Duration::from_millis(400));
 }
 
 fn view(st: &TabState, pane: ScrollDriver) -> gtk::TextView {
@@ -92,7 +78,7 @@ fn wheel_to(st: &TabState, pane: ScrollDriver, value: f64) {
         }
     }
     crate::saferizer::scrollpos::jump(&view.vadjustment().expect("a scroller"), value);
-    settle();
+    settle_panes(st);
 }
 
 /// The places a split can be in: with the preview at its end, which the editor cannot reach
@@ -135,23 +121,13 @@ fn assert_shown(st: &TabState, before: &[(ScrollDriver, LineAnchor)], or_end: bo
     }
 }
 
-/// Wait until a change that lays the panes out anew has put them back. The hold on the
-/// sync, which is over then, began with the change; the pause is for a build without one,
-/// whose panes move on the next frames. A command on its way goes on once the hold is over.
-fn landed(st: &TabState) {
-    drain_for(Clock::Frame, Duration::from_millis(150));
-    until(Clock::Frame, "the panes to land", || {
-        st.scroll.held.get().is_none() && st.scroll.navigating.get().is_none()
-    });
-}
-
 fn resize(window: &ApplicationWindow, st: &TabState, width: i32) {
     let before = st.split.width();
     crate::window::testkit::resize_mapped_window(window, width, HEIGHT);
     until(Clock::Frame, "the panes to take the new width", || {
         st.split.width() != before
     });
-    landed(st);
+    settle_panes(st);
 }
 
 /// Every place, `there` and `back` twice over: the text stays, and does not creep.
@@ -183,7 +159,7 @@ fn a_zoom_keeps_each_split_pane_on_its_text() {
     let (window, st) = open("zoom", "split");
     let to = |zoom: f64| {
         super::zoom::apply_zoom(&window, zoom);
-        landed(&st);
+        settle_panes(&st);
     };
     there_and_back(&st, split_places(&st), &|| to(1.25), &|| to(1.0));
     // Smaller text makes the page shorter, so near the end the pane cannot show the place
@@ -201,7 +177,7 @@ fn rapid_zooms_keep_each_split_pane_on_its_text() {
             super::zoom::apply_zoom(&window, zoom);
             drain_for(Clock::Frame, Duration::from_millis(30));
         }
-        landed(&st);
+        settle_panes(&st);
     };
     there_and_back(
         &st,
@@ -219,7 +195,7 @@ fn a_theme_change_keeps_each_split_pane_on_its_text() {
     let app = window.application().expect("the window's application");
     let sweep = || {
         crate::app::re_render_all_windows(&app);
-        landed(&st);
+        settle_panes(&st);
     };
     there_and_back(&st, split_places(&st), &sweep, &sweep);
 }
@@ -274,7 +250,7 @@ fn a_divider_drag_keeps_each_split_pane_on_its_text() {
             drain_for(Clock::Frame, Duration::from_millis(20));
         }
         drag.emit_by_name::<()>("drag-end", &[&by, &0.0f64]);
-        landed(&st);
+        settle_panes(&st);
     };
     there_and_back(&st, split_places(&st), &|| drag_by(-90.0), &|| {
         drag_by(90.0)
@@ -291,7 +267,7 @@ fn the_sidebar_coming_and_going_keeps_each_split_pane_on_its_text() {
         until(Clock::Frame, "the panes to take the new width", || {
             st.split.width() != before
         });
-        landed(&st);
+        settle_panes(&st);
     };
     there_and_back(&st, split_places(&st), &toggle, &toggle);
 }
@@ -306,7 +282,7 @@ fn a_scroll_or_a_jump_straight_after_a_zoom_or_a_resize_is_not_undone() {
     for by_jump in [false, true] {
         for by_zoom in [false, true] {
             super::zoom::apply_zoom(&window, 1.0);
-            landed(&st);
+            settle_panes(&st);
             wheel_to(&st, ScrollDriver::Preview, 0.0);
             let end = furthest(&st, ScrollDriver::Preview);
             wheel_to(&st, ScrollDriver::Preview, end);
@@ -324,8 +300,7 @@ fn a_scroll_or_a_jump_straight_after_a_zoom_or_a_resize_is_not_undone() {
             } else {
                 wheel_to(&st, ScrollDriver::Editor, 0.0);
             }
-            settle();
-            landed(&st);
+            settle_panes(&st);
             for shown in [ScrollDriver::Editor, ScrollDriver::Preview] {
                 let value = view(&st, shown).vadjustment().expect("a scroller").value();
                 assert!(
@@ -373,7 +348,7 @@ fn the_panes_do_not_drift_while_the_window_is_dragged_narrower() {
             );
         }
     }
-    landed(&st);
+    settle_panes(&st);
 }
 
 /// A command that goes somewhere, and a new layout before it is there: the target counts,
@@ -395,8 +370,7 @@ fn a_new_layout_straight_after_a_jump_does_not_undo_it() {
         until(Clock::Frame, "the panes to take the new width", || {
             st.split.width() <= width
         });
-        settle();
-        landed(&st);
+        settle_panes(&st);
         for shown in [ScrollDriver::Editor, ScrollDriver::Preview] {
             let view = view(&st, shown);
             let mut at = crate::saferizer::viewport::ViewportTopIter::of(&view);
@@ -423,7 +397,7 @@ fn a_taller_window_keeps_each_split_pane_on_its_text() {
         until(Clock::Frame, "the panes to take the new height", || {
             st.split.height() != before
         });
-        landed(&st);
+        settle_panes(&st);
     };
     there_and_back(&st, split_places(&st), &|| to(HEIGHT + 60), &|| to(HEIGHT));
 }
@@ -456,7 +430,7 @@ fn a_new_size_keeps_the_preview_on_its_own_on_its_text() {
             "the hold to end",
             || st.scroll.held.get().is_none(),
         );
-        landed(&st);
+        settle_panes(&st);
     };
     there_and_back(&st, places(), &|| to(NARROW, HEIGHT), &|| to(WIDE, HEIGHT));
     there_and_back(&st, places(), &|| to(WIDE, HEIGHT + 60), &|| {
@@ -476,7 +450,7 @@ fn a_scroll_straight_after_a_resize_of_the_preview_on_its_own_is_not_undone() {
         st.scroll.held.get().is_some()
     });
     wheel_to(&st, ScrollDriver::Preview, 0.0);
-    landed(&st);
+    settle_panes(&st);
     let value = view(&st, ScrollDriver::Preview)
         .vadjustment()
         .expect("a scroller")
@@ -547,7 +521,7 @@ fn a_page_key_in_a_layout_at_rest_goes_the_whole_page() {
     let adj = st.split.editor_scroller().vadjustment();
     let (middle, _) = st.editor.line_at_y(adj.page_size() as i32 / 2);
     st.editor_buf.place_cursor(&middle);
-    settle();
+    settle_panes(&st);
     super::typingview::press_for_test(&st.editor, gdk::ffi::GDK_KEY_Page_Down);
     let (step, count) = (gtk::MovementStep::Pages, 1i32);
     st.editor
@@ -558,7 +532,7 @@ fn a_page_key_in_a_layout_at_rest_goes_the_whole_page() {
     until(Clock::Frame, "the way to the caret to end", || {
         st.scroll.navigating.get().is_none()
     });
-    settle();
+    settle_panes(&st);
     let (now, due) = (adj.value(), adj.page_increment());
     assert!((now - due).abs() < 4.0, "due at {due}, now {now}");
 }
@@ -614,8 +588,7 @@ fn a_scroll_after_typing_into_a_new_layout_is_not_undone() {
         st.scroll.navigating.get().is_some()
     });
     wheel_to(&st, ScrollDriver::Editor, 0.0);
-    landed(&st);
-    settle();
+    settle_panes(&st);
     let value = st.split.editor_scroller().vadjustment().value();
     assert!(value < 1.0, "the editor went from the top to {value}");
 }

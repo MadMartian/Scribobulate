@@ -5,15 +5,19 @@
 //! The notches are given to every scroll controller of the pane, GTK's own among them, so
 //! the pane scrolls as it does for a wheel.
 
+use super::testkit::settle_panes;
 use super::*;
-use crate::testpump::{until, until_stable, Clock};
+use crate::testpump::{until, Clock};
 use std::time::Duration;
 
 /// Enough text that GTK measures for many turns of the loop after the place is back, in
 /// paragraphs of many rows: over those the editor too stands short of the place at first.
 /// No headings: GtkSourceView makes one taller when it has highlighted it, which is not at
 /// the same time before a reload and after it, so the text would not stand at one height.
-const SECTIONS: usize = 400;
+///
+/// And no more than that: every wait here is as long as the measuring. A case that needs GTK
+/// still at it when its input comes asserts that it is.
+const SECTIONS: usize = 160;
 
 fn document() -> String {
     let words = "Some words that wrap. ".repeat(100);
@@ -59,27 +63,6 @@ fn notch_on(widget: &gtk::Widget, target: bool) {
     }
 }
 
-/// Until the pane stands still and GTK has measured all of it.
-fn settle(st: &TabState, mode: &str) {
-    let measured = Rc::new(Cell::new(false));
-    let done = Rc::clone(&measured);
-    crate::farscroll::after_scroll_settles(&view(st, mode), move |_| done.set(true));
-    let limit = Duration::from_secs(120);
-    crate::testpump::until_for(Clock::Frame, limit, "the page to be measured", || {
-        measured.get() && !crate::preview::is_place_being_measured(&view(st, mode))
-    });
-    let still = until_stable(
-        Clock::Frame,
-        Duration::from_secs(10),
-        Duration::from_millis(400),
-        || {
-            let adj = pane(st, mode).vadjustment();
-            Some((adj.value() as i64, adj.upper() as i64))
-        },
-    );
-    assert!(still.converged, "{mode}: the page never settled");
-}
-
 /// The document open in `mode` and scrolled to its middle, and where that is.
 fn open(id: &str, mode: &str) -> (ApplicationWindow, Rc<TabState>, f64) {
     open_tall(id, mode, 600)
@@ -93,12 +76,12 @@ fn open_tall(id: &str, mode: &str, height: i32) -> (ApplicationWindow, Rc<TabSta
     until(Clock::Frame, "the window to map", || window.is_mapped());
     window.change_action_state("view-mode", &mode.to_variant());
     let st = state(&window).expect("a tab");
-    settle(&st, mode);
+    settle_panes(&st);
     // The notch says that the jump is the reader's.
     notch(&st, mode);
     let adj = pane(&st, mode).vadjustment();
     crate::saferizer::scrollpos::jump(&adj, adj.upper() / 2.0);
-    settle(&st, mode);
+    settle_panes(&st);
     let at = value(&st, mode);
     assert!(at > 3000.0, "precondition: {mode}: scrolled, to {at}");
     (window, st, at)
@@ -140,7 +123,7 @@ fn a_scroll_begun_when_the_place_shows_again_moves_on_from_it() {
         notch(&st, mode);
         let scrolled = value(&st, mode);
         assert!(scrolled > back + 10.0, "precondition: {mode}: it scrolled");
-        settle(&st, mode);
+        settle_panes(&st);
         // Not against `scrolled`: the text above the place had no height yet then.
         let (now, due) = (value(&st, mode), place + scrolled - back);
         assert!(
@@ -175,7 +158,7 @@ fn a_scroll_under_way_when_a_reload_arrives_does_not_lose_the_place() {
             early > 0,
             "precondition: {mode}: a notch before it was back"
         );
-        settle(&st, mode);
+        settle_panes(&st);
         let step = crate::window::wheelcoalesce::wheel_step(
             pane(&st, mode).vadjustment().page_size(),
             false,
@@ -206,7 +189,7 @@ fn a_scroll_that_comes_before_the_restore_has_begun_is_added_to_the_place() {
             scrolled > place + 10.0,
             "precondition: {mode}: from {place} to {scrolled}"
         );
-        settle(&st, mode);
+        settle_panes(&st);
         // Not against `scrolled`: the text below the place may have had no height yet, and
         // the page then stopped where that began.
         let page_size = pane(&st, mode).vadjustment().page_size();
@@ -239,7 +222,7 @@ fn a_scroll_the_unmeasured_page_has_no_room_for_is_added_to_the_place() {
             (adj.value() - stood).abs() < 1.0,
             "precondition: {mode}: no room to scroll"
         );
-        settle(&st, mode);
+        settle_panes(&st);
         let page_size = pane(&st, mode).vadjustment().page_size();
         let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
         let (now, due) = (value(&st, mode), place + 3.0 * step);
@@ -279,13 +262,13 @@ fn a_page_still_coasting_when_a_reload_arrives_does_not_lose_the_place() {
             from
         };
         let from = coast();
-        settle(&st, mode);
+        settle_panes(&st);
         let far = value(&st, mode) - from;
         assert!(far > 300.0, "precondition: {mode}: it coasted {far}");
         coast();
         let place = value(&st, mode);
         reload(&window);
-        settle(&st, mode);
+        settle_panes(&st);
         let now = value(&st, mode);
         assert!(
             now >= place - 2.0 && now <= place + far + 2.0,
@@ -303,16 +286,22 @@ fn a_second_reload_before_the_first_has_landed_keeps_the_place() {
     let _teardown = crate::window::testkit::Teardown::new();
     for mode in ["edit", "preview"] {
         let (window, st, place) = open("twice", mode);
+        let mut short = 0;
         for n in 0..4 {
             let text = format!("{}Line {n}.\n", document());
             super::reload::apply_external_reload(&window, &text);
-            // Far enough for the page to stand somewhere short of it.
-            let deadline = std::time::Instant::now() + Duration::from_secs(1);
-            while value(&st, mode) > place - 60.0 && std::time::Instant::now() < deadline {
+            // Until the page stands somewhere short of it. In Preview it may never do so.
+            let measured = || crate::preview::is_place_being_measured(&view(&st, mode));
+            while value(&st, mode) > place - 60.0 && measured() {
                 glib::MainContext::default().iteration(true);
             }
+            short += usize::from(value(&st, mode) <= place - 60.0);
         }
-        settle(&st, mode);
+        assert!(
+            short > 0 || mode == "preview",
+            "precondition: {mode}: a reload came before the last one had landed"
+        );
+        settle_panes(&st);
         let now = value(&st, mode);
         assert!(
             (now - place).abs() < 2.0,
@@ -331,7 +320,7 @@ fn a_scroll_over_a_preview_without_a_size_yet_is_added_to_the_place() {
         if id == "unsizedtop" {
             notch(&st, "preview");
             crate::saferizer::scrollpos::jump(&pane(&st, "preview").vadjustment(), 0.0);
-            settle(&st, "preview");
+            settle_panes(&st);
             place = 0.0;
         }
         reload(&window);
@@ -343,7 +332,7 @@ fn a_scroll_over_a_preview_without_a_size_yet_is_added_to_the_place() {
         for _ in 0..3 {
             notch(&st, "preview");
         }
-        settle(&st, "preview");
+        settle_panes(&st);
         let page_size = pane(&st, "preview").vadjustment().page_size();
         let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
         let (now, due) = (value(&st, "preview"), place + 3.0 * step);
@@ -368,7 +357,7 @@ fn a_scroll_that_misses_the_new_page_still_scrolls_it() {
     reload(&window);
     until_back(&st, "preview");
     notch_on(&holder(&st), true);
-    settle(&st, "preview");
+    settle_panes(&st);
     let page_size = pane(&st, "preview").vadjustment().page_size();
     let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
     let measuring = value(&st, "preview");
@@ -377,7 +366,7 @@ fn a_scroll_that_misses_the_new_page_still_scrolls_it() {
         "from {place} by {step}, now {measuring}"
     );
     notch_on(&holder(&st), true);
-    settle(&st, "preview");
+    settle_panes(&st);
     let measured = value(&st, "preview");
     assert!(
         (measured - measuring - step).abs() < 3.0,
@@ -420,7 +409,7 @@ fn caret_in_view(st: &TabState, mode: &str) {
     let view = view(st, mode);
     let at = view.iter_at_location(20, view.visible_rect().y() + 100);
     view.buffer().place_cursor(&at.expect("text in view"));
-    settle(st, mode);
+    settle_panes(st);
 }
 
 /// How far down the document the caret is, in a pane that shows one.
@@ -434,70 +423,85 @@ fn caret_at(st: &TabState, mode: &str) -> Option<f64> {
 /// Three pages lead out of the text that is measured before the place shows, in a window
 /// this tall. The caret then went to the end of the document, and the page stopped short.
 #[gtktest::test]
-fn paging_while_a_reload_is_measured_ends_where_the_keys_alone_do() {
+fn paging_in_edit_while_a_reload_is_measured_ends_where_the_keys_alone_do() {
     let _teardown = crate::window::testkit::Teardown::new();
-    let _motion = crate::testmotion::AnimatedScrolls::pin();
-    for mode in ["edit", "split", "preview"] {
-        let (window, st, _) = open_tall("page", mode, 720);
-        caret_in_view(&st, mode);
-        // Where the reader goes to first: nowhere, or near the start by the keys.
-        for from_start in [false, true] {
-            if from_start {
-                let step = gtk::MovementStep::BufferEnds;
-                view(&st, mode).emit_by_name::<()>("move-cursor", &[&step, &-1i32, &false]);
-                settle(&st, mode);
-                for _ in 0..5 {
-                    page(&st, mode, 1);
-                    settle(&st, mode);
-                }
-            }
-            for (when, pages) in [("coming", 1i32), ("shown", 3), ("shown", -3)] {
-                let stands = || (value(&st, mode), caret_at(&st, mode));
-                // GTK pages from the height the last page key left the caret at, which is
-                // anywhere in its row, and forgets it when the caret is put somewhere, as a
-                // reload does. Both ways start without one, so they end on the same line.
-                let buffer = view(&st, mode).buffer();
-                let caret = buffer.iter_at_mark(&buffer.get_insert()).offset();
-                // Not `place_cursor`, which does nothing for a caret that is there already.
-                let put_caret = || {
-                    let at = buffer.iter_at_offset(caret);
-                    buffer.move_mark(&buffer.selection_bound(), &at);
-                    buffer.move_mark(&buffer.get_insert(), &at);
-                };
-                put_caret();
-                for _ in 0..pages.abs() {
-                    page(&st, mode, pages.signum());
-                    settle(&st, mode);
-                }
-                let due = stands();
-                for _ in 0..pages.abs() {
-                    page(&st, mode, -pages.signum());
-                    settle(&st, mode);
-                }
-                put_caret();
-                let place = stands();
-                reload(&window);
-                if when == "shown" {
-                    until_back(&st, mode);
-                }
-                for _ in 0..pages.abs() {
-                    assert!(
-                        crate::preview::is_place_being_measured(&view(&st, mode)),
-                        "precondition: {mode}: GTK is still measuring"
-                    );
-                    page(&st, mode, pages.signum());
-                    glib::MainContext::default().iteration(true);
-                }
-                settle(&st, mode);
-                let now = stands();
-                assert!(
-                    (now.0 - due.0).abs() < 4.0 && now.1 == due.1,
-                    "{mode}, {when}, {pages} pages from {place:?}: due at {due:?}, now {now:?}"
-                );
-            }
+    page_through_reloads("edit");
+}
+
+#[gtktest::test]
+fn paging_in_split_while_a_reload_is_measured_ends_where_the_keys_alone_do() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    page_through_reloads("split");
+}
+
+#[gtktest::test]
+fn paging_in_preview_while_a_reload_is_measured_ends_where_the_keys_alone_do() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    page_through_reloads("preview");
+}
+
+fn page_through_reloads(mode: &str) {
+    let (window, st, _) = open_tall("page", mode, 720);
+    caret_in_view(&st, mode);
+    let page_by = |pages: i32| {
+        for _ in 0..pages.abs() {
+            page(&st, mode, pages.signum());
+            settle_panes(&st);
         }
-        window.close();
+    };
+    // Where the reader goes to first: nowhere, or near the start by the keys.
+    for from_start in [false, true] {
+        if from_start {
+            let step = gtk::MovementStep::BufferEnds;
+            view(&st, mode).emit_by_name::<()>("move-cursor", &[&step, &-1i32, &false]);
+            settle_panes(&st);
+            page_by(5);
+        }
+        for (when, pages) in [("coming", 1i32), ("shown", 3), ("shown", -3)] {
+            let stands = || (value(&st, mode), caret_at(&st, mode));
+            // GTK pages from the height the last page key left the caret at, which is
+            // anywhere in its row, and forgets it when the caret is put somewhere, as a
+            // reload does. Both ways start without one, so they end on the same line.
+            let buffer = view(&st, mode).buffer();
+            let caret = buffer.iter_at_mark(&buffer.get_insert()).offset();
+            // Not `place_cursor`, which does nothing for a caret that is there already.
+            let put_caret = || {
+                let at = buffer.iter_at_offset(caret);
+                buffer.move_mark(&buffer.selection_bound(), &at);
+                buffer.move_mark(&buffer.get_insert(), &at);
+            };
+            // The keys alone, with nothing animated: only where they lead counts here.
+            put_caret();
+            let start = value(&st, mode);
+            page_by(pages);
+            let due = stands();
+            put_caret();
+            crate::saferizer::scrollpos::jump(&pane(&st, mode).vadjustment(), start);
+            settle_panes(&st);
+            let place = stands();
+            let motion = crate::testmotion::AnimatedScrolls::pin();
+            reload(&window);
+            if when == "shown" {
+                until_back(&st, mode);
+            }
+            for _ in 0..pages.abs() {
+                assert!(
+                    crate::preview::is_place_being_measured(&view(&st, mode)),
+                    "precondition: {mode}: GTK is still measuring"
+                );
+                page(&st, mode, pages.signum());
+                glib::MainContext::default().iteration(true);
+            }
+            settle_panes(&st);
+            drop(motion);
+            let now = stands();
+            assert!(
+                (now.0 - due.0).abs() < 4.0 && now.1 == due.1,
+                "{mode}, {when}, {pages} pages from {place:?}: due at {due:?}, now {now:?}"
+            );
+        }
     }
+    window.close();
 }
 
 /// A letter goes in at the caret, which is on the page: neither moves.
@@ -517,7 +521,7 @@ fn typing_while_a_reload_is_measured_keeps_the_place() {
             view(&st, mode).scroll_mark_onscreen(&st.editor_buf.get_insert());
             glib::MainContext::default().iteration(true);
         }
-        settle(&st, mode);
+        settle_panes(&st);
         let now = value(&st, mode);
         assert!(
             (now - place).abs() < 2.0 && caret_at(&st, mode) == caret,
@@ -544,7 +548,7 @@ fn a_scroll_of_the_preview_after_an_edit_goes_on_from_what_it_shows() {
         });
     };
     edit();
-    settle(&st, "preview");
+    settle_panes(&st);
     for (by, shown) in [
         ("wheel", false),
         ("wheel", true),
@@ -570,7 +574,7 @@ fn a_scroll_of_the_preview_after_an_edit_goes_on_from_what_it_shows() {
             crate::preview::is_place_being_measured(&view(&st, "preview")),
             "precondition: {by}: GTK is still measuring"
         );
-        settle(&st, "preview");
+        settle_panes(&st);
         let now = value(&st, "preview");
         assert!(
             (now - place - far).abs() < 4.0,
@@ -578,7 +582,7 @@ fn a_scroll_of_the_preview_after_an_edit_goes_on_from_what_it_shows() {
         );
         // Back in step with the editor for the next round.
         edit();
-        settle(&st, "preview");
+        settle_panes(&st);
     }
     window.close();
 }
@@ -602,7 +606,7 @@ fn a_page_resized_while_it_scrolls_ends_where_its_text_does() {
         until(Clock::Frame, "the page to be resized", || {
             view(&st, "preview").height() != before
         });
-        settle(&st, "preview");
+        settle_panes(&st);
         let (page, height) = (sw.vadjustment().page_size(), view(&st, "preview").height());
         assert_eq!(
             page,
@@ -626,7 +630,7 @@ fn a_wheel_that_outruns_the_measuring_counts_in_full() {
     ] {
         let (window, st, _) = open("outruns", open_in);
         notch(&st, mode);
-        settle(&st, mode);
+        settle_panes(&st);
         let place = value(&st, mode);
         reload(&window);
         until_back(&st, mode);
@@ -634,7 +638,7 @@ fn a_wheel_that_outruns_the_measuring_counts_in_full() {
         for _ in 0..TURNS {
             notch(&st, mode);
         }
-        settle(&st, mode);
+        settle_panes(&st);
         let page_size = pane(&st, mode).vadjustment().page_size();
         let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
         let (now, due) = (value(&st, mode), place + f64::from(TURNS) * step);

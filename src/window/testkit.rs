@@ -139,6 +139,65 @@ pub(crate) fn new_window_sized(
     )
 }
 
+/// Wait until the panes `st` shows are measured and at rest: every restore, hold, command and
+/// sync over them has ended, and nothing has moved them since.
+///
+/// By what is still under way, not by a span of time (`sdd/PLAN.test-flakes.md`): a long
+/// document takes as long as it takes, and a page already at rest costs only
+/// `farscroll::after_scroll_settles`' own look at it.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) fn settle_panes(st: &crate::winstate::TabState) {
+    use crate::testpump::{until_for, Clock};
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    let shown = || {
+        let mode = st.view_mode.get();
+        let editor = mode
+            .is_editor_visible()
+            .then(|| st.editor.clone().upcast::<gtk::TextView>());
+        let preview = st.split.preview_scroller().and_then(|sw| sw.child());
+        let preview = preview
+            .filter(|_| mode.is_preview_visible())
+            .and_downcast::<gtk::TextView>();
+        let panes: Vec<gtk::TextView> = editor.into_iter().chain(preview).collect();
+        panes
+    };
+    let scroll = &st.scroll;
+    let over = || {
+        let panes = shown();
+        !panes.is_empty()
+            && panes.iter().all(|view| {
+                crate::saferizer::viewport::has_viewport(view)
+                    && !crate::preview::is_place_being_measured(view)
+            })
+            && scroll.held.get().is_none()
+            && scroll.navigating.get().is_none()
+            && scroll.following_render.get().is_none()
+            && !scroll.tops_queued.get()
+            && scroll.tick.borrow().is_none()
+            && scroll.stay_check.borrow().is_none()
+            && scroll.caret_check.borrow().is_none()
+    };
+    // A failure bound, for the longest document a slow runner measures.
+    let limit = Duration::from_secs(60);
+    loop {
+        until_for(Clock::Frame, limit, "what moves the panes to end", over);
+        let panes = shown();
+        let moving = Rc::new(Cell::new(panes.len()));
+        for view in &panes {
+            let moving = Rc::clone(&moving);
+            crate::farscroll::after_scroll_settles(view, move |_| moving.set(moving.get() - 1));
+        }
+        until_for(Clock::Frame, limit, "the panes to rest", || {
+            moving.get() == 0
+        });
+        // Something may have begun meanwhile, as the sync of a split does when a hold ends.
+        if over() && panes == shown() {
+            return;
+        }
+    }
+}
+
 /// Resize a MAPPED window to `width`×`height`, as one step of a frame-edge drag does.
 ///
 /// On X11 `set_default_size` is enough, because a mapped toplevel follows it. On

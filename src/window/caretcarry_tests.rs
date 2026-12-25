@@ -1,7 +1,8 @@
 //! Where a switch from Preview into Edit or Side by Side leaves the caret (TDD 7.34).
 
+use super::testkit::settle_panes;
 use super::*;
-use crate::testpump::{until, until_stable, Clock};
+use crate::testpump::{until, Clock};
 use std::time::Duration;
 
 /// Sections of a heading and a paragraph that wraps to several rows, so that the lines on
@@ -25,13 +26,7 @@ fn open(id: &str) -> (ApplicationWindow, Rc<TabState>) {
     until(Clock::Frame, "the preview to have a scroll range", || {
         preview_adj(&st).is_some_and(|a| a.page_size() > 0.0 && a.upper() > a.page_size() * 4.0)
     });
-    let height = until_stable(
-        Clock::Frame,
-        Duration::from_secs(8),
-        Duration::from_millis(300),
-        || preview_adj(&st).map(|a| a.upper() as i64),
-    );
-    assert!(height.converged, "the preview's height never settled");
+    settle_panes(&st);
     (window, st)
 }
 
