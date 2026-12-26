@@ -724,12 +724,18 @@ impl FirstLine {
 pub(crate) struct PageTop {
     pub(crate) at: LineAnchor,
     into: i32,
+    /// The part of a pixel beyond `into`, which a screen of scale 2 shows.
+    fraction: f64,
 }
 
 impl PageTop {
     pub(crate) fn of(view: &CodePreviewView) -> Self {
         if let Some((at, into)) = place_still_to_come(view) {
-            return Self { at, into };
+            let sought = PLACE_BEING_MEASURED
+                .get(view.upcast_ref::<TextView>())
+                .flatten();
+            let fraction = sought.map_or(0.0, |place| place.fraction);
+            return Self { at, into, fraction };
         }
         let top = ViewportTopIter::of(view);
         let at = if restore_follows_reader(view) {
@@ -739,12 +745,15 @@ impl PageTop {
         };
         // The page can stand elsewhere than the recorded line while a resize wraps it anew;
         // the character is then all there is to go by.
-        let into = if top.line() == at.line() {
-            view.visible_rect().y() - view.line_yrange(&top).0
+        let (into, fraction) = if top.line() == at.line() {
+            (
+                view.visible_rect().y() - view.line_yrange(&top).0,
+                crate::saferizer::viewport::painted_fraction(view),
+            )
         } else {
-            0
+            (0, 0.0)
         };
-        Self { at, into }
+        Self { at, into, fraction }
     }
 }
 
@@ -761,7 +770,10 @@ pub(crate) fn restore_reloaded_preview(sw: &ScrolledWindow, top: PageTop) {
     };
     // A new page is at the very top already.
     if top.at.line() > 0 || top.into > -view.top_margin() {
-        let into = Within::Pixels(top.into);
+        let into = Within::Painted {
+            into: top.into,
+            fraction: top.fraction,
+        };
         restore_textview_scroll_to_line_progressive(sw, &view, top.at, into, Until::Settled);
     }
 }
@@ -871,6 +883,8 @@ struct PlaceSought {
     at: LineAnchor,
     /// Pixels of the line above the top edge, where the restore goes by them.
     into: i32,
+    /// The part of a pixel beyond `into`.
+    fraction: f64,
     /// Where the reader's caret was: once they move it the place is no longer sought.
     reader: crate::farscroll::ReaderPlace,
     /// Whether line and pixels are the whole of it, so that a distance can be added.
@@ -1323,12 +1337,25 @@ impl LandingProbe {
 pub(super) enum Within {
     /// The line, this many pixels down it, bounded by the line's own height.
     Pixels(i32),
+    /// The same, and the part of a pixel beyond: a page put back as it was painted.
+    Painted { into: i32, fraction: f64 },
     /// The row of a cell in the table anchored on the line, once the table has placed it;
     /// the table's top until then.
     CellRow {
         table: gtk::TextChildAnchor,
         cell: gtk::glib::WeakRef<gtk::Label>,
     },
+}
+
+impl Within {
+    /// The whole pixels down the line and the part of one beyond, where it goes by them.
+    fn pixels(&self) -> Option<(i32, f64)> {
+        match *self {
+            Self::Pixels(into) => Some((into, 0.0)),
+            Self::Painted { into, fraction } => Some((into, fraction)),
+            Self::CellRow { .. } => None,
+        }
+    }
 }
 
 /// How long a progressive restore keeps hold of the viewport.
@@ -1388,14 +1415,13 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
         .wrapping_add(1);
     FAR_RESTORE_GENERATION.set(view, generation);
     FAR_RESTORE_IN_FLIGHT.set(view, Some(anchor));
-    let pixels = match &into {
-        Within::Pixels(into) => Some(*into),
-        Within::CellRow { .. } => None,
-    };
+    let (pixels, fraction) = into.pixels().unzip();
+    let fraction = fraction.unwrap_or(0.0);
     let sought = PlaceSought {
         generation,
         at: anchor,
         into: pixels.filter(|_| target == at.line()).unwrap_or(0),
+        fraction,
         reader: crate::farscroll::ReaderPlace::of(view),
         exact: pixels.is_some_and(|into| into > 0 || anchor.is_line_start()),
         scrolled: 0.0,
@@ -1456,7 +1482,7 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
     let row_step = Rc::clone(&row);
     let row_apply = Rc::clone(&row);
     // How far down the line is known in pixels, so its character has nothing to add.
-    let to_the_pixel = matches!(into, Within::Pixels(into) if into > 0);
+    let to_the_pixel = pixels.is_some_and(|into| into > 0);
     let step = move || -> bool {
         let (Some(view), Some(sw)) = (view_weak.upgrade(), sw_weak.upgrade()) else {
             return true; // widget gone (a later reload replaced it) — stop
@@ -1493,7 +1519,7 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
         let (y, height) = view.line_yrange(&iter);
         let margin = if target == 0 { view.top_margin() } else { 0 };
         let (value, depth_fits) = match &into {
-            Within::Pixels(into) => {
+            Within::Pixels(into) | Within::Painted { into, .. } => {
                 let into = row_step.get().unwrap_or(*into);
                 (
                     ViewportTopIter::value_for_top_y(
@@ -1511,7 +1537,7 @@ pub(super) fn restore_textview_scroll_to_line_progressive(
             ),
         };
         let scrolled = count_early_scroll(&view);
-        let value = value + scrolled;
+        let value = value + fraction + scrolled;
         crate::saferizer::scrollpos::jump(&vadj, value.clamp(0.0, max)); // NON-animating
         let (top, _) = view.line_at_y(ViewportTopIter::top_y_for_value(&view, vadj.value()));
         // Held back at the end of the range, or by the line's own height, is an arrival
