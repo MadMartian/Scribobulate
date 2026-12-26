@@ -561,20 +561,17 @@ pub(in crate::window) fn discard_tab(tab: &Rc<TabState>) {
 /// Physically remove `tab` from `window`'s tab strip and registry (the shared
 /// tail of both the clean and the confirmed-dirty Close Tab paths).
 fn close_tab_now(window: &ApplicationWindow, tab: &Rc<TabState>) {
+    // Where the tab is now: a prompt or a stopping export leaves time for it to be moved.
+    let window = &window_of_content_box(&tab.content_box).unwrap_or_else(|| window.clone());
     // Closing the document a PDF export is drawing cancels the export and closes once it
     // has stopped, rather than tearing the tab down beneath it (Deferred-operation CAM row
     // 8). Any other tab closes at once and the export goes on (TDD 25.23).
-    let reclose = (window.downgrade(), tab.id);
-    if !crate::window::export_draws_another_tab(window, tab.id)
-        && crate::window::defer_until_export_stops(window, move || {
-            let (window, tab_id) = reclose;
-            if let (Some(window), Some(tab)) = (window.upgrade(), winstate::tab_by_id(tab_id)) {
-                close_tab_now(&window, &tab);
-            }
-        })
-    {
-        tab.is_closing.set(true);
-        return;
+    let tab_id = tab.id;
+    if let Some(exporting) = crate::window::window_exporting(window, tab_id) {
+        if crate::window::defer_until_export_stops(&exporting, move || close_after_export(tab_id)) {
+            tab.is_closing.set(true);
+            return;
+        }
     }
     log::info!(
         "tab {}: closing ({})",
@@ -617,6 +614,27 @@ fn close_tab_now(window: &ApplicationWindow, tab: &Rc<TabState>) {
     // Deterministic here rather than relying solely on a post-remove `switch-page`.
     if let Some(st) = state(window) {
         retarget_format_overlay(&st);
+    }
+    // The others left while this close was waiting to be made.
+    if winstate::tab_count(window) == 0 {
+        window.close();
+    }
+}
+
+/// Make the close of the tab `tab_id` that waited for a PDF export to stop.
+fn close_after_export(tab_id: winstate::TabId) {
+    let Some(tab) = winstate::tab_by_id(tab_id) else {
+        return;
+    };
+    let Some(window) = window_of_content_box(&tab.content_box) else {
+        return;
+    };
+    // The only tab by now, with nothing to lose: the window's own close keeps it in the
+    // saved session, as closing a window's only tab does.
+    if winstate::tab_count(&window) <= 1 && !tab.needs_close_prompt() {
+        window.close();
+    } else {
+        close_tab_now(&window, &tab);
     }
 }
 

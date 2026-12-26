@@ -26,7 +26,7 @@
 | 22 | Crash recovery (swap files) | 22.1 – 22.20 |
 | 23 | Back / Forward navigation history | 23.1 – 23.16 |
 | 24 | Renaming an open document | 24.1 – 24.14 |
-| 25 | Exporting a document | 25.1 – 25.28 |
+| 25 | Exporting a document | 25.1 – 25.29 |
 | 26 | Self-contained macOS bundle | 26.1 – 26.11 |
 | 27 | Animated images | 27.1 – 27.9 |
 | 28 | Keymaps | 28.1 – 28.6 |
@@ -4981,6 +4981,7 @@ up doing.
 - **And** a construct that renders through more than one widget shape in the preview (a table cell is a link button when its whole content is a link and a label otherwise) exports the same either way — the shapes are indistinguishable to a reader, so they must be indistinguishable in the artefact
 - **And** a **list item's content stays one paragraph**: an item holding several inline runs — text, inline code, a link, a soft break — is one block, not one block per run. A *tight* item's content reaches the exporter as bare inline events with no paragraph around it, unlike a loose item's, so the two arrive differently and must leave identically. **The fixture must give an item two or more inline runs**: with a single run the broken and correct paths produce the same output, which is why this went unnoticed until a real document was exported
 - **And** a list **mixing** task items with plain ones exports **every plain item's marker** — a bullet or number, exactly as the preview draws it in the gutter. Deciding "does this LIST contain a task" and "does this ITEM need its own marker suppressed" are different questions; answering the second with the first strips the marker from every item once any one of them is a task, and that failure has **no on-screen symptom** — the preview is unaffected because it draws markers per item — so only comparing an exported file against the preview catches it
+- **And** a section that begins a task item keeps its body inside it, whatever its summary holds: emphasis or a link that opens in the summary and closes after it leaves its words, and ends nothing around it
 
 ### 25.3c All of a list item begins at one edge
 - **Given** a bulleted, numbered or task item, at any depth and in a quote, whose text wraps to a second line and which holds more than its first line: another paragraph, a code block, a quote or a list of its own
@@ -5155,7 +5156,8 @@ up doing.
 - **Then** an indicator appears in the **status bar** — not a dialog — reading "Exporting page P of N…" with a progress bar in the message area, driven by pages completed and triggered by **elapsed time**, never by a page count
 - **And** the window stays responsive enough to repaint the indicator
 - **And** while it runs Export is unavailable, and closing the exported document's tab or the window cancels the export first, which stops after the current page and leaves the destination as 25.21 requires
-- **And** closing any other tab closes it at once, and the export goes on to the end
+- **And** closing any other tab closes it at once, and the export goes on to the end, also after the exported document has moved to another window, where closing it still cancels the export
+- **And** a close that waited for the export is made on the tab wherever it is by then, and a window it leaves with no tab closes
 
 > **There is deliberately no way for the reader to cancel an export directly.** A status-bar
 > Cancel button was built, tested on all three platforms and then withdrawn: flat and
@@ -5177,6 +5179,7 @@ up doing.
 - **When** the document is exported to PDF
 - **Then** every word of it is in the file, once and in order, wrapped to the page's width and carried over as many pages as it needs, with nothing to show where it was divided for measuring
 - **And** if a line still cannot be fitted to the page, the export fails with a message saying so and leaves the destination as it was, rather than delivering a file with text missing
+- **And** that message is given for no other failure: an export that fails for another reason says so, in GTK's own words where GTK gave any
 
 ### 25.28 A document nested too deeply is refused by name
 - **Given** a document whose quotes, lists or disclosures nest far past anything a person would write
@@ -5188,6 +5191,11 @@ up doing.
 - **Given** a document with suggested edits
 - **When** it is exported to HTML or PDF
 - **Then** each reads as it does on the page: in the theme's addition and deletion colours, the removed text struck through, with its note beside it as any annotation's
+
+### 25.29 A right-to-left line stands where the preview puts it
+- **Given** a paragraph, heading or code block whose line reads from the right, including a line with no direction of its own that takes it from the lines before
+- **When** the document is exported to PDF
+- **Then** the line stands at the right of its column, as in the preview, and a marker at the end of a heading stands after its words, which is to their left
 
 ## 26. Self-contained macOS bundle
 

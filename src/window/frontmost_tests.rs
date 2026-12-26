@@ -553,3 +553,98 @@ fn closing_another_tab_leaves_a_running_export_alone() {
         export.finish();
     });
 }
+
+/// TDD 25.23: a close that waited for the export finds its tab the window's last one. The
+/// window closes with it. Mutation: closing the tab as though others stood beside it
+/// leaves a window with no tabs.
+#[gtktest::test]
+fn a_close_that_waited_and_finds_its_tab_alone_closes_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        for discard in [false, true] {
+            let pair = Pair::open(&format!("waitedalone{discard}"), dir.path(), "saved\n");
+            if discard {
+                pair.two.editor_buf.set_text("discarded\n");
+            }
+            let chrome = winstate::chrome(&pair.window).expect("chrome");
+            let export =
+                statusbar::ExportProgress::arm(&chrome, pair.two.id, &gtk::PrintOperation::new());
+            tabs::close_specific_tab(&pair.window, Rc::clone(&pair.two));
+            if discard {
+                answer(&pair.window, gtk::ResponseType::Reject);
+            }
+            assert!(winstate::tab_by_id(pair.two.id).is_some(), "precondition");
+            pair.move_out(&pair.one);
+
+            export.finish();
+            // A window that closed has left its application; its tabs' state goes with
+            // the last reference to it, which this test still holds.
+            assert!(
+                settle(|| pair.window.application().is_none()),
+                "discard: {discard}: a window with no tabs was left open"
+            );
+            if discard {
+                assert!(winstate::tab_by_id(pair.two.id).is_none());
+            }
+        }
+    });
+}
+
+/// TDD 25.23: a tab moved to another window while its close waits is closed where it is,
+/// and leaves nothing of itself in that window. Mutation: finishing against the window the
+/// close was asked in drops the tab's state and leaves its tab in the other strip.
+#[gtktest::test]
+fn a_close_that_waited_follows_its_tab_to_another_window() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        let pair = Pair::open("waitedmoved", dir.path(), "saved\n");
+        let chrome = winstate::chrome(&pair.window).expect("chrome");
+        let export =
+            statusbar::ExportProgress::arm(&chrome, pair.two.id, &gtk::PrintOperation::new());
+        tabs::close_specific_tab(&pair.window, Rc::clone(&pair.two));
+        let other = pair.move_out(&pair.two);
+        let other_chrome = winstate::chrome(&other).expect("chrome");
+        create_tab_in_window(&other, "three\n", None, false, true).expect("tab");
+
+        export.finish();
+        assert!(settle(|| winstate::tab_by_id(pair.two.id).is_none()));
+        assert!(
+            other_chrome.tabs.page_num(&pair.two.content_box).is_none(),
+            "the tab stayed in the strip with no state behind it"
+        );
+        assert!(winstate::tab_by_id(pair.one.id).is_some());
+    });
+}
+
+/// TDD 25.23: once the exported document has moved to another window, closing what is left
+/// behind leaves the export running, and closing that document still stops it. Mutation: a
+/// close that looks only at its own window's tabs cancels the export in the first half, and
+/// lets the document go beneath it in the second.
+#[gtktest::test]
+fn an_export_whose_document_moved_is_stopped_only_by_closing_that_document() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        let pair = Pair::open("exportmoved", dir.path(), "saved\n");
+        let third = create_tab_in_window(&pair.window, "three\n", None, false, true)
+            .and_then(winstate::tab_by_id)
+            .expect("tab");
+        let chrome = winstate::chrome(&pair.window).expect("chrome");
+        let export =
+            statusbar::ExportProgress::arm(&chrome, pair.one.id, &gtk::PrintOperation::new());
+        let other = pair.move_out(&pair.one);
+
+        tabs::close_specific_tab(&pair.window, Rc::clone(&third));
+        assert!(winstate::tab_by_id(third.id).is_none(), "closed at once");
+        assert!(chrome.after_export.borrow().is_empty(), "nothing waited");
+
+        let companion = create_tab_in_window(&other, "four\n", None, false, true);
+        assert!(companion.is_some());
+        tabs::close_specific_tab(&other, Rc::clone(&pair.one));
+        assert_eq!(chrome.after_export.borrow().len(), 1, "it waits");
+        export.finish();
+        assert!(settle(|| winstate::tab_by_id(pair.one.id).is_none()));
+    });
+}

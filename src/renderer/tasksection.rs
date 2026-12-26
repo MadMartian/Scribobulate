@@ -80,7 +80,10 @@ fn read_section<'a, I: Iterator<Item = Placed<'a>>>(
     while let Some(event) = rest.pop_front() {
         match &event.0 {
             Event::Start(_) => depth += 1,
-            Event::End(_) => depth = depth.saturating_sub(1),
+            // Its start left with a section's label, which is its words alone, so the end
+            // goes too: passed on, it closed whatever stood open around it.
+            Event::End(_) if depth == 0 => continue,
+            Event::End(_) => depth -= 1,
             // dispatch-selector: only what nests is counted.
             _ => {}
         }
@@ -353,6 +356,42 @@ mod tests {
         for (event, src) in NormalizedMd::new(md).parse_with_ranges() {
             if let Event::Text(t) = event {
                 assert_eq!(&md[src], &*t);
+            }
+        }
+    }
+
+    /// Emphasis or a link that opens in a task section's label and closes after it goes on
+    /// over the text after the label; left unmatched, its end closed the section early and
+    /// the body fell outside it.
+    #[test]
+    fn markup_that_leaves_a_label_does_not_cut_the_section_short() {
+        for open_close in [("**", "**"), ("*", "*"), ("~~", "~~"), ("[", "](u)")] {
+            let (open, close) = open_close;
+            let md = format!(
+                "- [ ] <details><summary>{open}T</summary> words{close}\n\n  Body\n\n  </details>\n"
+            );
+            let mut depth = 0i32;
+            for (event, _) in NormalizedMd::new(&md).parse_with_ranges() {
+                match event {
+                    Event::Start(_) => depth += 1,
+                    Event::End(_) => depth -= 1,
+                    // dispatch-selector: only nesting is counted.
+                    _ => {}
+                }
+                assert!(depth >= 0, "{md:?}: an end with no start");
+            }
+            assert_eq!(depth, 0, "{md:?}");
+            let spans = scan_document(&md, Show::Omitted);
+            assert_eq!(spans.len(), 1, "{md:?}");
+            let body = spans[0].body.clone().expect("a body");
+            assert!(md[body.clone()].contains("Body"), "{md:?}: {:?}", &md[body]);
+            let doc = crate::export::doc::build(&md, &crate::export::RenderOptions::default());
+            let blocks = format!("{:?}", doc.blocks);
+            let (_, inside) = blocks
+                .split_once("Disclosure {")
+                .expect("a disclosure in the export");
+            for kept in ["words", "Body"] {
+                assert!(inside.contains(kept), "{md:?}: {kept}: {blocks}");
             }
         }
     }
