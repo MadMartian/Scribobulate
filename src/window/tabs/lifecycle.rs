@@ -561,15 +561,18 @@ pub(in crate::window) fn discard_tab(tab: &Rc<TabState>) {
 /// Physically remove `tab` from `window`'s tab strip and registry (the shared
 /// tail of both the clean and the confirmed-dirty Close Tab paths).
 fn close_tab_now(window: &ApplicationWindow, tab: &Rc<TabState>) {
-    // A close during a PDF export cancels the export and closes once it has stopped,
-    // rather than tearing the tab down beneath it (Deferred-operation CAM row 8).
+    // Closing the document a PDF export is drawing cancels the export and closes once it
+    // has stopped, rather than tearing the tab down beneath it (Deferred-operation CAM row
+    // 8). Any other tab closes at once and the export goes on (TDD 25.23).
     let reclose = (window.downgrade(), tab.id);
-    if crate::window::defer_until_export_stops(window, move || {
-        let (window, tab_id) = reclose;
-        if let (Some(window), Some(tab)) = (window.upgrade(), winstate::tab_by_id(tab_id)) {
-            close_tab_now(&window, &tab);
-        }
-    }) {
+    if !crate::window::export_draws_another_tab(window, tab.id)
+        && crate::window::defer_until_export_stops(window, move || {
+            let (window, tab_id) = reclose;
+            if let (Some(window), Some(tab)) = (window.upgrade(), winstate::tab_by_id(tab_id)) {
+                close_tab_now(&window, &tab);
+            }
+        })
+    {
         tab.is_closing.set(true);
         return;
     }

@@ -86,10 +86,10 @@ pub(crate) struct WindowChrome {
     pub(crate) text_stats_timer: RefCell<Option<gtk::glib::SourceId>>,
     /// The words in the current selection, and which tab it belongs to.
     pub(crate) selection_count: Cell<Option<(super::TabId, super::statusbar::TextCount)>>,
-    /// The PDF export running in this window, if any — what the status bar's Cancel
-    /// cancels, and what disables `win.export` and defers a close until the export has
-    /// stopped (Deferred-operation CAM row 8).
-    pub(crate) export_op: RefCell<Option<gtk::PrintOperation>>,
+    /// The PDF export running in this window, if any, and the tab whose document it draws:
+    /// what disables `win.export`, and what a close of that tab or of the window cancels
+    /// and waits for (Deferred-operation CAM row 8).
+    pub(crate) export_op: RefCell<Option<(super::TabId, gtk::PrintOperation)>>,
     /// Work deferred until the running export has stopped — a window or tab close that
     /// arrived during it. Run from an idle once the export returns, outside its stack.
     #[allow(clippy::type_complexity)] // a plain list of deferred closures

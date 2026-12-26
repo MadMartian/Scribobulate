@@ -69,6 +69,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [P](#p-page-down-pressed-right-after-ctrlhome-and-a-zoom-can-fall-short) | Linux | Production | Page Down pressed right after Ctrl+Home, within about half a second of a zoom in a large document, can leave the page at the top | Low |
 | [C](#c-after-a-sheet-inside-a-macos-file-panel-closes-the-panel-takes-no-typing) | Mac | Production | After a sheet inside a macOS file panel closes (Go to Folder, Replace?), typing and Escape do nothing in the panel; only the mouse closes it | Low |
 | [S](#s-a-movement-key-straight-after-a-resize-can-drift-the-wrong-way) | Any | Production | An arrow key or Page Down in the preview straight after the window is resized can leave the page some lines from where it should be | Low |
+| [T](#t-a-right-to-left-code-block-sits-at-the-left-margin-in-a-pdf) | Any | Production | A code block that starts with a right-to-left word sits at the right in the preview and at the left margin in an exported PDF | Low |
 | [H](#h-two-reload-scroll-tests-fail-on-the-macos-seats-machine) | Mac | Test | Two tests in `window::reload_scroll_tests` usually fail on the macOS seat's machine, on their preconditions | Low |
 | [D](#d-clicking-the-section-the-outline-already-marks-does-nothing) | Any | Production | Clicking the outline row that is already marked does nothing, also after the page was scrolled elsewhere within that section | Low |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
@@ -1175,3 +1176,13 @@ letter typed straight after a resize left the preview 2 lines high.
 **Cause** (read in the code): these keys scroll, so they rightly end the hold on the reader's place
 (`input_since_hold` in `src/window/scrollsync.rs`), and nothing then corrects for the heights GTK is still
 measuring. The letter's case is unexplained.
+
+## T. A right-to-left code block sits at the left margin in a PDF
+
+**Severity**: Low (every line is there and reads in the right direction).
+
+**Symptom** (Linux, 2026-12-25; 1.3.3 does the same): a code block whose first line is a Hebrew word and whose
+other lines are `1 + (23)`. The preview sets its lines from the right. The exported PDF orders them from
+right to left too, but places them at the left margin.
+
+**Cause**: not looked into.

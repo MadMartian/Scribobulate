@@ -5154,7 +5154,8 @@ up doing.
 - **Given** a document long enough that the export crosses the responsiveness threshold
 - **Then** an indicator appears in the **status bar** — not a dialog — reading "Exporting page P of N…" with a progress bar in the message area, driven by pages completed and triggered by **elapsed time**, never by a page count
 - **And** the window stays responsive enough to repaint the indicator
-- **And** while it runs Export is unavailable, and closing the tab or the window cancels the export first, which stops after the current page and leaves the destination as 25.21 requires
+- **And** while it runs Export is unavailable, and closing the exported document's tab or the window cancels the export first, which stops after the current page and leaves the destination as 25.21 requires
+- **And** closing any other tab closes it at once, and the export goes on to the end
 
 > **There is deliberately no way for the reader to cancel an export directly.** A status-bar
 > Cancel button was built, tested on all three platforms and then withdrawn: flat and

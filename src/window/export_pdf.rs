@@ -94,7 +94,7 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
     let drawn = Rc::new(export::pdf::PageTally::default());
     // Registers the operation as this window's running export (Cancel, the disabled
     // Export command, a deferred close) and arms the progress display (TDD 25.23).
-    let progress = Rc::new(super::ExportProgress::arm(&st.chrome(), &op));
+    let progress = Rc::new(super::ExportProgress::arm(&st.chrome(), st.id, &op));
     super::export::update_export_action_state(window);
 
     op.connect_begin_print({

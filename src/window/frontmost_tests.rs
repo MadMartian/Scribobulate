@@ -454,7 +454,8 @@ fn a_save_does_not_write_a_discarded_document_an_export_keeps_open() {
             pair.one.editor_buf.set_text("one\n");
             pair.two.editor_buf.set_text("discarded\n");
             let chrome = winstate::chrome(&pair.window).expect("chrome");
-            let export = statusbar::ExportProgress::arm(&chrome, &gtk::PrintOperation::new());
+            let export =
+                statusbar::ExportProgress::arm(&chrome, pair.two.id, &gtk::PrintOperation::new());
             let over = Rc::new(std::cell::Cell::new(false));
 
             let slow = slow_io(SLOW);
@@ -499,7 +500,8 @@ fn close_other_tabs_asks_once_about_a_tab_an_export_keeps_open() {
         let pair = Pair::open("othersexport", dir.path(), "saved\n");
         pair.two.editor_buf.set_text("discarded\n");
         let chrome = winstate::chrome(&pair.window).expect("chrome");
-        let export = statusbar::ExportProgress::arm(&chrome, &gtk::PrintOperation::new());
+        let export =
+            statusbar::ExportProgress::arm(&chrome, pair.two.id, &gtk::PrintOperation::new());
 
         tabs::close_other_tabs(&pair.window, Rc::clone(&pair.one));
         answer(&pair.window, gtk::ResponseType::Reject);
@@ -519,5 +521,35 @@ fn close_other_tabs_asks_once_about_a_tab_an_export_keeps_open() {
             std::fs::read_to_string(dir.path().join("two.md")).unwrap(),
             "saved\n"
         );
+    });
+}
+
+/// TDD 25.23: closing another document leaves a running PDF export alone. Mutation: a close
+/// that asks only whether the window is exporting cancels the export, and the tab waits.
+#[gtktest::test]
+fn closing_another_tab_leaves_a_running_export_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        let pair = Pair::open("exportgoeson", dir.path(), "saved\n");
+        let chrome = winstate::chrome(&pair.window).expect("chrome");
+        let export =
+            statusbar::ExportProgress::arm(&chrome, pair.one.id, &gtk::PrintOperation::new());
+
+        tabs::close_other_tabs(&pair.window, Rc::clone(&pair.one));
+        assert!(winstate::tab_by_id(pair.two.id).is_none(), "closed at once");
+        assert!(chrome.export_op.borrow().is_some(), "still exporting");
+        assert!(
+            chrome.after_export.borrow().is_empty(),
+            "nothing waits for the export, so nothing cancelled it"
+        );
+
+        tabs::close_specific_tab(&pair.window, Rc::clone(&pair.one));
+        assert_eq!(
+            chrome.after_export.borrow().len(),
+            1,
+            "its own document waits for it to stop"
+        );
+        export.finish();
     });
 }
