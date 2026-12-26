@@ -2155,6 +2155,7 @@
 - **When** the user presses an editing shortcut while the panel has the keyboard, also after a sheet of the panel's own was dismissed
 - **Then** the document's text and undo history do not change
 - **And** ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V and ⌘A act on the panel's text field, and every other command of the application does nothing, except Quit, whatever shortcut the keymap gives it, and Hide
+- **And** after such a sheet closes the panel has the keyboard: typing goes into its name field, and Escape closes it
 - **And** once the panel closes, the shortcuts are the document's again
 
 ### 10.1 An inline command wraps the selection

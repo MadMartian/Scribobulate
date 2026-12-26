@@ -32,10 +32,9 @@
 //!   text field as the AppKit actions a Mac application's Edit menu sends, the items that
 //!   quit still do, whatever their shortcut ([`quits`]), and every other item is disabled;
 //! * none: as for a GTK window, unless a file panel is on screen, when it is as for a
-//!   panel. Dismissing a sheet of the panel's own (Go to Folder, or the question about
-//!   replacing a file) leaves the panel on screen, looking focused, and MEASURED (macOS
-//!   27.3) ⌘Z then undid the edit in the document. That no window is key then is INFERRED:
-//!   the document's title bar stays inactive, and the keys reach only the menu bar.
+//!   panel. When a sheet of the panel's own closes (Go to Folder, or the question about
+//!   replacing a file) no window is key until `sheetkey.rs` sees to it, 0.26 s later, and
+//!   MEASURED (macOS 27.3) ⌘Z then undid the edit in the document.
 //!
 //! Nothing is remembered, so there is nothing to restore when a panel closes, and clicking
 //! the document while the panel stays open gives the document its shortcuts back.
@@ -55,13 +54,13 @@ use std::ffi::{c_char, c_void, CStr};
 use std::sync::OnceLock;
 
 // Declared by hand rather than by taking `objc2`, as `fullscreenmenu.rs` does.
-type Id = *mut c_void;
-type Sel = *const c_void;
+pub(super) type Id = *mut c_void;
+pub(super) type Sel = *const c_void;
 type Method = *mut c_void;
 
 #[link(name = "objc")]
 unsafe extern "C" {
-    fn objc_getClass(name: *const c_char) -> Id;
+    pub(super) fn objc_getClass(name: *const c_char) -> Id;
     fn sel_registerName(name: *const c_char) -> Sel;
     fn class_getInstanceMethod(class: Id, name: Sel) -> Method;
     fn method_getImplementation(method: Method) -> *const c_void;
@@ -102,7 +101,7 @@ static ORIGINALS: OnceLock<Originals> = OnceLock::new();
 
 /// Whose window has the keyboard.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum KeyWindow {
+pub(super) enum KeyWindow {
     /// No window of this application is key, and no file panel is on screen.
     None,
     /// One of GDK's: a document window or a GTK dialog.
@@ -386,17 +385,35 @@ unsafe fn text(string: Id) -> String {
 /// Main thread only.
 unsafe fn key_window() -> KeyWindow {
     #[cfg(all(test, feature = "gtk-integration-tests"))]
-    if let Some((window, panel)) = gtk_integration_tests::STAND_IN.with(std::cell::Cell::get) {
+    if let Some((_, panel)) = gtk_integration_tests::STAND_IN.with(std::cell::Cell::get) {
+        // SAFETY: per the contract.
+        return holder(unsafe { key_window_owner() }, || panel);
+    }
+    // SAFETY: per the contract.
+    unsafe { holder(key_window_owner(), || file_panel_on_screen()) }
+}
+
+/// Whose the key window is, whatever panel is on screen.
+///
+/// # Safety
+/// Main thread only.
+pub(super) unsafe fn key_window_owner() -> KeyWindow {
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    if let Some((window, _)) = gtk_integration_tests::STAND_IN.with(std::cell::Cell::get) {
         // SAFETY: the test keeps it alive while it is set.
-        return holder(unsafe { owner_of(window) }, || panel);
+        return unsafe { owner_of(window) };
     }
     // SAFETY: `-[NSApplication keyWindow]` (→ id), on the process's singleton.
     unsafe {
         let id: extern "C" fn(Id, Sel) -> Id = typed();
-        holder(owner_of(id(application(), sel(c"keyWindow"))), || {
-            file_panel_on_screen()
-        })
+        owner_of(id(application(), sel(c"keyWindow")))
     }
+}
+
+/// Test-only: have `window` taken for the key window, null for none, until given `None`.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(super) fn stand_in_key_window(window: Option<Id>) {
+    gtk_integration_tests::STAND_IN.with(|s| s.set(window.map(|window| (window, false))));
 }
 
 /// Whose the keyboard is, given the key window's owner: with no key window, a file panel
@@ -433,7 +450,7 @@ unsafe fn file_panel_on_screen() -> bool {
 
 /// # Safety
 /// `window` must be null or a live object.
-unsafe fn owner_of(window: Id) -> KeyWindow {
+pub(super) unsafe fn owner_of(window: Id) -> KeyWindow {
     if window.is_null() {
         KeyWindow::None
     // SAFETY: per the contract. Every GDK surface, popups included, is a `GdkMacosWindow`.
@@ -527,12 +544,12 @@ unsafe fn application() -> Id {
 ///
 /// # Safety
 /// `F` must be an `extern "C" fn` type matching the selector it will be used with.
-unsafe fn typed<F: Copy>() -> F {
+pub(super) unsafe fn typed<F: Copy>() -> F {
     // SAFETY: per the contract; function pointers are all one size.
     unsafe { std::mem::transmute_copy(&(objc_msgSend as *const ())) }
 }
 
-fn sel(name: &CStr) -> Sel {
+pub(super) fn sel(name: &CStr) -> Sel {
     // SAFETY: a live NUL-terminated string; selectors are interned for the process.
     unsafe { sel_registerName(name.as_ptr()) }
 }

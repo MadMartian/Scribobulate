@@ -166,6 +166,7 @@ pub(crate) fn track_active_window(app: &gtk::Application) {
     // The items just built carry the application's shortcuts, which AppKit also offers them
     // while a save or open panel has the keyboard.
     super::nativekeys::install();
+    super::sheetkey::install();
     app.connect_active_window_notify(|app| {
         let Some(window) = app.active_window() else {
             return;
