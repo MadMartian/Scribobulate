@@ -242,6 +242,7 @@ mod gtk_tests {
         // Row 2 is the second "Notes" while the tree is fully open.
         picker_list(&dialog).emit_by_name::<()>("activate", &[&2u32]);
         assert_eq!(url.text(), "#notes-1");
+        dialog.close();
     }
 
     /// Typing in the filter narrows the list, and Enter picks the first match.
@@ -262,5 +263,6 @@ mod gtk_tests {
         filter.emit_by_name::<()>("search-changed", &[]);
         filter.emit_by_name::<()>("activate", &[]);
         assert_eq!(url_field(&dialog).text(), "#reference");
+        dialog.close();
     }
 }

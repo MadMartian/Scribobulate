@@ -655,16 +655,27 @@ FLOOR_FULL=95
 # and ~4 min under llvm-cov on the reference host; this is a WEDGE bound, not a duration
 # policy (see `scripts/gtk-run.sh`).
 #
-# RAISED 1800 -> 2700, 2026-12-24: MEASURED on GitHub's Linux runner, where the suite runs
-# twice, 799 s + 679 s on one run, and 933 s for the first half on a slower one, which was
-# killed at 1800 s in the last few tests of the second half with nothing failed.
+# RAISED 1800 -> 2700, 2026-12-24: MEASURED on GitHub's Linux runner, 799 s + 679 s on one
+# run, and 933 s for the first half on a slower one, which was killed at 1800 s in the last
+# few tests of the second half with nothing failed. The suite ran twice then; it runs once
+# now (`leg_b_targets`), and no run on that machine has measured that yet.
 FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-2700}"
 
-# What the second of leg B's two passes leaves out. Cargo runs every GTK case twice, in the
-# library's test binary and in `gtk_suite`, and these modules are the longest: they wait for
-# GTK to measure long documents. The first pass has run them over the same lines, and the
-# integration step runs them in `gtk_suite`. The suite refuses a name that matches no case.
-SECOND_PASS_SKIPS="window::reload_scroll_tests window::reload_place_tests window::panestay_tests"
+# What leg B runs: every target `cargo test` would, but `gtk_suite`. That one is a second
+# crate root over the same modules, there for the platforms whose GTK runs only on the main
+# thread, so it runs the GTK cases the library's test binary has just run, over the same
+# lines. Named one by one because Cargo cannot leave a target out, and derived because a
+# list kept here would leave a new target out unseen.
+leg_b_targets() {
+    local all kept
+    all="$("$(dirname "$0")/macos-integration-targets.sh")"
+    kept="${all/--test gtk_suite/}"
+    if [ "$kept" = "$all" ]; then
+        echo "coverage: no \`gtk_suite\` among the test targets to leave out: $all" >&2
+        return 1
+    fi
+    echo "--lib --bins $kept"
+}
 
 # IGNORE — the scope. Excluded: GTK signal-wiring that cannot be exercised
 # headlessly (including it would make the number meaningless). Included, always:
@@ -1188,9 +1199,11 @@ fi
 # --------------------------------------------------------------------------------------
 echo
 echo "coverage: leg B — measuring the same scope with the GTK integration suite..."
-if ! SCRIB_GTK_SUITE_SKIP="$SECOND_PASS_SKIPS" \
-        "$(dirname "$0")/gtk-run.sh" coverage "$FULL_BUDGET" \
-        cargo llvm-cov "${PACKAGES[@]}" --summary-only --features gtk-integration-tests \
+targets="$(leg_b_targets)" || exit 1
+read -ra LEG_B_TARGETS <<< "$targets"
+if ! "$(dirname "$0")/gtk-run.sh" coverage "$FULL_BUDGET" \
+        cargo llvm-cov "${PACKAGES[@]}" "${LEG_B_TARGETS[@]}" \
+        --summary-only --features gtk-integration-tests \
         --ignore-filename-regex "$IGNORE|$IGNORE_TESTONLY"; then
     echo "coverage: LEG B REFUSED — the instrumented integration run did not succeed, so" >&2
     echo "coverage: there is no full-suite figure to render a verdict on. That is a failure" >&2
