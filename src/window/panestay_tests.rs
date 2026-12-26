@@ -678,7 +678,9 @@ fn a_click_or_a_letter_while_a_new_layout_is_measured_moves_neither_pane() {
 #[gtktest::test]
 fn the_scrollbar_or_a_page_key_ends_the_hold_on_a_new_layout() {
     let _teardown = crate::window::testkit::Teardown::new();
-    let (window, st) = open_with("bar", "split", 150);
+    // Long enough that a fast machine is still measuring once the place is on screen: at 150
+    // sections CI's macOS runner had finished (run 51895750217).
+    let (window, st) = open_with("bar", "split", 400);
     for pane in [ScrollDriver::Preview, ScrollDriver::Editor] {
         for by_bar in [true, false] {
             super::zoom::apply_zoom(&window, 1.0);
