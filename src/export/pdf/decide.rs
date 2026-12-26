@@ -123,6 +123,7 @@ pub(crate) fn list_marker_markup(
     let glyph = match themed {
         Some(g) => g.escaped_for_pango_markup(),
         None => match kind {
+            // Not reached from this sink, which writes these two itself (`task_box`).
             crate::theme::MarkerKind::TaskChecked => crate::export::TASK_DONE.to_string(),
             crate::theme::MarkerKind::Task => crate::export::TASK_OPEN.to_string(),
             // `saturating_add`, never `+`: `start` is a `u64` straight out of the
@@ -150,6 +151,26 @@ pub(crate) fn list_marker_markup(
             crate::palette::to_hex_rgba(c)
         ),
     }
+}
+
+/// The box this sink writes in its own face ([`super::boxface`]) for a task item: `☐` or
+/// `☑`, or `None` for an item that is no task and for a state the theme gives a glyph of its
+/// own, which is [`list_marker_markup`]'s to write.
+pub(crate) fn task_box(
+    task: Option<bool>,
+    depth: u32,
+    glyphs: &crate::theme::ListGlyphs,
+) -> Option<char> {
+    let checked = task?;
+    let kind = crate::theme::MarkerKind::from_task_and_start(task, None);
+    if crate::theme::marker_glyph(kind, depth as usize, glyphs).is_some() {
+        return None;
+    }
+    Some(if checked {
+        crate::export::TASK_DONE
+    } else {
+        crate::export::TASK_OPEN
+    })
 }
 
 /// The list-marker SPRITE a theme states for this item's kind, if any — resolved by
@@ -192,6 +213,42 @@ pub(crate) fn list_marker_ink(
     )
 }
 
+/// The source lines of a code block laid out together, more only where [`code_pieces`]
+/// finds no place to cut.
+pub(crate) const CODE_PIECE_LINES: usize = 500;
+
+/// A code block's text in pieces of [`CODE_PIECE_LINES`] lines, without the line break
+/// between two pieces.
+///
+/// Pango's time over one layout grows with the square of the number of its paragraphs,
+/// and each line of code is one. Measured on Pango 1.57.1: exporting a block of 30 000
+/// lines as one layout took 18 s, with the window frozen.
+///
+/// Pango gives a line with no direction of its own (`1 + (23)`) that of the lines before
+/// it, which it sees only within one layout. So such a line never begins a piece where
+/// the direction it takes is right to left; left to right is what it gets anyway.
+pub(crate) fn code_pieces(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(text);
+    let mut after_rtl = false;
+    std::iter::from_fn(move || {
+        let text = rest.take()?;
+        let mut start = 0;
+        for (n, line) in text.split('\n').enumerate() {
+            let own = gtk::pango::find_base_dir(line);
+            let has_own = own != gtk::pango::Direction::Neutral;
+            if n >= CODE_PIECE_LINES && (has_own || !after_rtl) {
+                rest = Some(&text[start..]);
+                return Some(&text[..start - 1]);
+            }
+            if has_own {
+                after_rtl = own == gtk::pango::Direction::Rtl;
+            }
+            start += line.len() + 1;
+        }
+        Some(text)
+    })
+}
+
 /// Which entry of the theme's heading scale a heading of `level` reads.
 ///
 /// **The clamp is the whole function**, and it is no longer this function's own: the
@@ -215,6 +272,37 @@ mod tests {
         crate::theme::ListGlyphs::default()
     }
 
+    #[test]
+    fn a_code_blocks_pieces_are_short_and_join_back_into_it() {
+        for lines in [1_usize, 2, 499, 500, 501, 1_000, 1_001, 1_750] {
+            for blank in [1, 2, 500] {
+                let text = (1..=lines)
+                    .map(|n| if n % blank == 0 { "" } else { "x" })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let pieces: Vec<&str> = code_pieces(&text).collect();
+                assert_eq!(pieces.join("\n"), text, "{lines} lines");
+                assert_eq!(pieces.len(), lines.div_ceil(CODE_PIECE_LINES));
+                assert!(pieces
+                    .iter()
+                    .all(|piece| piece.split('\n').count() <= CODE_PIECE_LINES));
+            }
+        }
+    }
+
+    #[test]
+    fn a_code_block_is_not_cut_where_a_line_would_lose_its_right_to_left_direction() {
+        let sizes = |rows: &[&str]| -> Vec<usize> {
+            let text = rows.join("\n");
+            code_pieces(&text).map(|p| p.split('\n').count()).collect()
+        };
+        let mut rows = vec!["x"; CODE_PIECE_LINES - 1];
+        rows.extend(["\u{5d0}", "1", "", "(2)", "y", "3"]);
+        assert_eq!(sizes(&rows), [CODE_PIECE_LINES + 3, 2]);
+        rows[CODE_PIECE_LINES - 1] = "x";
+        assert_eq!(sizes(&rows), [CODE_PIECE_LINES, 5]);
+    }
+
     /// TDD 18.24 — a themed glyph stands in for each of the four markers, and the task
     /// states resolve independently (a theme may state one alone).
     #[test]
@@ -234,6 +322,10 @@ mod tests {
             list_marker_markup(Some(true), None, 0, 1, &g, None),
             "c\u{00a0}"
         );
+        // A state the theme gives a glyph has no box of this sink's; the other keeps its own.
+        assert_eq!(task_box(Some(true), 1, &g), None);
+        assert_eq!(task_box(Some(false), 1, &g), Some('\u{2610}'));
+        assert_eq!(task_box(None, 1, &g), None);
         // Unstated: the drawn default's own glyph, unchanged.
         assert_eq!(
             list_marker_markup(Some(false), None, 0, 1, &g, None),

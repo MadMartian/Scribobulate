@@ -36,10 +36,21 @@
  (`[a] [b](u)` is a shortcut reference and an inline link, not one reference
  with label `b`).
 
+ Underscores (2026-12-24): upstream lets an underscore inside a word open or
+ close emphasis, so `my_long_name` came out with `_long_` emphasised, which
+ Markdown does not do. An underscore with a letter or digit before it no
+ longer opens, and one with a letter or digit after it no longer closes. It
+ matters for speed too: GtkSourceView tags every match, and GTK walks the line
+ from its start for each tag, so a 1 MB one-line paragraph of such names took
+ minutes. For the same reason a match looks at most 5000 characters ahead for
+ its closing underscore: without a bound, every `_private` name with nothing to
+ close it reads the rest of the line. Emphasis longer than that on one physical
+ line is not coloured. The asterisk patterns have the same bound.
+
  Upstream-tracking duty: on a GtkSourceView upgrade, diff upstream's
  markdown.lang against 5.4.1 and carry any change into this copy, or this
  copy silently hides it (it is first on the search path). Delete this copy
- once upstream ships the bracket fix. Licence: LGPL-2.1-or-later, as above;
+ once upstream ships both fixes. Licence: LGPL-2.1-or-later, as above;
  the notice is in THIRD-PARTY-LICENSES.md (notices/30-gtksourceview.md).
 -->
 <!-- Note: this language definition file adds support for Markdown syntax,
@@ -359,32 +370,38 @@
          Lorem _ipsum dolor_ sit amet.
          Here's an _emphasized text containing an underscore (\_)_.
     -->
+    <!-- Scribobulate: no opening after a letter or digit, no closing before one, and a
+         bounded search for the closing underscores (header). -->
     <context id="underscores-emphasis" style-ref="emphasis">
-      <match>(?&lt;!_)_[^_ \t].*?(?&lt;!\\|_| |\t)_(?!_)</match>
+      <match>(?&lt;!_|[\p{L}\p{M}\p{N}])_[^_ \t].{0,5000}?(?&lt;!\\|_| |\t)_(?!_|[\p{L}\p{M}\p{N}])</match>
     </context>
 
     <!-- Examples:
          Lorem *ipsum dolor* sit amet.
          Here's an *emphasized text containing an asterisk (\*)*.
     -->
+    <!-- Scribobulate: a bounded search for the closing asterisks (header). -->
     <context id="asterisks-emphasis" style-ref="emphasis">
-      <match>(?&lt;!\*)\*[^\* \t].*?(?&lt;!\\|\*| |\t)\*(?!\*)</match>
+      <match>(?&lt;!\*)\*[^\* \t].{0,5000}?(?&lt;!\\|\*| |\t)\*(?!\*)</match>
     </context>
 
     <!-- Examples:
          Lorem __ipsum dolor__ sit amet.
          Here's a __strongly emphasized text containing an underscore (\_)__.
     -->
+    <!-- Scribobulate: no opening after a letter or digit, no closing before one, and a
+         bounded search for the closing underscores (header). -->
     <context id="underscores-strong-emphasis" style-ref="strong-emphasis">
-      <match>__[^_ \t].*?(?&lt;!\\|_| |\t)__</match>
+      <match>(?&lt;![\p{L}\p{M}\p{N}]|[\p{L}\p{M}\p{N}]_)__[^_ \t].{0,5000}?(?&lt;!\\|_| |\t)__(?!_*[\p{L}\p{M}\p{N}])</match>
     </context>
 
     <!-- Examples:
          Lorem **ipsum dolor** sit amet.
          Here's a **strongly emphasized text containing an asterisk (\*).**
     -->
+    <!-- Scribobulate: a bounded search for the closing asterisks (header). -->
     <context id="asterisks-strong-emphasis" style-ref="strong-emphasis">
-      <match>\*\*[^\* \t].*?(?&lt;!\\|\*| |\t)\*\*</match>
+      <match>\*\*[^\* \t].{0,5000}?(?&lt;!\\|\*| |\t)\*\*</match>
     </context>
 
     <context id="backslash-escape" style-ref="backslash-escape">

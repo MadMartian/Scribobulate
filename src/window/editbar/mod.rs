@@ -4,7 +4,7 @@
 //! Decomposed from the former monolithic `window/editbar.rs` into focused
 //! submodules:
 //!   - [`edit`]      — the buffer-edit primitives (`apply_edit`/`apply_format`/
-//!     `splice_markup`/`selection_range_and_text`)
+//!     `splice_markup`/`HeldPlace`/`selection_range_and_text`)
 //!   - [`newline`]   — the Enter conveniences (`wire_newline_edits`, list/quote
 //!     continuation + code-fence auto-close, mapping `format::*` to buffer edits;
 //!     driven by a capture-phase key controller, never an `insert-text` hook —
@@ -37,7 +37,7 @@ mod section;
 // Intra-subsystem sibling resolution: a submodule's `use super::*` (super = this
 // module) reaches its siblings' editbar-internal `pub(super)` helpers — the ones
 // NOT re-exported below — through these private globs:
-//   edit   → selection_range_and_text, splice_markup
+//   edit   → selection_range_and_text, HeldPlace, splice_markup
 //   dialog → input_form, BrowseSpec
 use dialog::*;
 // Re-exported to the whole `window` module: `window::rename` runs the same modal

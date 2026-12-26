@@ -168,6 +168,36 @@ const IN_LIST_ITEM: &str = concat!(
     "after\n"
 );
 
+/// A disclosure that begins a TASK, whose tags the parser hands over inside a paragraph.
+const IN_TASK: &str = concat!(
+    "intro\n\n",
+    "- [ ] item one\n",
+    "- [x] <details>\n",
+    "  <summary>S</summary>\n\n",
+    "  a hidden body inside a task, long enough to outrun the collapsed ",
+    "preview limit so the two renders genuinely differ in length\n\n",
+    "  </details>\n\n",
+    "after\n"
+);
+
+/// The same, all of it on the box's own line and so in one paragraph.
+const IN_TASK_LINE: &str = concat!(
+    "intro\n\n",
+    "1. [ ] <details><summary>S</summary>a **hidden** body on the task's own line, long ",
+    "enough to outrun the collapsed preview limit so the two renders genuinely differ ",
+    "in length</details>\n",
+    "2. [ ] item two\n\n",
+    "after\n"
+);
+
+/// Every container a toggle is checked in.
+const CONTAINED: [(&str, &str); 4] = [
+    ("blockquote", IN_BLOCKQUOTE),
+    ("list item", IN_LIST_ITEM),
+    ("task", IN_TASK),
+    ("task line", IN_TASK_LINE),
+];
+
 /// The same claim where it is least obvious: a disclosure inside a container (rubric
 /// 2.26c). That is where the renderer reaches the region with its list, quote and
 /// inline-tag state NON-EMPTY, which is what decides whether a region render's seed
@@ -179,7 +209,7 @@ const IN_LIST_ITEM: &str = concat!(
 /// was built, and the list-item shape is the one that was broken.
 #[gtktest::test]
 fn a_fold_inside_a_container_still_changes_only_its_own_region() {
-    for (name, md) in [("blockquote", IN_BLOCKQUOTE), ("list item", IN_LIST_ITEM)] {
+    for (name, md) in CONTAINED {
         let spans = crate::renderer::disclosure::scan_document(
             md,
             crate::renderer::frontmatter::Show::AsDisclosure,
@@ -337,7 +367,7 @@ fn splicing_closed_matches_a_full_closed_render() {
 /// pre-F-SPEC-A-002 code by exactly one character, which is what a seed omission costs.
 #[gtktest::test]
 fn splicing_inside_a_container_matches_a_full_render() {
-    for (name, md) in [("blockquote", IN_BLOCKQUOTE), ("list item", IN_LIST_ITEM)] {
+    for (name, md) in CONTAINED {
         let spans = crate::renderer::disclosure::scan_document(
             md,
             crate::renderer::frontmatter::Show::AsDisclosure,

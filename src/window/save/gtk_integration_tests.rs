@@ -166,7 +166,7 @@ fn a_modal_confirmation_carries_a_window_title() {
 }
 
 /// Every modal toplevel that is transient for `window`, in `toplevels()` order.
-fn modal_transients_of(window: &ApplicationWindow) -> Vec<gtk::Window> {
+pub(super) fn modal_transients_of(window: &ApplicationWindow) -> Vec<gtk::Window> {
     let parent: &gtk::Window = window.upcast_ref();
     let toplevels = gtk::Window::toplevels();
     (0..toplevels.n_items())
@@ -446,7 +446,9 @@ fn the_close_prompt_save_path_writes_and_reports_back() {
 
         let outcome: Rc<Cell<Option<bool>>> = Rc::new(Cell::new(None));
         let sink = Rc::clone(&outcome);
-        save_and_then(&window, move |_, saved| sink.set(Some(saved)));
+        save_and_then(&window, &state(&window).expect("state"), move |_, saved| {
+            sink.set(Some(saved))
+        });
 
         assert!(
             crate::docio::settle(|| outcome.get().is_some()),
@@ -686,5 +688,344 @@ fn save_as_into_another_folder_re_resolves_the_previews_images() {
              the old folder's picture: {:?}",
             placeholders()
         );
+    });
+}
+
+/// Answer the unsaved-changes prompt that is up for `window`.
+pub(super) fn answer_prompt(window: &ApplicationWindow, answer: gtk::ResponseType) {
+    let prompt = modal_transients_of(window)
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::MessageDialog>().ok())
+        .expect("a prompt is up");
+    prompt.response(answer);
+}
+
+/// The files the saved session names, sorted.
+fn session_files() -> Vec<String> {
+    let mut files: Vec<String> = crate::session::load()
+        .windows
+        .iter()
+        .flat_map(|w| &w.tabs)
+        .filter_map(|t| Some(t.path.as_ref()?.file_name()?.to_string_lossy().into_owned()))
+        .collect();
+    files.sort();
+    files
+}
+
+/// **A quit that leaves a window open ends its hold on the session (TDD 8.20)**, and not
+/// before the last of its own windows has gone (TDD 15.10). A file opened from outside while
+/// the prompts are up has a window the quit is not closing; the process that lives on in it
+/// used to save nothing for the rest of its life. Mutations: a freeze that only an abort
+/// ends (`freeze_while(|| true)`) fails the last assertion, and one that ends with the
+/// first window fails the one before.
+#[gtktest::test]
+fn a_window_opened_during_a_quit_saves_its_session_afterwards() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = test_app("quitopen");
+        let open = |name: &str| {
+            let doc = dir.path().join(name);
+            std::fs::write(&doc, "text\n").unwrap();
+            crate::window::new_window(&app, "IT", "text\n", Some(&doc))
+        };
+        let (one, two) = (open("one.md"), open("two.md"));
+        for window in [&one, &two] {
+            state(window)
+                .expect("state")
+                .editor_buf
+                .set_text("edited\n");
+        }
+
+        crate::window::quit_all_windows(&app);
+        let during = open("during.md");
+
+        answer_prompt(&one, gtk::ResponseType::Reject);
+        assert!(one.application().is_none(), "the first window has gone");
+        answer_prompt(&two, gtk::ResponseType::Reject);
+        assert!(two.application().is_none(), "the second window has gone");
+        assert_eq!(
+            session_files(),
+            ["one.md", "two.md"],
+            "the quit saves what was open when it was asked for"
+        );
+
+        during.close();
+        assert_eq!(
+            session_files(),
+            ["during.md"],
+            "the window that outlived the quit is saved like any other"
+        );
+    });
+}
+
+/// **An untitled document saved during a quit is in the session it leaves (TDD 15.10g)**,
+/// though the quit saved the session before asking about it. Mutation: without
+/// `note_saved_as` its tab is saved with no file, and comes back blank.
+#[gtktest::test]
+fn an_untitled_document_saved_during_a_quit_is_in_the_saved_session() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = test_app("quitsaveas");
+        let doc = dir.path().join("titled.md");
+        std::fs::write(&doc, "text\n").unwrap();
+        let _titled = crate::window::new_window(&app, "IT", "text\n", Some(&doc));
+        let window = crate::window::new_window(&app, "IT", "", None);
+        let tab = state(&window).expect("state");
+        tab.editor_buf.set_text("typed\n");
+
+        crate::window::quit_all_windows(&app);
+        assert_eq!(session_files(), ["titled.md"], "precondition: no file yet");
+        // What the Save As chooser does with the name the user gives it.
+        let to = dir.path().join("new.md");
+        let saving = window.clone();
+        gtk::glib::MainContext::default().spawn_local(async move {
+            adopt_and_save(&saving, &tab, to).await;
+        });
+        assert!(
+            crate::docio::settle(|| session_files() == ["new.md", "titled.md"]),
+            "{:?}",
+            session_files()
+        );
+        assert_eq!(crate::session::load().windows.len(), 2, "each in its place");
+        answer_prompt(&window, gtk::ResponseType::Cancel);
+    });
+}
+
+/// **A second quit while the first is still asking changes nothing (TDD 7.4d)**: no second
+/// prompt, and the session the first quit saved is kept. The Save As chooser a prompt leads
+/// to is not modal, so the second quit can arrive; a slow write stands in for it here.
+/// Mutations: without the `asking` check the window's own × opens a second prompt, whose
+/// Cancel lets the last window save a session without `clean.md`; without the `is_frozen`
+/// check in `quit_all_windows`, `during.md` closes and no session has it; without clearing it in `call_off` the window
+/// can never be closed again.
+#[gtktest::test]
+fn a_second_quit_while_the_first_is_asking_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = test_app("secondquit");
+        let open = |name: &str| {
+            let doc = dir.path().join(name);
+            std::fs::write(&doc, "text\n").unwrap();
+            crate::window::new_window(&app, "IT", "text\n", Some(&doc))
+        };
+        let (clean, edited) = (open("clean.md"), open("edited.md"));
+        let tab = state(&edited).expect("state");
+        tab.editor_buf.set_text("edited\n");
+
+        // Called off once first: the window must still be closable afterwards.
+        edited.close();
+        answer_prompt(&edited, gtk::ResponseType::Cancel);
+
+        crate::window::quit_all_windows(&app);
+        assert!(clean.application().is_none(), "precondition: this one went");
+        let slow = crate::docio::slow_io(std::time::Duration::from_millis(500));
+        answer_prompt(&edited, gtk::ResponseType::Accept);
+        assert!(
+            crate::docio::settle(|| tab.write_gate.claim().is_none()),
+            "precondition: the write is out"
+        );
+        let during = open("during.md");
+        crate::window::quit_all_windows(&app);
+        assert!(!a_prompt_is_up(&edited), "no second question");
+        edited.close();
+        assert!(!a_prompt_is_up(&edited), "nor from the window's own ×");
+        assert!(
+            during.application().is_some(),
+            "a window opened since stays: the saved session does not have it (TDD 8.20a)"
+        );
+
+        assert!(
+            crate::docio::settle(|| edited.application().is_none()),
+            "the first quit finishes"
+        );
+        drop(slow);
+        assert_eq!(session_files(), ["clean.md", "edited.md"]);
+
+        crate::window::quit_all_windows(&app);
+        assert!(during.application().is_none(), "a quit after it is obeyed");
+        assert_eq!(session_files(), ["during.md"]);
+    });
+}
+
+/// **A close prompt names its document as the tab does (TDD 7.4c)**, on every route, though
+/// another tab is in front. Mutation: naming `state(window)` fails on the tab's own `×`.
+#[gtktest::test]
+fn a_close_prompt_names_the_document_it_asks_about() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (window, edited, other) = edited_behind_another("promptname", dir.path());
+        let untitled = crate::window::create_tab_in_window(&window, "", None, false, true)
+            .and_then(winstate::tab_by_id)
+            .expect("tab");
+        untitled.editor_buf.set_text("typed\n");
+        let asked = || {
+            modal_transients_of(&window)
+                .into_iter()
+                .find_map(|w| w.downcast::<gtk::MessageDialog>().ok())
+                .and_then(|d| d.text())
+                .expect("a prompt is up")
+                .to_string()
+        };
+        for (tab, name) in [(&edited, "first.md"), (&untitled, "Untitled")] {
+            crate::window::tabs::close_specific_tab(&window, Rc::clone(tab));
+            assert_eq!(
+                asked(),
+                format!("Save changes to “{name}” before closing this tab?")
+            );
+            answer_prompt(&window, gtk::ResponseType::Cancel);
+        }
+        crate::window::tabs::close_other_tabs(&window, Rc::clone(&other));
+        let question = |name| format!("Save changes to “{name}” before closing this tab?");
+        assert_eq!(asked(), question("Untitled"));
+        answer_prompt(&window, gtk::ResponseType::Reject);
+        assert_eq!(asked(), question("first.md"));
+        answer_prompt(&window, gtk::ResponseType::Cancel);
+        window.close();
+        assert_eq!(asked(), "Save changes to “first.md” before closing?");
+        answer_prompt(&window, gtk::ResponseType::Cancel);
+
+        // A name is one word however long: whole, it put Save off the screen.
+        edited.path.replace(Some(dir.path().join("n".repeat(200))));
+        window.close();
+        let shown = format!("{}…", "n".repeat(47));
+        assert_eq!(
+            asked(),
+            format!("Save changes to “{shown}” before closing?")
+        );
+        answer_prompt(&window, gtk::ResponseType::Cancel);
+    });
+}
+
+/// Two saved documents in one window: `first`, with `after` typed over it, and `second`,
+/// in front and unedited.
+fn edited_behind_another(
+    app: &str,
+    dir: &std::path::Path,
+) -> (ApplicationWindow, Rc<TabState>, Rc<TabState>) {
+    let app = test_app(app);
+    let (first, second) = (dir.join("first.md"), dir.join("second.md"));
+    for path in [&first, &second] {
+        std::fs::write(path, "before\n").unwrap();
+    }
+    let window = crate::window::new_window(&app, "IT", "before\n", Some(&first));
+    let edited = state(&window).expect("state");
+    let other =
+        crate::window::create_tab_in_window(&window, "before\n", Some(&second), false, false)
+            .and_then(winstate::tab_by_id)
+            .expect("tab");
+    edited.editor_buf.set_text("after\n");
+    (window, edited, other)
+}
+
+pub(super) fn a_prompt_is_up(window: &ApplicationWindow) -> bool {
+    modal_transients_of(window)
+        .iter()
+        .any(|w| w.is::<gtk::MessageDialog>())
+}
+
+/// **Text typed while a close is saving is asked about, not lost (TDD 7.4b)**, whichever
+/// tab it is typed into. The window goes on working while a slow write, or the Save As
+/// chooser, is out. The write is slowed in-process, so the typing is certain to fall
+/// inside it. Mutations: closing on the write's success alone loses the closing tab's
+/// text on every route; working from the tabs that needed a prompt when the close began
+/// loses the other tab's.
+#[gtktest::test]
+fn text_typed_while_a_close_is_saving_is_asked_about() {
+    type Close = fn(&ApplicationWindow, &Rc<TabState>, &Rc<TabState>);
+    let window_close: Close = |w, _, _| w.close();
+    let tab_close: Close =
+        |w, edited, _| crate::window::tabs::close_specific_tab(w, Rc::clone(edited));
+    let others_close: Close =
+        |w, _, other| crate::window::tabs::close_other_tabs(w, Rc::clone(other));
+    for (route, close, type_in_other) in [
+        ("window", window_close, false),
+        ("windowother", window_close, true),
+        ("tab", tab_close, false),
+        ("others", others_close, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
+            let (window, edited, other) =
+                edited_behind_another(&format!("typedwhilesaving{route}"), dir.path());
+            close(&window, &edited, &other);
+            let slow = crate::docio::slow_io(std::time::Duration::from_millis(300));
+            answer_prompt(&window, gtk::ResponseType::Accept);
+            // The write takes its text on its first turn, and is then out for the delay.
+            assert!(crate::docio::settle(|| edited.write_gate.claim().is_none()));
+            let typed = if type_in_other { &other } else { &edited };
+            typed.editor_buf.set_text("typed meanwhile\n");
+            assert!(
+                crate::docio::settle(|| a_prompt_is_up(&window)),
+                "{route}: the new text is asked about"
+            );
+            assert!(typed.is_dirty(), "{route}: and is still there");
+            drop(slow);
+            answer_prompt(&window, gtk::ResponseType::Cancel);
+            assert!(
+                winstate::tab_by_id(typed.id).is_some() && window.application().is_some(),
+                "{route}: Cancel leaves it open"
+            );
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("first.md")).unwrap(),
+                "after\n",
+                "{route}: what Save was answered about is on disk"
+            );
+        });
+    }
+}
+
+/// **A tab that changed window while its close was saving is closed where it is (TDD 7.4b)**,
+/// not merely forgotten by the window it left, which kept it on screen with nothing behind
+/// it. Mutation: closing it through the window the prompt was over fails.
+#[gtktest::test]
+fn a_tab_moved_while_its_close_is_saving_closes_in_its_new_window() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (window, edited, _other) = edited_behind_another("movedwhilesaving", dir.path());
+        crate::window::tabs::close_specific_tab(&window, Rc::clone(&edited));
+        let _slow = crate::docio::slow_io(std::time::Duration::from_millis(300));
+        answer_prompt(&window, gtk::ResponseType::Accept);
+        assert!(crate::docio::settle(|| edited.write_gate.claim().is_none()));
+        winstate::chrome(&window)
+            .expect("chrome")
+            .tabs
+            .focus_page(&edited.content_box);
+        gtk::prelude::ActionGroupExt::activate_action(&window, "move-tab-new-window", None);
+        let moved_to = crate::window::tabs::window_of_content_box(&edited.content_box)
+            .filter(|w| *w != window)
+            .expect("precondition: the tab has a window of its own");
+        assert!(
+            crate::docio::settle(|| moved_to.application().is_none()),
+            "the tab's new window closes with its only tab"
+        );
+        assert_eq!(winstate::tab_count(&window), 1, "and the other stays");
+    });
+}
+
+/// **A Save As that fails changes nothing about the document (TDD 4.7a)**: it keeps the file
+/// it had, so the next Save writes there. Mutation: restoring "untitled" leaves it no path.
+#[gtktest::test]
+fn a_failed_save_as_keeps_the_documents_own_file() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_window, edited, _other) = edited_behind_another("failedsaveas", dir.path());
+        let window = crate::window::tabs::window_of_content_box(&edited.content_box).unwrap();
+        let missing = dir.path().join("no-such-folder").join("copy.md");
+        assert!(
+            !drive_save_as(&window, &edited, missing),
+            "precondition: it fails"
+        );
+        assert_eq!(
+            edited.path.borrow().as_deref(),
+            Some(&*dir.path().join("first.md"))
+        );
+        assert!(edited.is_dirty(), "the edits are still unsaved, and say so");
     });
 }

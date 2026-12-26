@@ -133,7 +133,7 @@ pub(super) fn wire_live_preview(content_box: &gtk::Box, buffer: &sourceview::Buf
             // the coalesced tick re-project editor→preview as the new height
             // settles (GTK4Rs/AP-16). No guard spanning validation — that is
             // unwinnable.
-            rerender_split_preview_driven_by_editor(&window, &text);
+            rerender_split_preview_after_edit(&window, &text);
         });
         pending.set(Some(id));
     });
@@ -361,9 +361,9 @@ mod gtk_integration_tests {
                 change_action_state(w, "view-mode", &"preview".to_variant());
                 change_action_state(w, "view-mode", &"split".to_variant());
             }),
-            // A wholesale replacement: the reader's folds are forgotten here by design
-            // (the document IS different), so this row asserts only that the controls
-            // the reload put on screen act.
+            // A wholesale replacement. What becomes of the reader's folds is the next
+            // test's subject (TDD 2.26p); this row asserts only that the controls the
+            // reload put on screen act.
             ("external reload", |w, st| {
                 crate::window::apply_external_reload(w, &st.editor_text())
             }),
@@ -402,6 +402,92 @@ mod gtk_integration_tests {
                 "{name}: the control the CURRENT render put on screen must act on the \
                  click that follows"
             );
+        }
+    }
+
+    /// **TDD 2.26p — a reload keeps the sections the reader opened and closed.**
+    ///
+    /// Asserted on the page and not on the fold map, over both routes a reload takes and
+    /// both modes that show the page: Preview clears the map in `TabState::set_source`,
+    /// Split in the buffer's `changed`, and an explicit Reload in Preview renders through
+    /// the view-mode action. Which section is which is `fold::carry`'s, and its tests'.
+    ///
+    /// Seen to fail with `across_reload` taken out of `adopt_disk_text`.
+    #[gtktest::test]
+    fn a_reload_keeps_the_sections_the_reader_opened_and_closed() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = crate::window::testkit::test_app(
+            "com.extollit.scribobulate.integrationtest.foldreload",
+        );
+        const ONE: &str = "<details>\n<summary>One</summary>\n\nBODY ONE\n\n</details>\n\n";
+        const TWO: &str = "<details open>\n<summary>Two</summary>\n\nBODY TWO\n\n</details>\n\n";
+        const NEW: &str = "<details>\n<summary>New</summary>\n\nBODY NEW\n\n</details>\n\n";
+        let before = format!("Lead.\n\n{ONE}{TWO}");
+        let changed = format!("Lead, longer.\n\n{NEW}{ONE}{TWO}");
+
+        // The two sections' summaries as the page draws them, and its text.
+        let page = |window: &gtk::ApplicationWindow| {
+            let buffer = crate::window::zoom::get_preview_view(window)
+                .expect("a preview is shown")
+                .buffer();
+            buffer
+                .slice(&buffer.start_iter(), &buffer.end_iter(), true)
+                .to_string()
+        };
+        // A collapsed section's summary line hints at its body, so the body counts as
+        // shown only on a line of its own.
+        let shows = |window: &gtk::ApplicationWindow, body: &str| {
+            page(window).lines().any(|line| line.trim() == body)
+        };
+
+        let docs = tempfile::tempdir().expect("docs");
+        for mode in ["preview", "split"] {
+            for (what, after) in [("unchanged", &before), ("changed", &changed)] {
+                for live in [true, false] {
+                    let case = format!("{mode}, {what}, live: {live}");
+                    let path = docs.path().join("sections.md");
+                    std::fs::write(&path, &before).expect("fixture");
+                    let window = crate::window::new_window(&app, "IT", &before, Some(&path));
+                    change_action_state(&window, "view-mode", &mode.to_variant());
+                    let st = state(&window).expect("the window has a tab");
+                    let spans = crate::renderer::disclosure::scan_document(
+                        &before,
+                        crate::renderer::frontmatter::Show::AsDisclosure,
+                    );
+                    for span in &spans {
+                        st.folds.borrow_mut().toggle(span.fold_key());
+                    }
+
+                    std::fs::write(&path, after).expect("rewrite");
+                    // Only a reload draws the toggles made above, so the page showing
+                    // them is also what says the reload has landed.
+                    assert!(!shows(&window, "BODY ONE"), "{case}: precondition");
+                    if live {
+                        crate::window::apply_external_reload(&window, after);
+                    } else {
+                        crate::window::reload::reload_command(&window);
+                    }
+                    crate::testpump::until_or_for(
+                        crate::testpump::Clock::Idle,
+                        std::time::Duration::from_secs(5),
+                        || shows(&window, "BODY ONE"),
+                    );
+                    assert!(
+                        shows(&window, "BODY ONE"),
+                        "{case}: the section the reader opened is still open:\n{}",
+                        page(&window)
+                    );
+                    assert!(
+                        !shows(&window, "BODY TWO"),
+                        "{case}: the section the reader closed is still closed"
+                    );
+                    assert!(
+                        !shows(&window, "BODY NEW"),
+                        "{case}: a section new to the document is as its source says"
+                    );
+                    crate::window::testkit::teardown([window], (st, spans));
+                }
+            }
         }
     }
 
@@ -554,6 +640,36 @@ mod gtk_integration_tests {
             .and_then(|c| c.downcast::<crate::codeview::CodePreviewView>().ok())
             .and_then(|v| crate::preview::scrib_render_data(&v))
             .and_then(|rd| rd.borrow().disclosure_lines.first().map(|(_, t)| t.clone()))
+    }
+
+    /// TDD 2.26r: ticking a box, in a section or anywhere else, moves nothing a fold is
+    /// keyed on; any other change to the text does.
+    #[gtktest::test]
+    fn ticking_a_box_in_the_preview_keeps_the_reader_s_folds() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = gtk::Application::new(
+            Some("com.extollit.scribobulate.integrationtest.foldacrosstick"),
+            gtk::gio::ApplicationFlags::NON_UNIQUE,
+        );
+        app.register(gtk::gio::Cancellable::NONE)
+            .expect("register (emits startup) before building any window");
+        let doc = "- <details><summary>One</summary>\n\n  - [ ] a\n\n  </details>\n";
+        let window = crate::window::new_window(&app, "IT-foldtick", doc, None);
+        let st = state(&window).expect("state registered after new_window");
+        let key = crate::renderer::disclosure::scan_document(
+            doc,
+            crate::renderer::frontmatter::Show::AsDisclosure,
+        )[0]
+        .fold_key();
+        st.folds.borrow_mut().toggle(key);
+        let is_closed = || st.folds.borrow().is_collapsed(key, false);
+        assert!(!is_closed(), "precondition: the reader opened the section");
+
+        let ticked = doc.replace("[ ]", "[x]");
+        st.set_source(&ticked);
+        assert!(!is_closed(), "a ticked box closed the section it is in");
+        st.set_source(&ticked.replace(" a", " b"));
+        assert!(is_closed(), "an edit forgets the folds (TDD 2.26l)");
     }
 
     /// **F-AP-B-101: a VIEW-MODE switch is not an edit, and must not forget the folds.**

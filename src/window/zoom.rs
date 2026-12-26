@@ -3,6 +3,7 @@
 use super::find::keepselection::AcrossFolds;
 use super::foldcarry::TextBefore;
 use super::*;
+use crate::winstate::HeldPlace;
 const ZOOM_LADDER: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
 /// The window-scoped zoom CSS rule. Scoping by a per-window class (not a bare
@@ -144,20 +145,32 @@ fn rerender_and_restore_scroll(
     // The line AND the character in it at the top edge (`preview::lineanchor`): a zoom
     // re-wraps, so a paragraph that fills many screens puts its first row — one line —
     // nowhere near where a reader inside it was (TDD 13.7).
-    let top_line = crate::preview::preview_reading_anchor(preview_sw)
+    //
+    // In Split each pane has its own place, and the sync is held until both are there:
+    // projecting the editor's top line afterwards moved the preview back wherever the
+    // editor could not follow it (`window::panestay`).
+    let leader = tab.scroll.driver.get();
+    let kept = super::panestay::capture(tab);
+    let own_place = match kept {
+        Some(HeldPlace::SameText(tops)) => tops.preview,
+        _ => None,
+    };
+    let top_line = own_place
+        .or_else(|| crate::preview::preview_reading_anchor(preview_sw))
         .unwrap_or(crate::preview::lineanchor::LineAnchor::line_start(0));
+    let first_line = crate::preview::FirstLine::of(preview_sw);
     re_render_preview(tab, preview_sw, mode, zoom, allow_unsafe);
-    // Restore to the captured line — validation-safe and input-wedge-proof. The
-    // sole validation force is `scroll_to_mark`'s internal `flush_scroll` inside
-    // the restore idle (`gtk_text_view_get_line_yrange` validates nothing on any
-    // GTK 4.6.9 path — the former pre-read primer was vestigial and is gone;
-    // ANTI-PATTERNS deferred-work meta-pattern, myth-bust #1)
-    // (ScrAP-14/GTK4Rs/AP-15/GTK4Rs/AP-14).
     #[expect(
         clippy::disallowed_methods,
         reason = "a reading-position restore: a re-render preserves the reader's place and must not lead (Reading-Position Preservation CAM); the navigating route is panescroll::preview_to_line"
     )]
-    restore_preview_scroll_to_line(preview_sw, top_line);
+    crate::preview::restore_rerendered_preview(preview_sw, top_line, first_line);
+    match kept {
+        Some(HeldPlace::SameText(tops)) => super::panestay::keep_over_render(tab, tops, leader),
+        // A reload still putting the panes back starts again over the new render.
+        Some(HeldPlace::Reload(place)) => super::reloadplace::restore(tab, place, leader),
+        None => {}
+    }
 }
 
 /// Rebuild the preview buffer itself, with no reading-position policy of its own.

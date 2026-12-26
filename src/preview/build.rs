@@ -2661,6 +2661,49 @@ mod gtk_integration_tests {
         }
     }
 
+    /// TDD 2.26q: a task that begins with a disclosure is drawn as a bullet that does, with
+    /// its box for a marker.
+    #[gtktest::test]
+    fn a_task_that_begins_with_a_disclosure_reads_as_a_bullet_that_does() {
+        let read = |md: &str| {
+            let products = build_render_products(md, None, 1.0, false);
+            let buf = &products.buf;
+            let text = buf.slice(&buf.start_iter(), &buf.end_iter(), true);
+            let sections = products.maps.disclosure_extents.len();
+            (
+                text.to_string(),
+                sections,
+                products.install.decor.list_markers.len(),
+            )
+        };
+        for (opening, lead, indent) in [
+            ("<details>", "", "  "),
+            ("<details open>", "", "  "),
+            ("<details>", "> ", "  "),
+            ("<details>", "", "   "),
+        ] {
+            let marker = if indent.len() == 2 { "-" } else { "1." };
+            let doc = |state: &str, between: &str| {
+                format!(
+                    "{lead}{marker} {state}{opening}{between}<summary>Sum</summary>\n{lead}\n\
+                     {lead}{indent}Body **text**.\n{lead}\n{lead}{indent}</details>\n"
+                )
+            };
+            let bullet = read(&doc("", ""));
+            assert_eq!(bullet.1, 1, "{bullet:?}");
+            for state in ["[ ] ", "[x] "] {
+                for between in ["", &format!("\n{lead}{indent}")] {
+                    assert_eq!(
+                        read(&doc(state, between)),
+                        bullet,
+                        "{:?}",
+                        doc(state, between)
+                    );
+                }
+            }
+        }
+    }
+
     /// TDD 18.23: a link takes the ink of the surface it sits on where the theme's own
     /// cannot be read there. Pixel Quest's is dark blue, for its pale page.
     #[gtktest::test]

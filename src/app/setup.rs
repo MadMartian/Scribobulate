@@ -300,11 +300,14 @@ fn theme_provider() -> gtk::CssProvider {
 
 /// Regenerate the reading theme's CSS for the ACTIVE theme and reload it into the
 /// app-wide provider. Call after any change to the active theme or the desktop
-/// theme; every preview re-cascades without being touched individually.
+/// theme; every preview re-cascades without being touched individually. The editor's face
+/// ([`crate::window::editor_face_css`]) rides the same provider: it is no part of the
+/// reading theme, but it too is read from the desktop and stale after a change to it.
 pub(crate) fn reload_theme_css() {
     let theme = crate::theme::active();
     let palette = crate::palette::Palette::for_theme(&theme);
-    theme_provider().load_from_data(&theme_css(&theme, &palette));
+    let sheet = theme_css(&theme, &palette) + &crate::window::editor_face_css();
+    theme_provider().load_from_data(&sheet);
 }
 
 /// Re-render all windows when the desktop switches dark↔light theme.
@@ -441,6 +444,8 @@ pub(super) fn bare_launch(
         }
         return;
     }
+    // The windows are restored below whether or not a separate copy had them.
+    crate::session::lent::take_back();
     // Rebuild every window (and its tabs) from the
     // last saved session; fall back to today's single blank window when
     // there is no saved session yet (fresh install, or a corrupt file).
@@ -462,12 +467,18 @@ pub(super) fn bare_launch(
     let app = app.clone();
     gtk::glib::MainContext::default().spawn_local(async move {
         let _hold = hold;
-        if !crate::window::restore_session(&app).await {
-            new_window(&app, "Scribobulate", WELCOME, None);
-        }
+        let blank = if crate::window::restore_session(&app).await {
+            None
+        } else {
+            let window = new_window(&app, "Scribobulate", WELCOME, None);
+            crate::winstate::state(&window).map(|tab| tab.id)
+        };
         // `cold_start`, not a literal: the two must not be able to drift, and this
         // path is reached only when the claim succeeded.
         recover_if_cold_start(&app, cold_start).await;
+        if let Some(blank) = blank {
+            crate::window::close_blank_beside_recovery(blank);
+        }
         after(&app);
     });
 }
@@ -526,7 +537,10 @@ mod gtk_integration_tests {
         );
         app.register(gtk::gio::Cancellable::NONE)
             .expect("register (emits startup) before building any window");
-        crate::theme::set_active("system");
+        // Puts back the theme and its sheet, which this test changes for the whole process.
+        let _system = crate::window::testkit::ThemeInForce::new(
+            crate::theme::themes().resolve(crate::theme::SYSTEM_ID),
+        );
         let window = crate::window::new_window(&app, "IT", "# A\n\nbody prose", None);
         let tab_a = winstate::state(&window).expect("tab A");
         let b_id =

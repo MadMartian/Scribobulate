@@ -29,12 +29,16 @@
 //! the opposite key) issues its own scroll, and the deferred re-issue's licence test
 //! already refuses to drag the reader to it ([`super::caret_still_at_requested_end`]).
 //!
+//! A page key is such a mover too, though the caret it moves can still be on screen, since
+//! GTK starts the scroll before it moves the caret. So it disarms the watch, which would
+//! otherwise end that scroll at its start and leave the page where it was (TDD 7.15c).
+//!
 //! # Cost
 //!
 //! `mark-set` is a hot path (Hot-path CAM row 3): GtkSourceView's highlighter sets
 //! thousands of marks on a large document. The watch is connected only from a
-//! buffer-ends key until the caret's first move after it, and returns after one mark
-//! identity test for every other mark.
+//! buffer-ends key until the caret's first move or page key after it, and returns after
+//! one mark identity test for every other mark.
 
 use crate::saferizer::qdata_key::QdataKey;
 use gtk::glib;
@@ -82,7 +86,7 @@ pub(super) fn arm(view: &gtk::TextView, to_end: bool) {
 }
 
 /// Disconnect `view`'s armed watch, if it has one.
-fn disarm(view: &gtk::TextView) {
+pub(super) fn disarm(view: &gtk::TextView) {
     let Some(Watch { buffer, handler }) = WATCH.steal(view) else {
         return;
     };
@@ -157,9 +161,11 @@ mod decision_tests {
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
-    use crate::testpump::{drain_for, Clock};
+    use crate::testpump::{drain_for, until, Clock};
     use gtk::glib;
     use gtk::prelude::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
     use std::time::{Duration, Instant};
 
     /// How long the travel may take to show its first movement before the run is
@@ -271,6 +277,68 @@ mod gtk_integration_tests {
              screen, but the travel ran on to top line {top} (value {value:.0}, clicked \
              at {at_click:.0})"
         );
+    }
+
+    /// The first page key after Ctrl+Home or Ctrl+End, with the view at rest or still on its
+    /// way there, moves the page by a whole page (TDD 7.15c).
+    ///
+    /// Mutation: not disarming the watch on a page key leaves the page where it was.
+    #[gtktest::test]
+    fn the_first_page_key_after_a_buffer_ends_key_moves_a_whole_page() {
+        let _motion = crate::testmotion::AnimatedScrolls::pin();
+        let body: String = (0..2_000).map(|i| format!("Line {i}\n")).collect();
+        let (_buffer, view) = crate::window::build_tab_editor(&body);
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_child(Some(&view));
+        let window = gtk::Window::new();
+        window.set_default_size(800, 600);
+        window.set_child(Some(&scroller));
+        window.present();
+        let adjustment = scroller.vadjustment();
+        crate::testpump::until_started_then_stable(
+            Clock::Idle,
+            "the document to be laid out",
+            Duration::from_secs(30),
+            || adjustment.page_size() > 0.0 && adjustment.upper() > adjustment.page_size() * 20.0,
+            Duration::from_millis(250),
+            || adjustment.upper(),
+        );
+        let bottom = adjustment.upper() - adjustment.page_size();
+        for (key, to_end, end, page) in [
+            ("Ctrl+End", 1, bottom, -1),
+            ("Ctrl+Home", -1, adjustment.lower(), 1),
+        ] {
+            let due = end + f64::from(page) * adjustment.page_increment();
+            for at_rest in [true, false] {
+                let from = adjustment.value();
+                view.emit_move_cursor(gtk::MovementStep::BufferEnds, to_end, false);
+                if at_rest {
+                    until(Clock::Frame, &format!("{key} to arrive"), || {
+                        adjustment.value() == end
+                    });
+                    settled(&view);
+                } else {
+                    pump_until_moved(&adjustment, from);
+                }
+                view.emit_move_cursor(gtk::MovementStep::Pages, page, false);
+                let what = format!("a page on from {key}, at rest: {at_rest}");
+                until(Clock::Frame, &what, || {
+                    (adjustment.value() - due).abs() < 2.0
+                });
+                settled(&view);
+                let now = adjustment.value();
+                assert!((now - due).abs() < 2.0, "{what}: due {due}, now {now}");
+            }
+        }
+        window.destroy();
+    }
+
+    /// Wait until `view` is laid out and no longer scrolls.
+    fn settled(view: &impl IsA<gtk::TextView>) {
+        let rest = Rc::new(Cell::new(false));
+        let done = Rc::clone(&rest);
+        crate::farscroll::after_scroll_settles(view.upcast_ref(), move |_| done.set(true));
+        until(Clock::Frame, "the view to come to rest", || rest.get());
     }
 
     /// **The issue's own scenario: a click during Ctrl+End on a document still being

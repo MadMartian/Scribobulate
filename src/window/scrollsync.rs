@@ -3,6 +3,7 @@
 use super::*;
 use crate::preview::scrib_render_data;
 use crate::readingpos::{self, DocPosition};
+use crate::winstate::EditorTop;
 /// The `(editor_sw, preview_sw)` scrollers of the split `SplitView`, when in
 /// split mode. Both are distinct persistent widgets on the SplitView (the editor
 /// scroller is permanent; the preview scroller is rebuilt per mode switch), so
@@ -28,8 +29,12 @@ fn note_adj_change(window: &ApplicationWindow, adj: &gtk::Adjustment, is_editor:
     if st.scroll.guard.get() {
         return; // echo from our own projection's set_value — not a real change
     }
+    let leads = is_editor == (st.scroll.driver.get() == ScrollDriver::Editor);
+    if leads {
+        super::reloadplace::yield_to_reader(&st);
+    }
     if st.scroll.held.get().is_some() {
-        return; // a toggle is holding the reader's place; its release re-projects
+        return; // a toggle, a reload or a new layout is holding the reader's place
     }
     let cur = (adj.value(), adj.upper());
     let last = if is_editor {
@@ -68,6 +73,9 @@ fn wire_adj_sync(sw: &gtk::ScrolledWindow, is_editor: bool) {
         move |adj| {
             let Some(w) = host_window(&sw) else { return };
             note_adj_change(&w, adj, is_editor);
+            if let Some(st) = state(&w) {
+                super::panestay::note_scrolled(&st);
+            }
         }
     ));
     adj.connect_notify_local(
@@ -127,35 +135,18 @@ fn follower_range_established(upper: f64, page_size: f64) -> bool {
     page_size > 0.0 && upper - page_size > 0.0
 }
 
-/// Re-project the driver pane onto the follower, LINE-ACCURATELY via the render's
-/// `waypoint_map` waypoints (Model A spike): map the driver pane's
-/// top-of-viewport document position to the follower's corresponding document
-/// position, then set the follower's adjustment to the value that puts that
-/// position's line at the top edge (non-animated). Replaces the old scale-invariant
-/// fraction projection, which drifted when one source line rendered at a different
-/// height than the next.
-/// Keeps all of the fraction path's anti-oscillation machinery unchanged (the
-/// `guard`, the input-chosen `driver`, the coalesced tick, `upper` listening).
-/// Idempotent — re-runs harmlessly as the follower's layout settles.
-fn project_scroll(window: &ApplicationWindow) {
-    let Some(st) = state(window) else { return };
-    if st.scroll.held.get().is_some() {
-        return;
-    }
-    let Some((editor_sw, preview_sw)) = split_scrollers(window) else {
-        return;
-    };
-    let Some(preview_view) = preview_sw
+/// Where the driver pane says the follower belongs: the follower's scroller and view, and
+/// the character of its buffer that goes at the top edge. `None` outside split mode or
+/// before the preview has rendered.
+fn follower_target(
+    window: &ApplicationWindow,
+    st: &TabState,
+) -> Option<(gtk::ScrolledWindow, gtk::TextView, i32)> {
+    let (editor_sw, preview_sw) = split_scrollers(window)?;
+    let preview_view = preview_sw
         .child()
-        .and_then(|c| c.downcast::<crate::codeview::CodePreviewView>().ok())
-    else {
-        return;
-    };
-    let Some(rd) = scrib_render_data(&preview_view) else {
-        return;
-    };
-
-    let driver = st.scroll.driver.get();
+        .and_downcast::<crate::codeview::CodePreviewView>()?;
+    let rd = scrib_render_data(&preview_view)?;
 
     // Resolve the follower scroller + view + the buffer offset in it that
     // corresponds to the driver's top-of-viewport document position. The char<->byte
@@ -163,7 +154,7 @@ fn project_scroll(window: &ApplicationWindow) {
     // cloning the live editor text every frame — and it is the snapshot the map was
     // built from, so the two stay mutually consistent even while a debounced
     // re-render lags the editor by a keystroke or two (hardening).
-    let (dst_sw, dst_view, dst_offset): (gtk::ScrolledWindow, gtk::TextView, i32) = {
+    let target = {
         let rd = rd.borrow();
         // The render maps are in CLEANED coordinates (CriticMarkup extracted), while
         // the EDITOR buffer holds the ORIGINAL source. Translate each position
@@ -172,7 +163,7 @@ fn project_scroll(window: &ApplicationWindow) {
         // identity when `shifts == [(0,0)]`, so an un-annotated document behaves
         // exactly as before — the annotated case is the only one that shifts.
         let original = &rd.original_owned;
-        match driver {
+        match st.scroll.driver.get() {
             // Editor drives: editor top char -> ORIGINAL byte -> CLEANED byte ->
             // preview buffer char (inverse map, binary-searched). The editor's top is
             // a LINE start, and a heading's own waypoint sits after its `#`s, so the
@@ -200,6 +191,28 @@ fn project_scroll(window: &ApplicationWindow) {
                 (editor_sw.clone(), st.editor.clone().upcast(), ed_char)
             }
         }
+    };
+    Some(target)
+}
+
+/// Re-project the driver pane onto the follower, LINE-ACCURATELY via the render's
+/// `waypoint_map` waypoints (Model A spike): map the driver pane's
+/// top-of-viewport document position to the follower's corresponding document
+/// position, then set the follower's adjustment to the value that puts that
+/// position's line at the top edge (non-animated). Replaces the old scale-invariant
+/// fraction projection, which drifted when one source line rendered at a different
+/// height than the next.
+/// Keeps all of the fraction path's anti-oscillation machinery unchanged (the
+/// `guard`, the input-chosen `driver`, the coalesced tick, `upper` listening).
+/// Idempotent — re-runs harmlessly as the follower's layout settles.
+fn project_scroll(window: &ApplicationWindow) {
+    let Some(st) = state(window) else { return };
+    if st.scroll.held.get().is_some() {
+        return;
+    }
+    let driver = st.scroll.driver.get();
+    let Some((dst_sw, dst_view, dst_offset)) = follower_target(window, &st) else {
+        return;
     };
 
     let dst_adj = dst_sw.vadjustment();
@@ -237,9 +250,21 @@ fn project_scroll(window: &ApplicationWindow) {
     // before it on top. MEASURED on the preview (16 px margin): 16 of the 88 px a
     // heading-parked reader was left short by. Both directions take the seam; the
     // editor's margin is 0 today, so the preview->editor half is correct either way.
-    let (y, _) = dst_view.line_yrange(&iter);
-    let target =
+    let (y, height) = dst_view.line_yrange(&iter);
+    // Not measured yet, and the coming layout pass will: see
+    // `rerender_split_preview_after_edit`.
+    if height == 0 && st.scroll.awaits_measuring.get() {
+        return;
+    }
+    let line_flush =
         crate::saferizer::viewport::ViewportTopIter::value_for_top_y(&dst_view, y).clamp(0.0, max);
+    // The page's top margin goes with its first line, which put flush would hide it: a page
+    // showing some of that margin stays, and any other goes to the very top (TDD 7.15d).
+    let target = match iter.line() {
+        0 if dst_adj.value() <= line_flush => dst_adj.value(),
+        0 => 0.0,
+        _ => line_flush,
+    };
 
     // One-stack-frame guard: set_value emits the follower's value-changed
     // synchronously; the guard makes note_adj_change ignore exactly that echo.
@@ -265,9 +290,15 @@ fn project_scroll(window: &ApplicationWindow) {
 ///
 /// See `ScrollSync::held` for why a disclosure toggle needs this.
 pub(super) fn hold_split_sync(st: &TabState) -> u64 {
+    let generation = next_generation(st);
+    st.scroll.held.set(Some(generation));
+    generation
+}
+
+/// A number no earlier hold, or render the preview had to catch up after, was given.
+pub(super) fn next_generation(st: &TabState) -> u64 {
     let generation = st.scroll.hold_gen.get().wrapping_add(1);
     st.scroll.hold_gen.set(generation);
-    st.scroll.held.set(Some(generation));
     generation
 }
 
@@ -306,28 +337,75 @@ fn view_top_offset(view: &impl IsA<gtk::TextView>) -> i32 {
     crate::saferizer::viewport::ViewportTopIter::top_offset(view)
 }
 
+/// The tab `pane` is in. Not the window's active tab: a tab being shown takes the keyboard
+/// before it is the active one, and the focus arriving would mark the tab being left.
+fn tab_of_pane(pane: &gtk::ScrolledWindow) -> Option<Rc<TabState>> {
+    crate::winstate::tabs_for_window(&host_window(pane)?)
+        .into_iter()
+        .find(|tab| pane.is_ancestor(&tab.split))
+}
+
 /// Mark `pane` as the active sync driver whenever the user genuinely interacts with
 /// it — wheel/touchpad (`EventControllerScroll`), a press anywhere in the pane incl.
 /// the scrollbar (`GestureClick`, capture phase), a key (`EventControllerKey`), or keyboard
 /// focus (`EventControllerFocus`). This is how the bidirectional loop is broken by input
 /// source rather than by guessing which `value-changed` was user-driven (GTK4Rs/AP-16).
 fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
-    // Resolve the host window from the pane at input time (not a captured weak
-    // window ref), so a re-homed tab's driver marks the destination window's per-tab
-    // scroll state — same reason `wire_adj_sync` resolves dynamically.
+    // Resolve the tab from the pane at input time, not captured, so that it is found in
+    // the window it has since been moved to — as `wire_adj_sync` does.
     let set_driver = glib::clone!(
         #[weak(rename_to = sw)]
         pane,
         move || {
-            let Some(w) = host_window(&sw) else { return };
-            if let Some(st) = state(&w) {
+            if let Some(st) = tab_of_pane(&sw) {
                 st.scroll.driver.set(driver);
             }
         }
     );
 
+    // The same for input that can scroll the pane, which focus arriving alone cannot.
+    let on_input = glib::clone!(
+        #[weak(rename_to = sw)]
+        pane,
+        #[strong]
+        set_driver,
+        move || {
+            set_driver();
+            if let Some(st) = tab_of_pane(&sw) {
+                st.scroll.input_since_hold.set(true);
+            }
+        }
+    );
+
+    // A wheel turn, a key, or a press that may start a drag of the scrollbar, on a pane that a
+    // reload has not brought back to the reader's place yet moves it from nowhere they
+    // know: that must not end the hold which brings it back.
+    let on_scroll_input = glib::clone!(
+        #[weak(rename_to = sw)]
+        pane,
+        #[strong]
+        set_driver,
+        #[strong]
+        on_input,
+        move || {
+            let view = sw.child().and_downcast::<gtk::TextView>();
+            if view.is_some_and(|v| crate::preview::place_still_to_come(&v).is_some()) {
+                set_driver();
+                if let Some(st) = host_window(&sw).and_then(|w| state(&w)) {
+                    st.scroll.scrolled_early.set(true);
+                }
+            } else {
+                on_input();
+                // Wherever a command was taking a pane, the reader is going elsewhere.
+                if let Some(st) = tab_of_pane(&sw) {
+                    st.scroll.navigating.set(None);
+                }
+            }
+        }
+    );
+
     let scroll_ctrl = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
-    let f = set_driver.clone();
+    let f = on_scroll_input.clone();
     scroll_ctrl.connect_scroll(move |_, _, _| {
         f();
         glib::Propagation::Proceed
@@ -339,7 +417,7 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     let click = gtk::GestureClick::new();
     click.set_button(0); // any button
     click.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let f = set_driver.clone();
+    let f = on_scroll_input.clone();
     click.connect_pressed(move |_, _, _, _| f());
     pane.add_controller(click);
 
@@ -348,9 +426,20 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     // then pulled straight back (TDD 3.2b).
     let key = gtk::EventControllerKey::new();
     key.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let f = set_driver.clone();
-    key.connect_key_pressed(move |_, _, _, _| {
-        f();
+    let f = on_scroll_input;
+    let modifier = set_driver.clone();
+    key.connect_key_pressed(move |key, _, _, _| {
+        // Ctrl alone scrolls nothing, and is held down through a burst of zooms, each of
+        // which the panes' own movement is still settling from.
+        let alone = key
+            .current_event()
+            .and_then(|event| event.downcast::<gdk::KeyEvent>().ok())
+            .is_some_and(|event| event.is_modifier());
+        if alone {
+            modifier();
+        } else {
+            f();
+        }
         glib::Propagation::Proceed
     });
     pane.add_controller(key);
@@ -364,9 +453,9 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
 /// align the preview to the editor's current position. Replaces the old
 /// synchronous, `value-changed`-only mirroring (GTK4Rs/AP-16).
 pub(super) fn setup_split_scroll_sync(window: &ApplicationWindow) {
-    let Some((_editor_sw, preview_sw)) = split_scrollers(window) else {
+    if split_scrollers(window).is_none() {
         return;
-    };
+    }
     if let Some(st) = state(window) {
         st.scroll.driver.set(ScrollDriver::Editor);
         st.scroll.guard.set(false);
@@ -376,17 +465,22 @@ pub(super) fn setup_split_scroll_sync(window: &ApplicationWindow) {
         // A fresh preview: any toggle hold belonged to the pane it replaced.
         st.scroll.held.set(None);
     }
-    // Only the PREVIEW scroller is wired here: it is a fresh widget on every
-    // entry into a preview-visible mode, so its handlers/controllers die with it
-    // and never accumulate. The EDITOR scroller is persistent for the tab's whole
-    // life, so its sync handlers + input-driver controllers are wired exactly
-    // once, at tab construction (`wire_persistent_editor_scroll_sync`) — re-wiring
-    // it here on every split entry would stack duplicate handlers on the same
-    // widget (a leak + double-firing).
-    wire_adj_sync(&preview_sw, false);
-    mark_driver_on_input(&preview_sw, ScrollDriver::Preview);
+    // Neither scroller is wired here: the editor's lives as long as the tab and is wired
+    // once (`wire_persistent_editor_scroll_sync`), the preview's when it is mounted
+    // (`wire_mounted_preview_scroll`). Again here would double every handler.
     // Align the preview to the editor's current position now.
     queue_scroll_sync(window);
+}
+
+/// Wire the scroll-sync handlers and input-driver controllers on a preview just mounted in
+/// `split`. Every mount is a fresh widget, so they die with it and never accumulate. In
+/// Preview mode too, where there is nothing to sync: a new layout keeps that pane's place
+/// as well (`window::panestay`), and has to know where it was scrolled to, and by whom.
+pub(super) fn wire_mounted_preview_scroll(split: &crate::window::SplitView) {
+    if let Some(preview_sw) = split.preview_scroller() {
+        wire_adj_sync(&preview_sw, false);
+        mark_driver_on_input(&preview_sw, ScrollDriver::Preview);
+    }
 }
 
 /// Wire the split scroll-sync handlers and input-driver controllers on the tab's
@@ -403,6 +497,54 @@ pub(super) fn wire_persistent_editor_scroll_sync(split: &crate::window::SplitVie
     let editor_sw = split.editor_scroller();
     wire_adj_sync(&editor_sw, true);
     mark_driver_on_input(&editor_sw, ScrollDriver::Editor);
+    stand_restore_down_on_scroll(&editor_sw);
+    super::typingview::wire(split);
+}
+
+/// A scroll of the editor by the reader's hand ends a restore still pending there: the
+/// wheel or a touchpad, and the scrollbar, whose `GtkRange` emits `change-value` for a drag,
+/// a click in the trough and the wheel over it, and never for a write by the app. The keys
+/// that scroll the editor move its caret, which the restore watches for itself.
+fn stand_restore_down_on_scroll(editor_sw: &gtk::ScrolledWindow) {
+    use crate::preview::HandScroll;
+    let stand_down = glib::clone!(
+        #[weak]
+        editor_sw,
+        move |wheel: Option<(&gtk::EventControllerScroll, f64)>| {
+            if let Some(view) = editor_sw.child().and_downcast::<gtk::TextView>() {
+                let by = match wheel {
+                    Some((wheel, dy)) => HandScroll::Wheel(super::wheelcoalesce::distance_asked(
+                        editor_sw.vadjustment().page_size(),
+                        wheel,
+                        dy,
+                    )),
+                    None => HandScroll::Scrollbar,
+                };
+                crate::preview::reader_scrolled_editor(&view, by);
+            }
+        }
+    );
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    // Before the scroller's own handling: the scroll it makes is what this is about.
+    wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let f = stand_down.clone();
+    wheel.connect_scroll(move |wheel, _, dy| {
+        f(Some((wheel, dy)));
+        glib::Propagation::Proceed
+    });
+    editor_sw.add_controller(wheel);
+    let bar = editor_sw.vscrollbar().first_child();
+    match bar.and_downcast::<gtk::Range>() {
+        Some(range) => {
+            range.connect_change_value(move |_, _, _| {
+                stand_down(None);
+                glib::Propagation::Proceed
+            });
+        }
+        None => log::warn!(
+            "editor: the scrollbar holds no GtkRange; a drag will not end a pending scroll restore"
+        ),
+    }
 }
 /// Re-render the split-mode preview from `md`, forcing the editor as the
 /// scroll-sync driver so the preview's post-render validation noise can never
@@ -448,7 +590,90 @@ pub(super) fn rerender_split_preview_driven_by_editor(window: &ApplicationWindow
             arm_first_content_repaint(&overlay);
         }
     }
+    super::reloadplace::note_following(&st);
     queue_scroll_sync(window);
+    sync_once_measured(st.id, &preview_sw);
+}
+
+/// The live preview's re-render after an edit: [`rerender_split_preview_driven_by_editor`],
+/// with the preview painted at the edited place from its first frame.
+///
+/// A refill leaves every line unmeasured, and GTK measures them from the top, some 2000 px
+/// a pass. Projecting onto a line not measured yet writes the end of what has been, so each
+/// frame until the measuring reached the edited place painted some other part of the
+/// document (MEASURED on GTK 4.6.9 and 4.22.5: 1 to 9 frames after every edit). So GTK
+/// measures the edited place first ([`crate::farscroll::place_before_paint`]), and until it
+/// has, [`project_scroll`] leaves an unmeasured line alone.
+pub(super) fn rerender_split_preview_after_edit(window: &ApplicationWindow, md: &str) {
+    rerender_split_preview_driven_by_editor(window, md);
+    let Some(st) = state(window) else { return };
+    let Some((_, view, offset)) = follower_target(window, &st) else {
+        return;
+    };
+    if let Some(preview) = view.downcast_ref::<crate::codeview::CodePreviewView>() {
+        let line = view.buffer().iter_at_offset(offset).line();
+        crate::preview::note_followed_place(preview, line);
+    }
+    let tab = st.id;
+    // A reader who has taken the preview since leads the sync.
+    let target = {
+        let window = window.downgrade();
+        move || {
+            let window = window.upgrade()?;
+            let st = state(&window)?;
+            (st.id == tab && st.scroll.driver.get() == ScrollDriver::Editor)
+                .then(|| follower_target(&window, &st))?
+                .map(|(_, _, offset)| (window, offset))
+        }
+    };
+    let offset = target.clone();
+    let shown = view.downgrade();
+    let placed = crate::farscroll::place_before_paint(
+        &view,
+        move |_| offset().map(|(_, offset)| offset),
+        move || {
+            if let Some(st) = crate::winstate::tab_by_id(tab) {
+                st.scroll.awaits_measuring.set(false);
+            }
+            if let Some((window, _)) = target() {
+                project_scroll(&window);
+                if let Some(view) = shown.upgrade() {
+                    crate::preview::note_followed_place_shown(&view);
+                }
+            }
+        },
+    );
+    st.scroll.awaits_measuring.set(placed);
+}
+
+/// Project the editor onto a just refilled preview once more, when GTK has measured all of
+/// its lines.
+///
+/// The first projection after a refill can run before GTK has measured one new line: the
+/// tick is a frame-clock callback, and a frame already due (the editor is still animating
+/// to its caret) runs before GTK's validation idle. The range is then still the old page's,
+/// every new line reads as lying below all of it, and the write is clamped to the END.
+/// `pv_last` records that place. When the edit left the page as tall as it was (one
+/// letter), GTK reports exactly the same value and range after measuring, so
+/// [`note_adj_change`] drops the report as an echo and the preview stays at the end.
+/// MEASURED (GTK 4.6.9 and 4.22.5): a target line at y 16304 clamped to 15724, then a report
+/// of `(15724, 16336)` against a `pv_last` of `(15724, 16336)`.
+///
+/// So the last projection does not depend on a report. It stands down if the reader has
+/// since taken the preview: that would move the editor.
+fn sync_once_measured(tab: crate::winstate::TabId, preview_sw: &gtk::ScrolledWindow) {
+    let Some(view) = preview_sw.child().and_downcast::<gtk::TextView>() else {
+        return;
+    };
+    crate::farscroll::after_line_heights_validated(&view, move |view| {
+        let Some(window) = host_window(view) else {
+            return;
+        };
+        let leads = |st: &TabState| st.id == tab && st.scroll.driver.get() == ScrollDriver::Editor;
+        if state(&window).is_some_and(|st| leads(&st)) {
+            queue_scroll_sync(&window);
+        }
+    });
 }
 
 /// Blank-overlay heal: after the first content-bearing re-render since a fresh preview mount,
@@ -526,11 +751,14 @@ pub(crate) fn content_reading_position(window: &ApplicationWindow) -> DocPositio
             // the live top reads the line it is leaving until it has played out.
             let in_flight = crate::preview::editor_restore_in_flight(st.editor.upcast_ref());
             if line == top || in_flight == Some(line) {
+                st.scroll.editor_shows.set(Some(pos));
                 return pos;
             }
         }
         // The editor buffer IS the original source, so no map is involved.
-        return readingpos::from_editor_char(&st.editor_text(), view_top_offset(&st.editor));
+        let pos = readingpos::from_editor_char(&st.editor_text(), view_top_offset(&st.editor));
+        st.scroll.editor_shows.set(Some(pos));
+        return pos;
     }
     if let Some((pos, line)) = stored {
         if st
@@ -561,8 +789,9 @@ pub(crate) fn content_reading_position(window: &ApplicationWindow) -> DocPositio
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PreviewState {
     /// The preview's line heights are as GTK last validated them (a mode switch onto a
-    /// preview that was already laid out): the warm one-shot line restore lands.
-    Warm,
+    /// preview that was already laid out): the warm one-shot line restore lands. With where
+    /// a page at its top stood before the switch: its line alone hides the page's margin.
+    Warm(crate::preview::FirstLine),
     /// The preview's buffer was just emptied and refilled in place (a disclosure
     /// toggle's full re-render): heights are unvalidated and a scroll parked inside GTK
     /// before the rebuild is still pending, so only the evicting progressive restore
@@ -598,11 +827,13 @@ pub(super) fn apply_content_reading_position(
         let char_off = readingpos::to_editor_char(&st.editor_text(), pos);
         let line = st.editor_buf.iter_at_offset(char_off).line();
         written_line = Some(line);
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "a reading-position restore: a mode switch re-applies the reader's place and must not lead (Reading-Position Preservation CAM); the navigating route is panescroll::preview_to_line"
-        )]
-        restore_preview_scroll_to_line(&st.split.editor_scroller(), line);
+        if !super::editorstay::already_shows(&st, pos, line) {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a reading-position restore: a mode switch re-applies the reader's place and must not lead (Reading-Position Preservation CAM); the navigating route is panescroll::preview_to_line"
+            )]
+            restore_preview_scroll_to_line(&st.split.editor_scroller(), line);
+        }
     }
     if mode.is_preview_visible() {
         if let Some(preview_sw) = st.split.preview_scroller() {
@@ -627,7 +858,10 @@ pub(super) fn apply_content_reading_position(
                 written_line = Some(line);
             }
             match preview {
-                PreviewState::Warm => {
+                PreviewState::Warm(first_line) if line == 0 => {
+                    first_line.restore_new_page(&preview_sw);
+                }
+                PreviewState::Warm(_) => {
                     #[expect(
                         clippy::disallowed_methods,
                         reason = "a reading-position restore: a mode switch re-applies the reader's place and must not lead (Reading-Position Preservation CAM); the navigating route is panescroll::preview_to_line"
@@ -659,18 +893,23 @@ pub(super) fn apply_content_reading_position(
 /// bargain — a drifted line mis-positions, it never acts on the wrong text).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct EditorPlace {
-    top_line: i32,
+    top: EditorTop,
     caret_line: i32,
     caret_col: i32,
 }
 
 pub(super) fn capture_editor_place(st: &TabState) -> EditorPlace {
     let caret = st.editor_buf.iter_at_mark(&st.editor_buf.get_insert());
+    // A reload before the last one has put the editor back: the place is still that one.
+    let top = match crate::preview::place_still_to_come(&st.editor) {
+        Some((at, into)) => EditorTop {
+            line: at.line(),
+            into,
+        },
+        None => editor_top(st),
+    };
     EditorPlace {
-        top_line: st
-            .editor_buf
-            .iter_at_offset(view_top_offset(&st.editor))
-            .line(),
+        top,
         caret_line: caret.line(),
         caret_col: caret.line_offset(),
     }
@@ -700,13 +939,29 @@ pub(super) fn restore_editor_place(st: &TabState, place: EditorPlace) {
         })
         .unwrap_or_else(|| buf.end_iter());
     buf.place_cursor(&caret);
+    restore_editor_top(st, place.top);
+}
+
+/// What the top of the editor's viewport shows now.
+pub(super) fn editor_top(st: &TabState) -> EditorTop {
+    let top = crate::saferizer::viewport::ViewportTopIter::of(&st.editor);
+    EditorTop {
+        line: top.line(),
+        into: (st.editor.visible_rect().y() - st.editor.line_yrange(&top).0).max(0),
+    }
+}
+
+/// Put the editor's viewport back at `top`, over text whose line heights are not known
+/// yet.
+pub(super) fn restore_editor_top(st: &TabState, top: EditorTop) {
     #[expect(
         clippy::disallowed_methods,
         reason = "a reading-position restore: the editor's own place re-applied over its rebuilt buffer preserves where the reader was and must not lead (Reading-Position Preservation CAM)"
     )]
-    restore_preview_scroll_to_line_fresh(
+    crate::preview::restore_reloaded_editor_to_line(
         &st.split.editor_scroller(),
-        crate::preview::lineanchor::LineAnchor::line_start(place.top_line),
+        top.line,
+        top.into,
     );
 }
 
@@ -1100,6 +1355,169 @@ mod gtk_integration_tests {
         }
 
         assert_no_accumulation(&geometry, start, &seen, "preview↔edit");
+    }
+
+    /// TDD 7.5 — an edit in Side by Side leaves the preview at the place being edited, even
+    /// when the first projection after the re-render beats GTK's measuring of the new page.
+    ///
+    /// Two things the app does by timing are done here by hand. The projection runs in the
+    /// same turn as the re-render, in place of its tick: in the app that is a frame already
+    /// due while the editor animates to its caret. And the preview's own reports are ignored
+    /// (the `guard`) until the next projection: in the app GTK reports exactly the value and
+    /// range the bad projection recorded, and the de-dup drops it. On this short fixture it
+    /// reports others on the way, so without that half the test could not fail.
+    #[gtktest::test]
+    fn an_edit_whose_first_projection_beats_the_measuring_still_shows_the_edited_place() {
+        const LIMIT: std::time::Duration = std::time::Duration::from_millis(8000);
+        const QUIET: std::time::Duration = std::time::Duration::from_millis(300);
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (window, st) = windowed("com.extollit.scribobulate.integrationtest.editjump");
+        crate::window::change_action_state(&window, "view-mode", &"split".to_variant());
+        settle(&st, "the split's editor");
+        let editor = st.split.editor_scroller().vadjustment();
+        crate::saferizer::scrollpos::jump(&editor, editor.upper() * 0.3);
+        let preview = st
+            .split
+            .preview_scroller()
+            .expect("the preview")
+            .vadjustment();
+        let page = preview.page_size();
+        let end = preview.upper() - page;
+        crate::testpump::until_for(
+            crate::testpump::Clock::Frame,
+            LIMIT,
+            "the preview to follow the editor to mid-document",
+            || preview.value() > page && preview.value() < end - page,
+        );
+        let settled = |what: &str| {
+            let seen =
+                crate::testpump::until_stable(crate::testpump::Clock::Frame, LIMIT, QUIET, || {
+                    Some(preview.value() as i64)
+                });
+            assert!(seen.converged, "{what}: the preview never settled");
+            preview.value()
+        };
+        let before = settled("before the edit");
+
+        // As long as the text it replaces, so the editor's top stays the same position.
+        let text = st.editor_text().replacen("Some prose", "Some prosy", 1);
+        rerender_split_preview_driven_by_editor(&window, &text);
+        if let Some(tick) = st.scroll.tick.take() {
+            tick.remove();
+        }
+        project_scroll(&window);
+        assert_eq!(
+            preview.value(),
+            end,
+            "precondition: the projection ran on the old page's range and was clamped to its end"
+        );
+        st.scroll.guard.set(true);
+
+        let after = settled("after the edit");
+        assert_eq!(
+            after, before,
+            "the preview left the place being edited (its end is {end})"
+        );
+    }
+
+    /// TDD 7.5 — after an edit in Side by Side the preview is never painted anywhere but at
+    /// the edited place, not even for a frame while GTK measures the new page.
+    ///
+    /// The edit goes through the editor and the debounce, and every frame painted from its
+    /// render on is read. The tables matter: GTK measures the line of each one in the frame's
+    /// own layout, after the frame's projection.
+    #[gtktest::test]
+    fn no_frame_after_an_edit_is_painted_away_from_the_edited_place() {
+        const LIMIT: std::time::Duration = std::time::Duration::from_millis(8000);
+        const QUIET: std::time::Duration = std::time::Duration::from_millis(300);
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (window, st) = windowed("com.extollit.scribobulate.integrationtest.editflicker");
+        crate::window::change_action_state(&window, "view-mode", &"split".to_variant());
+        settle(&st, "the split's editor");
+        let md: String = (1..=80)
+            .map(|n| {
+                format!("## Section {n}\n\nSome prose.\n\n| a | b |\n|---|---|\n| {n} | x |\n\n")
+            })
+            .collect();
+        st.editor_buf.set_text(&md);
+        let rendered = || st.split_rendered_generation.get() == Some(st.text_generation.get());
+        crate::testpump::until_for(
+            crate::testpump::Clock::Frame,
+            LIMIT,
+            "the preview to render the fixture",
+            rendered,
+        );
+        let sw = st.split.preview_scroller().expect("the preview");
+        let preview = sw.vadjustment();
+        let settled = |what: &str| {
+            let seen =
+                crate::testpump::until_stable(crate::testpump::Clock::Frame, LIMIT, QUIET, || {
+                    Some((preview.value() as i64, preview.upper() as i64))
+                });
+            assert!(seen.converged, "{what}: the preview never settled");
+        };
+        settled("the fixture");
+        let editor = st.split.editor_scroller().vadjustment();
+        crate::saferizer::scrollpos::jump(&editor, editor.upper() * 0.5);
+        crate::testpump::until_for(
+            crate::testpump::Clock::Frame,
+            LIMIT,
+            "the preview to follow the editor to mid-document",
+            || preview.value() > preview.upper() * 0.25,
+        );
+        settled("before the edit");
+
+        // The line at the top edge, and how far into it the view begins.
+        let view: gtk::TextView = sw.child().and_downcast().expect("the preview's view");
+        let place = |view: &gtk::TextView| {
+            let iter = view.buffer().iter_at_offset(view_top_offset(view));
+            (
+                iter.line(),
+                view.visible_rect().y() - view.line_yrange(&iter).0,
+            )
+        };
+        let before = place(&view);
+        let painted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let clock = view.frame_clock().expect("a realized view has a clock");
+        // Connected after GTK's own handler, so it reads what that has just painted.
+        let watch = clock.connect_paint(glib::clone!(
+            #[strong]
+            painted,
+            #[strong]
+            st,
+            #[weak]
+            view,
+            move |_| {
+                if st.split_rendered_generation.get() == Some(st.text_generation.get()) {
+                    painted.borrow_mut().push(place(&view));
+                }
+            }
+        ));
+
+        // One letter, some lines below the editor's top line.
+        let mut at = st.editor_buf.iter_at_offset(view_top_offset(&st.editor));
+        at.forward_search("Some", gtk::TextSearchFlags::empty(), None)
+            .map(|(_, end)| at = end)
+            .expect("prose below the top line");
+        st.editor_buf.insert(&mut at, "x");
+        assert!(!rendered(), "precondition: the render waits for a pause");
+        crate::testpump::until_for(
+            crate::testpump::Clock::Frame,
+            LIMIT,
+            "the edit to be rendered and painted",
+            || rendered() && !painted.borrow().is_empty(),
+        );
+        settled("after the edit");
+        clock.disconnect(watch);
+
+        let painted = painted.borrow();
+        let away = painted.iter().filter(|&&seen| seen != before).count();
+        assert_eq!(
+            away,
+            0,
+            "{away} of {} frames were painted away from {before:?}: {painted:?}",
+            painted.len()
+        );
     }
 
     /// TDD 2.26h — a disclosure toggle's sync hold belongs to the TAB it was taken on.

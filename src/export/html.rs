@@ -379,11 +379,12 @@ fn list_rules(p: &Palette, t: &Theme, uris: &SpriteUris) -> String {
 li {{ margin-bottom: {li_gap}px; }}
 li::marker {{ color: {marker}; }}
 {marker_depths}li.task-list-item {{ list-style: none; }}
-{task_marker_css}{list_marker_css}",
+{task_gutter_css}{task_marker_css}{list_marker_css}",
         step = m.list_step,
         li_gap = m.list_item_gap,
         marker = list_marker,
         marker_depths = list_marker_depth_css(t, &list_marker),
+        task_gutter_css = task_gutter_css(t, uris),
         task_marker_css = task_marker_css(t, uris),
         list_marker_css = list_marker_css(t),
     );
@@ -900,6 +901,41 @@ fn blockquote_panel_css(t: &Theme, body_fg: &str, uris: &SpriteUris) -> String {
     format!("blockquote {{{bg}{fg} }}\n{nested_bg}{claim}")
 }
 
+/// Stands a task's box to the left of the item's text, where a bullet stands, so that the
+/// whole item begins at one edge: its first line, a wrapped one and a second paragraph alike
+/// (TDD 25.3c).
+///
+/// As wide as the list's own indent, which is the room there is, or as the box where that is
+/// wider: it then goes into the space left of the list and never over the text.
+///
+/// Ahead of a block, a collapsible section say, there is no line of text for it to stand on:
+/// floated, it stands beside the block's first line, and takes up no width there either.
+fn task_gutter_css(t: &Theme, uris: &SpriteUris) -> String {
+    let widths = [MarkerKind::Task, MarkerKind::TaskChecked].map(|kind| {
+        let choice = t.marker_decor(kind, 1);
+        match (choice.sprite.and_then(|s| uris.get(s)), choice.glyph) {
+            (Some((_, w, _)), _) => format!("{w}px"),
+            // A character of a glyph may be a wide one, an emoji say.
+            (None, Some(g)) => format!("{}ch", 2 * g.as_plain().chars().count()),
+            (None, None) => format!("{NATIVE_CHECKBOX_PX}px"),
+        }
+    });
+    let [open, done] = widths;
+    let step = t.metrics.list_step;
+    let gap = MARKER_TEXT_GAP_PX;
+    format!(
+        ".task-gutter {{ display: inline-block; box-sizing: border-box; \
+         width: max({step}px, {open} + {gap}px, {done} + {gap}px); \
+         margin-left: min(-{step}px, -{open} - {gap}px, -{done} - {gap}px); \
+         padding-right: {gap}px; \
+         text-align: right; white-space: nowrap; }}\n\
+         .task-gutter.ahead {{ float: left; }}\n"
+    )
+}
+
+/// The width a browser gives a checkbox, its margins with it.
+const NATIVE_CHECKBOX_PX: i32 = 20;
+
 /// The task marker's own colour (TDD 18.27), for both the themed glyph and the
 /// `<input type="checkbox">` this sink falls back to. Empty unless the theme resolves one.
 ///
@@ -975,6 +1011,10 @@ fn task_marker_css(t: &Theme, uris: &SpriteUris) -> String {
 /// so the box tracks the item's text size as the preview's tracks zoom. The ink is
 /// `currentColor`, which `.task-marker`'s colour rule above sets where the theme states
 /// one — the same fallback to body ink the preview's box has.
+///
+/// The tick is laid over the box and is no part of its flow. A box with content stands on
+/// that content's baseline and an empty one on its own lower edge, so a tick in the flow
+/// stood a ticked box lower than an empty one, by as much as the theme's glyph decides.
 fn task_box_css(t: &Theme) -> String {
     use crate::taskbox::{DESIGN_RADIUS, DESIGN_SIDE, DESIGN_STROKE, TICK_FILL};
     if t.list_glyphs.task_tick.is_none() {
@@ -986,11 +1026,13 @@ fn task_box_css(t: &Theme) -> String {
     let radius = SIDE_EM * DESIGN_RADIUS / DESIGN_SIDE;
     let tick = SIDE_EM * TICK_FILL;
     format!(
-        ".task-marker.boxed {{ display: inline-flex; align-items: center; \
-         justify-content: center; box-sizing: border-box; width: {SIDE_EM}em; \
+        ".task-marker.boxed {{ display: inline-block; position: relative; \
+         box-sizing: border-box; width: {SIDE_EM}em; \
          height: {SIDE_EM}em; border: {stroke:.3}em solid currentColor; \
          border-radius: {radius:.3}em; vertical-align: -0.1em; }}\n\
-         .task-marker.boxed .tick {{ font-size: {tick:.3}em; line-height: 1; }}\n\
+         .task-marker.boxed .tick {{ position: absolute; top: 0; right: 0; bottom: 0; \
+         left: 0; display: flex; align-items: center; justify-content: center; \
+         font-size: {tick:.3}em; line-height: 1; }}\n\
          .task-marker.boxed svg.tick {{ width: 100%; height: 100%; }}\n"
     )
 }
@@ -1105,19 +1147,29 @@ const BULLET_TIER_SELECTORS: [&str; crate::theme::BULLET_TIERS] =
 
 /// Takes a themed list marker away from a task item, whose own box is its sole marker (TDD
 /// 2.4). The sheet's `list-style: none` does not: a `::marker` with a `content` is drawn all
-/// the same, and a sprite is the item's background, with padding to make room for it. The
-/// class outranks [`BULLET_TIER_SELECTORS`] at every depth.
-const TASK_ITEM_UNMARKED: &str = "li.task-list-item { background: none; padding-left: 0; }
+/// the same, and a sprite is the item's background. The padding that makes room for the sprite
+/// stays: a task's text stands in line with that of the items around it. The class outranks
+/// [`BULLET_TIER_SELECTORS`] at every depth.
+const TASK_ITEM_UNMARKED: &str = "li.task-list-item { background: none; }
 li.task-list-item::marker { content: none; }
 ";
 
-/// The gap, in px, between a sprite marker's right edge and the item's text.
+/// The gap, in px, between the item's text and the right edge of a sprite marker or a task's
+/// box.
 ///
 /// The preview derives its equivalent from the marker's own size (half a side); this
 /// sink cannot, because the browser lays the item out and only a fixed `padding-left`
 /// is expressible against a `background` at `left center`. A small constant reads the
 /// same at every plausible tile size in the vocabulary (8-64 px).
-const SPRITE_MARKER_TEXT_GAP_PX: i32 = 6;
+const MARKER_TEXT_GAP_PX: i32 = 6;
+
+/// The gap between a marker's glyph and the item's text, as a CSS string: an en space, half
+/// the text's size wide.
+///
+/// A browser ends its own bullet or number with a gap and adds none to a `content` it is
+/// given; a `::marker` takes no margin or padding, so the gap has to be text. The preview
+/// centres the glyph in the column beside the text, which leaves about as much.
+const MARKER_GLYPH_GAP: &str = "\"\\2002\"";
 
 /// One list-item rule: the sprite background if the theme states one for this marker,
 /// else the glyph's `::marker` content, else nothing. `item` is the ITEM selector (the
@@ -1135,14 +1187,14 @@ fn emit_marker_rule(css: &mut String, item: &str, choice: crate::theme::MarkerCh
             css,
             "{item} {{ list-style: none; background: url({uri}) no-repeat left \
              center / {w}px {h}px; padding-left: {pad}px; }}",
-            pad = w + SPRITE_MARKER_TEXT_GAP_PX
+            pad = w + MARKER_TEXT_GAP_PX
         );
         return;
     }
     if let Some(g) = choice.glyph {
         let _ = writeln!(
             css,
-            "{item}::marker {{ content: \"{}\"; }}",
+            "{item}::marker {{ content: \"{}\" {MARKER_GLYPH_GAP}; }}",
             g.escaped_for_css_string()
         );
     }
@@ -1685,7 +1737,7 @@ mod html_sink_tests {
                     "{css}"
                 );
                 assert!(
-                    css.contains("li.task-list-item { background: none; padding-left: 0; }"),
+                    css.contains("li.task-list-item { background: none; }"),
                     "{css}"
                 );
             }
@@ -1694,10 +1746,42 @@ mod html_sink_tests {
         assert!(marked >= 5, "only {marked} themes state a marker");
     }
 
+    /// A theme's own glyph stands clear of the item's text at every depth and for a number
+    /// too, as a browser's own bullet does (TDD 25.3e).
+    #[test]
+    fn a_themes_own_list_glyph_ends_with_a_gap() {
+        let mut themes = crate::theme::Themes::builtin();
+        themes.merge_over_for_test(
+            "[themes.all]\nlist_bullet_glyph = \"a\"\nlist_bullet_glyph_2 = \"b\"\n\
+             list_bullet_glyph_3 = \"c\"\nlist_ordered_glyph = \"d\"\n",
+        );
+        for (id, want) in [
+            ("all", vec!["a", "b", "c", "d"]),
+            ("terminal", vec!["▸", "▸", "▸", "$"]),
+            ("pixelquest", vec!["◆", "◆", "◆"]),
+            ("candy", vec!["🍬", "🍭", "🍥"]),
+        ] {
+            let uris = super::SpriteUris::default();
+            let css = super::stylesheet(&style().0, &themes.resolve(id), &uris);
+            let drawn: Vec<&str> = css
+                .lines()
+                .filter_map(|line| {
+                    line.split_once("::marker { content: \"")?
+                        .1
+                        .split('"')
+                        .next()
+                })
+                .collect();
+            assert_eq!(drawn, want, "{id}: {css}");
+            let gaps = css.matches("\" \"\\2002\"; }").count();
+            assert_eq!(gaps, want.len(), "{id}: {css}");
+        }
+    }
+
     /// A task's box and its text share a line, whatever else the item holds (TDD 2.4f).
     #[test]
     fn a_tasks_text_stands_beside_its_box_whatever_follows_it() {
-        let boxed = "<input type=\"checkbox\" disabled> ";
+        let boxed = "<span class=\"task-gutter\"><input type=\"checkbox\" disabled> </span>";
         for (md, want) in [
             ("- [ ] a\n", format!("{boxed}a</li>")),
             ("- [ ] a\n  - b\n", format!("<p>{boxed}a</p>\n<ul>\n<li>b")),
@@ -1712,6 +1796,36 @@ mod html_sink_tests {
         ] {
             let out = html_of(md);
             assert!(out.contains(&want), "{md:?} gives no {want:?}:\n{out}");
+            // What the box takes up is taken back, so the text begins at the item's edge.
+            assert!(
+                out.contains(
+                    "width: max(28px, 20px + 6px, 20px + 6px); \
+                     margin-left: min(-28px, -20px - 6px, -20px - 6px);"
+                ),
+                "{out}"
+            );
+        }
+    }
+
+    /// A section begins a line of its own, so its task's box is taken out of the flow; an
+    /// item that holds nothing but its box keeps the line the box stands on.
+    #[test]
+    fn a_section_that_begins_a_task_stands_beside_its_box() {
+        let input = "<input type=\"checkbox\" disabled> </span>";
+        let ahead = format!("<span class=\"task-gutter ahead\">{input}\n");
+        for (md, want) in [
+            (
+                "- [ ] <details><summary>T</summary>\n\n  b\n\n  </details>\n",
+                format!("{ahead}<details>\n<summary>T</summary>\n<p>b</p>\n</details>\n</li>"),
+            ),
+            (
+                "> 1. [ ] <details open>\n>    <summary>T</summary>\n>\n>    b\n>\n>    </details>\n",
+                format!("{ahead}<details open>\n<summary>T</summary>"),
+            ),
+        ] {
+            let out = html_of(md);
+            assert!(out.contains(&want), "{md:?} gives no {want:?}:\n{out}");
+            assert!(out.contains(".task-gutter.ahead { float: left; }"), "{out}");
         }
     }
 
@@ -1966,7 +2080,8 @@ mod html_sink_tests {
         let out = html_of("- [x] outer\n  - inner\n");
         assert!(
             out.contains(
-                "<li class=\"task-list-item\">\n<p><input type=\"checkbox\" checked disabled> outer"
+                "<li class=\"task-list-item\">\n<p><span class=\"task-gutter\">\
+                 <input type=\"checkbox\" checked disabled> </span>outer"
             ),
             "{out}"
         );
@@ -2338,7 +2453,12 @@ mod html_sink_tests {
             css.contains("border:") && css.contains("solid currentColor"),
             "{css}"
         );
-        assert!(css.contains(".task-marker.boxed .tick {"), "{css}");
+        // The box is the same box with a tick or without: nothing in its flow to stand on.
+        assert!(
+            css.contains(".task-marker.boxed .tick { position: absolute;"),
+            "{css}"
+        );
+        assert!(!css.contains("inline-flex"), "{css}");
     }
 
     /// TDD 18.24 / 25.3 — a themed glyph reaches the artefact, HTML-ESCAPED, in both of
@@ -2361,11 +2481,11 @@ mod html_sink_tests {
 
         let css = super::stylesheet(&palette, &theme, &super::SpriteUris::default());
         assert!(
-            css.contains("ul > li::marker { content: \"&lt;b&gt;\"; }"),
+            css.contains("ul > li::marker { content: \"&lt;b&gt;\" \"\\2002\"; }"),
             "{css}"
         );
         assert!(
-            css.contains("ol li::marker { content: \"&amp;o\"; }"),
+            css.contains("ol li::marker { content: \"&amp;o\" \"\\2002\"; }"),
             "{css}"
         );
         // Never the raw glyph — an un-escaped `<` here is an injection into a file a
@@ -2427,9 +2547,12 @@ mod html_sink_tests {
         // The glyph tiers use the same selectors. Depth 3 inherited depth 2's glyph, so
         // no third rule is emitted — a rule restating what the cascade already says is
         // noise in a file a human reads.
-        assert!(css.contains("ul > li::marker { content: \"1\"; }"), "{css}");
         assert!(
-            css.contains("li ul > li::marker { content: \"2\"; }"),
+            css.contains("ul > li::marker { content: \"1\" \"\\2002\"; }"),
+            "{css}"
+        );
+        assert!(
+            css.contains("li ul > li::marker { content: \"2\" \"\\2002\"; }"),
             "{css}"
         );
     }

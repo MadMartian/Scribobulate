@@ -415,6 +415,11 @@ impl ReaderPlace {
         }
     }
 
+    /// Whether the text has not been rebuilt between the two.
+    pub(crate) fn same_render(self, other: Self) -> bool {
+        self.generation == other.generation
+    }
+
     /// Whether the reader is still where they were when this was taken: a deferred
     /// scroll that captured it may still run.
     pub(crate) fn still_holds(self, view: &gtk::TextView) -> bool {
@@ -476,6 +481,9 @@ pub(crate) fn wire_buffer_ends_scroll(view: &gtk::TextView) {
     // The emitter is the handler's first argument — never captured, so this
     // closure closes no reference cycle over the view (GTK4Rs/AP-63).
     view.connect_move_cursor(|view, step, count, _extend_selection| {
+        if step == gtk::MovementStep::Pages {
+            retire::disarm(view); // a page key scrolls for itself, from where a travel leads
+        }
         if step != gtk::MovementStep::BufferEnds || REISSUING.with(Cell::get) {
             // Every other step moves within or beside the viewport, which is
             // validated by definition — only the buffer ends can be beyond the
@@ -621,6 +629,96 @@ pub(crate) fn scroll_to_mark_when_ready(
         #[expect(clippy::disallowed_methods)]
         view.scroll_to_mark(mark, within_margin, use_align, xalign, yalign);
     });
+}
+
+/// Put `view`, whose text was just replaced, at a place in it before the next frame is
+/// painted, so that no frame shows another. `target` names the place by its character
+/// offset, and `None` when it no longer matters; `place` then writes the position, and runs
+/// whether or not there still is a target. Returns `false`, having arranged nothing, for a
+/// view that is not on screen.
+///
+/// GTK has measured none of the new lines, and a position written over them lands wherever
+/// the measuring has got to. So the frame's layout does this:
+///
+/// 1. GTK's own layout, which measures the line of every embedded table and image wherever
+///    it is. The view is still at the top then. Scrolled in, it would be moved once for each
+///    of those above it: slow in a long document, and short by its top margin each time on
+///    GTK 4.6 (GTK4Rs/AP-321).
+/// 2. A second layout, which measures the lines around the place ([`measure_around`]): a few
+///    screens, however long the document is.
+/// 3. `place`.
+///
+/// The frame clock repeats its layout phase for as long as a layout asks for another (up to
+/// four times), so all of it happens in the one frame. Lines above the place are measured
+/// afterwards, and the caller has to hold the position while they are.
+pub(crate) fn place_before_paint(
+    view: &gtk::TextView,
+    target: impl Fn(&gtk::TextView) -> Option<i32> + 'static,
+    place: impl FnOnce() + 'static,
+) -> bool {
+    let Some(clock) = view.frame_clock() else {
+        return false;
+    };
+    view.queue_resize();
+    let view = view.downgrade();
+    let measuring = Cell::new(false);
+    let place = Cell::new(Some(place));
+    let handler = Rc::new(Cell::new(None));
+    let this = Rc::clone(&handler);
+    let id = clock.connect_layout(move |clock| {
+        if !measuring.replace(true) {
+            if let Some(view) = view.upgrade() {
+                if let Some(offset) = target(&view) {
+                    measure_around(&view, offset);
+                    view.queue_resize();
+                    return;
+                }
+            }
+        }
+        if let Some(id) = this.take() {
+            clock.disconnect(id);
+        }
+        if let Some(place) = place.take() {
+            place();
+        }
+    });
+    handler.set(Some(id));
+    true
+}
+
+/// The mark, and the tag, [`measure_around`] uses.
+const MEASURE_AROUND: &str = "scrib-measure-around";
+
+/// Have GTK measure the lines within two screens of `offset`, ahead of the lines before
+/// them, in `view`'s next allocation.
+///
+/// There is no public call for that. A pending `scroll_to_mark` is the one thing GTK does
+/// it for (`gtk_text_view_flush_scroll`, the same in 4.6.9 and 4.22.4), and an allocation
+/// attends to it only if something was invalidated since the last scroll
+/// (`gtk_text_view_flush_first_validate`), so a tag that counts as changing sizes is put
+/// on one character and taken off again.
+///
+/// The scroll GTK goes on to animate is not wanted: the caller must follow with a plain
+/// write of the position, which ends it (GTK4Rs/AP-260).
+fn measure_around(view: &gtk::TextView, offset: i32) {
+    let buffer = view.buffer();
+    let mut start = buffer.iter_at_offset(offset);
+    let mark = crate::codeview::move_or_create_mark(&buffer, MEASURE_AROUND, &start);
+    #[expect(clippy::disallowed_methods)]
+    view.scroll_to_mark(&mark, 0.0, true, 0.0, 0.0);
+
+    let table = buffer.tag_table();
+    let tag = table.lookup(MEASURE_AROUND).unwrap_or_else(|| {
+        let tag = gtk::TextTag::builder().name(MEASURE_AROUND).rise(0).build();
+        table.add(&tag);
+        tag
+    });
+    let mut end = start;
+    if !end.forward_char() {
+        start.backward_char();
+    }
+    buffer.apply_tag(&tag, &start, &end);
+    buffer.remove_tag(&tag, &start, &end);
 }
 
 /// End any kinetic glide the parent `GtkScrolledWindow` of `view` is still running, so

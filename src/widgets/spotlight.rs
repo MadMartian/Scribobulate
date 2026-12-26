@@ -135,10 +135,10 @@ thread_local! {
 /// guard lives — so a test can play the glow, or prove it stays still, without writing
 /// the process-wide `GtkSettings` every later test reads. Dropping it (a failed assert
 /// included) restores the desktop's answer.
-#[cfg(test)]
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) struct MotionOverride(());
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 impl MotionOverride {
     pub(crate) fn set(allowed: bool) -> Self {
         MOTION_OVERRIDE.with(|m| m.set(Some(allowed)));
@@ -146,7 +146,7 @@ impl MotionOverride {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 impl Drop for MotionOverride {
     fn drop(&mut self) {
         MOTION_OVERRIDE.with(|m| m.set(None));

@@ -75,8 +75,9 @@ pub(super) struct Chrome {
     /// its top-level item popovers and `popdown()` any GTK left mapped.
     /// `None` on macOS, where the menus live in the system menu bar instead.
     pub menubar: Option<gtk::PopoverMenuBar>,
-    /// This window's whole menu model, retained for the platforms that render it
-    /// outside the window (`platform::mac::menubar`).
+    /// This window's whole menu model, for the memory gate (see
+    /// `winstate`'s field of the same name).
+    #[cfg(all(test, feature = "memory-gates"))]
     pub menu_model: gtk::gio::Menu,
 }
 
@@ -779,6 +780,7 @@ pub(super) fn build_chrome(
         format_insert_menu: menubar.format_insert_menu,
         focus_here_menu: menubar.focus_here_menu,
         menubar: menubar.bar,
+        #[cfg(all(test, feature = "memory-gates"))]
         menu_model: menubar.model,
     }
 }

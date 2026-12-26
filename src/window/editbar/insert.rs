@@ -1,6 +1,11 @@
 //! The Tier-2 Insert commands (Link / Image / Table) and Go To Line — each runs an
 //! [`input_form`](super::input_form) and splices the result via
 //! [`splice_markup`](super::splice_markup).
+//!
+//! Each carries the tab it was opened over into its answer, and never asks again which tab
+//! is in front: a file opened from outside can put another one there while the form is up,
+//! and the text was for the first (TDD 9.47). The place is a [`HeldPlace`] for the same reason:
+//! that document can be reloaded meanwhile (TDD 9.48).
 
 use super::super::*;
 use super::section::SectionSpec;
@@ -13,6 +18,7 @@ use super::*;
 pub(crate) fn insert_link(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
     let (start, end, sel) = selection_range_and_text(&st.editor_buf);
+    let place = HeldPlace::new(&st.editor_buf, start, end);
     let start_dir = st.doc_dir();
     // The sections of the text the link is going INTO — the editor's, unsaved edits
     // included — read once, when the dialog opens.
@@ -50,7 +56,7 @@ pub(crate) fn insert_link(window: &ApplicationWindow) {
         move |w, vals| {
             let caption = vals.first().map(String::as_str).unwrap_or("");
             let url = vals.get(1).map(String::as_str).unwrap_or("");
-            splice_markup(w, start, end, &format::link_markup(caption, url, &title));
+            splice_markup(w, &st, &place, &format::link_markup(caption, url, &title));
         },
     );
 }
@@ -61,6 +67,7 @@ pub(crate) fn insert_link(window: &ApplicationWindow) {
 pub(crate) fn insert_image(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
     let (start, end, sel) = selection_range_and_text(&st.editor_buf);
+    let place = HeldPlace::new(&st.editor_buf, start, end);
     // Root the Browse chooser at the loaded document's directory, if any.
     let start_dir = st.doc_dir();
     // If the selection is exactly one existing image, EDIT it (pre-fill all fields).
@@ -91,7 +98,7 @@ pub(crate) fn insert_image(window: &ApplicationWindow) {
             let alt = vals.first().map(String::as_str).unwrap_or("");
             let url = vals.get(1).map(String::as_str).unwrap_or("");
             let title = vals.get(2).map(String::as_str).unwrap_or("");
-            splice_markup(w, start, end, &format::image_markup(alt, url, title));
+            splice_markup(w, &st, &place, &format::image_markup(alt, url, title));
         },
     );
 }
@@ -99,11 +106,8 @@ pub(crate) fn insert_image(window: &ApplicationWindow) {
 /// Insert Table — a GFM skeleton; the selection pre-fills the first header cell.
 pub(crate) fn insert_table(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
-    let buf = &st.editor_buf;
-    let (start, end, sel) = selection_range_and_text(buf);
-    // A table must begin its own line, so prepend a newline when the insertion point
-    // is mid-line — otherwise the GFM table would not parse as a block.
-    let at_line_start = buf.iter_at_offset(start as i32).starts_line();
+    let (start, end, sel) = selection_range_and_text(&st.editor_buf);
+    let place = HeldPlace::new(&st.editor_buf, start, end);
     input_form(
         window,
         "Insert Table",
@@ -121,10 +125,13 @@ pub(crate) fn insert_table(window: &ApplicationWindow) {
             let rows = vals.get(1).and_then(parse).unwrap_or(2);
             let first = vals.get(2).map(String::as_str).unwrap_or("");
             let mut markup = format::table_markup(cols, rows, first);
-            if !at_line_start {
+            // A table must begin its own line, so prepend a newline when the insertion point
+            // is mid-line — otherwise the GFM table would not parse as a block.
+            let (start, _) = place.now(&st.editor_buf);
+            if !st.editor_buf.iter_at_offset(start as i32).starts_line() {
                 markup.insert(0, '\n');
             }
-            splice_markup(w, start, end, &markup);
+            splice_markup(w, &st, &place, &markup);
         },
     );
 }
@@ -136,10 +143,9 @@ pub(crate) fn insert_table(window: &ApplicationWindow) {
 /// since placing a caret needs an actual editor to place it in.
 pub(crate) fn go_to_line(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
-    let buf = &st.editor_buf;
+    let buf = st.editor_buf.clone();
     let cursor = buf.iter_at_offset(buf.property::<i32>("cursor-position"));
     let current_line = cursor.line() + 1;
-    let line_count = buf.line_count().max(1);
     input_form(
         window,
         "Go To Line",
@@ -148,13 +154,13 @@ pub(crate) fn go_to_line(window: &ApplicationWindow) {
         "Go",
         0,
         move |w, vals| {
-            let Some(st) = state(w) else { return };
+            bring_forward(w, &st);
             let requested = vals
                 .first()
                 .and_then(|s| s.trim().parse::<i32>().ok())
                 .unwrap_or(current_line);
-            let target = (requested - 1).clamp(0, line_count - 1);
             let buf = &st.editor_buf;
+            let target = (requested - 1).clamp(0, buf.line_count().max(1) - 1);
             let iter = buf.iter_at_line(target).unwrap_or_else(|| buf.end_iter());
             buf.place_cursor(&iter);
             // A left-gravity mark, never `scroll_to_iter` (GTK4Rs/AP-22). GTK does NOT

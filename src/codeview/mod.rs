@@ -51,6 +51,7 @@ mod cardscroll;
 mod chips;
 mod copybutton;
 mod disclosurebands;
+mod firstrow;
 mod geometry;
 mod gutter;
 mod listmarkers;
@@ -174,6 +175,8 @@ mod imp {
         /// Last content-column width applied; the idempotent guard that keeps the
         /// `size_allocate` rebind from looping.
         pub(crate) last_content_width: Cell<i32>,
+        /// Whether [`CodePreviewView::fit_range_to_height`] is waiting for a scroll to end.
+        pub(super) range_out_of_date: Cell<bool>,
         /// How many times `measure` has run. GTK re-measures a widget only after a
         /// `queue_resize`, never after a bare `queue_allocate`, so this tells the two
         /// requests apart (TDD 7.28).
@@ -207,6 +210,9 @@ mod imp {
         /// line's display (GTK4Rs/AP-22), so the character is read when the anchor is
         /// next asked for ([`CodePreviewView::reading_anchor`]) instead.
         pub(crate) restore_target_char_unread: Cell<bool>,
+        /// The jump or restore on its way to `restore_target`, counted; `None` once the
+        /// page has come to rest, at the target or as near as the document let it.
+        pub(crate) travelling: Cell<Option<u64>>,
         /// Whether a read of that character is already queued.
         pub(crate) reading_char_read_queued: Cell<bool>,
         /// True once the user has scrolled this view by hand (any input) and
@@ -226,6 +232,8 @@ mod imp {
         /// the item's first line. Not buffer text (so selection/copy skip them);
         /// painted live in `snapshot_layer(BelowText)` with cache-free `line_yrange`.
         pub(crate) list_markers: RefCell<Vec<crate::renderer::ListMarker>>,
+        /// Where the first rows beside them stand; emptied with them.
+        pub(crate) first_rows: super::firstrow::FirstRows,
         /// The zoom factor the current `list_markers` were laid out at — stored
         /// alongside them so the drawn marker x (`px(depth*28)`) tracks the `li-{depth}`
         /// content margin at any zoom (the content margin scales; the marker must too).
@@ -430,16 +438,19 @@ mod imp {
                 image_bounded: RefCell::new(Vec::new()),
                 restore_generation: Cell::new(0),
                 last_content_width: Cell::new(-1),
+                range_out_of_date: Cell::new(false),
                 #[cfg(all(test, feature = "gtk-integration-tests"))]
                 measures: Cell::new(0),
                 last_alloc_width: Cell::new(-1),
                 restore_target: Cell::new(None),
                 restore_target_char_unread: Cell::new(false),
+                travelling: Cell::new(None),
                 reading_char_read_queued: Cell::new(false),
                 user_scrolling: Cell::new(false),
                 put_back_selection: Cell::new(None),
                 markers: RefCell::new(Vec::new()),
                 list_markers: RefCell::new(Vec::new()),
+                first_rows: Default::default(),
                 gutter_zoom: Cell::new(1.0),
                 image_zoom: Cell::new(1.0),
                 code_block_rects: RefCell::new(Vec::new()),
@@ -542,6 +553,9 @@ mod imp {
             // queue_resizes; re-issuing every frame would thrash. Only on a real change.
             if content > 0 && content != self.last_content_width.get() {
                 self.last_content_width.set(content);
+                // Before the chain-up, which wraps the text: a word a paragraph could not
+                // break at the last width may need breaking at this one, or no longer.
+                crate::tags::fit_to_pane(&view.buffer().tag_table(), width);
                 let bound = content - ANCHORED_LINE_END_SLACK;
                 for (w, inset) in self.width_bounded.borrow().iter() {
                     let target = (bound - inset).max(1);
@@ -583,6 +597,7 @@ mod imp {
                 }
             }
             self.parent_size_allocate(width, height, baseline);
+            view.fit_range_to_height();
 
             // A scroll that fired before the first allocation waited for this one; it
             // only re-schedules (an idle), so nothing scrolls inside the allocate pass.
@@ -873,8 +888,8 @@ impl CodePreviewView {
     }
 
     pub(crate) fn new() -> Self {
-        use gtk::subclass::prelude::*;
         let obj: Self = glib::Object::new();
+        crate::preview::wire_keys_during_restore(&obj);
         // Ctrl+Home / Ctrl+End. Read-only does not exempt this view: GTK's
         // buffer-ends key bindings are on GtkTextView, not on editability, and a
         // rendered document is exactly the kind that is still being laid out when
@@ -899,11 +914,16 @@ impl CodePreviewView {
             obj,
             #[upgrade_or]
             glib::Propagation::Proceed,
-            move |_, _, _| {
+            move |wheel, _, dy| {
                 // The user is now driving: subsequent `value-changed`s record the
                 // settled top line (see `wire_scroll_position_tracking`), so a later
                 // zoom re-anchors to where they left off.
-                o.imp().user_scrolling.set(true);
+                let asked = crate::window::wheelcoalesce::distance_asked(
+                    o.vadjustment().map_or(0.0, |adj| adj.page_size()),
+                    wheel,
+                    dy,
+                );
+                o.note_hand_scroll(crate::preview::HandScroll::Wheel(asked));
                 glib::Propagation::Proceed
             }
         ));
@@ -985,21 +1005,9 @@ impl CodePreviewView {
         scroller.vadjustment().connect_value_changed(glib::clone!(
             #[weak(rename_to = o)]
             self,
-            move |adj| {
+            move |_| {
                 if o.imp().user_scrolling.get() {
-                    // The line at the top EDGE, which is a margin above `value` in buffer
-                    // space — the line the reload restore will put back there
-                    // (`ViewportTopIter::value_for_top_y`).
-                    let top_y = crate::saferizer::viewport::ViewportTopIter::top_y_for_value(
-                        &o,
-                        adj.value(),
-                    );
-                    let (it, _) = o.line_at_y(top_y);
-                    o.imp().restore_target.set(Some(
-                        crate::preview::lineanchor::LineAnchor::line_start(it.line()),
-                    ));
-                    o.imp().restore_target_char_unread.set(true);
-                    o.read_reading_char_soon();
+                    o.record_reading_line();
                 }
                 // The document moved under the pointer; the hover state is derived from
                 // where the pointer is relative to the CONTENT, so it has to be re-derived
@@ -1024,7 +1032,7 @@ impl CodePreviewView {
                     #[upgrade_or]
                     glib::Propagation::Proceed,
                     move |_, _, _| {
-                        o.imp().user_scrolling.set(true);
+                        o.note_hand_scroll(crate::preview::HandScroll::Scrollbar);
                         glib::Propagation::Proceed
                     }
                 ));
@@ -1049,6 +1057,63 @@ impl CodePreviewView {
         self.connect_move_cursor(|o, _, _, _| {
             o.imp().user_scrolling.set(true);
         });
+    }
+
+    /// Have the scroll range follow the height just allocated, if GTK left it behind.
+    ///
+    /// `gtk_text_view_size_allocate` does not touch the range while a scroll is being
+    /// animated, and nothing does it afterwards (GTK 4.6.9 and 4.22.4). A document shown for
+    /// the first time briefly has a horizontal scrollbar; a scroll begun then left the page
+    /// ending that bar's 15 px too low until something else laid it out. So it is laid out
+    /// again until the range fits, which the first frame after the scroll sees to.
+    fn fit_range_to_height(&self) {
+        use gtk::subclass::prelude::*;
+        let fits = |view: &Self| {
+            let page = f64::from(view.visible_rect().height());
+            view.vadjustment().is_none_or(|adj| adj.page_size() == page)
+        };
+        if fits(self) || self.imp().range_out_of_date.replace(true) {
+            return;
+        }
+        self.add_tick_callback(move |view, _| {
+            if fits(view) {
+                view.imp().range_out_of_date.set(false);
+                return glib::ControlFlow::Break;
+            }
+            view.queue_resize();
+            glib::ControlFlow::Continue
+        });
+    }
+
+    /// Record the line at the top of the viewport as where the reader is.
+    pub(crate) fn record_reading_line(&self) {
+        use gtk::subclass::prelude::*;
+        let Some(adj) = self.vadjustment() else {
+            return;
+        };
+        // The line at the top EDGE, which is a margin above `value` in buffer space — the
+        // line the reload restore will put back there (`ViewportTopIter::value_for_top_y`).
+        let top_y = crate::saferizer::viewport::ViewportTopIter::top_y_for_value(self, adj.value());
+        let (it, _) = self.line_at_y(top_y);
+        self.imp()
+            .restore_target
+            .set(Some(crate::preview::lineanchor::LineAnchor::line_start(
+                it.line(),
+            )));
+        self.imp().restore_target_char_unread.set(true);
+        self.read_reading_char_soon();
+    }
+
+    /// The wheel or the scrollbar: the reader drives from here on, unless a restore is
+    /// still under way and takes their scroll along ([`crate::preview::take_over_by_scroll`]).
+    pub(crate) fn note_hand_scroll(&self, by: crate::preview::HandScroll) {
+        use gtk::subclass::prelude::*;
+        if matches!(by, crate::preview::HandScroll::Wheel(_)) {
+            crate::preview::hold_followed_place(self.upcast_ref());
+        }
+        if crate::preview::take_over_by_scroll(self, by) {
+            self.imp().user_scrolling.set(true);
+        }
     }
 
     /// The current top reading line, robust to a rapid re-render burst: the cached
@@ -1491,6 +1556,7 @@ impl CodePreviewView {
         use gtk::subclass::prelude::*;
         let imp = self.imp();
         imp.list_markers.replace(markers);
+        imp.first_rows.clear();
         imp.gutter_zoom.set(zoom);
         // A new marker set invalidates the old checkbox hit-boxes and any hover
         // identity (indices shift; a checkbox may be gone) — clear both so a stale

@@ -1171,7 +1171,7 @@ fn a_table_row_taller_than_a_page_is_cut_at_lines_and_draws_every_word_once() {
             for cell in cells.iter().filter(|c| c.column == 1) {
                 let text = cell.layout.text();
                 for ink in &cell.lines {
-                    let line = cell.layout.line_readonly(ink.index).expect("cell line");
+                    let line = &ink.line;
                     let start = line.start_index() as usize;
                     let end = start + line.length() as usize;
                     drawn.extend(text[start..end].split_whitespace().map(str::to_owned));
@@ -1512,10 +1512,7 @@ fn a_nested_bullet_reaches_its_own_depth_tier_through_the_layout_walk() {
     let colours: Vec<String> = laid
         .lines
         .iter()
-        .filter_map(|l| match &l.kind {
-            crate::export::pdf::LineKind::Text { layout, .. } => Some(layout.clone()),
-            _ => None,
-        })
+        .flat_map(text_markers)
         .filter_map(|layout| {
             let attrs = layout.attributes()?;
             attrs
@@ -1894,12 +1891,33 @@ fn a_heading_band_reaches_the_page_and_a_sprite_replaces_its_fill() {
     crate::sprite::clear_cache();
 }
 
-/// Every laid-out line's text, joined — the page's own words, for an assertion about
-/// what a text run does or does not carry.
+/// The layouts of a line's text markers, which stand beside its own text.
+fn text_markers(line: &crate::export::pdf::Line) -> impl Iterator<Item = &gtk::pango::Layout> {
+    line.markers.iter().filter_map(|marker| match &marker.ink {
+        crate::export::pdf::MarkerInk::Text(layout) => Some(layout),
+        crate::export::pdf::MarkerInk::Image(_) | crate::export::pdf::MarkerInk::TaskBox(_) => None,
+    })
+}
+
+/// The task boxes beside `line`, as the characters they are written with.
+fn task_boxes(line: &crate::export::pdf::Line) -> impl Iterator<Item = char> + '_ {
+    line.markers.iter().filter_map(|marker| match &marker.ink {
+        crate::export::pdf::MarkerInk::TaskBox(task) => Some(task.character),
+        _ => None,
+    })
+}
+
+/// Every laid-out line's text, joined, with the text markers beside it — the page's own
+/// words, for an assertion about what is and is not written there.
 fn page_text(laid: &crate::export::pdf::Laid) -> String {
     laid.lines
         .iter()
-        .filter_map(|l| l.layout_text_for_test())
+        .flat_map(|l| {
+            text_markers(l)
+                .map(|marker| marker.text().to_string())
+                .chain(task_boxes(l).map(String::from))
+                .chain(l.layout_text_for_test())
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -1912,13 +1930,13 @@ fn page_text(laid: &crate::export::pdf::Laid) -> String {
 /// suppression in `measure.rs` put a bullet *and* a picture on the page with the suite
 /// green.
 /// TDD 18.63 — a themed tick makes the PDF task box a drawn picture in the gutter, for
-/// both states, and removes the `☐`/`☑` characters from the item's text run.
+/// both states, and removes the `☐`/`☑` characters from the page's text.
 #[test]
 fn a_themed_tick_draws_the_task_boxes_as_pictures_instead_of_characters() {
     let md = "- [ ] open item\n- [x] done item\n";
     let d = doc::build(md, &RenderOptions::default());
     let plain = lay_out(&d, &ctx(), PAGE_WIDTH_PT, PAGE_HEIGHT_PT, &theme());
-    assert!(plain.lines.iter().all(|l| !l.has_marker_for_test()));
+    assert!(plain.lines.iter().all(|l| !l.has_picture_marker_for_test()));
     assert!(page_text(&plain).contains('\u{2611}'));
 
     let mut themes = crate::theme::Themes::builtin();
@@ -1929,14 +1947,70 @@ fn a_themed_tick_draws_the_task_boxes_as_pictures_instead_of_characters() {
     let pictured = laid
         .lines
         .iter()
-        .filter(|l| l.has_marker_for_test())
+        .filter(|l| l.has_picture_marker_for_test())
         .count();
     assert_eq!(pictured, 2, "one drawn box per task item");
     let text = page_text(&laid);
     assert!(
         !text.contains('\u{2610}') && !text.contains('\u{2611}'),
-        "the text run must lose its box character when the box is drawn: {text}"
+        "the page must lose its box character when the box is drawn: {text}"
     );
+}
+
+/// **TDD 25.3d — a ticked box and an empty one are one box on the page**: the same size, at
+/// the same height beside their text, in the ink of that text or the theme's for a marker.
+#[test]
+fn a_ticked_box_and_an_empty_one_are_the_same_box_in_the_ink_of_the_text() {
+    const MARGIN: f64 = 54.0;
+    // The ink of one box alone: no item's text begins left of its own edge.
+    let box_of = |md: &str, t: &crate::theme::Theme| {
+        let laid = lay_out(
+            &doc::build(md, &RenderOptions::default()),
+            &ctx(),
+            PAGE_WIDTH_PT,
+            PAGE_HEIGHT_PT,
+            t,
+        );
+        let edge = (MARGIN + laid.lines[0].indent) as i32;
+        let mut surface = drawn_page(md, t, &palette(t), MARGIN);
+        let stride = surface.stride() as usize;
+        let data = surface.data().expect("the page's pixels");
+        let (mut left, mut top, mut right, mut bottom) = (i32::MAX, i32::MAX, 0, 0);
+        let (mut coloured, mut inked) = (0, 0);
+        for y in 0..792 {
+            for x in 0..edge {
+                let at = y as usize * stride + x as usize * 4;
+                let (b, g, r) = (data[at], data[at + 1], data[at + 2]);
+                if r > 200 && g > 200 && b > 200 {
+                    continue;
+                }
+                inked += 1;
+                coloured += usize::from(r.abs_diff(g) > 40 || g.abs_diff(b) > 40);
+                (left, top) = (left.min(x), top.min(y));
+                (right, bottom) = (right.max(x), bottom.max(y));
+            }
+        }
+        ((left, top, right, bottom), coloured, inked)
+    };
+    let plain = theme();
+    for (open, done) in [
+        ("- [ ] item\n", "- [x] item\n"),
+        ("1. [ ] item\n", "1. [x] item\n"),
+        ("- [ ] # item\n", "- [x] # item\n"),
+    ] {
+        let (empty_at, coloured, outline) = box_of(open, &plain);
+        assert!(outline > 0, "{open:?} drew no box");
+        assert_eq!(coloured, 0, "{open:?} drew a coloured box");
+        let (ticked_at, coloured, with_tick) = box_of(done, &plain);
+        assert_eq!(coloured, 0, "{done:?} drew a coloured box");
+        assert_eq!(ticked_at, empty_at, "{done:?} is not the box {open:?} is");
+        assert!(with_tick > outline, "{done:?} drew no tick in its box");
+    }
+
+    let mut inked = theme();
+    inked.list_task_color = crate::theme::parse_color("#d2007f");
+    let (_, coloured, _) = box_of("- [x] item\n", &inked);
+    assert!(coloured > 0, "the theme's colour never reached the box");
 }
 
 #[test]
@@ -1945,16 +2019,16 @@ fn a_list_marker_sprite_is_drawn_in_the_gutter_and_suppresses_the_text_marker() 
     let md = "- first item\n- second item\n";
     let p = palette(&theme());
 
-    // The control: with no sprite the item text carries the bullet prefix.
+    // The control: with no sprite the bullet is a character.
     let d = doc::build(md, &RenderOptions::default());
     let plain = lay_out(&d, &ctx(), PAGE_WIDTH_PT, PAGE_HEIGHT_PT, &theme());
     assert!(
-        plain.lines.iter().all(|l| !l.has_marker_for_test()),
+        plain.lines.iter().all(|l| !l.has_picture_marker_for_test()),
         "a theme stating no marker sprite must hang no picture on any line"
     );
     assert!(
         page_text(&plain).contains('\u{2022}'),
-        "the unsprited control must carry the bullet in its own text run"
+        "the unsprited control must write its bullet"
     );
 
     let dir = tempfile::tempdir().unwrap();
@@ -1968,7 +2042,7 @@ fn a_list_marker_sprite_is_drawn_in_the_gutter_and_suppresses_the_text_marker() 
     let with_marker = laid
         .lines
         .iter()
-        .filter(|l| l.has_marker_for_test())
+        .filter(|l| l.has_picture_marker_for_test())
         .count();
     assert_eq!(
         with_marker, 2,
@@ -2652,7 +2726,7 @@ fn a_list_item_that_opens_with_a_code_block_still_carries_its_marker() {
             .flat_map(|l| {
                 let beside = l.markers.iter().filter_map(|m| match &m.ink {
                     crate::export::pdf::MarkerInk::Text(layout) => Some(layout),
-                    crate::export::pdf::MarkerInk::Image(_) => None,
+                    _ => None,
                 });
                 let own = match &l.kind {
                     crate::export::pdf::LineKind::Text { layout, .. } => Some(layout),
@@ -3056,5 +3130,316 @@ fn an_inline_code_chip_reaches_the_pdf_on_the_surface_it_sits_on() {
                 .any(|(text, hex)| text.contains(word) && *hex == want),
             "`{word}` must carry {want} on the page; saw {seen:?}"
         );
+    }
+}
+
+/// An item begins at one edge, whatever its marker: a wrapped line of its text, its second
+/// paragraph and a block of its own stand where its first line does, and so do those of the
+/// items around it (TDD 25.3c). The marker ends left of that edge, on the page.
+///
+/// Mutation: laying a text marker out in the paragraph's own run fails every kind but the
+/// pictured one.
+#[test]
+fn all_of_a_list_item_begins_where_its_first_line_does() {
+    let mut themes = crate::theme::Themes::builtin();
+    themes.merge_over_for_test("[themes.tick]\nlist_task_tick_glyph = \"X\"\n");
+    let mut pictured = theme();
+    pictured.list_glyphs = themes.resolve("tick").list_glyphs;
+    let long = "word ".repeat(60);
+    for (look, t) in [("a character", theme()), ("a picture", pictured)] {
+        for marker in ["-", "1.", "- [ ]", "- [x]", "1. [ ]", "1000."] {
+            let step = " ".repeat(marker.find(' ').unwrap_or(marker.len()) + 1);
+            let md = format!(
+                "{marker} {long}\n\n{step}second\n\n{step}```\n{step}code\n{step}```\n\n\
+                 {marker} next\n"
+            );
+            let d = doc::build(&md, &RenderOptions::default());
+            let laid = lay_out(&d, &ctx(), PAGE_WIDTH_PT, PAGE_HEIGHT_PT, &t);
+            assert!(laid.lines.len() > 4, "{md:?} did not wrap");
+            let edge = laid.lines[0].indent;
+            for line in &laid.lines {
+                assert_eq!(
+                    line.indent, edge,
+                    "{marker:?} as {look}: a line is off the edge"
+                );
+                for beside in &line.markers {
+                    let width = match &beside.ink {
+                        crate::export::pdf::MarkerInk::Text(layout) => {
+                            super::pango_to_pt(layout.extents().1.width())
+                        }
+                        crate::export::pdf::MarkerInk::Image(image) => image.size,
+                        crate::export::pdf::MarkerInk::TaskBox(_) => {
+                            crate::export::pdf::boxface::WIDTH_PT
+                        }
+                    };
+                    assert!(
+                        beside.x >= 0.0 && beside.x + width < edge,
+                        "{marker:?} as {look}: {} and {width} wide, with text at {edge}",
+                        beside.x
+                    );
+                }
+            }
+            let marked = laid.lines.iter().filter(|l| !l.markers.is_empty()).count();
+            assert_eq!(marked, 2, "{marker:?} as {look}: one marker an item");
+        }
+    }
+}
+
+/// One line of a layout as it is drawn: its text, its height, and each glyph with its width.
+#[cfg(feature = "gtk-integration-tests")]
+#[derive(Debug, PartialEq)]
+struct DrawnLine {
+    start: i32,
+    length: i32,
+    height: i32,
+    glyphs: Vec<(u32, i32)>,
+}
+
+#[cfg(feature = "gtk-integration-tests")]
+fn drawn_lines(layout: &gtk::pango::Layout) -> Vec<DrawnLine> {
+    layout
+        .lines_readonly()
+        .iter()
+        .map(|line| {
+            let glyphs = line
+                .runs()
+                .iter()
+                .flat_map(|run| {
+                    let glyphs = run.glyph_string();
+                    glyphs
+                        .glyph_info()
+                        .iter()
+                        .map(|g| (g.glyph(), g.geometry().width()))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            DrawnLine {
+                start: line.start_index(),
+                length: line.length(),
+                height: line.extents().1.height(),
+                glyphs,
+            }
+        })
+        .collect()
+}
+
+/// TDD 25.27: the cuts that keep a long run measurable do not show. The same glyphs stand
+/// on the same lines at the same widths, through bold, a raised run, ligatures and
+/// right-to-left text.
+#[cfg(feature = "gtk-integration-tests")]
+#[gtktest::test]
+fn the_cuts_in_a_long_paragraph_change_no_line_and_no_glyph() {
+    let layout = |cut: bool| {
+        let layout = gtk::pango::Layout::new(&ctx());
+        layout.set_width(400 * gtk::pango::SCALE);
+        layout.set_wrap(gtk::pango::WrapMode::WordChar);
+        layout.set_markup(
+            &"office fluffy <b>bold affine</b> x<span rise=\"4096\">raised words here</span> \
+              \u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e2}\u{5d5}\u{5dc}\u{5dd} \
+              \u{633}\u{644}\u{627}\u{645} plain "
+                .repeat(600),
+        );
+        let runs = |l: &gtk::pango::Layout| -> usize {
+            l.lines_readonly()
+                .iter()
+                .map(|line| line.runs().len())
+                .sum()
+        };
+        let before = runs(&layout);
+        if cut {
+            crate::renderer::itemsplit::split_layout_items(&layout);
+            assert!(runs(&layout) > before, "the layout was not cut at all");
+        }
+        layout
+    };
+    let (whole, cut) = (drawn_lines(&layout(false)), drawn_lines(&layout(true)));
+    assert!(whole.len() > 100, "the paragraph must wrap");
+    assert_eq!(whole.len(), cut.len());
+    for (n, (whole, cut)) in whole.iter().zip(&cut).enumerate() {
+        assert_eq!(whole, cut, "line {n} differs");
+    }
+}
+
+/// TDD 25.27: a line that is past what Pango can measure even so is reported, not
+/// delivered with its text off the page. An absurd heading scale is what still gets there.
+#[cfg(feature = "gtk-integration-tests")]
+#[gtktest::test]
+fn a_line_still_too_wide_to_measure_is_reported_as_text_left_out() {
+    let holds_all_text = |scale: f64| {
+        let mut theme = theme();
+        theme.typography.heading_scale[0] = scale;
+        let md = format!("# {}\n", "W".repeat(4000));
+        let doc = crate::export::doc::build(&md, &crate::export::RenderOptions::default());
+        crate::export::pdf::Paged::prepare(
+            &doc,
+            &ctx(),
+            468.0,
+            700.0,
+            std::rc::Rc::new(theme),
+            54.0,
+        )
+        .holds_all_text()
+    };
+    assert!(holds_all_text(2.0), "an ordinary heading is whole");
+    assert!(
+        !holds_all_text(60.0),
+        "the text off the page went unreported"
+    );
+}
+
+/// TDD 25.27: a very long cell's column is as wide as its text asks for, though its one
+/// unwrapped line is wider than Pango can state.
+#[cfg(feature = "gtk-integration-tests")]
+#[gtktest::test]
+fn a_huge_cell_keeps_its_columns_share() {
+    let words = "lorem ipsum ".repeat(35_000);
+    let doc = crate::export::doc::build(
+        &format!(
+            "| a | b |\n|---|---|\n| {words} | {} |\n",
+            "short ".repeat(60)
+        ),
+        &crate::export::RenderOptions::default(),
+    );
+    let t = theme();
+    let laid = lay_out(&doc, &ctx(), 468.0, 700.0, &t);
+    assert!(!laid.text_overflows);
+    let widths = laid
+        .lines
+        .iter()
+        .find_map(|line| match &line.kind {
+            crate::export::pdf::LineKind::TableRow { columns, .. } => {
+                Some(columns.iter().map(|c| c.text_width).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .expect("a table row");
+    assert!(
+        widths[0] > widths[1],
+        "the long cell got the narrow column: {widths:?}"
+    );
+}
+
+/// TDD 25.27: a cell taller than Pango can state a position in is still cut into pieces
+/// that together are as tall as all its lines.
+#[cfg(feature = "gtk-integration-tests")]
+#[gtktest::test]
+fn a_cell_taller_than_pango_can_measure_is_placed_whole() {
+    // Tall lines, so that a few thousand pass the limit: the time Pango takes over a
+    // layout grows with the square of its line count (measured, 1.57.1).
+    let mut theme = theme();
+    theme.typography.supsub_scale = 50.0;
+    let height = |rows: usize| -> f64 {
+        let doc = doc::build(
+            &format!("| a |\n|---|\n| {} |\n", vec!["^x^"; rows].join("<br>")),
+            &RenderOptions::default(),
+        );
+        let laid = lay_out(&doc, &ctx(), 4_680.0, 7_000.0, &theme);
+        laid.lines
+            .iter()
+            .filter(|line| {
+                matches!(
+                    line.kind,
+                    crate::export::pdf::LineKind::TableRow { is_head: false, .. }
+                )
+            })
+            .map(|line| line.height)
+            .sum()
+    };
+    let line = (height(200) - height(100)) / 100.0;
+    let rows = (f64::from(i32::MAX / gtk::pango::SCALE) / line) as usize + 500;
+    assert!(
+        rows < 10_000,
+        "precondition: a line is tall enough to pass the limit in few of them, not {line} pt"
+    );
+    let (tall, expected) = (height(rows), height(100) + line * (rows - 100) as f64);
+    assert!(
+        (tall - expected).abs() < line,
+        "{rows} lines take {expected} pt and were given {tall}"
+    );
+}
+
+/// A code block is laid out in pieces of a bounded number of lines, because a layout's
+/// cost grows with the square of its line count, and nothing shows where it was cut:
+/// every line is there, the gap above the block is above its first line alone, and the
+/// card runs behind them all.
+#[cfg(feature = "gtk-integration-tests")]
+#[gtktest::test]
+fn a_long_code_block_is_laid_out_in_pieces_that_do_not_show() {
+    use crate::export::pdf::{decide::CODE_PIECE_LINES, LineKind};
+    let rows: Vec<String> = (0..CODE_PIECE_LINES * 2 + 10)
+        .map(|n| match n % 5 {
+            0 => String::new(),
+            _ => format!("line {n} <x>"),
+        })
+        .collect();
+    let doc = doc::build(
+        &format!("```\n.{}\n.\n```\n", rows.join("\n")),
+        &RenderOptions::default(),
+    );
+    let mut theme = theme();
+    theme.code_block_bg = Some(gtk::gdk::RGBA::RED);
+    let laid = lay_out(&doc, &ctx(), 468.0, 700.0, &theme);
+
+    let mut drawn = Vec::new();
+    for (line, fragment) in laid.lines.iter().zip(&laid.fragments) {
+        let LineKind::Text { layout, line: at } = &line.kind else {
+            panic!("a code block is lines of text");
+        };
+        assert!(
+            layout.line_count() as usize <= CODE_PIECE_LINES,
+            "{} lines in one layout",
+            layout.line_count()
+        );
+        let (from, len) = (at.start_index() as usize, at.length() as usize);
+        assert_eq!(fragment.space_before > 0.0, drawn.is_empty());
+        assert_eq!(fragment.space_after, 0.0);
+        assert!(line.fill.is_some(), "the card is behind every line");
+        drawn.push(layout.text()[from..from + len].to_string());
+    }
+    assert_eq!(drawn.join("\n"), format!(".{}\n.", rows.join("\n")));
+}
+
+/// A code line with no direction of its own takes the direction of the lines before it,
+/// so one that follows a right-to-left line is drawn as it is in the whole block even
+/// where the block is cut to be laid out.
+#[cfg(feature = "gtk-integration-tests")]
+#[gtktest::test]
+fn a_code_line_without_a_direction_keeps_its_neighbours_where_the_block_is_cut() {
+    use crate::export::pdf::{decide::CODE_PIECE_LINES, LineKind};
+    // Where each character of the line `tail` lines from the end is drawn, and its
+    // line's direction.
+    let drawn = |before: usize, tail: usize| {
+        let mut rows = vec!["x"; before];
+        rows.extend([
+            "\u{5e9}\u{5dc}\u{5d5}\u{5dd}",
+            "1 + (23)",
+            "45, 6",
+            "y",
+            "7 - 8",
+        ]);
+        let doc = doc::build(
+            &format!("```\n{}\n```\n", rows.join("\n")),
+            &RenderOptions::default(),
+        );
+        let laid = lay_out(&doc, &ctx(), 468.0, 700.0, &theme());
+        assert_eq!(laid.lines.len(), rows.len());
+        let LineKind::Text { line, .. } = &laid.lines[rows.len() - tail].kind else {
+            panic!("a code block is lines of text");
+        };
+        let from = line.start_index();
+        let at: Vec<i32> = (0..line.length())
+            .map(|i| line.index_to_x(from + i, false))
+            .collect();
+        (line.resolved_direction(), at)
+    };
+    for tail in 1..=5 {
+        let whole = drawn(1, tail);
+        for before in CODE_PIECE_LINES - 5..=CODE_PIECE_LINES {
+            assert_eq!(
+                drawn(before, tail),
+                whole,
+                "the line {tail} from the end, after {before} lines"
+            );
+        }
     }
 }

@@ -14,6 +14,7 @@
 //! | [`decide`] | What a construct becomes: list markers, heading scale index, column count, where a paragraph splits around an image | **No** |
 //! | [`measure`] | Asking Pango how tall each construct is at the width the page offers | Yes — Pango |
 //! | [`measure::table`] | The one construct measured **twice** — unconstrained, then at the fitted grid | Yes — Pango |
+//! | [`boxface`] | The face a task's `☐` and `☑` are written in | Yes — cairo |
 //! | [`ink`] | Marks on a cairo surface | Yes — cairo |
 //! | this file | The types the halves share, and the print-operation outcome | — |
 //!
@@ -32,7 +33,8 @@
 //!
 //! # Drawing
 //!
-//! Every glyph reaches the page through `pango_cairo_show_layout_line`. **Never** a
+//! Every glyph but a task's box ([`boxface`]) reaches the page through
+//! `pango_cairo_show_layout_line`. **Never** a
 //! per-run `show_glyph_string` loop: that hands cairo positioned glyphs with no UTF-8
 //! and no clusters, which silently destroys the text layer — the page still looks
 //! right and nothing in it can be searched, selected or copied (TDD 25.18). Stated here
@@ -49,6 +51,7 @@
 //! theme's **light** resolution by default: paper has no dark mode (TDD 25.9). That is
 //! a resolution request, not a licence for a literal — there is no hex value here.
 
+mod boxface;
 mod decide;
 mod geometry;
 mod ink;
@@ -220,6 +223,20 @@ enum MarkerInk {
     Image(MarkerImage),
     /// One line, drawn on the baseline of the text it stands beside.
     Text(pango::Layout),
+    /// A task's box, on that baseline too, in a face of this sink's own.
+    TaskBox(TaskBoxInk),
+}
+
+/// A task's box as it is written on the page.
+struct TaskBoxInk {
+    /// [`boxface`]'s face, one for the whole export.
+    face: cairo::FontFace,
+    /// `☐` or `☑`.
+    character: char,
+    /// The theme's colour for it, or the ink of the text around it.
+    ink: Option<gtk::gdk::RGBA>,
+    /// How far below its line's top it stands where that line has no text of its own.
+    ascent: f64,
 }
 
 /// What a drawable line actually is.
@@ -229,8 +246,15 @@ enum MarkerInk {
 /// images made that a choice between a second magic number and a type — POLICY has an
 /// opinion about which (§ Code style, "no magic numbers").
 enum LineKind {
-    /// One line of a Pango layout.
-    Text { layout: pango::Layout, index: i32 },
+    /// One line of a Pango layout, beside the layout it needs alive to be drawn with its
+    /// text ([`TableCell::layout`]). The line and not its number: fetching one by number
+    /// walks the layout's list from the start, which is most of the time a paragraph of
+    /// tens of thousands of lines takes.
+    Text {
+        #[allow(dead_code, reason = "held to keep the lines' text alive")]
+        layout: pango::Layout,
+        line: pango::LayoutLine,
+    },
     /// A horizontal rule.
     Rule,
     /// A decoded raster, already scaled to the size it will occupy on the page.
@@ -290,17 +314,17 @@ struct LayoutSpec {
 /// One cell of a laid-out table row — or of the PIECE of one a page draws, when the row
 /// was too tall for a page and [`pdftable::split_row`] cut it.
 struct TableCell {
-    /// The whole cell's layout, which the ink pass asks for each of [`TableCell::lines`]
-    /// at draw time.
+    /// The whole cell's layout, which each of [`TableCell::lines`] needs alive when it is
+    /// drawn.
     ///
     /// **Load-bearing for the text layer, not a convenience.** A `pango::LayoutLine` held
     /// on its own does not keep its layout alive, and Pango NULLs `line->layout` when
     /// the layout is finalized. `pango_renderer_draw_layout_line` then has no text to
     /// hand cairo and draws bare glyphs: the page looks right, Linux still extracts
     /// (cairo's FreeType backend reverse-maps glyphs through the cmap, except ligatures),
-    /// and on macOS every cell character extracted as U+FFFD (TDD 25.18). Holding the
-    /// layout and an index — the shape [`LineKind::Text`] has always had — makes a line
-    /// without its layout unrepresentable here.
+    /// and on macOS every cell character extracted as U+FFFD (TDD 25.18). So a
+    /// line is only ever held beside its layout, here as in [`LineKind::Text`].
+    #[allow(dead_code, reason = "held to keep the lines' text alive")]
     layout: pango::Layout,
     /// Which column of the row's grid this cell occupies.
     column: usize,
@@ -314,8 +338,8 @@ struct TableCell {
 
 /// One line of a cell, ready for `show_layout_line`.
 struct CellInkLine {
-    /// The line's index in its cell's [`TableCell::layout`].
-    index: i32,
+    /// A line of its cell's [`TableCell::layout`].
+    line: pango::LayoutLine,
     /// Left edge of the line within the cell's text box, in points — non-zero for a
     /// centred or right-aligned column, which `show_layout_line` does not apply itself.
     x: f64,
@@ -365,9 +389,7 @@ impl Line {
     #[cfg(test)]
     fn layout_width_for_test(&self) -> Option<f64> {
         match &self.kind {
-            LineKind::Text { layout, index } => layout
-                .line_readonly(*index)
-                .map(|l| geometry::pango_to_pt(l.extents().1.width())),
+            LineKind::Text { line, .. } => Some(geometry::pango_to_pt(line.extents().1.width())),
             _ => None,
         }
     }
@@ -400,13 +422,10 @@ impl Line {
     /// reader sees: a run that resolved to a face lacking its script still extracts
     /// correctly from the text layer, so only this count says it was drawn as boxes
     /// (TDD 25.18a: an extraction result is never evidence about appearance).
-    #[cfg(test)]
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
     pub(crate) fn runs_for_test(&self) -> Vec<(String, String, usize)> {
         use gtk::pango::prelude::FontExt;
-        let LineKind::Text { layout, index } = &self.kind else {
-            return Vec::new();
-        };
-        let Some(line) = layout.line_readonly(*index) else {
+        let LineKind::Text { layout, line } = &self.kind else {
             return Vec::new();
         };
         let text = layout.text();
@@ -477,9 +496,10 @@ impl Line {
         }
 
         let kind = match &self.kind {
-            LineKind::Text { layout, index } => format!(
-                "T:{:?}:{index}:{:?}",
+            LineKind::Text { layout, line } => format!(
+                "T:{:?}:{}:{:?}",
                 layout.text(),
+                line.start_index(),
                 layout.font_description().map(|d| d.to_str().to_string())
             ),
             LineKind::Rule => "R".to_string(),
@@ -513,8 +533,10 @@ impl Line {
     /// "the marker image is built" and "the marker image is drawn" were both
     /// unassertable.
     #[cfg(test)]
-    fn has_marker_for_test(&self) -> bool {
-        !self.markers.is_empty()
+    fn has_picture_marker_for_test(&self) -> bool {
+        self.markers
+            .iter()
+            .any(|marker| matches!(marker.ink, MarkerInk::Image(_)))
     }
 }
 
@@ -526,6 +548,9 @@ pub(crate) struct Laid {
     /// drawing pass can span a horizontal rule across the column it sits in rather than
     /// guessing at a fixed length.
     pub(crate) printable_width_pt: f64,
+    /// Whether a line of text came out wider than Pango can measure
+    /// (`renderer::itemsplit`), so that part of it lies off the page.
+    pub(crate) text_overflows: bool,
 }
 
 /// Proof that one page reached the surface.
@@ -653,6 +678,12 @@ impl Paged {
         }
     }
 
+    /// Whether every line fits the page. `false` where a line is past the width Pango can
+    /// measure: text of it then lies off the page, and the file must not be delivered.
+    pub(crate) fn holds_all_text(&self) -> bool {
+        !self.laid.text_overflows
+    }
+
     /// How many pages this document occupies. Always at least one.
     pub(crate) fn page_count(&self) -> usize {
         self.pages.len()
@@ -708,14 +739,18 @@ pub(crate) enum Outcome {
 /// its own render loop without cancelling gets `Ok(Apply)` for a run that drew two of
 /// five pages. So the page count is checked too, from the application's own tally —
 /// and a cancel is a *clean* outcome that discards without reporting a failure, since
-/// the reader asked for it.
+/// the reader asked for it. A run that drew every page of a layout whose text runs off
+/// them ([`Paged::holds_all_text`]) is incomplete in the same way, and as invisibly.
 pub(crate) fn finish(
     result: Result<PrintOperationResult, gtk::glib::Error>,
     drawn: usize,
     expected: usize,
+    holds_all_text: bool,
 ) -> Outcome {
     match result {
-        Ok(PrintOperationResult::Apply) if drawn == expected && expected > 0 => Outcome::Promote,
+        Ok(PrintOperationResult::Apply) if drawn == expected && expected > 0 && holds_all_text => {
+            Outcome::Promote
+        }
         // Applied but short: a silently-incomplete run. Discarded and reported,
         // because a partial PDF is structurally valid and a reader cannot tell.
         Ok(PrintOperationResult::Apply) => Outcome::Discard { report_error: true },
@@ -734,7 +769,7 @@ mod promote_gate_tests {
     #[test]
     fn a_complete_run_promotes() {
         assert_eq!(
-            finish(Ok(PrintOperationResult::Apply), 5, 5),
+            finish(Ok(PrintOperationResult::Apply), 5, 5, true),
             Outcome::Promote
         );
     }
@@ -745,7 +780,16 @@ mod promote_gate_tests {
         // pages and reported success. The partial it leaves is a structurally valid,
         // cleanly-extracting PDF, so nothing downstream could tell.
         assert_eq!(
-            finish(Ok(PrintOperationResult::Apply), 2, 5),
+            finish(Ok(PrintOperationResult::Apply), 2, 5, true),
+            Outcome::Discard { report_error: true }
+        );
+    }
+
+    /// TDD 25.27: every page drawn, and text off the edge of one of them.
+    #[test]
+    fn a_layout_with_text_off_the_page_is_discarded_and_reported() {
+        assert_eq!(
+            finish(Ok(PrintOperationResult::Apply), 5, 5, false),
             Outcome::Discard { report_error: true }
         );
     }
@@ -755,7 +799,7 @@ mod promote_gate_tests {
         // The reader asked for it, so it is not an error — but the destination is
         // still left byte-identical, which is the point of staging (TDD 25.21).
         assert_eq!(
-            finish(Ok(PrintOperationResult::Cancel), 2, 5),
+            finish(Ok(PrintOperationResult::Cancel), 2, 5, true),
             Outcome::Discard {
                 report_error: false
             }
@@ -766,7 +810,7 @@ mod promote_gate_tests {
     fn an_error_return_never_promotes() {
         let err = gtk::glib::Error::new(gtk::glib::FileError::Io, "no");
         assert_eq!(
-            finish(Err(err), 5, 5),
+            finish(Err(err), 5, 5, true),
             Outcome::Discard { report_error: true }
         );
     }
@@ -776,7 +820,7 @@ mod promote_gate_tests {
         // Zero drawn and zero expected must not satisfy `drawn == expected`; an empty
         // file is not a successful export.
         assert_eq!(
-            finish(Ok(PrintOperationResult::Apply), 0, 0),
+            finish(Ok(PrintOperationResult::Apply), 0, 0, true),
             Outcome::Discard { report_error: true }
         );
     }

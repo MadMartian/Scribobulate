@@ -5,17 +5,17 @@
 | 1 | Opening & displaying documents | 1.1 – 1.12 |
 | 2 | Rendering fidelity | 2.1 – 2.27 |
 | 3 | Live reload (external edits) | 3.1 – 3.6 |
-| 4 | Editing & saving | 4.1 – 4.14 |
-| 5 | Reconciliation (conflict handling) | 5.1 – 5.4 |
+| 4 | Editing & saving | 4.1 – 4.15 |
+| 5 | Reconciliation (conflict handling) | 5.1 – 5.8 |
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
-| 7 | Window & layout | 7.0b – 7.30 |
-| 8 | Single-instance lifecycle | 8.1 – 8.8 |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.46 |
+| 7 | Window & layout | 7.0b – 7.34 |
+| 8 | Single-instance lifecycle | 8.1 – 8.20a |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.48 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
 | 11 | Find & replace | 11.1 – 11.25 |
 | 12 | Document outline | 12.1 – 12.29 |
 | 13 | Preview zoom | 13.1 – 13.12 |
-| 14 | Show Unsafe Images | 14.1 – 14.10 |
+| 14 | Show Unsafe Images | 14.1 – 14.11 |
 | 15 | Tabbed documents | 15.1 – 15.23 |
 | 16 | Keyboard-shortcuts help & status surfaces | 16.1 – 16.19 |
 | 17 | Annotation & review (CriticMarkup) | 17.1 – 17.83 |
@@ -23,7 +23,7 @@
 | 19 | Local document-link navigation | 19.1 – 19.13 |
 | 20 | Annotations viewer | 20.1 – 20.25 |
 | 21 | Crash forensics | 21.1 – 21.12 |
-| 22 | Crash recovery (swap files) | 22.1 – 22.18 |
+| 22 | Crash recovery (swap files) | 22.1 – 22.20 |
 | 23 | Back / Forward navigation history | 23.1 – 23.16 |
 | 24 | Renaming an open document | 24.1 – 24.14 |
 | 25 | Exporting a document | 25.1 – 25.26 |
@@ -198,8 +198,13 @@
 - **Given** the preview, under any GTK, with or without a screen reader (Orca/AT-SPI) reading it
 - **When** AT-SPI requests the text-run attributes of the preview view or a run under the inline-code tag
 - **Then** the app does **not** abort: no tag in the preview's table and not the view itself carries `WordChar` below GTK **4.7**, because GTK 4.6's AT-SPI path (`gtkatspitextbuffer.c`) casts the raw `GtkWrapMode` to `PangoWrapMode` untranslated and `WordChar`(3) is out of range → `pango_wrap_mode_to_string`'s `g_assert_not_reached()` (GTK4Rs/AP-136; the translation first appears in 4.7.0). On GTK **4.7 and later** the preview view and the CodeInline tag wrap at words and break within a word only when it cannot fit (`WordChar`)
-- **And** below 4.7 the view and the inline-code tag wrap at **words** (`Word`), never at characters, so prose breaks at the spaces between words. GTK takes one wrap mode per paragraph, from its first visible segment, so a paragraph holding a run with no Unicode line-break opportunity (as Pango reports them; a slash or hyphen is one, an underscore is not) longer than a limit derived from the narrowest preview pane (the 360 px window floor less the paragraph's margins, over the em at the render's zoom, times a heading's scale) carries the `wrap-char` tag over its first character and wraps by character. **The trade-off, stated plainly: only a paragraph that holds such a run breaks mid-word on GTK below 4.7.** Code blocks keep character wrapping; from 4.7 no paragraph carries `wrap-char`. A re-render, and a disclosure splice, decide each paragraph again, so a paragraph that gains or loses a long run changes mode
-- **And** no paragraph is over-wide in a pane at the window floor — never plain `Word` for a paragraph holding a long unbreakable token — preserving the no-horizontal-overflow invariant §2.2 / GTK4Rs/AP-22 depends on. A pane narrower than the floor (the outline open at the floor, a dragged split) can still be outrun by a run just under the limit; that is accepted, since a limit sized for it would switch nearly every paragraph (regression tests in `preview::render`, `preview::wrapchar_tests` and the splice tag tests)
+- **And** below 4.7 the view and the inline-code tag wrap at **words** (`Word`), and which paragraphs may break inside a word is 2.2·wrap's rule. Code blocks keep character wrapping
+
+### 2.2·wrap A word breaks only where it cannot fit
+- **Given** a heading, paragraph, list item or quote in the preview, in any theme, the reader's own included, at any zoom
+- **When** the pane is given a width, by opening, resizing or a sidebar
+- **Then** every line ends between words if the paragraph's longest word fits the pane; if that word does not fit, the paragraph breaks inside words and stays inside the pane
+- *(On GTK below 4.7 such a paragraph breaks its other words too, because GTK takes one wrap mode per paragraph; from 4.7 only the word that cannot fit is broken. "Word" is text with no Unicode line-break opportunity inside it: a slash or hyphen is one, an underscore is not. On GTK below 4.7 a paragraph is judged by its text's own measured width, rounded up by a few pixels, so a word within a few pixels of the pane's width may break. A pane narrower than the 360 px window floor, as with the outline open at the floor, can still be outrun by a word too short to have been measured. Tests: `preview::wrapchar_tests`, `preview::render`, the splice tag tests.)*
 
 ### 2.2a Table header row is visually distinguished
 - **Given** a GFM table (the header row is the row above the `---` delimiter row)
@@ -318,7 +323,7 @@
 - **When** it is rendered
 - **Then** each item shows a checkbox reflecting its checked state, drawn in the left gutter, and the checkbox is the item's **sole** marker — no bullet or number is drawn before it (the renderer skips the list marker for a task item), at every nesting depth
 - **And** clicking anywhere on the drawn checkbox — including its left edge — toggles the source `[ ]`↔`[x]`: the tab goes dirty, one Ctrl+Z reverts the toggle, and the preview re-renders (the checkbox is interactive, not an inert widget), in preview-only and split modes alike
-- **And** copy is unaffected: selecting a task item reconstructs its `- [ ]` / `- [x]` source
+- **And** copy is unaffected: a selection that takes in a task item's marker reconstructs its `- [ ]` / `- [x]` source, box included, in a tight list and a loose one alike
 
 ### 2.4a List content margin and inter-item spacing (drawn gutter)
 - **Given** a bulleted, ordered, **or** task list whose items span more than one visual line — a long item that soft-wraps, or an item written across several source lines — at any nesting depth
@@ -327,7 +332,8 @@
 - **And** a **loose** item — paragraphs separated by a blank line — renders its later paragraphs at that same content margin too, not outdented (fixed by the uniform margin; the former per-line-style-cache outdent is gone)
 - **And** a gap separates adjacent items (spacing appears **between** items, not within an item — the item's first line opens the gap above, whatever the item before it ends with, a closed disclosure included), applied identically to bulleted, ordered, and task lists
 - **And** an item inside a **container** — a blockquote, or an enclosing list item — indents relative to *that container's* content margin, **marker included**: a quoted list sits wholly inside the quote, the innermost one where quotes nest (never crossing to or left of the quote's accent bar, and never lopsided — indented on one side only), and each nesting level steps in by exactly one level's worth from the level above it, no more (POLICY Document Rendering CAM row 2; GTK4Rs/AP-96)
-- **And** the **marker itself** (bullet dot, ordered number, or task checkbox) stays **top-aligned on the item's first visual line** — level with the first line of the item's text — no matter how many lines the item wraps to, and never drifts toward the vertical middle of a multi-line item; a single-line item is unaffected (the gutter clamps the item's whole-logical-line height, which spans every soft-wrapped display row, down to its first display row before centering the marker — GTK4Rs/AP-145)
+- **And** the **marker itself** (bullet dot, ordered number, or task checkbox) stays **top-aligned on the item's first visual line** — level with the first line of the item's text — no matter how many lines the item wraps to, and never drifts toward the vertical middle of a multi-line item; a single-line item is unaffected (GTK4Rs/AP-145)
+- **And** whatever script, font or size that first line is written in, a number stands on its baseline and a bullet or a task box is level with a capital letter on it
 
 ### 2.4b Empty list items draw no marker
 - **Given** a list item with **no content** after its marker — an empty bullet (`- `), an empty number (`1. `), or an empty task (`- [ ]` on its own line)
@@ -357,6 +363,7 @@
 - **When** it is rendered or exported
 - **Then** the item's bullet, number or task box stands level with the first line of that content, never alone on a line above it; an item that begins with a list shows both markers on that line
 - **And** beside a heading it stands on the heading's baseline
+- **And** on a collapsible section's line the marker, the arrow and the caption are level with one another, whatever the theme draws the arrow as and at every zoom, and in a section outside a list the arrow and the caption are; a press anywhere on the arrow folds or unfolds the section
 - **And** two such items in a row keep the space between items clear, so two quotes that begin two items are two quotes and not one
 - **And** a heading that begins an item is exported to PDF as a heading, and a picture as the picture
 
@@ -606,6 +613,24 @@
 - **Then** the controls in that tree name the document the new maps were built from, and act on the click that follows
 - **Rationale** the widget tree and the maps are two halves of one render. A path that refreshes one and not the other leaves controls addressing a document that no longer exists, which is the same defect as 2.26m by a shorter route
 
+### 2.26p A reload keeps the sections the reader opened and closed
+- **Given** a document shown with sections the reader has opened or closed
+- **When** the document is reloaded, on its own or by command, whether or not its file changed
+- **Then** every section that can still be recognised is open or closed as the reader left it, and any other is as the document states it (`<details open>` open, plain `<details>` closed)
+- **Rationale** the reader did not make the change and may not have seen it, so losing their place in the document's sections would be unexplained; typing is their own act and has its own rule (2.26l). A section is recognised by its title and the titles around it, or, where its title changed in place, by its unchanged content. Where two sections could each be the one, neither is taken: opening the wrong section is worse than closing the right one
+
+### 2.26q A task that begins with a disclosure shows one
+- **Given** a task, in a bulleted or a numbered list, at any depth or in a quote, whose content begins with a `<details>` tag
+- **When** it is rendered or exported
+- **Then** it reads as a bullet that begins with one does: its box, then the arrow and the caption on the same line, then the body, which folds; and ticking the box still changes that task alone
+- **And** a body written with no blank line before it is read as Markdown there, as GitHub reads it
+- **And** a tag that comes after other text on the task's line begins no section, as in a bullet or a paragraph
+
+### 2.26r Ticking a box leaves every disclosure as the reader set it
+- **Given** a document in Preview or Split with disclosures the reader has opened or closed
+- **When** the reader ticks or unticks any task's box, one inside an open disclosure included
+- **Then** every disclosure stays open or closed as the reader left it
+
 ### 2.27 A document's front matter reads as metadata, not as content
 - **Given** a document that opens with a front-matter block — YAML between `---` fences, or TOML between `+++` fences
 - **When** it is displayed in the preview
@@ -795,6 +820,40 @@
 - **And** a reload the reader did not ask for (3.1) leaves the keyboard where it was: in the page when the page had it, elsewhere when it was elsewhere
 - **And** after either, Page Down pages the pane that has the keyboard, the preview of a split included
 
+### 3.2c A reload keeps each pane of Side by Side where it was
+- **Given** Side by Side, with the two panes at different places because one is scrolled as far as it goes, or with a line partly above an editor's top edge in Side by Side or Edit
+- **When** the document reloads, whether the reader asked for it or not
+- **Then** each pane shows what it showed before, within a line, and the text at the top of the editor does not shift
+- **And** when the file is now shorter than a pane's place, that pane shows the end of the document
+- **And** the next scroll in either pane, during the reload or after it, brings the other along
+
+### 3.2d A reload in Preview leaves the page where it was
+- **Given** a document in Preview, scrolled anywhere: with a row partly out of view at the top, inside a long paragraph, at the top or at the end
+- **When** it reloads, whether the reader asked for it or not, once or many times
+- **Then** the text at the top of the page has not moved, unless the change is above it or in that paragraph
+
+### 3.2f Nothing else flashes up during a reload
+- **Given** a document open in Preview or Side by Side, long and scrolled partway down, or short enough to fit its pane
+- **When** the document reloads, whether the reader asked for it or not
+- **Then** no other part of the document is shown on the way, not even for a moment
+- **And** a page that fits is shown whole, never just its last lines with the rest blank
+
+### 3.2e The reader's own scroll around a reload is kept
+- **Given** a long document in Edit, Preview or Side by Side, scrolled to some place, which reloads because its file changed, once or several times in quick succession
+- **When** the reader turns the wheel or presses Page Down, Page Up or an arrow key, before, during or after the reload
+- **Then** the page ends at the place they were at, moved on by their scroll: the reload neither undoes the scroll nor loses the place
+- **And** the caret is where the same keys would have put it without the reload, or at most one row of text from there
+
+### 3.2g The reader's own scroll of the preview after an edit is kept
+- **Given** a long document in Side by Side, scrolled to some place
+- **When** the reader edits the text, and scrolls the preview by wheel or by key straight after
+- **Then** the preview goes on from the place it showed, by as far as they scrolled
+
+### 3.2h A reload does not take up an old jump again
+- **Given** a document in Preview after a jump to a place that cannot reach the top of the page, because the document ends too soon below it (e.g. the last heading, in a document that fits its pane)
+- **When** another process adds text at its end, once or many times
+- **Then** the page stays where the jump left it
+
 ### 3.3 Rapid successive external edits
 - **Given** an external agent writes the file many times in quick succession
 - **When** the changes arrive
@@ -855,6 +914,7 @@
 - **When** the document contains headings, emphasis, code, and links
 - **Then** the source text is syntax-highlighted as Markdown
 - **And** a link or image is highlighted as exactly itself: text before it on the same line — a task checkbox and its caption, or another bracketed word — is never highlighted as part of the link's text or the image's description
+- **And** underscores inside a word, as in `my_long_name`, are plain text and never highlighted as emphasis, so a long paragraph of such names opens about as fast as the same paragraph without underscores
 
 ### 4.3 Saving to disk
 - **Given** unsaved edits in the editor
@@ -877,6 +937,11 @@
 - **When** the user switches to a different tab before the write completes
 - **Then** the written file, the cleared unsaved-changes state, and the retired recovery data all belong to the document Save was invoked for — not to whichever document is on screen when the write finishes
 - **And** the same holds for a Save As, and for an "Overwrite" confirmation answered after switching tabs
+
+### 4.11a A save finishes in the window its document is in
+- **Given** a save, or a Save As, that has not finished being written
+- **When** the user moves the document's tab to another window before it finishes
+- **Then** that window stops showing the document as unsaved once the write lands
 
 ### 4.4 Unsaved-changes indicator
 - **Given** the user has made edits not yet written to disk
@@ -909,6 +974,11 @@
 - **When** the user invokes Save As and picks a different file
 - **Then** the content is written there and the window switches to backing the new file — the live-reload watcher now monitors the new file and no longer reacts to changes on the previous one
 
+### 4.7a A Save As that fails changes nothing about the document
+- **Given** a document that has a file, with or without unsaved changes
+- **When** Save As cannot write the place the user chose
+- **Then** the failure is reported, and the document still belongs to the file it had, with its changes still unsaved
+
 ### 4.8 Save stays available in preview-only mode when there are unsaved changes
 - **Given** the window is in preview-only mode and the document has unsaved changes
 - **When** the user looks at the Save command (menu bar / toolbar) and invokes it
@@ -937,12 +1007,24 @@
 - **And** a write started for one tab always lands on that tab even if the user switches tabs mid-batch (4.11), and a cancelled Save As / overwrite for one tab does not prevent the rest of the batch from continuing
 - **And** when the batch finishes, the tab the user had focused when they invoked Save All is active again
 
+### 4.12a Save All does not write a document that was closed while it ran
+- **Given** Save All is waiting for a file chooser or a slow write
+- **When** the user closes another of its documents and discards the changes
+- **Then** those changes are not written to the document's file
+
 ---
 
 ### 4.14 The editor keeps its scrollbar while you edit
 - **Given** the editor pane holding a document longer than the pane, in any view mode
 - **When** the reader edits it in a way that changes its length or scrolls it, such as pressing Enter to add a line
 - **Then** the editor's scrollbar is still drawn whenever it would be drawn for an unedited document — on hover and while scrolling — without needing the window or the splitter to be resized to bring it back
+
+### 4.15 The editor draws every script the preview draws
+- **Given** a document with Latin, Japanese and Korean text, on a host with a face installed for each
+- **When** it is shown in the editor, under any reading theme
+- **Then** no character draws as a missing-glyph box
+- **And** Latin and Japanese keep the faces, widths and line height the platform's `monospace` gives them
+- **And** where the platform already falls back over every installed face, the editor's font is left as GTK sets it
 
 ## 5. Reconciliation (conflict handling)
 
@@ -986,6 +1068,12 @@
 - **When** that check comes back carrying the bytes from *before* that write
 - **Then** the file is read again rather than judged against a baseline the read predates — the user is never asked whether to overwrite changes that are their own
 - **And** the re-read is bounded, and a genuine external change found by it still raises the 5.2 warning: nothing is ever written on the assumption that a mismatch must have been self-inflicted
+
+### 5.8 The question before a reload reloads the document it asks about
+- **Given** the question whether to discard a document's unsaved changes and reload it is open
+- **When** another tab comes to the front, such as for a file opened from outside, and the user then chooses Reload
+- **Then** the document the question asked about is reloaded and shown, and the other keeps its unsaved changes
+- **And** the question names the document it asks about, a very long name cut short as in 7.4c
 
 ## 6. Resource footprint (viability gate)
 
@@ -1185,6 +1273,29 @@
 - **When** the user closes that window (or quits the application)
 - **Then** they are prompted once per dirty tab, sequentially — switching to that tab so the prompt is visibly about it — and choosing Cancel at any point aborts the whole close, leaving every tab exactly as it was
 
+### 7.4a Choosing Save while closing a tab saves that tab's document
+- **Given** an action to save the unsaved changes of a tab that is closing, while another tab is in front
+- **When** the user chooses Save
+- **Then** the closing tab's changes are saved, and then it closes
+- **And** no other document is written, and the tab in front keeps its own unsaved changes until such time as an action to save that tab is invoked
+- **And** if the save fails or is cancelled, the closing tab stays open with its changes
+
+### 7.4b Text typed while a close is saving is asked about
+- **Given** the user chose Save when asked about a closing document, and the Save As chooser is still open or the file is still being written
+- **When** they type in any document that is closing
+- **Then** that text is asked about before its tab or window closes
+
+### 7.4c The question on closing names the document it asks about
+- **Given** a document with unsaved changes, in front or not
+- **When** closing its tab, the other tabs, its window or the application asks about those changes
+- **Then** the question names the document as its tab does, "Untitled" included
+- **And** a very long name is cut short, so the question's buttons stay on the screen
+
+### 7.4d A second quit while the first is still asking changes nothing
+- **Given** the user has quit with two or more windows open, chose Save for an untitled document, and the Save As chooser is still open
+- **When** they quit again, and then finish the chooser
+- **Then** no second question opens, and the next start brings back every window that was open at the first quit
+
 ### 7.5 Reading position survives a mode switch; split panes are line-accurately synced
 - **Given** the user has scrolled partway through a document in one view mode
 - **When** they switch to another mode (preview, edit, or side-by-side)
@@ -1194,9 +1305,19 @@
 - **And given** side-by-side split with a document of uneven block heights (headings/code/tables mixed with prose)
 - **When** the user scrolls either pane
 - **Then** the other follows so the **same document position** stays aligned across both panes (the heading/line at the top of one is at the top of the other) — **line-accurate**, not merely the same 0–1 fraction, which drifts when a source line renders taller than the next; typing (which re-renders the preview) neither breaks the alignment nor blanks the preview
+- **And given** any edit made there, with the caret on screen or scrolled out of view
+- **When** the preview has re-rendered
+- **Then** it shows the place the editor shows, and stays there; it never comes to rest at the end of the document
+- **And** no other part of the document is seen in it on the way, not even for one frame
 - **And** in edit/split the outline highlights the heading at the **caret** (the working position), tracked live as the caret moves
 - **And given** a mode switch or an explicit Reload rebuilds the preview
 - **Then** the rebuilt preview is never scrolled sideways — its content starts at the pane's left padding with no horizontal scrollbar, on every rebuild and not merely on most of them
+- **And given** the editor is scrolled so that its top line is partly out of view
+- **When** the user changes the view mode, or picks another theme from another tab, and is shown the editor again without having scrolled in between
+- **Then** its text has not moved, unless the pane's new width wraps the paragraph at the top differently; that paragraph's text then stays at the top
+- **And given** a long document whose editor is still being laid out after a mode switch
+- **When** the user scrolls the editor by any means
+- **Then** they stay where they scrolled to, and the next mode switch keeps that place
 
 ### 7.6 A tab dragged into another window moves there
 - **Given** two Scribobulate windows are open
@@ -1280,6 +1401,31 @@
 - **When** the window is resized horizontally — narrower or wider, including a **repeated incremental drag** of the frame edge (not just a single step)
 - **Then** the preview keeps the same reading line at the top of the viewport: the re-wrapped text does not drift upward toward the start of the document, not even cumulatively across the many resize steps of a drag (parity with §3.2 reload and §13.7 zoom — the reading position is preserved across every re-layout, rebuild *or* re-wrap)
 - **And** this holds when an external reload arrives *during* the resize — the reload re-anchors to the same tracked reading line rather than to a transiently clamped near-top position
+
+### 7.15a A new layout of the same text leaves each pane on the text it was showing
+- **Given** Side by Side with its panes at the same place or at different ones, or Edit or Preview alone, scrolled anywhere in a document, its end included
+- **When** the text is laid out anew: a zoom, a theme change, a resize of the window, a drag of the divider, the sidebar shown or hidden
+- **Then** each pane shows at its top the text it showed there before, within a line, or is scrolled as far as it goes when the document now ends sooner
+- **And** undoing the change, however often the two are repeated, brings back the same text
+- **And** the reader's next scroll, or a command that goes somewhere, is not undone by it, and in Side by Side brings the other pane along
+
+### 7.15b The preview scrolls no further than its text
+- **Given** a document in Preview that is longer than the pane
+- **When** the reader scrolls it to its end, straight after opening it or while the pane changes height
+- **Then** the last line stands as far above the bottom edge as it always does, with no more empty space below it, and a reload does not change that
+
+### 7.15c Typing brings the caret into view, however soon after a new layout
+- **Given** a long document in Edit or Side by Side, scrolled until the caret is out of view
+- **When** the text is laid out anew, by any change 7.15a names or a change of view that leaves the editor shown, and the user types at once
+- **Then** the editor scrolls so that the caret is in view, as it does when they type later, without another key being needed
+- **And** if the user scrolls away after typing, the editor stays where they scrolled it
+- **And** Page Down and Page Up in a layout at rest move the page by a whole page, wherever on it the caret is, and so does the first press after Ctrl+Home or Ctrl+End
+
+### 7.15d A page at its top keeps the space above its first line
+- **Given** a document in Preview or Side by Side, with its page at the very top or so little scrolled that part of the empty space above the first line still shows
+- **When** the text is laid out anew by any change 7.15a names, the document reloads, or the user changes between Preview and Side by Side
+- **Then** the page stands where it stood: that space is neither scrolled away nor brought back, and only grows and shrinks with the zoom
+- **And** in Side by Side, scrolling the editor back to its very top brings the page to its very top
 
 ### 7.16 Dragging a tab onto the desktop opens a new window (macOS)
 - **Given** a macOS desktop
@@ -1379,6 +1525,13 @@
 - **And when** the user reloads the document explicitly in a split
 - **Then** the keyboard stays with the pane last worked in, the editor or the preview
 
+### 7.34 Typing after leaving Preview goes in where the reader is
+- **Given** a document scrolled in Preview, and nothing selected in the editor
+- **When** the user changes to Edit or Side by Side, and the editor's caret would be out of view there
+- **Then** the caret is on the line put at the top of the editor, so typing and Page Down act on what is shown
+- **And** a caret that is in view does not move, nor does any caret when the user came from the editor and did not scroll in Preview
+- **And** that line stays at the top of the editor however soon after the change the user types
+
 ## 8. Single-instance lifecycle
 
 > One process, many windows. Launching the app repeatedly must not spawn
@@ -1413,10 +1566,15 @@
 - **And** the comparison is the same one that decides whether a file is already open, so two spellings are one file here exactly as they are there
 - **Rationale:** deduplicating against already-open tabs answers a different question and leaves this one open. Two tabs on one document each carry their own baseline, file monitor and swap file, so saving in one raises an external-change decision in the other
 
+### 8.2c Following a slow link twice opens its document once
+- **Given** a link to a document that is not open, whose file is slow to read
+- **When** the user follows the link again before the document appears
+- **Then** the document opens in one tab, which is shown
+
 ### 8.3 Independent window lifecycle
 - **Given** multiple document windows are open in the one process
 - **When** the user closes one window
-- **Then** the remaining windows stay open and the process keeps running; closing the last window exits the process
+- **Then** the remaining windows stay open and the process keeps running; closing the last window exits the process at once, however long it has been open and whichever way the window was closed, Quit included
 
 ### 8.4 Footprint does not scale per process
 - **Given** several documents opened as several windows in the single process
@@ -1427,6 +1585,11 @@
 - **Given** the application is already running
 - **When** it is launched again with `--new-instance` (or `-n`)
 - **Then** a brand-new, independent process starts (it does not activate or hand its arguments to the running instance), so a development build can run alongside the everyday one; any file path given still opens in the new process
+- **And** it leaves the saved windows to the copy that was already running, however long either runs: started without a file it opens an empty window, it brings back none of that copy's windows or unsaved work, and its own windows do not come back later
+- **And given** a separate copy started while no other was running, so that it brought the saved windows back itself
+- **When** the everyday copy is started beside it, with or without a file
+- **Then** the everyday copy brings the saved windows back too, and from then on only its windows are remembered, whichever copy ends first and however it ends
+- **And** unsaved work in either copy is never lost: after a crash of either or both, it comes back at the next start with no other copy running, each edit once
 
 ### 8.7 A force-killed instance never wedges the next launch
 - **Given** the application was terminated without running its shutdown path — force-quit, `kill -9`, or a crash — so any rendezvous state it left behind (a lock, a socket, a registration) was never cleaned up
@@ -1434,6 +1597,10 @@
 - **Then** it starts normally and becomes the new primary, taking over and discarding the abandoned state rather than refusing to launch, hanging, or silently starting a second process that later rubrics in this section would then fail on
 - **And given** the running instance holds the primary role but is not yet, or no longer, able to answer a handoff (mid-startup, or shutting down)
 - **Then** a launch that cannot complete the handoff still opens the user's document — an independent process is the correct fallback, because failing to open a file is a worse outcome than a duplicate one
+- **And given** the running instance is frozen
+- **When** a file is opened with a second launch
+- **Then** the file opens in a process of its own once the running instance has not answered for about 25 seconds, and that process neither restores nor saves over the windows of the frozen instance, which works as before if it runs again and does not open the file a second time
+- **And** an instance that is only shutting down is never taken for a frozen one: a launch made meanwhile takes its place: without a file it brings the saved windows back, with one it opens that file, once; no launch is reported as handed over unless the running instance took it
 - *(This rubric exists because a hand-rolled rendezvous can strand state in a way GIO's D-Bus registration cannot: a bus name vanishes with its process, whereas a lock file and socket outlive theirs. It is numbered 8.7 rather than 8.6 because `tests/MANUAL-TEST.md` already uses 8.6 for the per-window memory-reclamation gate.)*
 
 ---
@@ -1510,6 +1677,16 @@
 - **Given** Scribobulate is the application in front, and idle
 - **When** another program or a script asks the system to open a document in it
 - **Then** the document appears without waiting for any input, focus change or timer
+
+### 8.20 A file opened while the application is quitting stays open
+- **Given** the user has quit, and a question about unsaved changes is still open
+- **When** another launch opens a file in a new window, and the user then answers every question with Save or Discard
+- **Then** that window stays open, and the next start brings back the windows open when that copy ends
+
+### 8.20a Quitting again does not lose a window opened since
+- **Given** the user has quit, a question about unsaved changes or its Save As chooser is still open, and another launch has opened a file in a new window
+- **When** the user quits again before answering
+- **Then** the second quit does nothing: the new window stays open, as in 8.20, and closes at a quit made after the first has finished
 
 ## 9. Menu bar, toolbar, and actions
 
@@ -1947,6 +2124,17 @@
 - **Given** a tooltip is showing
 - **When** the reader presses on it
 - **Then** the press acts on what the tooltip covers and the application carries on
+
+### 9.47 An insert form writes to the document it was opened over
+- **Given** the form of Insert Link, Insert Image, Insert Table or Go To Line is open
+- **When** another tab comes to the front, such as for a file opened from outside, and the user then confirms the form
+- **Then** it acts on the document it was opened over, and that document is shown
+
+### 9.48 An insert form keeps its place when its document is reloaded
+- **Given** the form of Insert Link, Insert Image or Insert Table is open over a document without unsaved changes
+- **When** the document reloads because another process changed it, and the user then confirms the form
+- **Then** the text goes where the selection or caret was in the text around it, wherever that text is now
+- **And** if that text is gone, it goes in at the caret, and nothing in the document is replaced
 
 ## 10. Markdown formatting commands
 
@@ -2651,6 +2839,11 @@
 - **Then** the viewport stays approximately at the same relative position in the document rather than jumping to the top
 - **And** this holds for **repeated, rapid** zoom steps (and a zoom taken immediately after a scroll), not only a single well-spaced step — successive zooms do not accumulate an upward drift toward the top
 
+### 13.7a Nothing else flashes up during a zoom or a theme change
+- **Given** a document in Preview or Side by Side, scrolled partway down
+- **When** the user changes the zoom level or the theme
+- **Then** the page changes where it stands: no other part of the document is shown on the way, not even for a moment
+
 ### 13.8 Zoom is isolated per window (multi-window)
 - **Given** two or more windows are open in the same process, each showing a preview
 - **When** the user zooms one window (or opens a new window)
@@ -2745,6 +2938,11 @@
 - **Given** the application is in split (side-by-side) mode and the user has typed a new unsafe image into the editor
 - **When** the "Show Unsafe Images" toggle is changed
 - **Then** the preview re-renders from the **current editor buffer contents**, not from any stored snapshot — the newly-typed image either loads or shows a placeholder depending on the new toggle state
+
+### 14.11 A document that is slow to open takes the unsafe-images setting of the one it was opened from
+- **Given** a document opened by a link or by File ▸ Open, whose file is slow to read
+- **When** the user switches to another tab before it opens
+- **Then** it opens with the unsafe-images setting of the document it was opened from, not of the one now in front
 
 ---
 
@@ -2855,6 +3053,11 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 - **Given** a desktop other than X11 (macOS, Windows, Wayland), or a session saved on one and restored on another
 - **When** the session is saved and restored
 - **Then** size, maximized and full screen are restored as on X11; the window otherwise opens where the desktop places new windows, the X11-only parts of a saved place are ignored without error, and every other part of the restore (15.10) is unaffected
+
+### 15.10g A document first saved while quitting comes back with its file
+- **Given** an untitled document with text, and the user quits
+- **When** they choose Save and give it a name
+- **Then** the next start opens that file in the tab's place, not a blank tab
 
 ### 15.11 Closing a window with several dirty tabs prompts sequentially
 - **Given** a window with three tabs, two of them dirty
@@ -4038,6 +4241,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **When** it is rendered, and separately exported to HTML and PDF
 - **Then** the preview draws its usual task box for both states, in the task marker's ink and with its hover border, and the checked box holds the glyph in place of the checkmark, centred on the glyph's ink and scaled to fit the box at every zoom
 - **And** the HTML export draws both boxes itself instead of an `<input type="checkbox">`, with the glyph HTML-escaped inside the checked one, and the PDF export draws both boxes as pictures in the gutter instead of the `☐`/`☑` characters
+- **And** in the HTML export a ticked box and an empty one stand at one height beside their text, whatever the glyph
 - **And** a task state whose own `list_task_glyph`/`list_task_checked_glyph` or sprite is stated keeps replacing that state's box outright; the tick applies only inside a drawn box
 - **And** a glyph with no ink (a space) falls back to the default checkmark, so the checked state is never an empty box
 - **And** omitted, every surface draws exactly what it drew before (TDD 18.2)
@@ -4404,6 +4608,11 @@ buffer holds the only copy.
 - **Then** the recovery data for that document is gone immediately, so a later launch never resurrects work the user explicitly threw away
 - **And** because every dirty tab leaves by this route or by being saved, a cleanly quit session leaves nothing to recover at all
 
+### 22.2a A close that is called off protects the discarded tab again
+- **Given** a window with two unsaved documents, both snapshotted, being closed
+- **When** the user chooses Discard for one and then Cancel for the other
+- **Then** both documents are still open and unsaved, and both come back after a crash, with no further typing needed
+
 ### 22.3 Saving removes the document's recovery data
 - **Given** a dirty document that has been snapshotted
 - **When** the user saves it, including under a new name
@@ -4418,6 +4627,12 @@ buffer holds the only copy.
 - **Given** an untitled buffer with typed content and no file path
 - **When** the application dies uncleanly and restarts
 - **Then** its content returns in a tab identified as a recovered untitled document, carrying no path — so a later save cannot silently write it somewhere
+
+### 22.5a A recovered document takes the place of the blank tab the start opened
+- **Given** an unclean exit left unsaved work, and no saved session to come back to
+- **When** the application starts with no file named
+- **Then** the window holds the recovered documents only, without a blank Untitled tab beside them
+- **And** a blank tab the user has already typed in, or one that came back with a saved session, stays
 
 ### 22.6 A document the session did not restore is still recovered
 - **Given** an unclean exit that landed between the snapshot and the session record, so the restored layout does not contain the document
@@ -4443,6 +4658,11 @@ buffer holds the only copy.
 - **Given** a recovered tab showing its notice — the content is already restored, the user was not asked first
 - **When** the user chooses to discard the recovery
 - **Then** the tab reloads from disk, becoming clean and showing the on-disk content, and no recovery data remains for it
+
+### 22.9a Discarding the recovery of a never-saved document discards its text
+- **Given** a recovered untitled document showing its notice
+- **When** the user chooses to discard the recovery
+- **Then** the recovered text is gone, the tab is untitled still, showing the page it was opened on without unsaved changes, and no recovery data remains for it
 
 ### 22.10 A foreign file in the recovery location is left strictly alone
 - **Given** an unrelated file sitting where recovery data is kept
@@ -4749,6 +4969,23 @@ up doing.
 - **And** a **list item's content stays one paragraph**: an item holding several inline runs — text, inline code, a link, a soft break — is one block, not one block per run. A *tight* item's content reaches the exporter as bare inline events with no paragraph around it, unlike a loose item's, so the two arrive differently and must leave identically. **The fixture must give an item two or more inline runs**: with a single run the broken and correct paths produce the same output, which is why this went unnoticed until a real document was exported
 - **And** a list **mixing** task items with plain ones exports **every plain item's marker** — a bullet or number, exactly as the preview draws it in the gutter. Deciding "does this LIST contain a task" and "does this ITEM need its own marker suppressed" are different questions; answering the second with the first strips the marker from every item once any one of them is a task, and that failure has **no on-screen symptom** — the preview is unaffected because it draws markers per item — so only comparing an exported file against the preview catches it
 
+### 25.3c All of a list item begins at one edge
+- **Given** a bulleted, numbered or task item, at any depth and in a quote, whose text wraps to a second line and which holds more than its first line: another paragraph, a code block, a quote or a list of its own
+- **When** it is exported to HTML or to PDF
+- **Then** its first line, the wrapped one and everything below them begin at one left edge, and the item's bullet, number or box stands to the left of that edge, as in the preview
+- **And** items of different kinds in one list share that edge; no marker is written over the text, and none stands in the page's margin of a PDF
+
+### 25.3d A task's box in a PDF is text, ticked or not
+- **Given** a document with ticked and unticked tasks, nested, in a quote and in a collapsible section, under a theme that states no box or tick of its own, on a computer with any set of fonts
+- **When** it is exported to PDF
+- **Then** each box is drawn in the colour of the text beside it, or the theme's colour for task markers, never as a coloured picture, and a ticked box and an empty one have the same size and stand at the same height
+- **And** selecting a task and copying it gives `☑` or `☐`, a space and the task's text
+
+### 25.3e A theme's own list marker stands clear of the text on an exported page
+- **Given** a theme that draws its own characters for bullets or numbers, and a document with such lists, nested and in a quote
+- **When** it is exported to HTML
+- **Then** every such character stands clear of the item's first letter by about the gap it has in the preview
+
 ### 25.4 Raw HTML is dropped exactly as the preview drops it
 - **Given** a document containing `<script>`, `<iframe>` and `<div>`, and a `<picture>` / `<source>` / `<img>` group
 - **When** it is exported
@@ -4920,6 +5157,12 @@ up doing.
 - **When** the export is published on Windows
 - **Then** it reports a **named** failure telling the reader to close the file, never a generic write error, since the remedy is the reader's and a generic message describes neither the cause nor it
 - **And** the same export on Linux and macOS succeeds — the check targets **local disk**, the stricter case, a network destination succeeding where local NTFS does not
+
+### 25.27 A very long line of text exports whole
+- **Given** a paragraph, heading, list item, quote, table cell or code line of several hundred thousand characters on one line
+- **When** the document is exported to PDF
+- **Then** every word of it is in the file, once and in order, wrapped to the page's width and carried over as many pages as it needs, with nothing to show where it was divided for measuring
+- **And** if a line still cannot be fitted to the page, the export fails with a message saying so and leaves the destination as it was, rather than delivering a file with text missing
 
 ### 25.26 An export shows suggested edits as the page does
 - **Given** a document with suggested edits

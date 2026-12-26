@@ -741,6 +741,48 @@ fn a_snapshot_left_by_our_own_pid_is_still_recovered() {
     });
 }
 
+/// TDD 22.9a: "Discard recovery" on a document that never had a file throws the text away.
+/// There is no file to reload, and the button only took its own notice down.
+/// Mutation: `reload_from_disk` alone leaves the text, unsaved, with its snapshot.
+#[gtktest::test]
+fn discarding_the_recovery_of_an_untitled_document_discards_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::super::gtk_integration_tests::test_app(
+            "com.extollit.scribobulate.it.recuntitled",
+        );
+        let win = new_window(&app, "IT", "welcome", None);
+        seed_swap(
+            dir.path(),
+            &header(DocId::generate(), None, b"welcome"),
+            "typed and never saved",
+        );
+        gtk::glib::MainContext::default().block_on(recover_after_restore(&app));
+        let tab = winstate::state(&win).expect("a tab");
+        assert_eq!(tab.editor_text(), "typed and never saved", "precondition");
+        assert_eq!(swaps_left(dir.path(), "untitled").len(), 1, "precondition");
+
+        let notice = tab.chrome().recovery_toast.clone();
+        std::iter::successors(notice.first_child(), |w| w.next_sibling())
+            .filter_map(|w| w.downcast::<gtk::Button>().ok())
+            .find(|b| b.label().as_deref() == Some("Discard recovery"))
+            .expect("the notice offers to discard")
+            .emit_clicked();
+
+        assert!(!tab.is_dirty(), "nothing is left to save");
+        assert!(!tab.editor_text().contains("typed"), "the text is gone");
+        assert!(!tab.previewed_source(ViewMode::Preview).contains("typed"));
+        assert!(!notice.is_visible());
+        let says = tab.chrome().status.borrow().label_text();
+        assert!(!says.contains("reloaded"), "there is no file: {says}");
+        assert!(
+            swaps_left(dir.path(), "untitled").is_empty(),
+            "and so is its recovery data"
+        );
+    });
+}
+
 /// TDD 22.9: the recovery is applied first and reversible second.
 ///
 /// Pins the operator's stated shape of the discard action — *revert from disk, and
@@ -781,7 +823,7 @@ fn discarding_a_recovery_reverts_the_tab_and_clears_its_recovery_data() {
         );
 
         // Exactly what "Discard recovery" does, and nothing else.
-        super::reload::reload_from_disk(&win);
+        super::reload::discard_recovery(&win);
         assert!(
             crate::docio::settle(|| !tab.is_dirty()),
             "the reload must land: it reads the file off the main thread now"

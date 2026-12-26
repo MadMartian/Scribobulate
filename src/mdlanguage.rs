@@ -3,9 +3,15 @@
 //! GtkSourceView's own definition matches link text with a lazy `\[(.*?)\]\(`, which
 //! still starts at the FIRST `[` on a line, so in `- [ ] caption [link](http://x)` the
 //! task box, the caption and the link's text all came out as link text. The copy in
-//! `data/language-specs/markdown.lang` changes only the bracketed-text patterns; its
-//! header says exactly what, which upstream version it was taken from, and the duty to
-//! follow upstream. It keeps the id `markdown`, so the style schemes apply unchanged.
+//! `data/language-specs/markdown.lang` changes only the bracketed-text and the underscore
+//! patterns; its header says exactly what, which upstream version it was taken from, and
+//! the duty to follow upstream. It keeps the id `markdown`, so the style schemes apply
+//! unchanged.
+//!
+//! The underscore change is about speed as much as colour. GTK walks a line from its
+//! start for every tag applied to it, so a rule that matches once per word costs the
+//! square of a long line's length: upstream reads `my_long_name` as emphasis round
+//! `long`, and 1 MB of such names on one line took minutes to open.
 //!
 //! **How it is loaded, and why it is a seam.** The file is compiled into the binary as a
 //! GResource of its own (no packaging step on any platform) and its `resource://`
@@ -211,6 +217,96 @@ mod gtk_integration_tests {
             assert!(
                 roles.carries(roles.at(line, "http://u", 1), &roles.url),
                 "{line:?}: the URL lost its role"
+            );
+        }
+    }
+
+    /// The tag sets the engine gives `_em_` and `__st__`, read off words whose roles are
+    /// not in doubt, and which of `line`'s characters carry each.
+    fn emphasis_mask(line: &str) -> String {
+        const EMPHASIS_CONTROL: &str = "\n_em_ __st__";
+        let (buffer, _view) = crate::window::build_tab_editor(&format!("{line}{EMPHASIS_CONTROL}"));
+        let (start, end) = buffer.bounds();
+        buffer.ensure_highlight(&start, &end);
+        let len = line.chars().count();
+        let (em, strong) = (
+            tags_at(&buffer, len + "\n_e".len()),
+            tags_at(&buffer, len + "\n_em_ __s".len()),
+        );
+        assert!(
+            !em.is_empty() && !strong.is_empty() && em != strong,
+            "the control line does not tell emphasis from strong emphasis"
+        );
+        (0..len)
+            .map(|at| match tags_at(&buffer, at) {
+                tags if em.iter().all(|t| tags.contains(t)) => 'i',
+                tags if strong.iter().all(|t| tags.contains(t)) => 's',
+                _ => '.',
+            })
+            .collect()
+    }
+
+    /// TDD 4.2: an underscore inside a word is text, and every emphasis Markdown does
+    /// have keeps its colour.
+    #[gtktest::test]
+    fn underscores_inside_a_word_are_not_emphasis() {
+        for (line, expected) in [
+            ("my_long_name", "............"),
+            ("foo__init__bar", ".............."),
+            ("\u{e9}_x_ 1_2_3", ".........."),
+            ("_private name_x", "..............."),
+            ("a _em_ b", "..iiii.."),
+            ("(_em_), _q_.", ".iiii...iii."),
+            ("_foo_bar_baz_ z", "iiiiiiiiiiiii.."),
+            ("__init__ call", "ssssssss....."),
+            ("___both___ x", ".ssssssss..."),
+        ] {
+            assert_eq!(emphasis_mask(line), expected, "{line:?}");
+        }
+    }
+
+    /// How many times highlighting `text` applies a tag. GTK walks a line from its start
+    /// for each one, so on one long line this count is the quadratic term.
+    fn tag_applications(text: &str) -> usize {
+        let (buffer, _view) = crate::window::build_tab_editor(text);
+        let count = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let seen = count.clone();
+        buffer.connect_apply_tag(move |_, _, _, _| seen.set(seen.get() + 1));
+        let (start, end) = buffer.bounds();
+        buffer.ensure_highlight(&start, &end);
+        count.get()
+    }
+
+    /// TDD 4.2: a paragraph of names with underscores is tagged no more often however
+    /// long it is.
+    #[gtktest::test]
+    fn names_with_underscores_take_the_same_tags_however_many_there_are() {
+        let words = |word: &str, n: usize| vec![word; n].join(" ");
+        assert_eq!(
+            tag_applications(&words("my_long_name", 400)),
+            tag_applications(&words("my_long_name", 20)),
+            "tags are applied per name"
+        );
+        let emphasised = tag_applications(&words("_em_", 400));
+        assert!(
+            emphasised >= 400,
+            "positive control: 400 emphasised words take a tag each, got {emphasised}"
+        );
+    }
+
+    /// The search for a closing delimiter stops, or a line of `_private` names reads the
+    /// rest of the line once per name. Emphasis of an ordinary length is unaffected.
+    #[gtktest::test]
+    fn the_search_for_closing_emphasis_is_bounded() {
+        for delimiter in ["_", "__", "*", "**"] {
+            let line = |n: usize| format!("{delimiter}{}{delimiter}", "a ".repeat(n / 2) + "a");
+            assert!(
+                !emphasis_mask(&line(4_000)).contains('.'),
+                "{delimiter}: 4000 emphasised characters lost their colour"
+            );
+            assert!(
+                emphasis_mask(&line(6_000)).chars().all(|c| c == '.'),
+                "{delimiter}: the search ran past its bound"
             );
         }
     }

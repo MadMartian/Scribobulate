@@ -603,8 +603,8 @@ fn delete_snapshot(tab: &Rc<TabState>) {
 ///
 /// It must also survive a **coordinated quit**, during which session writes are frozen
 /// across a shrinking set of windows (GTK4Rs/AP-113). This deletes immediately rather than
-/// deferring to any end-of-quit pass, so a Discard mid-quit is honoured even if the quit
-/// is then cancelled.
+/// deferring to any end-of-quit pass. Where the close is then called off with the tab still
+/// open, `save::CloseSweep::call_off` puts the invariant back in charge of it (TDD 22.2a).
 pub(crate) fn discard_tab_swap(tab: &Rc<TabState>) {
     cancel_pending(tab);
     // Retract any outstanding failure notice. Without this the window keeps reporting

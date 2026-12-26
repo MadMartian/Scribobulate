@@ -171,7 +171,7 @@ thread_local! {
 
 /// Test-only: run `f` with every piece written as it arrives (the ungathered renderer),
 /// restoring the default afterwards, a panic included.
-#[cfg(test)]
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) fn writing_each_piece<R>(f: impl FnOnce() -> R) -> R {
     struct Restore;
     impl Drop for Restore {

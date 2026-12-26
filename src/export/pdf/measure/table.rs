@@ -24,6 +24,7 @@ use super::super::{
     PANGO_WEIGHT_NORMAL,
 };
 use super::Layouter;
+use crate::renderer::itemsplit::{line_overflows, line_width};
 use gtk::pango;
 
 /// Which row this is, and whether it must stay with the next one.
@@ -209,19 +210,14 @@ impl Layouter<'_> {
     /// How wide a cell wants to be, both ways.
     fn cell_widths(&self, markup: &str) -> CellWidths {
         let layout = self.cell_layout(markup, None, Align::None);
-        // `extents()` answers (ink, logical); the LOGICAL rect is the one a column
-        // width is measured from — ink stops at the glyphs and would drop a trailing
-        // space's advance.
-        let (_ink, logical) = layout.extents();
-        let max = pango_to_pt(logical.width());
+        let max = widest_line_pt(&layout);
 
         // Min-content: squeeze the layout to nothing in `Word` mode, which refuses to
         // break inside a word, so the widest line that comes back IS the widest word.
         // `WordChar` would happily split one and report a meaningless 1pt.
         layout.set_wrap(pango::WrapMode::Word);
         layout.set_width(1);
-        let (_ink, logical) = layout.extents();
-        let min = pango_to_pt(logical.width());
+        let min = widest_line_pt(&layout);
 
         CellWidths { max, min }
     }
@@ -273,12 +269,11 @@ impl Layouter<'_> {
             };
             let align = aligns.get(index).copied().unwrap_or(Align::None);
             let layout = self.cell_layout(markup, Some(column.text_width), align);
-            let (_ink, logical) = layout.extents();
-            let height = pango_to_pt(logical.height());
-            if height > text_height {
-                text_height = height;
-            }
-            let lines = cell_lines(&layout);
+            let (lines, overflows) = cell_lines(&layout);
+            self.text_overflows |= overflows;
+            text_height = lines
+                .last()
+                .map_or(text_height, |last| last.span.bottom.max(text_height));
             laid.push((index, layout, lines));
         }
 
@@ -308,7 +303,7 @@ impl Layouter<'_> {
                     lines: lines[range.clone()]
                         .iter()
                         .map(|l| CellInkLine {
-                            index: l.index,
+                            line: l.line.clone(),
                             x: l.x,
                             baseline: pad_top + l.baseline - slice.top,
                         })
@@ -350,40 +345,57 @@ impl Layouter<'_> {
     }
 }
 
-/// One measured line of a cell: where it sits, and which line of the layout draws it.
-///
-/// An index, never a `pango::LayoutLine`: a line outlives nothing — its layout must be
-/// alive when it is drawn or it reaches cairo without its text (see `TableCell::layout`).
+/// One measured line of a cell and where it sits. Its layout must be alive when it is
+/// drawn, or it reaches cairo without its text (see `TableCell::layout`).
 struct MeasuredLine {
     span: pdftable::CellLine,
-    index: i32,
+    line: pango::LayoutLine,
     x: f64,
     baseline: f64,
 }
 
-/// Every line of `layout`, top to bottom, in points from the top of the layout.
-fn cell_lines(layout: &pango::Layout) -> Vec<MeasuredLine> {
+/// The widest line of `layout`, in points.
+///
+/// Its LOGICAL width, which a column is measured from: ink stops at the glyphs and would
+/// drop a trailing space's advance. A line of a very long cell, laid out without wrapping,
+/// is wider than the 32 bits Pango reports a width in, so such a line is added up here.
+fn widest_line_pt(layout: &pango::Layout) -> f64 {
+    let lines = layout.lines_readonly();
+    match lines.iter().map(line_width).max() {
+        Some(widest) if widest > i64::from(i32::MAX) => widest as f64 / f64::from(pango::SCALE),
+        _ => pango_to_pt(layout.extents().1.width()),
+    }
+}
+
+/// Every line of `layout`, top to bottom, in points from the top of the layout, and
+/// whether one of them is past the width Pango can measure ([`line_overflows`]).
+///
+/// The heights are added up here: Pango gives a line's position in 32 bits too, and a
+/// long enough cell in a narrow column is taller than they hold.
+fn cell_lines(layout: &pango::Layout) -> (Vec<MeasuredLine>, bool) {
     let mut lines = Vec::new();
+    let mut overflows = false;
+    let mut top = 0.0;
     let mut iter = layout.iter();
-    let mut index = 0_i32;
     loop {
         let (_ink, logical) = iter.line_extents();
-        let top = pango_to_pt(logical.y());
-        lines.push(MeasuredLine {
-            span: pdftable::CellLine {
-                top,
-                bottom: top + pango_to_pt(logical.height()),
-            },
-            index,
-            x: pango_to_pt(logical.x()),
-            baseline: pango_to_pt(iter.baseline()),
-        });
+        let bottom = top + pango_to_pt(logical.height());
+        if let Some(line) = iter.line_readonly() {
+            overflows |= line_overflows(&line);
+            lines.push(MeasuredLine {
+                span: pdftable::CellLine { top, bottom },
+                line,
+                x: pango_to_pt(logical.x()),
+                // Both wrapped the same number of times, so their difference is right.
+                baseline: top + pango_to_pt(iter.baseline().wrapping_sub(logical.y())),
+            });
+        }
+        top = bottom;
         if !iter.next_line() {
             break;
         }
-        index += 1;
     }
-    lines
+    (lines, overflows)
 }
 
 #[cfg(test)]

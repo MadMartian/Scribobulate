@@ -108,9 +108,53 @@ pub(crate) fn viewport_anchor(view: &impl IsA<gtk::TextView>) -> LineAnchor {
     // miss (the edge in the space above the first row) keeps the line's start.
     let x = view.iter_location(&line_start).x();
     match view.iter_at_location(x, top_y) {
-        Some(iter) if iter.line() == line_start.line() => LineAnchor::at(&iter),
+        Some(iter) if iter.line() == line_start.line() => {
+            // Rows are not whole pixels tall, so the pixel a row is said to start on can
+            // still hit the one above it: nearly half the rows put flush with the edge read as
+            // the row before (190 of 400, MEASURED, GTK 4.6.9).
+            let mut next = iter;
+            if view.forward_display_line(&mut next)
+                && next.line() == iter.line()
+                && view.iter_location(&next).y() <= top_y
+            {
+                return LineAnchor::at(&next);
+            }
+            LineAnchor::at(&iter)
+        }
         _ => LineAnchor::at(&line_start),
     }
+}
+
+/// Whether the character `at` is in the row at the top edge of `view`, so that putting it
+/// there would change nothing a reader sees. Builds a line's display, as
+/// [`viewport_anchor`] does.
+///
+/// Asked of the character's own row, not by comparing with the character read at the edge:
+/// one kept over a change of width can be in the middle of its row. The pixel of slack is
+/// for rows that are not whole pixels tall; a row showing no more than that still counts
+/// when the edge reads as `at` itself, and so does the space above a line's first row.
+pub(crate) fn is_on_top_row(view: &gtk::TextView, at: LineAnchor) -> bool {
+    let edge = view.visible_rect().y() + 1;
+    let row = view.iter_location(&at.iter_in(&view.buffer()));
+    (row.y() <= edge && edge < row.y() + row.height()) || viewport_anchor(view) == at
+}
+
+/// Put the row holding the character `at` at the top edge of `view`, or as near as the
+/// document's end lets it. At once and without an animation, so for a place GTK has laid
+/// out; the text above it may still be measured afterwards.
+pub(crate) fn put_on_top_row(view: &gtk::TextView, at: LineAnchor) {
+    let Some(adj) = view.vadjustment() else {
+        return;
+    };
+    let iter = at.iter_in(&view.buffer());
+    let y = if at.is_line_start() {
+        view.line_yrange(&iter).0
+    } else {
+        view.iter_location(&iter).y()
+    };
+    let value = crate::saferizer::viewport::ViewportTopIter::value_for_top_y(view, y);
+    let max = (adj.upper() - adj.page_size()).max(0.0);
+    crate::saferizer::scrollpos::jump(&adj, value.clamp(0.0, max));
 }
 
 #[cfg(test)]
@@ -142,5 +186,66 @@ mod tests {
         assert!(LineAnchor::line_start(7).is_line_start());
         assert!(!anchor(7, 1).is_line_start());
         assert_eq!(LineAnchor::line_start(7).line(), 7);
+    }
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod gtk_integration_tests {
+    use super::*;
+
+    /// A restore puts a row flush with the top edge, and the place read back is that row, not
+    /// the one above it. Every row of a wrapped paragraph, at several font sizes, because the
+    /// error came from the fraction of a pixel in a row's height.
+    #[gtktest::test]
+    fn a_row_flush_with_the_top_edge_is_the_row_read_there() {
+        let buffer = gtk::TextBuffer::new(None::<&gtk::TextTagTable>);
+        buffer.set_text(&"Some words that wrap. ".repeat(400));
+        let view = gtk::TextView::with_buffer(&buffer);
+        view.set_wrap_mode(gtk::WrapMode::Word);
+        let sw = gtk::ScrolledWindow::builder().child(&view).build();
+        let win = gtk::Window::builder()
+            .default_width(400)
+            .default_height(300)
+            .child(&sw)
+            .build();
+        win.present();
+        let (mut wrong, mut read) = (Vec::new(), 0);
+        const ROWS: usize = 100;
+        for size in [9.0, 10.0, 11.0, 13.0] {
+            let tag = gtk::TextTag::builder().size_points(size).build();
+            buffer.tag_table().add(&tag);
+            buffer.apply_tag(&tag, &buffer.start_iter(), &buffer.end_iter());
+            let height = crate::testpump::until_stable(
+                crate::testpump::Clock::Frame,
+                std::time::Duration::from_secs(8),
+                std::time::Duration::from_millis(200),
+                || sw.vadjustment().upper() as i64,
+            );
+            assert!(height.converged && sw.vadjustment().page_size() > 0.0);
+            let mut row = buffer.start_iter();
+            for _ in 0..ROWS {
+                if !view.forward_display_line(&mut row) {
+                    break;
+                }
+                let y = f64::from(view.iter_location(&row).y());
+                if y > sw.vadjustment().upper() - sw.vadjustment().page_size() {
+                    break;
+                }
+                crate::saferizer::scrollpos::jump(&sw.vadjustment(), y);
+                read += 1;
+                let got = viewport_anchor(&view);
+                if got != LineAnchor::at(&row) {
+                    wrong.push((size, row.line_offset(), got));
+                }
+            }
+        }
+        win.destroy();
+        assert!(read > ROWS, "precondition: only {read} rows were read");
+        assert!(
+            wrong.is_empty(),
+            "{} of {read} rows: {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(4)]
+        );
     }
 }

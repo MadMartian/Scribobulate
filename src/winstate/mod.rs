@@ -149,7 +149,10 @@ pub(crate) use registry::{
     set_active_tab, state, tab_by_content_box, tab_by_id, tab_count, tab_for_descendant,
     tab_placement, tabs_for_window, unregister,
 };
-pub(crate) use scrollsync::{ScrollDriver, ScrollSync};
+pub(crate) use scrollsync::{
+    EditorTop, HeldPlace, PaneTop, PaneTops, PlaceHold, PreviewPlace, ScrollDriver, ScrollSync,
+    SplitPlace,
+};
 pub(crate) use selfdelete::SelfDeleteGuard;
 /// Test-only at this level: the production caller matches on the value inline and never
 /// names the type, so an ungated re-export is an unused import under `-D warnings`.

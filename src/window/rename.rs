@@ -134,11 +134,11 @@ fn show_rename_dialog(window: &ApplicationWindow, tab: &Rc<TabState>) {
         },
         "Rename",
         0,
-        move |w, vals| {
+        move |_, vals| {
             let Some(new_name) = vals.into_iter().next() else {
                 return;
             };
-            perform_rename(w, &tab_for_ok, new_name);
+            perform_rename(&tab_for_ok, new_name);
         },
     );
 }
@@ -155,11 +155,10 @@ fn cancel_monitor(tab: &Rc<TabState>) {
 }
 
 /// Do the rename: cancel, rename off the main thread, re-attach.
-fn perform_rename(window: &ApplicationWindow, tab: &Rc<TabState>, new_name: String) {
+pub(super) fn perform_rename(tab: &Rc<TabState>, new_name: String) {
     let Some(old_path) = tab.path.borrow().clone() else {
         return;
     };
-    let win_weak = window.downgrade();
     let tab = Rc::clone(tab);
     let old_for_recovery = old_path.clone();
     gtk::glib::MainContext::default().spawn_local(async move {
@@ -191,9 +190,11 @@ fn perform_rename(window: &ApplicationWindow, tab: &Rc<TabState>, new_name: Stri
         // deliberately, because that is the whole window a concurrent save must not
         // slip into.
         drop(write_pass);
-        let Some(window) = win_weak.upgrade() else {
-            // The window went away mid-rename. The tab went with it, so there is no
-            // monitor to restore and nothing to report to.
+        // The tab's window NOW, not the one the rename was asked in: the tab can have been
+        // moved while the filesystem was answering, and the old window closed behind it.
+        let Some(window) = super::window_of_content_box(&tab.content_box) else {
+            // The tab was closed mid-rename, so there is no monitor to restore and
+            // nothing to report to.
             return;
         };
         match result {
@@ -333,7 +334,7 @@ mod gtk_integration_tests {
         let old_path = tab.path.borrow().clone().expect("a backing path");
         let baseline_before = tab.saved_baseline().clone();
 
-        perform_rename(&window, &tab, "after.md".to_string());
+        perform_rename(&tab, "after.md".to_string());
         assert!(
             crate::docio::settle(
                 || tab.path.borrow().as_deref() == Some(&*dir.path().join("after.md"))
@@ -402,7 +403,7 @@ mod gtk_integration_tests {
             "precondition: the document starts with its backing file present"
         );
 
-        perform_rename(&window, &tab, "renamed.md".to_string());
+        perform_rename(&tab, "renamed.md".to_string());
         assert!(
             crate::docio::settle(
                 || tab.path.borrow().as_deref() == Some(&*dir.path().join("renamed.md"))
@@ -475,7 +476,7 @@ mod gtk_integration_tests {
         // Hold the filesystem call open so there is a window in which the rename has
         // provably not happened yet.
         let _slow = crate::docio::slow_io(std::time::Duration::from_millis(1500));
-        perform_rename(&window, &tab, "after.md".to_string());
+        perform_rename(&tab, "after.md".to_string());
         pump_for(400);
 
         assert!(
@@ -517,7 +518,7 @@ mod gtk_integration_tests {
         );
         pump_for(300);
 
-        perform_rename(&window, &tab, "watched.md".to_string());
+        perform_rename(&tab, "watched.md".to_string());
         let new_path = dir.path().join("watched.md");
         assert!(
             crate::docio::settle(|| tab.path.borrow().as_deref() == Some(&*new_path)),
@@ -557,7 +558,7 @@ mod gtk_integration_tests {
         let old_path = tab.path.borrow().clone().expect("a backing path");
         pump_for(300);
 
-        perform_rename(&window, &tab, "taken.md".to_string());
+        perform_rename(&tab, "taken.md".to_string());
         // The re-attach is the observable: the tab holds a monitor again once the
         // failure path has run.
         assert!(

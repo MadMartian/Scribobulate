@@ -381,14 +381,12 @@ impl CodePreviewView {
     /// reading-line re-anchor, the cell scroll's fallback) and its tests, which move
     /// the view rather than navigate it.
     pub(super) fn coalesced_scroll_to_offset(&self, offset: i32) {
-        use gtk::subclass::prelude::*;
         let buffer = self.buffer();
         let it = buffer.iter_at_offset(offset);
         // A programmatic scroll takes over from any hand-scrolling: record the
         // target as the cached anchor and stop tracking value-changed, so this
         // scroll's own animation cannot overwrite the anchor mid-burst (GTK4Rs/AP-14).
-        self.imp().user_scrolling.set(false);
-        self.set_reading_target(crate::preview::lineanchor::LineAnchor::at(&it));
+        self.adopt_programmatic_target(crate::preview::lineanchor::LineAnchor::at(&it));
         let mark = move_or_create_mark(&buffer, OUTLINE_TARGET_MARK, &it);
         // Pair the persisted mark with its owning buffer so the deferred idle can
         // gate resolution on membership (GTK4Rs/AP-89) via the one safe path.
@@ -471,6 +469,65 @@ impl CodePreviewView {
         use gtk::subclass::prelude::*;
         self.imp().user_scrolling.set(false);
         self.set_reading_target(at);
+        let imp = self.imp();
+        let watched = imp.travelling.get();
+        imp.travelling.set(Some(watched.unwrap_or(0) + 1));
+        if watched.is_none() {
+            self.watch_arrival();
+        }
+    }
+
+    /// Clear `travelling` once the page has come to rest. One watch at a time, begun again
+    /// while newer targets came in: a drag of the window's edge sets one on every frame.
+    fn watch_arrival(&self) {
+        use gtk::subclass::prelude::*;
+        let watched = self.imp().travelling.get();
+        let view = self.downgrade();
+        // Run as well when the view leaves the window before it has settled.
+        let settled = crate::preview::OnSettled::new(move || {
+            let Some(view) = view.upgrade() else {
+                return;
+            };
+            if view.imp().travelling.get() == watched {
+                view.imp().travelling.set(None);
+            } else {
+                view.watch_arrival();
+            }
+        });
+        crate::farscroll::after_scroll_settles(self.upcast_ref(), move |_| drop(settled));
+    }
+
+    /// Whether a jump or a restore has yet to come to rest, or to begin.
+    fn is_travelling(&self) -> bool {
+        use gtk::subclass::prelude::*;
+        let imp = self.imp();
+        imp.travelling.get().is_some()
+            || imp.scroll_idle.borrow().is_some()
+            || imp.scroll_await_alloc.borrow().is_some()
+    }
+
+    /// Where a reload puts the page back: the target of a jump or a restore still on its
+    /// way there, and otherwise what the page shows. A target near the document's end can
+    /// stay out of reach, and text appended there makes room to go on to it, which nobody
+    /// asked for (TDD 3.2h). Builds a line's display, as [`Self::reading_anchor`] does.
+    pub(crate) fn resting_anchor(&self) -> crate::preview::lineanchor::LineAnchor {
+        use crate::preview::lineanchor::{is_on_top_row, viewport_anchor};
+        let at = self.reading_anchor();
+        let laid_out = crate::saferizer::viewport::has_viewport(self.upcast_ref());
+        // A character on the top row stays the one it was: see `lineanchor::is_on_top_row`.
+        if self.is_travelling() || !laid_out || is_on_top_row(self.upcast_ref(), at) {
+            return at;
+        }
+        viewport_anchor(self)
+    }
+
+    /// The place the app last sent this view to, unless a hand scroll came after it.
+    pub(crate) fn programmatic_target(&self) -> Option<crate::preview::lineanchor::LineAnchor> {
+        use gtk::subclass::prelude::*;
+        let imp = self.imp();
+        (!imp.user_scrolling.get())
+            .then(|| imp.restore_target.get())
+            .flatten()
     }
 
     /// Record `at` as where the reader is, character included.
@@ -558,7 +615,6 @@ impl CodePreviewView {
     /// `scroll_to_buffer_offset`, so a later navigation step cancels this one's
     /// pending idle (only the last Next/Prev survives — no stacked nudges).
     pub(crate) fn scroll_to_cell_offset(&self, anchor_off: i32, label: &gtk::Label) {
-        use gtk::subclass::prelude::*;
         let buffer = self.buffer();
         let it = buffer.iter_at_offset(anchor_off);
         let Some(tanchor) = it.child_anchor() else {
@@ -571,8 +627,7 @@ impl CodePreviewView {
         }
         // Step 1: mirror scroll_to_buffer_offset's coalesced, validation-safe
         // scroll_to_mark (GTK4Rs/AP-22/GTK4Rs/AP-14/GTK4Rs/AP-89), then refine to the exact cell row.
-        self.imp().user_scrolling.set(false);
-        self.set_reading_target(crate::preview::lineanchor::LineAnchor::at(&it));
+        self.adopt_programmatic_target(crate::preview::lineanchor::LineAnchor::at(&it));
         let mark = move_or_create_mark(&buffer, OUTLINE_TARGET_MARK, &it);
         // Pair with the owning buffer for the membership-gated resolve (GTK4Rs/AP-89).
         let bmark = crate::saferizer::buffer_mark::BufferMark::new(mark, &buffer);

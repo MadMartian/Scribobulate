@@ -79,6 +79,7 @@ src/annotations_view.rs
 src/app/argglob.rs
 src/app/coldstart.rs
 src/app/commands.rs
+src/app/handoff.rs
 src/app/mnemonics.rs
 src/app/mod.rs
 src/app/openselection.rs
@@ -104,6 +105,7 @@ src/export/html/themed.rs
 src/export/markup.rs
 src/export/mod.rs
 src/export/paginate.rs
+src/export/pdf/boxface.rs
 src/export/pdf/decide.rs
 src/export/pdf/geometry.rs
 src/export/pdf/ink.rs
@@ -117,6 +119,7 @@ src/farscroll/retire.rs
 src/farscroll/settle.rs
 src/focusrelease.rs
 src/fold.rs
+src/fold/carry.rs
 src/forensics/contain.rs
 src/forensics/identity.rs
 src/forensics/mod.rs
@@ -184,6 +187,7 @@ src/palette/mod.rs
 src/palette/suggestion.rs
 src/pangospan.rs
 src/platform/linux/automount.rs
+src/platform/linux/handoff.rs
 src/platform/linux/process.rs
 src/platform/mod.rs
 src/platform/tooltipinput.rs
@@ -197,6 +201,7 @@ src/preview/css.rs
 src/preview/interactions.rs
 src/preview/lineanchor.rs
 src/preview/qdata.rs
+src/preview/readerinput.rs
 src/preview/refillnav.rs
 src/preview/render.rs
 src/preview/scroll.rs
@@ -226,6 +231,7 @@ src/renderer/picture.rs
 src/renderer/scan.rs
 src/renderer/segments.rs
 src/renderer/start.rs
+src/renderer/tasksection.rs
 src/renderer/wrapchar.rs
 src/saferizer/buffer_mark.rs
 src/saferizer/buffer_text.rs
@@ -237,6 +243,7 @@ src/saferizer/qdata_key.rs
 src/saferizer/scrollpos.rs
 src/saferizer/search_replace.rs
 src/saferizer/viewport.rs
+src/session/lent.rs
 src/session/migrate.rs
 src/session/mod.rs
 src/session/schema.rs

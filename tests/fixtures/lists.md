@@ -110,3 +110,25 @@ A quote in a quote, and one more: every marker is right of the innermost bar.
 > > > - Three times quoted bullet.
 > > >
 > > > 100. Three times quoted number.
+
+## In other scripts
+
+Each script here is drawn by another font, whose rows are taller or stand lower. Every
+marker is level with the `H` beside it.
+
+- H plain.
+- H 한국어 목록.
+- H 日本語の項目。
+- H اردو نستعلیق
+- H བོད་ཡིག
+- H 한국어 on a first row, and then enough words to wrap onto a second row once the window is
+  narrow, which ends in བོད་ཡིག
+
+1. H plain.
+2. H 한국어 목록.
+3. H 日本語の項目。
+4. H اردو نستعلیق
+5. H བོད་ཡིག
+
+- [ ] H 한국어 목록.
+- [x] H اردو نستعلیق

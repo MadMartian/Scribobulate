@@ -78,6 +78,68 @@ pub(crate) fn event_step(
     wheel_step(scroller.vadjustment().page_size(), wayland_smooth)
 }
 
+/// How far the event `controller` is handling now, `dy` of it, asks GTK to scroll a page
+/// `page_size` high, before the end of the range cuts it short. `None` where that is not
+/// known: sideways with Shift, and a smooth event of unknown unit ([`event_unit`]).
+pub(crate) fn distance_asked(
+    page_size: f64,
+    controller: &gtk::EventControllerScroll,
+    dy: f64,
+) -> Option<f64> {
+    if controller
+        .current_event_state()
+        .contains(gdk::ModifierType::SHIFT_MASK)
+    {
+        return None;
+    }
+    let smooth = controller
+        .current_event()
+        .and_then(|event| event.downcast::<gdk::ScrollEvent>().ok())
+        .filter(|event| event.direction() == gdk::ScrollDirection::Smooth);
+    let step = match smooth {
+        Some(event) if gtk::check_version(4, 8, 0).is_none() => match event_unit(&event)? {
+            UNIT_WHEEL => wheel_step(page_size, false),
+            // `MAGIC_SCROLL_FACTOR` in `gtkscrolledwindow.c` (4.22.4).
+            UNIT_SURFACE => 2.5,
+            _ => return None,
+        },
+        Some(event) => wheel_step(page_size, is_wayland_display(&event.display()?)),
+        None => wheel_step(page_size, false),
+    };
+    Some(dy * step)
+}
+
+/// `GdkScrollUnit`, what a scroll event counts in from GTK 4.8 on: notches of a wheel, or
+/// pixels of the surface.
+const UNIT_WHEEL: std::ffi::c_int = 0;
+const UNIT_SURFACE: std::ffi::c_int = 1;
+
+/// The unit of a smooth scroll event. `gdk_scroll_event_get_unit` is newer than the GTK
+/// this is built for, so it is looked up in the one that is running.
+#[cfg(unix)]
+fn event_unit(event: &gdk::ScrollEvent) -> Option<std::ffi::c_int> {
+    use gtk::glib::translate::ToGlibPtr;
+    type GetUnit = unsafe extern "C" fn(*mut gdk::ffi::GdkEvent) -> std::ffi::c_int;
+    let event: &gdk::Event = event.upcast_ref();
+    // SAFETY: the symbol is looked up among the libraries the process has loaded, GTK among
+    // them, and has the signature GTK's public header declares; `event` is a live scroll
+    // event, the kind the function is for.
+    unsafe {
+        let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"gdk_scroll_event_get_unit".as_ptr());
+        if symbol.is_null() {
+            return None;
+        }
+        let get_unit = std::mem::transmute::<*mut std::ffi::c_void, GetUnit>(symbol);
+        Some(get_unit(event.to_glib_none().0))
+    }
+}
+
+/// Not on Windows, where a wheel's event is not smooth and only a touchpad goes uncounted.
+#[cfg(not(unix))]
+fn event_unit(_event: &gdk::ScrollEvent) -> Option<std::ffi::c_int> {
+    None
+}
+
 /// Whether the running GTK still has the #2971 defect — i.e. is older than 4.10.1.
 ///
 /// Asked of the RUNTIME, not the build: the crate's `v4_6` feature floor says what we
@@ -213,8 +275,12 @@ fn arm(scroller: &gtk::ScrolledWindow, pending: &Rc<Pending>) {
 /// smooth-scroll unit. Asked by display type name because the `gdk4-wayland` crate is
 /// not a dependency and the constant is not worth one.
 fn is_wayland(widget: &impl IsA<gtk::Widget>) -> bool {
+    is_wayland_display(&widget.as_ref().display())
+}
+
+fn is_wayland_display(display: &gdk::Display) -> bool {
     use glib::prelude::ObjectExt;
-    widget.as_ref().display().type_().name() == "GdkWaylandDisplay"
+    display.type_().name() == "GdkWaylandDisplay"
 }
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]

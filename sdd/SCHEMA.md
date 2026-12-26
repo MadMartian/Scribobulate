@@ -366,6 +366,17 @@ table) is read as the even split, `0.5`, logged at `warn`: it costs that window 
 remembered divider, never the session. A number of any magnitude is accepted as read and
 made harmless where it is used (TDD 20.21).
 
+## Session loan files (`lent.lock`, `lent.returned`)
+
+Two empty files beside `session.toml`, there after a separate copy (`--new-instance`) has
+run with no other copy running (TDD 8.5). Neither is deleted when a copy quits;
+both are harmless when left behind.
+
+| File | Meaning |
+|------|---------|
+| `lent.lock` | Exclusively locked, for as long as it runs, by the separate copy that restored the session. Only the lock counts, never that the file exists. |
+| `lent.returned` | Made by the first ordinary launch that finds `lent.lock` locked: the session is its own again, and the separate copy no longer saves it. Removed when a separate copy next takes the lock. |
+
 ## Reading-theme file (`themes.toml`)
 
 A reading theme is data, not code: adding one is a TOML block. Themes are read
@@ -636,7 +647,7 @@ are on.
 | `list_ordered_glyph` | `string` | — | A glyph drawn in place of the ordered numeral. ⚠️ This DISCARDS the ordinal — deliberate, and inert unless a theme asks for it. |
 | `list_task_glyph` | `string` | — | A glyph drawn in place of the unchecked task box. |
 | `list_task_checked_glyph` | `string` | — | A glyph drawn in place of the checked task box. Resolves independently of the unchecked one, so a theme may state either alone. |
-| `list_task_tick_glyph` | `string` | — | A glyph drawn INSIDE the checked task box in place of its checkmark; the box stays drawn. Yields to a state's own `list_task_*_glyph` or sprite, which replace the box. Setting it makes the HTML and PDF exports draw both task boxes themselves (TDD 18.63). |
+| `list_task_tick_glyph` | `string` | — | A glyph drawn INSIDE the checked task box in place of its checkmark; the box stays drawn. Yields to a state's own `list_task_*_glyph` or sprite, which replace the box. Setting it makes the HTML export draw both task boxes itself and the PDF export draw both as pictures (TDD 18.63). |
 | `list_bullet_sprite` ⓷ | sprite path | — | A sprite drawn in place of the bullet dot. |
 | `list_ordered_sprite` | sprite path | — | A sprite drawn in place of the ordered numeral. |
 | `list_task_sprite` | sprite path | — | A sprite drawn in place of the unchecked task box. |

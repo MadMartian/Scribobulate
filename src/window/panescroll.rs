@@ -59,6 +59,7 @@ use crate::winstate::{ScrollDriver, TabState};
 /// Make `pane` the one the split scroll sync follows, so a scroll the caller is about
 /// to issue on it sticks and the other pane follows it.
 pub(crate) fn lead(st: &TabState, pane: ScrollDriver) {
+    super::panestay::note_navigation(st, pane);
     st.scroll.driver.set(pane);
 }
 

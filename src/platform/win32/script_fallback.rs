@@ -27,6 +27,8 @@
 //! `pangospan::family_with_fallback` — for every family the PDF sink requests, for
 //! the code face on both surfaces (`pangospan::with_script_fallback`), and for a theme's
 //! stack wherever the preview sets text in it (`CssSafeFontStack::with_script_fallback`).
+//! The source editor's `monospace` is GTK's own CSS rule, so the same stack is stated
+//! over it in CSS (`window::editor_face_css`).
 //! Text then falls
 //! back exactly where the preview's prose does, through the same alias table, and to
 //! nothing the preview would not have reached. It is read rather than written down so

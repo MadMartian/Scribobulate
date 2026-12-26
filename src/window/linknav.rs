@@ -82,6 +82,36 @@ fn show_link_error(tab: &Rc<TabState>, msg: String) {
     tab.chrome().push_timed_notice(&msg, ERROR_NOTICE_TIME);
 }
 
+/// Bring the tab that already shows `path` forward, at `fragment` if one is given. `false`
+/// when no window has it open.
+fn show_if_open(app: &gtk::Application, path: &Path, fragment: Option<&str>) -> bool {
+    if let Some((win, tab)) = crate::app::find_open_tab_for_path(app, path) {
+        crate::app::focus_tab(&win, &tab);
+        // MEASURED, not assumed: `focus_tab` → `TabView::focus_page` →
+        // `set_current_page` → `switch_to_index` (`widgets/tab/ops.rs`) invokes
+        // the switch-page callback SYNCHRONOUSLY — which runs
+        // `on_active_tab_changed` → `materialize_deferred_preview`
+        // (`window/tabs/switch.rs`) before `switch_to_index` returns. So even a
+        // tab that was added in the background and never yet visited already
+        // has a rendered preview — and a populated `heading_map` — by the time
+        // control returns here; no extra "wait for it to finish" step is
+        // needed. A tab with no preview at all (Edit view mode) simply has
+        // nothing to scroll — `preview_scroller()` returns `None` for it below.
+        if let Some(fragment) = fragment {
+            if tab.split.preview_scroller().is_some() {
+                // The arrival carries the heading (TDD 23.11), so Forward lands
+                // back on it rather than on wherever that tab happens to sit.
+                // Recorded against the window the tab is now in, which is `win`
+                // and not necessarily the one the link was clicked in.
+                record_fragment_arrival(&win, &tab, fragment);
+                super::panescroll::preview_to_fragment(&tab, fragment);
+            }
+        }
+        return true;
+    }
+    false
+}
+
 /// Open `path` (already confirmed to be a Markdown file within the allowed
 /// containment) as a new tab in `window` — or focus it if it is already open
 /// somewhere (TDD 8.2/15.16, `app::find_open_tab_for_path`, which the link path
@@ -107,32 +137,15 @@ fn show_link_error(tab: &Rc<TabState>, msg: String) {
 /// re-roots at every hop instead of ratcheting outward. `allow_unsafe_images`
 /// (the unrelated image-rendering toggle) DOES carry forward from the window's
 /// active tab, matching the existing glob-open convention in `app/setup.rs`.
-fn open_doc_link_target(window: &ApplicationWindow, path: &Path, fragment: Option<&str>) {
+pub(super) fn open_doc_link_target(
+    window: &ApplicationWindow,
+    path: &Path,
+    fragment: Option<&str>,
+) {
     let Some(app) = window.application() else {
         return;
     };
-    if let Some((win, tab)) = crate::app::find_open_tab_for_path(&app, path) {
-        crate::app::focus_tab(&win, &tab);
-        // MEASURED, not assumed: `focus_tab` → `TabView::focus_page` →
-        // `set_current_page` → `switch_to_index` (`widgets/tab/ops.rs`) invokes
-        // the switch-page callback SYNCHRONOUSLY — which runs
-        // `on_active_tab_changed` → `materialize_deferred_preview`
-        // (`window/tabs/switch.rs`) before `switch_to_index` returns. So even a
-        // tab that was added in the background and never yet visited already
-        // has a rendered preview — and a populated `heading_map` — by the time
-        // control returns here; no extra "wait for it to finish" step is
-        // needed. A tab with no preview at all (Edit view mode) simply has
-        // nothing to scroll — `preview_scroller()` returns `None` for it below.
-        if let Some(fragment) = fragment {
-            if tab.split.preview_scroller().is_some() {
-                // The arrival carries the heading (TDD 23.11), so Forward lands
-                // back on it rather than on wherever that tab happens to sit.
-                // Recorded against the window the tab is now in, which is `win`
-                // and not necessarily the one the link was clicked in.
-                record_fragment_arrival(&win, &tab, fragment);
-                super::panescroll::preview_to_fragment(&tab, fragment);
-            }
-        }
+    if show_if_open(&app, path, fragment) {
         return;
     }
 
@@ -148,6 +161,11 @@ fn open_doc_link_target(window: &ApplicationWindow, path: &Path, fragment: Optio
     // strong capture here would keep the whole widget subtree alive past its own
     // teardown and then build a tab into it (GTK4Rs/AP-128 / GTK4Rs/AP-161).
     let win_weak = window.downgrade();
+    // Asked now, of the tab the link is in: by the time the file is read another tab may be
+    // in front, whose consent is not this document's (TDD 14.11).
+    let allow_unsafe_images = crate::winstate::state(window)
+        .map(|st| st.allow_unsafe_images.get())
+        .unwrap_or(false);
     let path = path.to_path_buf();
     let fragment = fragment.map(str::to_owned);
     // Following a link is a gesture with no other feedback until the tab appears, so a
@@ -160,12 +178,15 @@ fn open_doc_link_target(window: &ApplicationWindow, path: &Path, fragment: Optio
         let Some(window) = win_weak.upgrade() else {
             return;
         };
+        // Asked again: a second click on the link, or an open from outside, can have shown
+        // this document while the read was out (TDD 8.2c). From here to the tab's creation
+        // the main loop does not run, so the answer holds.
+        if show_if_open(&app, &path, fragment.as_deref()) {
+            return;
+        }
         // `doc.title` unused directly — `create_tab_in_window` already relabels the
         // window via `update_window_title` (every tab's filename in the strip,
         // active tab's in the titlebar), same as every other tab-adding call site.
-        let allow_unsafe_images = crate::winstate::state(&window)
-            .map(|st| st.allow_unsafe_images.get())
-            .unwrap_or(false);
         let Some(tab_id) = crate::window::create_tab_in_window(
             &window,
             &doc.source,

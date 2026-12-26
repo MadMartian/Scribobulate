@@ -9,6 +9,15 @@ use crate::annotate::ClaimStyle;
 use crate::export::{Align, Block, ImageRef, ImageSource, Inline, ListItem, TASK_DONE, TASK_OPEN};
 use std::fmt::Write as _;
 
+/// What a task's box stands ahead of in its item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AheadOf {
+    /// The item's own text, on the same line.
+    Text,
+    /// A block, which begins a line of its own.
+    Block,
+}
+
 /// A line break in running text.
 pub(super) const BREAK: &str = "<br>\n";
 
@@ -49,6 +58,12 @@ pub(super) trait Presentation {
     /// and not done looking the same, and every application shows a character.
     fn task_marker(&self, checked: bool) -> Option<String> {
         Some(if checked { TASK_DONE } else { TASK_OPEN }.to_string())
+    }
+
+    /// The element a task's box stands in, as its opening and closing tags. Plain output has
+    /// no sheet to place one by, so its box is part of the text.
+    fn task_gutter(&self, _ahead_of: AheadOf) -> (&'static str, &'static str) {
+        ("", "")
     }
 
     /// A line break inside a table cell. Excel takes a bare `<br>` there as the start of
@@ -183,23 +198,24 @@ fn block_html(block: &Block, look: &dyn Presentation, out: &mut String) {
 }
 
 /// What stands for a task item's state, ahead of its text; nothing for any other item.
-fn task_box(task: Option<bool>, look: &dyn Presentation, out: &mut String) {
+fn task_box(task: Option<bool>, ahead_of: AheadOf, look: &dyn Presentation, out: &mut String) {
     let Some(checked) = task else {
         return;
     };
+    let (open, close) = look.task_gutter(ahead_of);
+    out.push_str(open);
     match look.task_marker(checked) {
-        Some(marker) => {
-            out.push_str(&marker);
-            out.push(' ');
-        }
+        Some(marker) => out.push_str(&marker),
         // Disabled: the artefact is a record, and a checkbox a reader could
         // toggle would imply an edit that goes nowhere.
         None => out.push_str(if checked {
-            "<input type=\"checkbox\" checked disabled> "
+            "<input type=\"checkbox\" checked disabled>"
         } else {
-            "<input type=\"checkbox\" disabled> "
+            "<input type=\"checkbox\" disabled>"
         }),
     }
+    out.push(' ');
+    out.push_str(close);
 }
 
 fn list_html(start: Option<u64>, items: &[ListItem], look: &dyn Presentation, out: &mut String) {
@@ -230,18 +246,19 @@ fn list_html(start: Option<u64>, items: &[ListItem], look: &dyn Presentation, ou
         // paragraph starts a line of its own, so a box before it would stand alone.
         match item.blocks.as_slice() {
             [Block::Paragraph(inlines)] => {
-                task_box(item.task, look, out);
+                task_box(item.task, AheadOf::Text, look, out);
                 inlines_html(inlines, look, out);
             }
             [Block::Paragraph(inlines), rest @ ..] => {
                 out.push_str("\n<p>");
-                task_box(item.task, look, out);
+                task_box(item.task, AheadOf::Text, look, out);
                 inlines_html(inlines, look, out);
                 out.push_str("</p>\n");
                 blocks(rest, look, out);
             }
+            [] => task_box(item.task, AheadOf::Text, look, out),
             several => {
-                task_box(item.task, look, out);
+                task_box(item.task, AheadOf::Block, look, out);
                 out.push('\n');
                 blocks(several, look, out);
             }

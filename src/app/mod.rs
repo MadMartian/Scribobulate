@@ -10,10 +10,14 @@ mod application;
 mod argglob;
 pub(crate) mod coldstart;
 mod commands;
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) mod handoff;
 mod menubar;
 mod mnemonics;
 mod open;
 mod openbatch;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) use openbatch::open_interactively_for_test;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use openbatch::BATCHES_BUILT;
 mod openselection;

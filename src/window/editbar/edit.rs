@@ -3,6 +3,7 @@
 //! selection, and the `win.format` entry point `apply_format`.
 
 use super::super::*;
+use crate::docref::{Ambiguity, AnchoredSpan};
 
 /// Splice a computed [`format::Edit`] into the editor buffer as ONE undo step, then
 /// select its post-edit range. Shared by the inline format commands and the Tier-2
@@ -54,11 +55,70 @@ pub(crate) fn apply_format(st: &crate::winstate::TabState, cmd: FormatCmd) {
     }
 }
 
-/// Replace the editor's `[start, end)` with `markup` as one undo step (caret at the
+/// Show `st` again if another tab came to the front of `window` while a form about it was
+/// up. Not a navigation (TDD 23.9): the reader never left.
+pub(super) fn bring_forward(window: &ApplicationWindow, st: &Rc<TabState>) {
+    if let Some(chrome) = winstate::chrome(window) {
+        let _no_history = winstate::nav_suppress(window);
+        chrome.tabs.focus_page(&st.content_box);
+    }
+}
+
+/// How much text either side of the selection a [`HeldPlace`] is recognised by.
+const PLACE_CONTEXT_CHARS: usize = 24;
+
+/// The editor's selection, or its caret, held while a form about it is up. A live reload can
+/// replace an unedited document meanwhile, and the bare offsets then name other text, which
+/// the form's answer would overwrite (TDD 9.48).
+pub(super) struct HeldPlace {
+    /// The selection with the text around it, so that a bare caret has something to be
+    /// recognised by too, and where the selection sits in that. `None` for an empty document.
+    held: Option<(AnchoredSpan, std::ops::Range<usize>)>,
+}
+
+impl HeldPlace {
+    /// Hold `[start, end)`, in characters.
+    pub(super) fn new(buf: &sourceview::Buffer, start: usize, end: usize) -> Self {
+        let text = crate::saferizer::BufferText::of(buf).into_string();
+        let byte = |at: usize| crate::readingpos::char_to_byte(&text, at);
+        let around =
+            byte(start.saturating_sub(PLACE_CONTEXT_CHARS))..byte(end + PLACE_CONTEXT_CHARS);
+        let held = AnchoredSpan::capture_with(&text, around, Ambiguity::Nearest)
+            .and_then(|span| Some((span.clone(), span.relative(byte(start)..byte(end))?)));
+        Self { held }
+    }
+
+    /// Where that text is now, in characters. When it is gone, the caret, which a reload
+    /// keeps on its line: nothing is then replaced, since what was selected is not there.
+    pub(super) fn now(&self, buf: &sourceview::Buffer) -> (usize, usize) {
+        let text = crate::saferizer::BufferText::of(buf).into_string();
+        let found = self.held.as_ref().and_then(|(span, selection)| {
+            Some(AnchoredSpan::absolute(&span.resolve(&text)?, selection))
+        });
+        match found {
+            Some(at) => {
+                let char = |byte| crate::readingpos::byte_to_char(&text, byte).max(0) as usize;
+                (char(at.start), char(at.end))
+            }
+            None => {
+                let caret = buf.property::<i32>("cursor-position").max(0) as usize;
+                (caret, caret)
+            }
+        }
+    }
+}
+
+/// Replace what `place` holds in `st`'s editor with `markup` as one undo step (caret at the
 /// end of the inserted text), then defer focus back to the editor. Shared splice for
 /// the Tier-2 dialog insertions.
-pub(super) fn splice_markup(window: &ApplicationWindow, start: usize, end: usize, markup: &str) {
-    let Some(st) = state(window) else { return };
+pub(super) fn splice_markup(
+    window: &ApplicationWindow,
+    st: &Rc<TabState>,
+    place: &HeldPlace,
+    markup: &str,
+) {
+    bring_forward(window, st);
+    let (start, end) = place.now(&st.editor_buf);
     let caret = start + markup.chars().count();
     let edit = format::Edit {
         start,

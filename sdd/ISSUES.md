@@ -60,22 +60,12 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
-| [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Linux | Production | After a live reload in preview mode the preview sometimes shows only the document's last line, the rest blank, until the window is resized or the view mode is switched; the text itself is loaded correctly. Intermittent | Medium |
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [C](#c-a-file-opened-while-the-running-copy-is-frozen-may-be-lost) | Linux | Production | When the running copy does not answer, a file opened from the file manager is probably lost after about 25 seconds instead of opening in a window of its own. Read in the GLib source, not tried | Medium |
-| [D](#d-entering-edit-from-a-scrolled-preview-leaves-the-caret-at-the-top) | Any | Production | After scrolling in Preview and switching to Edit, the editor shows the right place but the caret stays on line 1, off screen, so typing goes in there and Page Down jumps back towards the top | Medium |
-| [H](#h-a-reload-in-split-near-the-end-of-a-document-moves-the-preview-back) | Any | Production | In Split near the end of a document, a reload moves the preview back by about a section | Low |
-| [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back can, rarely, return to a different section. Seen only on a busy machine | Low |
-| [O](#o-returning-to-split-can-leave-the-editor-ten-pixels-lower) | Windows | Production | After leaving Split, scrolled from the editor, and coming back, the editor stands 10 px lower | Low |
-| [P](#p-a-list-marker-beside-a-collapsible-sections-title-sits-a-little-high) | Any | Production | In a list item that begins with a collapsible section, the bullet sits about 4 px above the title's line, 10 px in the Candy theme at 175% | Low |
-| [Q](#q-in-an-export-a-tasks-second-paragraph-lines-up-under-its-box) | Any | Production | In HTML and PDF exports, the second paragraph of a task item starts under the checkbox, not under the text | Low |
-| [R](#r-at-a-large-zoom-in-the-candy-theme-a-title-can-break-inside-a-word) | Any | Production | In the Candy theme at 175%, a long title breaks inside a word ("w-ith") | Low |
-| [S](#s-a-pdf-export-on-macos-can-log-a-failed-poll) | Mac | Production | A PDF export can log `GLib: poll(2) failed`; the PDFs are correct | Low |
 
 ## Monitored issues
 
@@ -84,8 +74,10 @@ and record each qualifying observation in its tally.
 
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
+| [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Any | Production | After a live reload in preview mode the preview could show only the document's last line, the rest blank, until a resize or mode switch; the cause is found and fixed | Medium |
 | [G](#g-split-mode-live-reload-tests-sometimes-find-the-editor-short-of-where-they-parked-it-on-windows-ci) | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286) | Medium |
+| [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back could return to a different section on a busy machine; a cause that fits is fixed | Low |
 | [N](#n-a-menu-that-goes-away-can-leave-every-window-deaf-to-clicks-on-linux) | Linux | Upstream | A menu that closes while it is still opening, or whose window is closed under it, leaves every window of the process ignoring clicks while hover effects still work. GTK before 4.10.3 (GNOME/gtk#5730, closed); worked around. What closed the menu in the reported freeze is unknown | High |
 
 ## Closed issues
@@ -105,7 +97,7 @@ reused, and run in a series of their own apart from the IDs above.
 | [CLSD-08](#clsd-08-after-an-update-on-macos-the-app-waits-on-a-documents-folder-prompt) | Mac | Upstream | After an update, a restored document under ~/Documents raises macOS's folder-access prompt, and the app waits on it until answered |
 | [CLSD-09](#clsd-09-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Upstream | One paragraph of many differently formatted pieces draws in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s |
 | [CLSD-10](#clsd-10-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it |
-
+| [CLSD-11](#clsd-11-one-very-long-line-of-links-turns-the-editors-colours-off) | Any | Upstream | GtkSourceView stops highlighting a document when one line takes it over two seconds, for example 200 KB of links on one line; the text is unaffected |
 
 ## CLSD-01. Tables are selection islands
 
@@ -211,59 +203,31 @@ increment, and it should not be started from this entry.
 
 ## A. After a live reload the preview can show only the document's last line
 
-**Severity**: Medium (reads as the document having been emptied; nothing is lost, and a
-resize or a view-mode switch restores it).
+**Severity**: Medium (reads as the document having been emptied; nothing is lost).
 
-**Observed** (2026-12-21, operator, Linux X11/KDE, installed 1.3.0, `--instance Coding`):
-`gtk-ticket.draft.md` (about 1.9 KB, short enough to fit the pane without scrolling) open
-in **preview** mode at 150% zoom, Candy theme, window on screen. An external rewrite of
-one line (a coding agent's edit tool, and later `sed -i`; both replace the file by
-rename) live-reloads it, and the preview visibly drops to the last line alone, the rest
-blank. Seen four times in one evening; the operator reproduced it with `sed`, unreliably.
-Shrinking the window, or switching to Split, restores the whole page at once. Switching
-mode reads nothing from disk, so the loaded text was correct and only the rebuilt preview
-was wrong.
+**Symptom** (2026-12-21, operator, Linux X11/KDE, 1.3.0): a document short enough to fit the pane, open in Preview,
+dropped to its last line with the rest blank when it was rewritten on disk; four times in one evening. A resize or a
+switch to Split brought the page back.
 
-**Logged**: each occurrence is a single `applying external reload` of the right byte count
-(1911-1913 bytes); no second, partial read. The only GTK output is the usual `GtkGizmo
-(slider) reported min width -2` pair after every reload.
+**Cause** (measured 2026-12-24): a live reload builds a new preview, and the restore wrote the scroll position while
+that preview was mapped but still 0 px high. GTK then draws from a late line, and on a page that fits nothing moves it
+back. It needs a reading place below the first line: click the last heading in the outline, then change the file by
+rename. 10 of 10 on GTK 4.22.5 and 9 of 10 on 4.6.9.
 
-**Not reproduced** (2026-12-21, Sonnet sub-agent, Xvfb with no window manager, 1280x1000,
-debug build): about 250 rename rewrites across rapid bursts, a background tab, a save from
-Split first, a scrolled document and a fitting one. Every reload restored to the right
-line and the adjustment stayed sane. Not tried there: a real compositor, the operator's
-window size, a focused window under KWin.
+**Fix**: "Show nothing but the reader's place while a document reloads" (2026-12-24): 0 of 40. Inferred, not known:
+that the operator's four sightings began with a reading place below the first line.
 
-**Nor on the operator's desktop** (2026-12-21, KWin/X11, release build of 1.3.0, the same
-document, theme, zoom and window size): 0 of 590 reloads, each judged by screenshot, with
-one tab and with a copy of the operator's 14; `sed -i`, renames, bursts, a shrinking page,
-resizes, minimised. Not tried: the pointer or wheel in use during the reload.
+**Trigger**: the operator's daily use, or a hand-test pass that runs MANUAL-TEST 3.2h, on a build carrying the fix.
 
-**Suspected**, not measured: in preview mode a live reload builds a brand-new preview
-(`window::reload::apply_external_reload`, `ViewMode::Preview`) and restores the reading
-position onto it. A `GtkTextView` whose adjustment is written, or whose `line_at_y` is
-read, before it has an allocation pins to its last paragraph and does not come back
-(GTK4Rs/AP-13, GTK4Rs/AP-263); on a page that fits there is no scroll left to undo it, and
-a resize forces the fresh layout that does. Which write or read does it, and why only
-sometimes, is unknown. One candidate: `CodePreviewView::wire_scroll_position_tracking`
-records `restore_target` from a raw `line_at_y` on any `value-changed` while
-`user_scrolling` is set.
+**Counts**: one line per sighting, or per release used daily without one. With `RUST_LOG` admitting
+`scribobulate::window::reload=debug` a reload logs the restored line and, a second later, the adjustment.
 
-**Diagnostics**: with `RUST_LOG` admitting `scribobulate::window::reload=debug`, every
-preview-mode live reload logs the line it restored to and, a second later, the top line,
-line count, adjustment value/upper/page and the view's size
-(`window::reload::log_preview_reload_settle`). A recurrence with that on says whether the
-view was pinned to its last line and what the adjustment held.
+**Fixed when**: two releases carrying the fix are used daily without a sighting. **Review by**: 2027-03-31.
 
-**Mitigation options**:
-- Find the write or read that lands before the allocation and gate it on `page_size > 0`
-  (the GTK4Rs/AP-13 guard), once the debug log has caught one.
-- Re-render the preview in place on a live reload, as Split already does, instead of
-  building a new view: removes the fresh-view window altogether but changes the reload
-  path the Reading-Position Preservation CAM covers.
-- Accept: resize or switch modes when it happens.
+**Falsified when**: one reload on such a build shows only the last line.
 
-macOS and Windows have not been checked.
+**Tally**:
+- none yet.
 
 ## B. Every native file chooser invocation grows RSS on macOS
 
@@ -534,6 +498,14 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51542529381 (`release/1.3.2`, packaging): pass (Windows only; macOS never acquired a runner)
 - run 51551048489 (`release/1.3.2`, packaging): pass
 - run 51559793944 (`v1.3.2` release): pass
+- run 51569438169 (`master`): pass (Windows; macOS never acquired a runner)
+- run 51571786806 (`chore/bump-1.3.3`): pass
+- run 51610695183 (`bug/issue-batch-7`): pass (Windows; the job failed on two other tests, macOS never acquired a runner)
+- run 51626212203 (`bug/issue-batch-7`, macOS attempt 2): pass (the macOS job failed on another test)
+- run 51650545508 (`bug/issue-batch-7`): pass (all three jobs failed on other tests)
+- run 51686560082 (`bug/issue-batch-7`): pass (Windows, macOS; both jobs failed on other tests)
+- run 51712845252 (`bug/issue-batch-7`): pass (all three jobs green)
+- run 51842716486 (`bug/issue-batch-7`): pass (all three jobs green)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -663,6 +635,14 @@ run since 50603901797):
 - run 51521897858 (`release/1.3.2`, packaging, macOS attempt 2): pass
 - run 51551048489 (`release/1.3.2`, packaging): pass
 - run 51559793944 (`v1.3.2` release): pass
+- run 51569438169 (`master`): pass (Linux; macOS never acquired a runner)
+- run 51571786806 (`chore/bump-1.3.3`): pass
+- run 51610695183 (`bug/issue-batch-7`): pass (Linux; the job failed on another test, macOS never acquired a runner)
+- run 51626212203 (`bug/issue-batch-7`, macOS attempt 2): pass (the macOS job failed on another test)
+- run 51650545508 (`bug/issue-batch-7`): pass (all three jobs failed on other tests)
+- run 51686560082 (`bug/issue-batch-7`): pass (macOS; the Linux job ran out of time in the GTK suite, without the message)
+- run 51712845252 (`bug/issue-batch-7`): pass (all three jobs green)
+- run 51842716486 (`bug/issue-batch-7`): pass (all three jobs green)
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -718,6 +698,28 @@ effects still work. Read the grab holder with a debugger before killing the proc
   and could not; nothing logged. Not recorded which running copy was tried: a 1.1.1 without the
   fix was open beside it.
 
+## L. Going from Preview to Edit and back can return to another place
+
+**Severity**: Low (rare; nothing is lost).
+
+**Symptom**: switching from Preview to Edit and back returned to another section in 5 of 8 runs on a heavily loaded
+Linux machine (2026-12-23), and in 0 of 176 controlled runs.
+
+**Candidate fix**: "Let the reader scroll the editor while a long document is still being laid out" (2026-12-24). A
+scroll made in the editor while it was still being measured was undone, and Preview then opened at the old place: 9
+of 9 before, 0 of 6 after, on a 2.6 MB document. Inferred, not known: that the original runs scrolled in Edit.
+
+**Trigger**: a hand-test pass that runs the view-mode items (MANUAL-TEST 7.31, 7.5d, 7.5e) on any platform.
+
+**Counts**: one line per platform and pass, with the machine's load if it was busy.
+
+**Fixed when**: the next two releases' passes on all three platforms show no wrong place. **Review by**: 2027-03-31.
+
+**Falsified when**: a round trip on a build carrying the fix lands on another section.
+
+**Tally**:
+- none yet.
+
 ## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
 
 **Severity**: Medium (the setting can still be toggled by clicking the box; the label, the
@@ -763,78 +765,6 @@ outside presses ourselves (more code, loses the popover's grab).
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
 
-## C. A file opened while the running copy is frozen may be lost
-
-**Severity**: Medium (the file itself is untouched, but nothing opens and nothing is said; it needs a
-frozen copy to happen at all).
-
-**Inferred, not reproduced** (2026-12-24): GLib hands the file to the running instance over the session
-bus and gives up after its default 25 s call timeout. On Windows the same loss was measured and fixed: an
-unanswered hand-over opens the file in a process of its own (`src/platform/win32/handoff.rs`, TDD 8.7).
-
-**Next**: suspend a running copy on a private display and bus, open a second file, and see whether it is
-lost. If it is, give Linux the Windows fallback. macOS hands files over by another route; not checked.
-
-## D. Entering Edit from a scrolled Preview leaves the caret at the top
-
-**Severity**: Medium (text can be typed into a part of the document that is not on screen).
-
-**Observed** (2026-12-24, Linux, v1.3.2): scroll down in Preview, switch to Edit, press Page Down or type:
-the view returns to the top of the document. GTK pages from the caret, and the switch moves the view only.
-Not tried on Windows or macOS; the code is shared.
-
-**Decision wanted**: whether the switch should move the caret to the place shown when it is off screen. It
-must not lose a caret the reader left on purpose.
-
-## H. A reload in Split near the end of a document moves the preview back
-
-**Severity**: Low (a small jump; the text is right).
-
-**Measured** (2026-12-24, Windows): 156 to 173 px back, on every live reload and toolbar Reload tried, with the
-preview scrolled by the wheel. The editor moves a line at most.
-
-**Inferred**: the editor is already at its furthest scroll and cannot follow the preview, so the preview is
-about a section ahead of it; the reload then places the preview from the editor's top line. Not checked on
-Linux or macOS; the code is shared.
-
-## L. Going from Preview to Edit and back can return to another place
-
-**Severity**: Low (rare; nothing is lost).
-
-**Observed** (2026-12-23, Linux): 5 of 8 runs on a heavily loaded machine, on builds with and without that day's
-fixes. Then 0 of 176 in controlled runs, so there is no reproduction to work from.
-
-## O. Returning to Split can leave the editor ten pixels lower
-
-**Severity**: Low (less than a line).
-
-**Measured** (2026-12-23, Windows, v1.3.2 candidate): 4 of 4. The Linux and macOS hand checks did not report it,
-but did not measure for it.
-
-## P. A list marker beside a collapsible section's title sits a little high
-
-**Severity**: Low (cosmetic).
-
-**Observed** (2026-12-24, Windows, v1.3.2) in `tests/fixtures/item-beginnings.md`. The drawing code is shared; the
-Linux check called the markers level without measuring them.
-
-## Q. In an export, a task's second paragraph lines up under its box
-
-**Severity**: Low (cosmetic).
-
-**Observed** (2026-12-24, Windows, v1.3.2) in both exports. The export code is shared.
-
-## R. At a large zoom in the Candy theme a title can break inside a word
-
-**Severity**: Low (cosmetic).
-
-**Observed** (2026-12-23 and 2026-12-24, Linux). Not looked into; not tried in other themes or on Windows or macOS.
-
-## S. A PDF export on macOS can log a failed poll
-
-**Severity**: Low (a log line; no effect seen).
-
-**Observed** (2026-12-23, macOS), and present in the log of 1.3.0. Not looked into.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
@@ -1134,6 +1064,18 @@ or deletion when that line is past the bound — about a millisecond per keystro
 nothing elsewhere. To settle first: whether the editor's syntax highlighting re-tagging interacts
 with it, and that applying it never enters the undo history.
 
-**Not measured, same limit likely**: a table cell of several hundred thousand characters (a
-label with its own layout), one code-block line that long, and the PDF export, which lays each
-paragraph out in one layout.
+**Not measured, same limit likely**: in the preview, a table cell of several hundred thousand
+characters (a label with its own layout) and one code-block line that long. The PDF export had
+the limit too and no longer does: it cuts long runs as the preview does (TDD 25.27).
+
+## CLSD-11. One very long line of links turns the editor's colours off
+
+**Symptom**: a document with one line of about 200 KB of links, images or `[name]` loses its highlighting in the
+editor, with `Highlighting a single line took too much time` in the log. The text is unaffected.
+
+**Measured** (2026-12-24, Linux, GtkSourceView 5.4.1): the library gives up on a line after two seconds. Each match
+on the line is real, so no bound in our highlighting rules helps; the one rule change that did also took the colour
+off real images.
+
+**Upstream ticket**: none searched for or filed (2026-12-24). The limit is deliberate, so a ticket would ask for a
+faster highlighter.

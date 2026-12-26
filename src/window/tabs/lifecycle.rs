@@ -213,6 +213,7 @@ pub(crate) fn build_tab_editor(md: &str) -> (sourceview::Buffer, sourceview::Vie
     // Ctrl+Home / Ctrl+End aim past the part of the document GTK has laid out, so
     // they need re-issuing once it has (GTK4Rs/AP-260). Wired here because this is the
     // one place every editor view is built.
+    crate::preview::wire_keys_during_restore(&sv_view);
     crate::farscroll::wire_buffer_ends_scroll(sv_view.upcast_ref());
 
     // A keystroke the application binds, whose command declined it, stops at the pane
@@ -231,10 +232,36 @@ pub(crate) fn build_tab_editor(md: &str) -> (sourceview::Buffer, sourceview::Vie
     sv_view.set_editable(true);
     sv_view.set_wrap_mode(gtk::WrapMode::Word);
     sv_view.set_show_line_numbers(true);
+    // GTK's `.monospace` rule names the bare generic; `editor_face_css` follows it with
+    // the platform's script fallback.
     sv_view.set_monospace(true);
     attach_context_menu(sv_view.upcast_ref());
 
     (sv_buffer, sv_view)
+}
+
+/// The editor's face as CSS: `monospace` with the platform's script fallback after it.
+/// Empty where the platform supplies none, which leaves GTK's own rule in force.
+///
+/// `set_monospace` gives the view GTK's `.monospace` class, whose rule names the bare
+/// generic, and on Windows that reaches no Korean face a stock install has, so Hangul
+/// in the source drew as hex boxes while the preview beside it drew
+/// (`platform::win32::script_fallback`). The fallback goes last, so the text `monospace`
+/// already draws keeps its face, and only the family is stated, so the size stays GTK's.
+///
+/// `textview.monospace` is the editor alone: the preview is not given the class, and
+/// `widgets::textfield` takes it off a text field. Loaded by `app::reload_theme_css`, so
+/// it reads the desktop's face when the preview's sheet does. It carries nothing of the
+/// reading theme, which stops at the preview (TDD 18.7).
+pub(crate) fn editor_face_css() -> String {
+    let Some(face) = crate::theme::sanitize_font_family(crate::pangospan::MONOSPACE) else {
+        return String::new();
+    };
+    let covered = face.with_script_fallback();
+    if covered == face {
+        return String::new();
+    }
+    format!("textview.monospace {{ font-family: {covered}; }}\n")
 }
 
 /// Build a fresh tab's `GtkSourceSearchContext`/`SearchSettings` pair (wrap
@@ -456,7 +483,7 @@ pub(super) fn close_active_tab(window: &ApplicationWindow) {
 /// `tab`, which need not be the active one — unlike [`close_active_tab`],
 /// which always reads `state(window)`. Shares the same Save/Discard/Cancel
 /// prompt (`confirm_close_tab`) and single-tab-closes-the-window rule.
-pub(super) fn close_specific_tab(window: &ApplicationWindow, tab: Rc<TabState>) {
+pub(in crate::window) fn close_specific_tab(window: &ApplicationWindow, tab: Rc<TabState>) {
     close_specific_tab_inner(window, Some(tab));
 }
 
@@ -482,7 +509,7 @@ pub(super) fn confirm_close_tab(window: &ApplicationWindow, tab: Rc<TabState>) {
     confirm_dialog(
         window,
         gtk::MessageType::Question,
-        "Save changes before closing this tab?",
+        &close_question(&tab, "closing this tab"),
         "If you don't save, your changes will be lost.",
         &[
             ("Cancel", gtk::ResponseType::Cancel),
@@ -493,9 +520,9 @@ pub(super) fn confirm_close_tab(window: &ApplicationWindow, tab: Rc<TabState>) {
         move |w, resp| match resp {
             gtk::ResponseType::Accept => {
                 let t = tab.clone();
-                save_and_then(w, move |w2, saved| {
+                save_and_then(w, &tab, move |_, saved| {
                     if saved {
-                        close_tab_now(w2, &t);
+                        close_saved_tab(&t);
                     }
                 });
             }
@@ -503,6 +530,19 @@ pub(super) fn confirm_close_tab(window: &ApplicationWindow, tab: Rc<TabState>) {
             _ => {}
         },
     );
+}
+
+/// Close `tab` now that its save has landed, asking everything again: the window goes on
+/// working while a Save As chooser is up or a slow write is out, so by now the tab may hold
+/// newer edits (which prompt afresh, TDD 7.4b), sit in another window, be the last one of its
+/// window, or be gone.
+fn close_saved_tab(tab: &Rc<TabState>) {
+    if winstate::tab_by_id(tab.id).is_none() {
+        return;
+    }
+    if let Some(window) = window_of_content_box(&tab.content_box) {
+        close_specific_tab(&window, Rc::clone(tab));
+    }
 }
 
 /// Physically remove `tab` from `window`'s tab strip and registry (the shared
@@ -570,7 +610,7 @@ fn close_tab_now(window: &ApplicationWindow, tab: &Rc<TabState>) {
 /// dialogs at once. A Cancel (or a backed-out Save As)
 /// aborts the batch: the remaining un-prompted dirty tabs stay open, while the
 /// clean tabs and any already-resolved dirty tabs stay closed.
-pub(super) fn close_other_tabs(window: &ApplicationWindow, keep: Rc<TabState>) {
+pub(in crate::window) fn close_other_tabs(window: &ApplicationWindow, keep: Rc<TabState>) {
     // Close the clean others up front; collect only the dirty ones to prompt for.
     let mut dirty = Vec::new();
     for other in winstate::tabs_for_window(window) {
@@ -586,17 +626,24 @@ pub(super) fn close_other_tabs(window: &ApplicationWindow, keep: Rc<TabState>) {
     close_other_dirty_tabs(window, keep, dirty);
 }
 
-/// See [`close_other_tabs`]. Consumes `dirty` one tab per prompt, recursing to
-/// the next only after this one is Saved or Discarded. Any terminal path (queue
-/// drained, Cancel, or backed-out Save As) restores focus to `keep` — the
-/// per-prompt page switches below leave it on the last dirty tab otherwise, and
+/// See [`close_other_tabs`]. Works through `dirty` one tab per prompt, recursing to
+/// the next only after this one is Saved or Discarded. A tab leaves the list by being
+/// closed, so one edited again while its save was out is asked about again (TDD 7.4b). Any
+/// terminal path (queue drained, Cancel, or backed-out Save As) restores focus to `keep` —
+/// the per-prompt page switches below leave it on the last dirty tab otherwise, and
 /// `keep` is the tab the user chose to preserve.
 fn close_other_dirty_tabs(
     window: &ApplicationWindow,
     keep: Rc<TabState>,
     mut dirty: Vec<Rc<TabState>>,
 ) {
-    let Some(tab) = dirty.pop() else {
+    let here = winstate::tabs_for_window(window);
+    dirty.retain(|t| here.iter().any(|h| h.id == t.id));
+    while let Some(saved) = dirty.pop_if(|t| !t.needs_close_prompt()) {
+        // The last tab takes the window with it; `keep` can have been closed meanwhile.
+        close_specific_tab(window, saved);
+    }
+    let Some(tab) = dirty.last().cloned() else {
         // Batch complete or aborted: return focus to the kept tab.
         if let Some(chrome) = winstate::chrome(window) {
             let _no_history = winstate::nav_suppress(window);
@@ -605,8 +652,7 @@ fn close_other_dirty_tabs(
         return;
     };
     // Make the tab this prompt is about the visible one, so it — and any Save As
-    // it triggers — is visibly about that tab (and `save_and_then` acts on it via
-    // `state(window)`). Mirrors `confirm_close_tabs`.
+    // it triggers — is visibly about that tab. Mirrors `confirm_close_tabs`.
     //
     // Not a navigation (TDD 23.9): the reader asked to close the other tabs, not
     // to visit each in turn, and recording the tour would make Back replay it.
@@ -617,7 +663,7 @@ fn close_other_dirty_tabs(
     confirm_dialog(
         window,
         gtk::MessageType::Question,
-        "Save changes before closing this tab?",
+        &close_question(&tab, "closing this tab"),
         "If you don't save, your changes will be lost.",
         &[
             ("Cancel", gtk::ResponseType::Cancel),
@@ -627,12 +673,10 @@ fn close_other_dirty_tabs(
         gtk::ResponseType::Accept,
         move |w, resp| match resp {
             gtk::ResponseType::Accept => {
-                let t = tab.clone();
                 let keep = keep.clone();
                 let remaining = dirty.clone();
-                save_and_then(w, move |w2, saved| {
+                save_and_then(w, &tab, move |w2, saved| {
                     if saved {
-                        close_tab_now(w2, &t);
                         close_other_dirty_tabs(w2, keep.clone(), remaining.clone());
                     } else {
                         // Backed-out Save As: abort the batch, like Cancel. Recurse

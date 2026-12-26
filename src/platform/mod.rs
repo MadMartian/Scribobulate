@@ -437,12 +437,12 @@ fn platform_process_footprint_bytes() -> Option<u64> {
 /// What the login session says about the screen being locked, for the memory gates (see
 /// `mac::process::session_screen_lock` for the three-way shape). Only macOS has the idea:
 /// elsewhere there is nothing to read and the screen counts as unlocked.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, feature = "memory-gates", target_os = "macos"))]
 pub(crate) fn session_screen_lock() -> Option<Option<bool>> {
     mac::process::session_screen_lock()
 }
 
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(all(test, feature = "memory-gates", not(target_os = "macos")))]
 pub(crate) fn session_screen_lock() -> Option<Option<bool>> {
     Some(None)
 }

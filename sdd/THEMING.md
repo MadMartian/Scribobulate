@@ -275,8 +275,9 @@ The **bullet** — and only the bullet — states its colour, glyph and sprite i
 - It may also state a **tick** (`list_task_tick_glyph`, TDD 18.63) — a glyph drawn
   *inside* the checked box in place of the checkmark, the box itself staying drawn.
   Unlike the marker glyphs it substitutes for nothing, so it yields to a state's own
-  glyph or sprite, and it makes the HTML and PDF sinks draw both boxes themselves
-  (`taskbox`), since neither an `<input>` nor a `☑` character can hold a glyph.
+  glyph or sprite, and it makes the HTML and PDF sinks draw both boxes as pictures
+  (`taskbox`), since neither an `<input>` nor a `☑` character can hold a glyph. Without
+  one the PDF writes both boxes as text, in a face of its own (`export/pdf/boxface.rs`).
 
 #### The heading band
 

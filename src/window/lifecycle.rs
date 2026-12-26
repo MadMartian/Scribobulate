@@ -6,6 +6,7 @@ use super::*;
 /// dirty document, prompt before closing.
 pub(super) fn wire_close_request(window: &ApplicationWindow) {
     let force_close = Rc::new(Cell::new(false));
+    let asking = Rc::new(Cell::new(false));
     window.connect_close_request(move |win| {
         // A close during a PDF export cancels the export and closes once it has
         // stopped, rather than destroying the window beneath it.
@@ -37,6 +38,13 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
         if force_close.get() {
             return glib::Propagation::Proceed;
         }
+        // Already asking. A prompt is modal, but the Save As chooser one leads to is not, so
+        // a second quit can arrive while it is up. A second round of questions would end the
+        // first quit's hold on the session when cancelled, and the windows that quit had
+        // closed would be missing from the next start (TDD 7.4d).
+        if asking.get() {
+            return glib::Propagation::Stop;
+        }
         // Prompt when ANY of the window's tabs needs guarding — not just the
         // active one (a background at-risk tab must not be silently discarded
         // just because the tab the user happens to be looking at is clean).
@@ -51,7 +59,7 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
         if !needs_prompt {
             return glib::Propagation::Proceed;
         }
-        confirm_close(win, &force_close);
+        confirm_close(win, &force_close, &asking);
         glib::Propagation::Stop
     });
 }
@@ -59,15 +67,27 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
 /// Coordinated app quit (File ▸ Exit / Ctrl+Q — `app.quit_action`): snapshot the
 /// FULL multi-window session ONCE while every window is still alive, then close
 /// each window so the per-window unsaved-changes prompt still fires. Freezing
-/// session writes (`session::set_frozen`) after the upfront snapshot stops the
+/// session writes (`session::freeze_while`) after the upfront snapshot stops the
 /// sequential per-window closes from re-persisting a SHRINKING window set — the
 /// last window to close would otherwise overwrite the session with only itself,
 /// losing every other window on restart (TDD 15.10). A cancelled close (the user
 /// aborts quit) thaws again from `confirm_close`'s Cancel arm.
 ///
+/// The freeze lasts only while a window this quit is closing is still open. A file opened
+/// from outside while a prompt is up gets a window the quit knows nothing of, and that
+/// window keeps the process running once the others are gone (TDD 8.20); it saves its
+/// session like any other.
+///
 /// NOT `app.quit()`: that destroys windows without close-request, bypassing the
 /// unsaved-changes prompt (the same reason the quit action already looped `close`).
 pub(crate) fn quit_all_windows(app: &gtk::Application) {
+    // Already quitting, and asking. A window opened since is the one thing a second round
+    // could still close, and it is not in the session the first round saved: closing it
+    // would lose it from the next start (TDD 8.20a).
+    if crate::session::is_frozen() {
+        log::info!("quit ignored: an earlier one is still asking about unsaved changes");
+        return;
+    }
     let windows = app.windows();
     if let Some(anchor) = windows
         .iter()
@@ -75,7 +95,18 @@ pub(crate) fn quit_all_windows(app: &gtk::Application) {
     {
         persist_all_windows_session(&anchor);
     }
-    crate::session::set_frozen(true);
+    // Document windows only: any other toplevel need not go when it is closed.
+    let closing: Vec<glib::WeakRef<ApplicationWindow>> = windows
+        .iter()
+        .filter_map(|w| w.downcast_ref::<ApplicationWindow>())
+        .map(|w| w.downgrade())
+        .collect();
+    // A destroyed window has left its application, whoever still holds a reference to it.
+    crate::session::freeze_while(move || {
+        closing
+            .iter()
+            .any(|w| w.upgrade().is_some_and(|w| w.application().is_some()))
+    });
     for w in &windows {
         w.close();
     }

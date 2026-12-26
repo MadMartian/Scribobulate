@@ -113,10 +113,8 @@ pub(crate) fn build(expanded: bool, zoom: f64, summary: &str) -> gtk::ToggleButt
     toggle.add_css_class("flat");
     toggle.add_css_class(CSS_CLASS);
     toggle.set_halign(gtk::Align::Start);
-    // Sit on the text baseline like a glyph. GTK_ALIGN_START pins the child to the top
-    // of the line box, which reads as the indicator floating above its own summary
-    // text — reported from a live session before this was set.
-    toggle.set_valign(gtk::Align::Baseline);
+    // Level with the summary's text, whatever the indicator's size ([`OnTextRow`]).
+    toggle.set_layout_manager(Some(OnTextRow::default()));
     toggle.set_cursor_from_name(Some("pointer"));
 
     toggle
@@ -156,7 +154,11 @@ pub(crate) fn set_expanded(toggle: &gtk::ToggleButton, expanded: bool, zoom: f64
     // Design-time px at zoom 1.0, scaled explicitly — a widget property, so it does
     // NOT follow the CSS `font-size` rule (THEMING § Pixel metrics and zoom).
     let size = crate::theme::px(theme.metrics.disclosure_marker_size, zoom);
-    toggle.set_child(Some(&indicator(&theme, expanded, size)));
+    let indicator = indicator(&theme, expanded, size);
+    // What of it hangs below the control ([`OnTextRow`]) is the summary line's to answer for:
+    // a button gives up a press outside its own box, though the press be on its child.
+    indicator.set_can_target(false);
+    toggle.set_child(Some(&indicator));
     // ARIA's disclosure pattern is "a button with aria-expanded", which is exactly what
     // `GtkExpander` itself reports (`gtkexpander.c` — ACCESSIBLE_ROLE_BUTTON plus
     // ACCESSIBLE_STATE_EXPANDED updated on every toggle), so this maps cleanly onto a
@@ -222,6 +224,101 @@ impl ActiveSync {
         toggle.set_active(shown);
         toggle.unblock_signal(handler);
     }
+}
+
+gtk::glib::wrapper! {
+    /// Stands the indicator on the row of text it is anchored in.
+    ///
+    /// GTK puts the whole of an anchored widget above the text's baseline, so a child as
+    /// tall as a row stood a descent too high and pushed the text down by as much. The
+    /// control asks only for the part of the indicator that belongs above the baseline,
+    /// and the rest hangs below it, into the room the row leaves for descenders.
+    pub struct OnTextRow(ObjectSubclass<text_row::OnTextRow>)
+        @extends gtk::LayoutManager;
+}
+
+impl Default for OnTextRow {
+    fn default() -> Self {
+        gtk::glib::Object::new()
+    }
+}
+
+mod text_row {
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
+    use gtk::{glib, Orientation};
+
+    #[derive(Default)]
+    pub struct OnTextRow;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for OnTextRow {
+        const NAME: &'static str = "ScribDisclosureTextRow";
+        type Type = super::OnTextRow;
+        type ParentType = gtk::LayoutManager;
+    }
+
+    impl ObjectImpl for OnTextRow {}
+
+    /// How much of `indicator`, `height` tall, stands above the text's baseline when a row of
+    /// its text is centred in it, as a list's marker is. A glyph is that row, and so stands on
+    /// the baseline as it would in the text, whichever face draws it.
+    ///
+    /// Read off a laid-out row, never off `PangoFontMetrics`: those are the tallest of the
+    /// stack's first face and every face a sample of the reader's language needs, and on macOS
+    /// come from Core Text while the row's come from HarfBuzz, so a glyph placed by them misses
+    /// its baseline. A picture's row is a letter's: a digit is drawn in the language's face.
+    fn above_baseline(indicator: &gtk::Widget, height: i32) -> i32 {
+        let label = indicator.downcast_ref::<gtk::Label>();
+        let row = label.map_or_else(
+            || indicator.create_pango_layout(Some("H")),
+            gtk::Label::layout,
+        );
+        let mut top = f64::from(height - row.pixel_size().1) / 2.0;
+        if label.is_some() {
+            // A label puts its row on a whole pixel (`gtk_label_get_layout_location`).
+            top = top.floor();
+        }
+        (top + f64::from(row.baseline()) / f64::from(gtk::pango::SCALE)).round() as i32
+    }
+
+    impl LayoutManagerImpl for OnTextRow {
+        fn measure(
+            &self,
+            widget: &gtk::Widget,
+            orientation: Orientation,
+            _for_size: i32,
+        ) -> (i32, i32, i32, i32) {
+            let Some(indicator) = widget.first_child() else {
+                return (0, 0, -1, -1);
+            };
+            let (_, natural, _, _) = indicator.measure(orientation, -1);
+            let size = match orientation {
+                Orientation::Vertical => above_baseline(&indicator, natural),
+                _ => natural,
+            };
+            (size, size, -1, -1)
+        }
+
+        fn allocate(&self, widget: &gtk::Widget, width: i32, height: i32, _baseline: i32) {
+            let Some(indicator) = widget.first_child() else {
+                return;
+            };
+            let (_, natural, _, baseline) = indicator.measure(Orientation::Vertical, -1);
+            let top = height - above_baseline(&indicator, natural);
+            indicator.size_allocate(&gtk::Allocation::new(0, top, width, natural), baseline);
+        }
+    }
+}
+
+/// How tall the control anchored at `at` stands above its line's baseline, if one is.
+pub(crate) fn height_at(at: &gtk::TextIter) -> Option<i32> {
+    let toggle = at
+        .child_anchor()?
+        .widgets()
+        .into_iter()
+        .find(|w| w.has_css_class(CSS_CLASS))?;
+    Some(toggle.measure(gtk::Orientation::Vertical, -1).0)
 }
 
 /// The control's indicator: a themed sprite, else a themed glyph, else the stock icon.

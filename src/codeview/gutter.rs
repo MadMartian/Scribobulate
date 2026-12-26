@@ -79,29 +79,22 @@ pub(crate) fn checkbox_rect(
     graphene::Rect::new(col_cx - s / 2.0, text_cy - s / 2.0, s, s)
 }
 
-/// Clamp a logical line's `(top_y, full_height)` — as returned by the cache-free
-/// `GtkTextView::line_yrange`, which spans EVERY soft-wrapped display row of the
-/// paragraph — down to just its FIRST display row.
+/// The top and height of the space a marker is drawn in, for an item whose first row's
+/// baseline is at `baseline`.
 ///
-/// `single_line_h` is that row's text height (a fresh Pango layout in the view's own
-/// CSS-zoomed font — cache-free, never `iter_location`: GTK4Rs/AP-22) and `gap` is the item's
-/// `pixels_above_lines` (= `px(list_item_gap)`, the inter-item gap the text sits below).
-/// Markers centre on the text midline (`draw_list_marker` / `checkbox_rect`), so without
-/// this clamp a soft-wrapped item's `text_h` is `N · single_line_h` and its marker floats
-/// to the MIDDLE display row instead of staying top-aligned on the first row (operator
-/// report 2026-07-22 — worse at higher zoom, which grows the rows and provokes the wrap).
-/// A single-row item is unchanged: its full height already equals `gap + single_line_h`
-/// exactly (`pixels_above_lines` and the Pango row height are the same integers GTK laid
-/// the line out with, and `pixels_inside_wrap = 0`), so `min` is a no-op there. Pure —
-/// unit-tested without a display.
-pub(crate) fn first_display_line(line: (f32, f32), single_line_h: f32, gap: f32) -> (f32, f32) {
-    let (y, h) = line;
-    (y, h.min(gap + single_line_h))
+/// Its middle is `middle` above that baseline, the middle of a capital in the page's font. So
+/// a marker is level with its item's text whatever the item's first row is written in and
+/// however many follow it (TDD 2.4a, 2.4f; GTK4Rs/AP-145). `row_h` is the height of a row in
+/// the page's font and `gap` the space kept above it.
+pub(crate) fn beside_first_row(baseline: f32, middle: f32, row_h: f32, gap: f32) -> (f32, f32) {
+    // To half a pixel, as the middle of a row is: a box keeps its sharp edges.
+    let middle = (middle * 2.0).round() / 2.0;
+    (baseline - middle - row_h / 2.0 - gap, gap + row_h)
 }
 
 /// The item's first-line `gap` in device px (`pixels_above_lines`, = `px(list_item_gap)`).
-/// One definition so [`first_display_line`]'s clamp and [`draw_list_marker`]'s `text_top`
-/// use the identical value (they must agree, or the clamp cuts the wrong band).
+/// One definition so [`beside_first_row`] and [`draw_list_marker`]'s `text_top` use the
+/// identical value.
 pub(crate) fn marker_gap_px(m: &Metrics, zoom: f64) -> f32 {
     // Through `theme::px`, in f64, because `tags.rs` sets `pixels_above_lines` through
     // it too and the two MUST be the same integer — the doc above says so and the code
@@ -134,6 +127,8 @@ pub(crate) struct MarkerPaint<'a> {
     pub fg: &'a gdk::RGBA,
     pub hover: Option<&'a gdk::RGBA>,
     pub metrics: &'a Metrics,
+    /// Where the item's first row has its baseline, which a number stands on.
+    pub baseline: f32,
     /// The item's 1-based nesting depth. Only the BULLET's decoration varies by it
     /// (TDD 18.26); it rides in this bundle rather than as an argument for the reason
     /// the bundle exists at all — a new paint input must not change the call arity.
@@ -223,8 +218,8 @@ pub(crate) fn draw_list_marker(
     let z = zoom as f32;
     // The item text sits below the first-line gap; center markers on the text, not the
     // full line box, so bullets/checkboxes read on the text's midline. `line` is the
-    // item's FIRST display row only (the caller clamps the logical-line height via
-    // `first_display_line`) — otherwise a soft-wrapped item centres over every row.
+    // item's FIRST display row only (`beside_first_row`) — otherwise a soft-wrapped item
+    // centres over every row.
     let gap = marker_gap_px(m, zoom);
     let text_top = y + gap;
     let text_h = (h - gap).max(0.0);
@@ -291,15 +286,14 @@ pub(crate) fn draw_list_marker(
             // `9.` and `10.` line up on their periods (research A, "DDDLU"). The layout
             // uses the view's own font (CSS-zoomed), so it matches the item text size.
             let layout = view.create_pango_layout(Some(&format!("{n}{}", mark.as_str())));
-            let (lw, lh) = layout.pixel_size();
+            let (lw, _) = layout.pixel_size();
             let period_gap = (6.0 * z).round();
             let right = content_margin - period_gap;
             let scale = number_scale(lw as f32, right - paint.left_edge - NUMBER_EDGE_GAP * z);
             let x = right - lw as f32 * scale;
-            // Same font as the item text → matching centers give matching baselines, and a
-            // number drawn smaller keeps that baseline.
-            let baseline = layout.baseline() as f32 / gtk::pango::SCALE as f32;
-            let top = text_top + (text_h - lh as f32) / 2.0 + baseline * (1.0 - scale);
+            // On the baseline of the item's first row, a number drawn smaller as well.
+            let ascent = layout.baseline() as f32 / gtk::pango::SCALE as f32;
+            let top = paint.baseline - ascent * scale;
             snapshot.save();
             snapshot.translate(&graphene::Point::new(x, top));
             snapshot.scale(scale, scale);
@@ -419,7 +413,7 @@ pub(super) use crate::taskbox::rounded_rect;
 
 #[cfg(test)]
 mod tests {
-    use super::{checkbox_rect, first_display_line, list_content_margin_px, marker_gap_px};
+    use super::{beside_first_row, checkbox_rect, list_content_margin_px, marker_gap_px};
     use crate::theme::{Metrics, Themes};
 
     /// The shipped system theme's metrics — so these assertions are pinned to the
@@ -439,8 +433,8 @@ mod tests {
 
     /// **The drawn gutter and the `GtkTextTag` must scale a themed metric IDENTICALLY.**
     ///
-    /// `marker_gap_px` is documented as "= `px(list_item_gap)`", and the clamp in
-    /// `first_display_line` only cuts the right band while that holds — but the gutter
+    /// `marker_gap_px` is documented as "= `px(list_item_gap)`", and
+    /// `beside_first_row` only takes off the right band while that holds — but the gutter
     /// computed it in `f32` while `tags.rs` set `pixels_above_lines` from the `f64`
     /// `theme::px`, so the two are a different rounding of the same number.
     ///
@@ -588,34 +582,20 @@ mod tests {
         assert!((cy - 20.0).abs() < 1e-4, "cy={cy}");
     }
 
-    /// The soft-wrap fix (operator report 2026-07-22): `line_yrange` returns the WHOLE
-    /// logical line, so a 3-row wrapped item arrives here as `(y, gap + 3·single_line_h)`.
-    /// `first_display_line` must clamp that to the FIRST row (`gap + single_line_h`) so the
-    /// marker centres on row 1, not the middle row. A single-row item is a no-op.
+    /// A marker's middle is as far above the baseline of its item's first row wherever that
+    /// baseline is, and on half a pixel.
     #[test]
-    fn first_display_line_clamps_a_wrapped_item_to_its_first_row() {
-        let gap = 8.0;
-        let single = 20.0;
-        // Single row: full height already == gap + single → unchanged (byte-identical).
-        assert_eq!(
-            first_display_line((100.0, gap + single), single, gap),
-            (100.0, 28.0)
-        );
-        // Three wrapped rows (pixels_inside_wrap = 0): gap + 3·single = 68 → clamped to 28.
-        assert_eq!(
-            first_display_line((100.0, gap + 3.0 * single), single, gap),
-            (100.0, 28.0)
-        );
-        // The clamp keeps the marker on the FIRST row's midline: for the wrapped item the
-        // centre is text_top + single/2 = 108 + 10 = 118, identical to the single-row item —
-        // NOT the whole-block midline (100 + 68/2 = 134) it drew at before the fix.
-        let (y, h) = first_display_line((100.0, gap + 3.0 * single), single, gap);
-        let cy = (y + gap) + (h - gap) / 2.0;
-        assert!((cy - 118.0).abs() < 1e-4, "cy={cy}");
+    fn a_marker_is_placed_by_its_rows_baseline() {
+        let (gap, row_h) = (8.0, 18.0);
+        for baseline in [122.0, 126.0] {
+            let (y, h) = beside_first_row(baseline, 4.8, row_h, gap);
+            assert_eq!(h, gap + row_h);
+            assert_eq!(y + gap + (h - gap) / 2.0, baseline - 5.0);
+        }
     }
 
-    /// `marker_gap_px` is the single definition of the first-line gap the clamp and the
-    /// paint both rely on: `round(list_item_gap · zoom)`, matching `tags.rs`'s `px()`.
+    /// `marker_gap_px` is the single definition of the first-line gap the placing and
+    /// the paint both rely on: `round(list_item_gap · zoom)`, matching `tags.rs`'s `px()`.
     #[test]
     fn marker_gap_px_matches_px_of_the_item_gap() {
         let m = sys(); // shipped list_item_gap

@@ -43,6 +43,8 @@ mod foldcarry;
 mod foldreveal;
 mod foldsplice;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
+mod frontmost_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 mod htmlclip_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod longpara_reload_tests;
@@ -57,11 +59,17 @@ mod panefocus;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod panefocus_tests;
 pub(crate) mod panescroll;
+mod panestay;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod panestay_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod refill_scroll_tests;
 mod reload;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod reload_place_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod reload_scroll_tests;
+mod reloadplace;
 mod rename;
 mod save;
 mod scrollsync;
@@ -69,6 +77,7 @@ mod scrollsync;
 mod suggest_tests;
 #[cfg(test)]
 pub(crate) mod testkit;
+mod typingview;
 mod zoom;
 
 use actions::*;
@@ -136,7 +145,7 @@ pub(crate) use swap::{clear_snapshot_failure_for_test, report_snapshot_failure_f
 #[cfg(test)]
 pub(crate) use swap::{close_windows_opened_since_for_test, toplevels_for_test};
 pub(crate) use swap::{discard_tab_swap, sync_tab_swap, wire_swap_snapshots};
-pub(crate) use swaprecovery::recover_after_restore;
+pub(crate) use swaprecovery::{close_blank_beside_recovery, recover_after_restore};
 pub(crate) use tabs::add_new_document_tab;
 pub(crate) use tabs::badge_tab_label;
 /// Reached directly only by `farscroll`'s integration tests, so they exercise the
@@ -145,6 +154,7 @@ pub(crate) use tabs::badge_tab_label;
 pub(crate) use tabs::build_tab_editor;
 pub(crate) use tabs::create_tab_in_window;
 pub(crate) use tabs::drop_background_preview;
+pub(crate) use tabs::editor_face_css;
 pub(crate) use tabs::start_deferred_prerender_pump;
 pub(crate) use tabs::update_window_title;
 /// Test-only at window level: the tab context menu's own builder reaches it through
@@ -166,10 +176,16 @@ pub(crate) use zoom::{rerender_after_toggle, rerender_preview_in_place};
 
 // Decomposed window sub-builders (see TECH.md module map).
 mod backingloss;
+mod caretcarry;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod caretcarry_tests;
 mod chrome;
 mod chrome_fit;
 mod copylink;
 mod editoractions;
+mod editorstay;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod editorstay_tests;
 mod export;
 mod export_pdf;
 mod findbar;
@@ -846,6 +862,7 @@ fn build_window_chrome_state(
         focus_menu_pending: Cell::new(crate::app::FOCUS_HERE[0].label),
         focus_menu_refresh_scheduled: Cell::new(false),
         menubar: chrome.menubar.clone(),
+        #[cfg(all(test, feature = "memory-gates"))]
         menu_model: chrome.menu_model.clone(),
         format_menu_kind: Cell::new(None),
         format_menu_pending: Cell::new(None),

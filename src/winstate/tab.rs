@@ -679,7 +679,8 @@ impl TabState {
         // construction: the delimiters are extracted before the walk that mints the key.
         let moved_fold_keys = self.view_mode.get() != crate::winstate::ViewMode::Split && {
             let before = cleaned_of(&self.source.borrow());
-            before != cleaned_of(&next)
+            // A ticked box changes a character in place and moves nothing.
+            !crate::tasklist::differ_only_in_boxes(&before, &cleaned_of(&next))
         };
         *self.source.borrow_mut() = next.into_owned();
         // Fold keys are byte offsets into that cleaned text, so once it has moved a key
@@ -719,9 +720,30 @@ impl TabState {
     /// the document rather than of the reader. Re-keying survivors against the new
     /// offsets was the alternative and is rejected: it would have to decide what a
     /// disclosure's identity is across an edit that can split, merge or delete one, and
-    /// the answer it produced would be a guess the reader could not predict.
+    /// the answer it produced would be a guess the reader could not predict. A reload is
+    /// the exception, and it does not change this method: it holds both whole texts, and
+    /// re-keys what can be recognised after the clearing ([`Self::across_reload`]).
     pub(crate) fn note_source_offsets_moved(&self) {
         self.folds.borrow_mut().clear();
+    }
+
+    /// Run `replace`, which puts the file's text in place of this tab's, keeping every
+    /// section the reader opened or closed that the new text still holds (TDD 2.26p).
+    ///
+    /// Around the replacement and not after it, because `replace` clears the map: through
+    /// [`Self::set_source`], or in split mode through the editor buffer's `changed`, which
+    /// fires even when the text put there is the text it held.
+    pub(crate) fn across_reload(&self, replace: impl FnOnce()) {
+        let held = self.folds.borrow().clone();
+        if held == crate::fold::FoldState::default() {
+            replace();
+            return;
+        }
+        let mode = self.view_mode.get();
+        let before = self.previewed_cleaned(mode);
+        replace();
+        let carried = held.carried(&before, &self.previewed_cleaned(mode));
+        *self.folds.borrow_mut() = carried;
     }
 
     /// Construct a fresh tab, filling in the universal-default fields that do

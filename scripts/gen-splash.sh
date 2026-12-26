@@ -3,7 +3,7 @@
 # from purpose-built showcase fixtures. Build-time developer tool; NOT part of
 # the shipped binary.
 #
-# Pipeline: capture (headless Xvfb) -> composite (magick) -> tween (ffmpeg
+# Pipeline: capture (headless Xvfb, via scripts/gtk-run.sh) -> composite (magick) -> tween (ffmpeg
 # xfade) -> encode (webp + gif).
 #
 # Usage:
@@ -17,7 +17,7 @@
 # This drives a REAL Scribobulate window on a headless X server, so it needs an
 # X stack. It will not run on Windows or macOS (nor an Amiga). It is fine to run
 # from a Wayland session — Xvfb is its own X server and this never touches your
-# display — but the tools themselves are X11.
+# display, session bus or settings — but the tools themselves are X11.
 #
 #   tool     provided by (Debian/Ubuntu)   tested version   used for
 #   ------   --------------------------    --------------   ------------------
@@ -71,12 +71,19 @@ SETTLE_SECS=2.5                         # let GTK finish first-frame layout + re
 SHADOW_SIGMA=22                         # drop-shadow blur radius
 SHADOW_OFF=16                           # drop-shadow downward offset (px)
 
-# Spawned PIDs are torn down on ANY exit (a mid-capture failure must never
-# orphan an Xvfb — an orphan holds its display and later captures silently
-# collide onto its stale window, rendering the wrong theme).
+# Spawned PIDs are torn down on ANY exit (a mid-capture failure must never leave the
+# app running).
 SPAWNED_PIDS=()
-cleanup_spawned() { local p; for p in "${SPAWNED_PIDS[@]:-}"; do kill "$p" 2>/dev/null || true; done; }
+# Every temporary lives in one directory, so a failed or killed run leaves nothing.
+SPLASH_TMP=$(mktemp -d "${TMPDIR:-/tmp}/scrib-splash.XXXXXX")
+cleanup_spawned() {
+  local p
+  for p in "${SPAWNED_PIDS[@]:-}"; do kill "$p" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+  rm -rf "$SPLASH_TMP"
+}
 trap cleanup_spawned EXIT
+export TMPDIR="$SPLASH_TMP"
 
 # The reading theme owns the PREVIEW; GTK_THEME only styles the chrome
 # (menubar/toolbar/tabs). Adwaita ships with GTK.
@@ -258,7 +265,7 @@ EOF
 # card land beside the first without a rectangle of plain page painting over it.
 overlay_card() {
   local disp="$1" wid="$2" base="$3" shot="$4"
-  local raw; raw="$(mktemp /tmp/scrib-card.XXXXXX.png)"
+  local raw; raw="$(mktemp "$SPLASH_TMP/card.XXXXXX.png")"
   DISPLAY="$disp" xwd -id "$wid" 2>/dev/null | magick xwd:- "$raw"
   local bbox
   bbox="$(magick "$base" "$raw" -compose difference -composite -threshold 2% -format '%@' info:)"
@@ -279,32 +286,28 @@ overlay_card() {
 }
 
 # capture_shot <id> — render the app headless per SHOT_SPEC[id] -> $SHOTS/<id>.png.
+# Each shot gets a session of its own from gtk-run.sh: private display, bus and XDG
+# directories, so the app never reaches the operator's desktop and reads none of their
+# settings. gtk-run.sh also ends whatever the shot leaves running.
+capture_shot() {
+  SCRIB_GTK_RUN_SCREEN="$((WIN_W+120))x$((WIN_H+120))x24" \
+    "$ROOT/scripts/gtk-run.sh" splash 120 bash "$ROOT/scripts/gen-splash.sh" __shot "$1"
+}
+
+# shot_in_session <id> — the body of capture_shot, run inside that session.
 # Kills ONLY the PID it launched (never a name match — the operator's own
 # instance may be running in parallel).
-capture_shot() {
+shot_in_session() {
   local id="$1"
   IFS='|' read -r fixture theme mode unsafe outline annot card <<<"${SHOT_SPEC[$id]}"
   local path="$FIX/$fixture"
   [ -f "$path" ] || { echo "WARN: missing fixture $path (skipping $id)" >&2; return 0; }
-  local statedir; statedir="$(mktemp -d /tmp/scrib-splash-state.XXXXXX)"
-  write_session "$statedir" "$theme" "$path" "$mode" "$unsafe" "$outline" "$annot"
-
-  # Let Xvfb PICK a free display (-displayfd) and report it — never hard-code a
-  # number (a stale server on that number is the collision trap that renders the
-  # wrong theme). It writes the chosen display number to the given fd.
-  local dfile; dfile="$(mktemp)"
-  Xvfb -displayfd 1 -screen 0 "$((WIN_W+120))x$((WIN_H+120))x24" >"$dfile" 2>/dev/null &
-  local xvfb_pid=$!; SPAWNED_PIDS+=("$xvfb_pid")
-  local dnum="" n=0
-  while [ -z "$dnum" ] && [ $n -lt 60 ]; do dnum="$(tr -dc '0-9' <"$dfile")"; [ -z "$dnum" ] && sleep 0.1; n=$((n+1)); done
-  rm -f "$dfile"
-  [ -z "$dnum" ] && { echo "WARN: Xvfb never reported a display for $id" >&2; kill "$xvfb_pid" 2>/dev/null||true; rm -rf "$statedir"; return 0; }
-  local DISP=":$dnum"
+  write_session "$XDG_STATE_HOME" "$theme" "$path" "$mode" "$unsafe" "$outline" "$annot"
+  local DISP="$DISPLAY"
 
   # -n = new instance: a fresh process (so on_activate -> restore_session) that
-  # never forwards to the operator's real running instance.
-  XDG_STATE_HOME="$statedir" DISPLAY="$DISP" RUST_LOG=warn \
-    "$BIN" -n >/dev/null 2>&1 &
+  # never forwards to another running instance.
+  DISPLAY="$DISP" RUST_LOG=warn "$BIN" -n >/dev/null 2>&1 &
   local app_pid=$!; SPAWNED_PIDS+=("$app_pid")
 
   # A GTK4 app maps several X windows (1x1 util, IM, the real toplevel); the
@@ -353,7 +356,7 @@ capture_shot() {
     sleep "$SETTLE_SECS"
     # xwd reads the window directly, avoiding ImageMagick's flaky XShm under Xvfb.
     DISPLAY="$DISP" xwd -id "$wid" 2>/dev/null | magick xwd:- "$SHOTS/$id.png"
-    local base; base="$(mktemp /tmp/scrib-base.XXXXXX.png)"; cp "$SHOTS/$id.png" "$base"
+    local base; base="$(mktemp "$SPLASH_TMP/base.XXXXXX.png")"; cp "$SHOTS/$id.png" "$base"
     # Open each listed annotation's card by ACTION rather than by clicking its chip:
     # `win.next-annotation` is the same code path the chip click ends in
     # (`navigate_to_annotation` -> `open_marker_popover_at`), and a keyboard
@@ -382,8 +385,6 @@ capture_shot() {
   fi
 
   kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true
-  kill "$xvfb_pid" 2>/dev/null || true; wait "$xvfb_pid" 2>/dev/null || true
-  rm -rf "$statedir"
 }
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -432,7 +433,7 @@ compose_frame() {
       echo "       Re-run: $0 capture   (or $0 $fid to redo this frame end-to-end)" >&2
       return 1
     }
-    local sh; sh="$(mktemp /tmp/scrib-sh.XXXXXX.png)"
+    local sh; sh="$(mktemp "$SPLASH_TMP/sh.XXXXXX.png")"
     shadowed "$src" "$s" "$sh" "${SHOT_CROP[$shot]:-}"
     # shot size after scaling, and the shadowed layer size -> the shot's inset.
     # Sized from the shot's OWN source (crop-aware), never from WIN_W/WIN_H.
@@ -623,6 +624,7 @@ one_frame() {  # capture just this frame's shots, then composite it
 }
 
 case "${1:-all}" in
+  __shot)       shot_in_session "$2" ;;   # internal: capture_shot's half inside the session
   capture)      stage_capture ;;
   composite)    stage_composite ;;
   encode)       encode ;;

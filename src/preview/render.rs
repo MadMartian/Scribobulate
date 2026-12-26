@@ -840,7 +840,7 @@ mod gtk_integration_tests {
     }
 
     /// **No TEXT construct produces an over-wide line, at any pane width** — the
-    /// second half of TDD 2.2·a11y: neither the `Char` (GTK below 4.8) nor the `WordChar`
+    /// second half of TDD 2.2·wrap: neither the `Char` (GTK below 4.8) nor the `WordChar`
     /// (4.8 and later) preview wrap mode ever produces an over-wide line, preserving
     /// the no-horizontal-overflow invariant §2.2 / GTK4Rs/AP-22 depends on. Each
     /// platform's run checks the mode its GTK selects.
@@ -873,7 +873,7 @@ mod gtk_integration_tests {
     /// already watches it (GEP-11: an invariant held by two sufficient mechanisms is
     /// mutation-proof one at a time).
     ///
-    /// It is kept for two reasons that do not depend on that. First, TDD 2.2·a11y
+    /// It is kept for two reasons that do not depend on that. First, TDD 2.2·wrap
     /// asserts this test exists, and until now it did not — the rubric's consequence
     /// clause named a guard nobody had written. Second, the guard above is pinned to a
     /// value that is *scheduled to change*: `render`'s comment says to restore
@@ -960,7 +960,7 @@ mod gtk_integration_tests {
 
         assert!(
             offenders.is_empty(),
-            "TDD 2.2·a11y: the preview must never produce an over-wide line — one \
+            "TDD 2.2·wrap: the preview must never produce an over-wide line — one \
              summons the Automatic h-scrollbar, whose appear/disappear re-arms the \
              width↔height-for-width churn that leaves the pane blank (GTK4Rs/AP-22, \
              GTK4Rs/AP-23). Offenders:\n  {}",

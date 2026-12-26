@@ -82,7 +82,7 @@ pub(crate) fn phys_footprint_bytes() -> Option<u64> {
 /// The three are kept apart because "absent" and "the read failed" mean opposite things and
 /// a gate that folds them together either skips on an unlocked screen or measures on a
 /// locked one.
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-gates"))]
 pub(crate) fn session_screen_lock() -> Option<Option<bool>> {
     use std::ffi::{c_char, c_void};
 

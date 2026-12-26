@@ -1119,6 +1119,7 @@ run_step() {
     if [ -n "$surface" ] || [ -n "$absent" ]; then
         local log hits
         log=$(mktemp -t "scrib-surface.XXXXXX")
+        trap 'rm -f "$log"' EXIT
         eval "$cmd" 2>&1 | tee "$log"
         rc=${PIPESTATUS[0]}
         if [ -n "$surface" ]; then
@@ -1139,6 +1140,7 @@ run_step() {
             fi
         fi
         rm -f "$log"
+        trap - EXIT
     else
         eval "$cmd" || rc=$?
     fi

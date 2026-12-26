@@ -660,6 +660,12 @@ FLOOR_FULL=95
 # killed at 1800 s in the last few tests of the second half with nothing failed.
 FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-2700}"
 
+# What the second of leg B's two passes leaves out. Cargo runs every GTK case twice, in the
+# library's test binary and in `gtk_suite`, and these modules are the longest: they wait for
+# GTK to measure long documents. The first pass has run them over the same lines, and the
+# integration step runs them in `gtk_suite`. The suite refuses a name that matches no case.
+SECOND_PASS_SKIPS="window::reload_scroll_tests window::reload_place_tests window::panestay_tests"
+
 # IGNORE — the scope. Excluded: GTK signal-wiring that cannot be exercised
 # headlessly (including it would make the number meaningless). Included, always:
 # pure decision logic. Every entry below is one half of a deliberate split — the
@@ -729,7 +735,8 @@ FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-2700}"
 #                   count is the one fact about a growing list guaranteed to be wrong by
 #                   the next addition, and this list has grown twice since (F-AP-B-110).
 #                   The enumeration is the claim.
-#                   GATED: `fold.rs` (the display-free fold model),
+#                   GATED: `fold.rs` (the display-free fold model), `fold/carry.rs`
+#                   (pairing its sections across a reload),
 #                   `renderer/disclosure.rs` and `renderer/disclosure/preview.rs` (the
 #                   pre-scan, its cursor, and the plain-text reduction),
 #                   `widgets/disclosure.rs`, and BOTH halves of `preview/splice.rs` /
@@ -957,7 +964,7 @@ IGNORE='src[/\\](window[/\\](tabs[/\\]|editbar[/\\]|navhistory[/\\])?[a-z_]+|win
 # paragraph too long for one Pango item, laid out in a presented view.
 # `window/find/looktests.rs` is the same kind as `parity`: the `#[gtktest::test]` bodies that
 # read a match's drawn colours in every theme.
-IGNORE_TESTONLY='src[/\\](testpump|testmotion|animation[/\\]sprites[/\\]testkit|preview[/\\]markertests|preview[/\\]cellmarkertests|preview[/\\]linebreaks|preview[/\\]longpara|preview[/\\]itemsplittests|preview[/\\]altsuppression|preview[/\\]adjacenttests|preview[/\\]htmlordertests|preview[/\\]refusalnotice|preview[/\\]scripttests|preview[/\\]splice[/\\]excursion([/\\][a-z_]+)*|animation[/\\]visibility[/\\]gtk_tests([/\\][a-z_]+)*|window[/\\]tabs[/\\]documents[/\\]gtk_integration_tests|window[/\\]filter_escape_tests|window[/\\]find[/\\](parity|bartests|replacetests|splittests|foldtests|foldlandtests|navtests|navcelltests|annotatetests|showtests|selectiontests|looktests|testkit)|widgets[/\\]spritetests|gtk_log_harness|logrepeat_reproduce)\.rs'
+IGNORE_TESTONLY='src[/\\](testpump|testmotion|animation[/\\]sprites[/\\]testkit|preview[/\\]markertests|preview[/\\]cellmarkertests|preview[/\\]linebreaks|preview[/\\]longpara|preview[/\\]itemsplittests|preview[/\\]altsuppression|preview[/\\]adjacenttests|preview[/\\]htmlordertests|preview[/\\]refusalnotice|preview[/\\]scripttests|preview[/\\]splice[/\\]excursion([/\\][a-z_]+)*|animation[/\\]visibility[/\\]gtk_tests([/\\][a-z_]+)*|window[/\\]tabs[/\\]documents[/\\]gtk_integration_tests|window[/\\]filter_escape_tests|window[/\\]frontmost_tests|window[/\\]find[/\\](parity|bartests|replacetests|splittests|foldtests|foldlandtests|navtests|navcelltests|annotatetests|showtests|selectiontests|looktests|testkit)|widgets[/\\]spritetests|gtk_log_harness|logrepeat_reproduce)\.rs'
 
 # SCOPE_FILE — the measured set, recorded. Its own header states its role; the one thing
 # worth repeating HERE, where the enforcement lives, is what keeps the two files from
@@ -1181,7 +1188,8 @@ fi
 # --------------------------------------------------------------------------------------
 echo
 echo "coverage: leg B — measuring the same scope with the GTK integration suite..."
-if ! "$(dirname "$0")/gtk-run.sh" coverage "$FULL_BUDGET" \
+if ! SCRIB_GTK_SUITE_SKIP="$SECOND_PASS_SKIPS" \
+        "$(dirname "$0")/gtk-run.sh" coverage "$FULL_BUDGET" \
         cargo llvm-cov "${PACKAGES[@]}" --summary-only --features gtk-integration-tests \
         --ignore-filename-regex "$IGNORE|$IGNORE_TESTONLY"; then
     echo "coverage: LEG B REFUSED — the instrumented integration run did not succeed, so" >&2

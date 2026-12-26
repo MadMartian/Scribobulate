@@ -13,6 +13,10 @@
 //! coverage probe both that and the disclosure glyph ask resolves the face the preview
 //! actually draws (`pangospan::lead_face`).
 //!
+//! And the source **editor**, whose `monospace` is GTK's own CSS class rather than a tag
+//! (`window::editor_face_css`): the same font map, so the same question, asked here
+//! beside the preview it has to agree with.
+//!
 //! Test-only, and carrying `gtk-integration-tests` for the reason
 //! `preview::altsuppression` gives: a render needs a `GtkTextBuffer`. Its own module
 //! because `render.rs` and `build.rs` are past the file-size soft limit.
@@ -162,6 +166,71 @@ fn hangul_in_themed_prose_headings_and_tables_draws_in_a_face_that_has_its_glyph
         boxed.is_empty(),
         "Hangul drawn as hex boxes under a reading theme: {boxed:?}"
     );
+}
+
+/// **Hangul in the source editor draws in a face that has its glyphs, and nothing else in
+/// the editor moves.**
+///
+/// The editor takes its face from GTK's `.monospace` rule, which on Windows reaches no
+/// Korean face a stock install has, so a Korean line drew as hex boxes while the preview
+/// drew it. The view is the one the app builds under the sheet the app loads, and the
+/// layout is the view's own, so the face is the one CSS gives it. Asked under System and
+/// under a theme that names a stack, because a theme switch reloads that sheet.
+///
+/// The control is the bare generic in the same context: Latin and Japanese must keep its
+/// faces, advance widths and line height.
+///
+/// Mutation: `window::editor_face_css` answering an empty string fails this on Windows.
+#[gtktest::test]
+fn hangul_in_the_editor_draws_in_a_face_that_has_its_glyphs() {
+    if !crate::pangospan::host_has_a_face_for('한') {
+        println!("SKIPPED [TDD 4.15]: no installed face on this host draws Hangul");
+        return;
+    }
+    const HANGUL: &str = "한국어 텍스트";
+    let themes = crate::theme::Themes::builtin();
+    for id in [crate::theme::SYSTEM_ID, "sepia"] {
+        let _theme = crate::window::testkit::ThemeInForce::new(themes.resolve(id));
+        let (_buf, editor) = crate::window::build_tab_editor(HANGUL);
+        let window = gtk::Window::new();
+        window.set_child(Some(&editor));
+        window.present();
+        crate::testpump::until(crate::testpump::Clock::Frame, "the editor maps", || {
+            editor.is_mapped()
+        });
+
+        let hangul = editor.create_pango_layout(Some(HANGUL));
+        let boxes = (unknown_glyphs(&hangul), run_faces(&hangul));
+        let face = editor
+            .pango_context()
+            .font_description()
+            .expect("a styled editor has a font");
+        let mut bare = face.clone();
+        bare.set_family(crate::pangospan::MONOSPACE);
+        let mut moved: Vec<String> = Vec::new();
+        for text in [
+            "Latin iiii WWWW 0123",
+            "日本語のテキスト",
+            "Latin 日本語 end",
+        ] {
+            let drawn = editor.create_pango_layout(Some(text));
+            let control = editor.create_pango_layout(Some(text));
+            control.set_font_description(Some(&bare));
+            let of = |l: &pango::Layout| (run_faces(l), l.size());
+            if of(&drawn) != of(&control) {
+                moved.push(format!("{text}: {:?} from {:?}", of(&drawn), of(&control)));
+            }
+        }
+        window.destroy();
+        assert_eq!(
+            boxes.0, 0,
+            "{id}: the editor drew Hangul as hex boxes in {face}: {boxes:?}"
+        );
+        assert!(
+            moved.is_empty(),
+            "{id}: text `monospace` already drew must stay as it was: {moved:?}"
+        );
+    }
 }
 
 /// How many of `layout`'s glyphs are Pango's unknown-glyph box — the tofu a reader sees.

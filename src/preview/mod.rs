@@ -48,6 +48,7 @@ mod longpara;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod markertests;
 pub(crate) mod qdata;
+mod readerinput;
 mod refillnav;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod refusalnotice;
@@ -69,19 +70,26 @@ pub(crate) use css::DISCLOSURE_MARKER_SELECTORS;
 pub(crate) use css::{css, theme_css};
 pub(crate) use interactions::{activate_link_url, link_url_at, refresh_selection_marks};
 pub(crate) use qdata::{scrib_labels, scrib_render_data};
+pub(crate) use readerinput::{
+    hold_followed_place, note_followed_place, note_followed_place_shown, wire_keys_during_restore,
+    wire_wheel_beside_page,
+};
 pub(crate) use refillnav::land_while_refill_settles;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use render::view_of;
 pub(crate) use render::{re_render, refresh_annotations_in_place, render};
 
+pub(crate) use scroll::{
+    abandon_far_restore, editor_restore_in_flight, far_restore_in_flight, line_being_restored,
+    place_still_to_come, preview_heading_line, preview_heading_slugs, preview_reading_anchor,
+    preview_top_line, reader_scrolled_editor, rejoin_far_restore, restore_follows_reader,
+    restore_preview_scroll_to_line, restore_preview_scroll_to_line_fresh,
+    restore_refilled_preview_to_line, restore_reloaded_editor_to_line, restore_reloaded_preview,
+    restore_rerendered_preview, restore_under_way, scroll_preview_to_fragment,
+    scroll_preview_to_heading, take_over_by_scroll, FirstLine, HandScroll, PageTop,
+};
 /// Test-only completion counter for the reload's deferred restore (`scroll`'s
 /// `RESTORES_LANDED`).
 #[cfg(all(test, feature = "gtk-integration-tests"))]
-pub(crate) use scroll::restore_generation;
-pub(crate) use scroll::{
-    editor_restore_in_flight, far_restore_in_flight, line_being_restored, preview_heading_line,
-    preview_heading_slugs, preview_reading_anchor, preview_top_line, rejoin_far_restore,
-    restore_preview_scroll_to_line, restore_preview_scroll_to_line_fresh,
-    restore_refilled_preview_to_line, scroll_preview_to_fragment, scroll_preview_to_heading,
-};
+pub(crate) use scroll::{is_place_being_measured, restore_generation};
 pub(crate) use splice::install::{splice_disclosure, OnSettled, SpliceInputs, SpliceVerdict};

@@ -146,7 +146,11 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
     super::export::update_export_action_state(window);
 
     let expected = op.n_pages().max(0) as usize;
-    let outcome = finish(result, drawn.count(), expected);
+    let holds_all_text = paged
+        .borrow()
+        .as_ref()
+        .is_none_or(export::pdf::Paged::holds_all_text);
+    let outcome = finish(result, drawn.count(), expected, holds_all_text);
     let chrome = st.chrome();
     match outcome {
         Outcome::Promote => match publish.publish_external() {
@@ -164,12 +168,17 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
             // it was, because GTK never had it (TDD 25.21).
             publish.abandon();
             if report_error {
-                log::warn!("export to {} did not complete", path.display());
+                let why = if holds_all_text {
+                    "the export did not complete"
+                } else {
+                    "a line of the document is too long to fit on a page"
+                };
+                log::warn!("export to {} abandoned: {why}", path.display());
                 super::export::report(
                     &chrome,
                     Some(window),
                     &path,
-                    Err(std::io::Error::other("the export did not complete")),
+                    Err(std::io::Error::other(why)),
                 );
             } else {
                 log::info!("export to {} cancelled", path.display());
@@ -302,7 +311,7 @@ mod export_destination_tests {
             "nothing was drawn, so nothing may be tallied"
         );
         assert_eq!(
-            finish(result, drawn.count(), expected),
+            finish(result, drawn.count(), expected, true),
             Outcome::Discard { report_error: true },
             "a run that drew no pages must never promote over the reader's file"
         );
@@ -406,14 +415,78 @@ mod export_destination_tests {
             .expect("run pdftotext");
         let text = String::from_utf8_lossy(&out.stdout);
         let want = CELL.replace(" | ", " ");
-        // poppler 26.08 (Homebrew) appends the page-break form feed to the page's LAST
-        // text line rather than on a line of its own, so the cell row carries a trailing
-        // `\u{c}` when it ends the page; strip it, it is page structure, not cell text.
         assert!(
-            text.lines().any(|l| l.trim_end_matches('\u{c}') == want),
+            text_lines(&text).any(|l| l == want),
             "the cell row must extract byte-exact as {want:?}; got:\n{text:?}"
         );
     }
+
+    /// **TDD 25.3d** — a task's box is text in the file, ticked or not: never a picture, and
+    /// it reads back as `☑` or `☐` before its own item's words.
+    ///
+    /// Left to font fallback, `☑` went to the colour emoji face, which cairo writes as an
+    /// image and no text, so a copied task list lost its ticks. The picture half needs no
+    /// extractor, so it answers on every platform: a page with no picture in its document
+    /// holds no image.
+    #[gtktest::test]
+    fn a_task_box_is_written_as_text_and_never_as_a_picture() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let mut md = String::from(
+            "- [x] bought milk\n- [ ] post the letter\n  - [x] find a stamp\n    - [ ] ask next door\n\n\
+             > - [x] quoted and done\n> - [ ] quoted and open\n\n\
+             1. [x] numbered and done\n2. [ ] numbered and open\n\n\
+             <details open><summary>More</summary>\n\n- [x] folded and done\n\n</details>\n\n",
+        );
+        let mut want: Vec<String> = [
+            "☑ bought milk",
+            "☐ post the letter",
+            "☑ find a stamp",
+            "☐ ask next door",
+            "☑ quoted and done",
+            "☐ quoted and open",
+            "☑ numbered and done",
+            "☐ numbered and open",
+            "☑ folded and done",
+        ]
+        .map(String::from)
+        .to_vec();
+        // More than a page, so the boxes of every page are asked about.
+        for n in 0..120 {
+            let done = n % 3 == 0;
+            md.push_str(&format!("- [{}] chore {n}\n", if done { 'x' } else { ' ' }));
+            want.push(format!("{} chore {n}", if done { '☑' } else { '☐' }));
+        }
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("tasks.pdf");
+        assert!(export_markdown(&md, &path) > 1, "the list fits one page");
+
+        let bytes = std::fs::read(&path).expect("read the exported PDF");
+        let pictures = bytes
+            .windows(IMAGE_OBJECT.len())
+            .filter(|at| *at == IMAGE_OBJECT)
+            .count();
+        assert_eq!(pictures, 0, "a task list was written with pictures in it");
+
+        let Some(pdftotext) = pdftotext() else {
+            println!("SKIPPED [TDD 25.3d]: no `pdftotext` on this host to read the text layer");
+            return;
+        };
+        let out = std::process::Command::new(pdftotext)
+            .args(["-enc", "UTF-8", "-raw"])
+            .arg(&path)
+            .arg("-")
+            .output()
+            .expect("run pdftotext");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let got: Vec<&str> = text_lines(&text)
+            .filter(|line| !line.contains("More"))
+            .collect();
+        assert_eq!(got, want);
+    }
+
+    /// How cairo opens the dictionary of a picture it embeds. A stream's dictionary is never
+    /// inside a compressed object, so it stands in the file as written.
+    const IMAGE_OBJECT: &[u8] = b"/Subtype /Image";
 
     /// **TDD 25.18 / 25.18a** — Hangul exports in a face that has its glyphs, not as tofu.
     ///
@@ -498,7 +571,7 @@ mod export_destination_tests {
             .expect("run pdftotext");
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(
-            text.lines().any(|l| l.trim_end_matches('\u{c}') == KOREAN),
+            text_lines(&text).any(|l| l == KOREAN),
             "the Korean line must extract byte-exact as {KOREAN:?}; got:\n{text:?}"
         );
     }
@@ -589,7 +662,7 @@ mod export_destination_tests {
             .expect("run pdftotext");
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(
-            text.lines().any(|l| l.trim_end_matches('\u{c}') == LINE),
+            text_lines(&text).any(|l| l == LINE),
             "the line must extract byte-exact as {LINE:?}, uncomposed; got:\n{text:?}"
         );
     }
@@ -633,6 +706,66 @@ mod export_destination_tests {
             })
             .unwrap_or(0);
         (glyphs as usize) < word.chars().count()
+    }
+
+    /// **TDD 25.27**: every word of a block far past the width Pango can measure is in the
+    /// PDF, once and in order, whatever kind of block it is. Before the fix each of these
+    /// came out as one line running off the first page.
+    #[gtktest::test]
+    fn a_very_long_line_exports_every_word_whatever_block_holds_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let Some(pdftotext) = pdftotext() else {
+            println!("SKIPPED [TDD 25.27]: no `pdftotext` on this host to read the text layer");
+            return;
+        };
+        let dir = tempfile::tempdir().expect("temp dir");
+        let words: Vec<String> = (0..60_000).map(|i| format!("w{i:05}")).collect();
+        let line = words.join(" ");
+        for (kind, md) in [
+            ("paragraph", format!("{line}\n")),
+            ("heading", format!("# {line}\n")),
+            ("list item", format!("- {line}\n")),
+            ("quote", format!("> {line}\n")),
+            (
+                "table cell",
+                format!("| h | k |\n|---|---|\n| {line} | z |\n"),
+            ),
+            ("code line", format!("```\n{line}\n```\n")),
+        ] {
+            let path = dir.path().join("long.pdf");
+            let pages = export_markdown(&md, &path);
+            let out = std::process::Command::new(pdftotext)
+                .args(["-enc", "UTF-8", "-raw"])
+                .arg(&path)
+                .arg("-")
+                .output()
+                .expect("run pdftotext");
+            let text = String::from_utf8_lossy(&out.stdout);
+            let found: Vec<&str> = text
+                .split_whitespace()
+                .filter(|w| w.len() == 6 && w.starts_with('w'))
+                .collect();
+            assert!(
+                found == words,
+                "{kind}: {} of {} words in order on {pages} pages",
+                found.iter().zip(&words).take_while(|(a, b)| a == b).count(),
+                words.len()
+            );
+        }
+    }
+
+    /// The lines of a `pdftotext` text layer, empty ones dropped. A page end is a line end:
+    /// poppler 26.08 (Homebrew) writes its form feed with no newline before it, whether at
+    /// the end of the last line or between two lines. `\r` is for a Windows extractor.
+    fn text_lines(text: &str) -> impl Iterator<Item = &str> {
+        text.split(['\n', '\r', '\u{c}'])
+            .filter(|line| !line.is_empty())
+    }
+
+    #[test]
+    fn a_page_end_splits_lines_with_or_without_a_newline() {
+        let got: Vec<&str> = text_lines("a\nb\n\u{c}c\u{c}d\u{c}\ne\r\n\u{c}").collect();
+        assert_eq!(got, ["a", "b", "c", "d", "e"]);
     }
 
     /// `pdftotext`, where the host has it.
@@ -703,7 +836,15 @@ mod export_destination_tests {
         let result = op.run(PrintOperationAction::Export, None::<&gtk::Window>);
         let expected = op.n_pages().max(0) as usize;
         assert_eq!(
-            finish(result, drawn.count(), expected),
+            finish(
+                result,
+                drawn.count(),
+                expected,
+                paged
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(crate::export::pdf::Paged::holds_all_text),
+            ),
             Outcome::Promote,
             "the export must complete"
         );
@@ -749,7 +890,7 @@ mod export_destination_tests {
         });
         let result = op.run(PrintOperationAction::Export, None::<&gtk::Window>);
         let expected = op.n_pages().max(0) as usize;
-        let outcome = finish(result, drawn.get(), expected);
+        let outcome = finish(result, drawn.get(), expected, true);
         if cancel_after.is_some() {
             assert_eq!(
                 outcome,

@@ -416,9 +416,15 @@ pub(crate) fn draw_page(
                 super::MarkerInk::Text(layout) => {
                     if let Some(pl) = layout.line_readonly(0) {
                         set_ink(cr, quote_fg.filter(|_| marker.quoted).unwrap_or(fg));
-                        cr.move_to(x, y + first_baseline(&line.kind, &pl));
+                        cr.move_to(x, y + first_baseline(&line.kind, ascent_of(&pl)));
                         pangocairo::functions::show_layout_line(cr, &pl);
                     }
+                }
+                super::MarkerInk::TaskBox(task) => {
+                    let around = quote_fg.filter(|_| marker.quoted).unwrap_or(fg);
+                    set_ink(cr, task.ink.unwrap_or(around));
+                    let baseline = y + first_baseline(&line.kind, task.ascent);
+                    super::boxface::show(cr, &task.face, task.character, x, baseline);
                 }
             }
             set_ink(cr, fg);
@@ -486,7 +492,7 @@ pub(crate) fn draw_page(
                 cr.restore().ok();
                 set_ink(cr, fg);
             }
-            LineKind::Text { layout, index } => {
+            LineKind::Text { line: pl, .. } => {
                 // Quoted body text takes the panel's ink where the theme states one
                 // (TDD 18.29). Set on the CONTEXT, not into the markup, so a `<span
                 // foreground=…>` the markup already carries — a link, a heading colour, a
@@ -496,43 +502,41 @@ pub(crate) fn draw_page(
                 if let Some(c) = quoted_ink {
                     set_ink(cr, c);
                 }
-                if let Some(pl) = layout.line_readonly(*index) {
-                    let (_ink, logical) = pl.extents();
-                    let baseline = y - pango_to_pt(logical.y());
-                    cr.move_to(margin_pt + line.indent, baseline);
-                    // `show_layout_line`, never a per-run glyph loop — the text layer is
-                    // the difference between a searchable PDF and a picture of one.
-                    pangocairo::functions::show_layout_line(cr, &pl);
-                    // The level's marker, immediately after this line's TEXT. The x comes
-                    // from the line's own logical width, which this sink may read freely:
-                    // it built the layout itself, so there is no `GtkTextLayout` and none
-                    // of the display-cache hazard that rules the same question out on the
-                    // preview's paint path.
-                    //
-                    // Drawn with its BOTTOM on the baseline, which is what aligns it with
-                    // the capitals — `show_layout_line` draws from the baseline, so this
-                    // is the same rule the preview gets from Pango placing a shape there,
-                    // arrived at independently rather than by copying a number.
-                    if let Some(mk) = &line.end_marker {
-                        let (nat_w, nat_h) = mk.natural;
-                        // A quarter of the marker's own height as the gap to the text,
-                        // derived from the thing being drawn rather than stated — the
-                        // same discipline the gutter marker's gap above follows, and it
-                        // stands in for the single space the preview inserts.
-                        let gap = mk.height / 4.0;
-                        let w = mk.height * nat_w / nat_h;
-                        cr.save().ok();
-                        cr.translate(
-                            margin_pt + line.indent + pango_to_pt(logical.width()) + gap,
-                            baseline - mk.height,
-                        );
-                        cr.scale(w / nat_w, mk.height / nat_h);
-                        if cr.set_source_surface(&mk.surface, 0.0, 0.0).is_ok() {
-                            cr.paint().ok();
-                        }
-                        cr.restore().ok();
-                        set_ink(cr, fg);
+                let (_ink, logical) = pl.extents();
+                let baseline = y - pango_to_pt(logical.y());
+                cr.move_to(margin_pt + line.indent, baseline);
+                // `show_layout_line`, never a per-run glyph loop — the text layer is
+                // the difference between a searchable PDF and a picture of one.
+                pangocairo::functions::show_layout_line(cr, pl);
+                // The level's marker, immediately after this line's TEXT. The x comes
+                // from the line's own logical width, which this sink may read freely:
+                // it built the layout itself, so there is no `GtkTextLayout` and none
+                // of the display-cache hazard that rules the same question out on the
+                // preview's paint path.
+                //
+                // Drawn with its BOTTOM on the baseline, which is what aligns it with
+                // the capitals — `show_layout_line` draws from the baseline, so this
+                // is the same rule the preview gets from Pango placing a shape there,
+                // arrived at independently rather than by copying a number.
+                if let Some(mk) = &line.end_marker {
+                    let (nat_w, nat_h) = mk.natural;
+                    // A quarter of the marker's own height as the gap to the text,
+                    // derived from the thing being drawn rather than stated — the
+                    // same discipline the gutter marker's gap above follows, and it
+                    // stands in for the single space the preview inserts.
+                    let gap = mk.height / 4.0;
+                    let w = mk.height * nat_w / nat_h;
+                    cr.save().ok();
+                    cr.translate(
+                        margin_pt + line.indent + pango_to_pt(logical.width()) + gap,
+                        baseline - mk.height,
+                    );
+                    cr.scale(w / nat_w, mk.height / nat_h);
+                    if cr.set_source_surface(&mk.surface, 0.0, 0.0).is_ok() {
+                        cr.paint().ok();
                     }
+                    cr.restore().ok();
+                    set_ink(cr, fg);
                 }
                 // Put the body pen back, the same duty every branch above discharges:
                 // this is the one branch that used never to change it, so a quote's ink
@@ -616,12 +620,17 @@ struct TableRowInk<'a> {
     bottom_edge: bool,
 }
 
+/// A line's height above its baseline, in points.
+fn ascent_of(line: &gtk::pango::LayoutLine) -> f64 {
+    -pango_to_pt(line.extents().1.y())
+}
+
 /// How far below its line's top the text of a marker beside it stands: on the baseline of the
-/// line's own first text, or at the line's top where it has none.
-fn first_baseline(kind: &LineKind, marker: &gtk::pango::LayoutLine) -> f64 {
-    let of = |line: &gtk::pango::LayoutLine| -pango_to_pt(line.extents().1.y());
+/// line's own first text, or at the line's top where it has none, which is the marker's own
+/// `ascent` down.
+fn first_baseline(kind: &LineKind, ascent: f64) -> f64 {
     match kind {
-        LineKind::Text { layout, index } => layout.line_readonly(*index).as_ref().map(of),
+        LineKind::Text { line, .. } => Some(ascent_of(line)),
         LineKind::TableRow { cells, scale, .. } => cells
             .iter()
             .flat_map(|cell| cell.lines.first())
@@ -629,7 +638,7 @@ fn first_baseline(kind: &LineKind, marker: &gtk::pango::LayoutLine) -> f64 {
             .reduce(f64::min),
         LineKind::Rule | LineKind::Image { .. } => None,
     }
-    .unwrap_or_else(|| of(marker))
+    .unwrap_or(ascent)
 }
 
 /// Draw one table row with its cell borders, header fill and text.
@@ -769,14 +778,11 @@ fn draw_table_row(
         // off the page's foot, and put their words into the text layer once per page.
         // `show_layout_line` hands cairo UTF-8 with clusters exactly as `show_layout`
         // does, so a wrapped cell stays searchable and selectable (TDD 25.18) — but only
-        // while the line's layout is alive, which is why the line is fetched from the
-        // cell's layout here rather than carried on its own (`TableCell::layout`).
+        // while the line's layout is alive, which is why the cell holds it
+        // (`TableCell::layout`).
         for ink in &cell.lines {
-            let Some(line) = cell.layout.line_readonly(ink.index) else {
-                continue;
-            };
             cr.move_to(left + ink.x, ink.baseline);
-            pangocairo::functions::show_layout_line(cr, &line);
+            pangocairo::functions::show_layout_line(cr, &ink.line);
         }
     }
     cr.restore().ok();

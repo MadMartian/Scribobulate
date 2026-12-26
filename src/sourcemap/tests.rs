@@ -409,7 +409,7 @@ fn cell_trees(md: &str) -> Vec<SourceMap> {
     let mut off = 0i32;
     let scripts = std::rc::Rc::new(crate::renderer::BlockScripts::scan(md));
     let events = Parser::new_ext(md, crate::renderer::md_options()).into_offset_iter();
-    for (ev, src) in crate::renderer::read_break_tags(events) {
+    for (ev, src) in crate::renderer::read_document_tags(events) {
         let kind = classify(&ev);
         match &ev {
             Event::Start(Tag::TableCell) => {
@@ -559,6 +559,21 @@ fn list_whole_document_preserves_markers_numbers_and_task_boxes() {
     assert_eq!(whole("- [ ] a\n- [x] b"), "- [ ] a\n- [x] b"); // task boxes kept
                                                                // Task item text alone is char-precise (checkbox anchor + marker excluded).
     assert_eq!(pick("x\n\n- [ ] task\n- [x] done", "task"), "task");
+}
+
+/// TDD 2.4: a selection that takes a task's marker takes its box with it, whether its item
+/// holds a paragraph or, in a tight list, bare text.
+#[test]
+fn a_copy_that_crosses_tasks_keeps_each_box() {
+    let tight = "x\n\n- [ ] one\n- [x] two\n\ny";
+    assert_eq!(pick(tight, "one\ntwo"), "- [ ] one\n- [x] two");
+    assert_eq!(pick(tight, "ne\ntw"), "- [ ] ne\n- [x] tw");
+    assert_eq!(
+        pick("x\n\n1. [x] a\n   - [ ] b\n\ny", "a\nb"),
+        "a\n   - [ ] b"
+    );
+    let loose = "x\n\n- [ ] one\n\n  more\n\n- [x] two\n\ny";
+    assert_eq!(pick(loose, "more\n\ntwo"), "- [ ] more\n\n- [x] two");
 }
 
 #[test]

@@ -13,7 +13,7 @@ models), and live-reloads files the instant an agent changes them on disk.
 
 ![Scribobulate](data/icons/scalable/apps/com.extollit.scribobulate.svg "Scribobulate")
 
-> **Status: released — v1.3.2** ([downloads](https://github.com/MadMartian/Scribobulate/releases/latest):
+> **Status: released — v1.3.3** ([downloads](https://github.com/MadMartian/Scribobulate/releases/latest):
 > `.deb`, `.rpm`, `.dmg`, Windows installer). Rendering, the editing pane (with live
 > split-preview), live reload, and conflict handling are all in —
 > Scribobulate opens and displays full-fidelity Markdown (tables,
@@ -184,8 +184,8 @@ Download the package from the [latest release](https://github.com/MadMartian/Scr
 and install it — no Rust toolchain, no development libraries:
 
 ```bash
-sudo apt install ./scribobulate_1.3.2_amd64.deb     # Debian, Ubuntu
-sudo dnf install ./scribobulate-1.3.2-1.x86_64.rpm  # Fedora, RHEL
+sudo apt install ./scribobulate_1.3.3_amd64.deb     # Debian, Ubuntu
+sudo dnf install ./scribobulate-1.3.3-1.x86_64.rpm  # Fedora, RHEL
 ```
 
 Or build from source, which is what you want if you intend to change it:
@@ -324,6 +324,9 @@ A second launch reuses the running process. To force a **separate** instance
 ```bash
 ./target/release/scribobulate -n path/to/document.md
 ```
+
+Started beside a running copy, the separate one leaves the saved windows and unsaved work
+alone, and does not remember its own windows.
 
 To keep a second **reusable** copy — say one for work and one for personal notes,
 each with its own windows and session — give it a name. Launches with the same name

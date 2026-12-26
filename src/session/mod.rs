@@ -32,11 +32,13 @@
 //! |---|---|
 //! | [`schema`] | the structs the file serialises to and from, and the SCOPE each value is held at |
 //! | [`migrate`] | reading files written by superseded schema versions |
+//! | [`lent`] | the session while a separate copy holds it, and its return to the everyday copy |
 //! | [`statedir`] | where the state directory is and how it is created, privately |
 //!
 //! What stays HERE is the traffic between them: the read/write entry points, the
 //! parse that decides which shape a file is, and the save freeze.
 
+pub(crate) mod lent;
 mod migrate;
 mod schema;
 mod statedir;
@@ -50,10 +52,10 @@ pub(crate) use statedir::with_state_home_for_test;
 pub(crate) use statedir::{create_state_dir, state_directory};
 
 use statedir::session_path;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 thread_local! {
-    /// When set, [`save`] is a no-op. A coordinated app quit
+    /// While the condition it holds is true, [`save`] is a no-op. A coordinated app quit
     /// (`window::quit_all_windows`) snapshots the FULL multi-window session ONCE
     /// while every window is alive, then closes each window in turn — but each
     /// close fires its close-request, whose `persist_all_windows_session` would
@@ -67,24 +69,75 @@ thread_local! {
     /// coordinated quit of N windows, ≥2 of them dirty, leaves several Save/Discard/
     /// Cancel dialogs pending at once while `FROZEN == true`. Only an **abort** thaws
     /// — a Cancel/dismiss, or a Save the user backed out of (`window::save`'s confirm
-    /// arms: Accept-but-unsaved and the Cancel branch call `set_frozen(false)`); a
+    /// arms: Accept-but-unsaved and the Cancel branch call [`thaw`]); a
     /// successful Save or a Discard proceeds through the close sequence WITHOUT
-    /// thawing, so the freeze holds until the quit either completes (all windows
-    /// gone) or is aborted. When an abort does thaw, correctness rests on the fact
+    /// thawing, so the freeze holds until the quit either completes (all ITS windows
+    /// gone) or is aborted. Completing need not end the process: a file opened from
+    /// outside while a prompt was up has a window the quit is not closing (TDD 8.20). The
+    /// freeze therefore holds the condition it ends on, rather than a flag that only an
+    /// abort clears, which left that process saving nothing for the rest of its life.
+    ///
+    /// When an abort does thaw, correctness rests on the fact
     /// that `window::lifecycle::persist_all_windows_session` always re-snapshots ALL
     /// still-live windows from `app.windows()` — never just the closing one — so the
     /// resumed per-window `save` re-persists the whole current set, not a shrunk one.
-    /// Do NOT change persistence to a single-window write, or thaw on a Save/Discard,
-    /// without scoping this freeze to the quit operation itself — either would
+    /// Do NOT change persistence to a single-window write, or thaw on a Save/Discard
+    /// while another window of the same quit is still open — either would
     /// reintroduce the TDD-15.10 / GTK4Rs/AP-113 data-loss class this guard exists to
     /// prevent. (Worst case under the current design is bounded: a stale phantom
     /// window restored next launch, never lost edits.)
-    static FROZEN: Cell<bool> = const { Cell::new(false) };
+    static FROZEN: RefCell<Option<Box<dyn Fn() -> bool>>> = const { RefCell::new(None) };
+
+    /// Set in a process started beside a running instance (TDD 8.5, 8.7) —
+    /// see [`leave_to_running_instance`].
+    static HELD_ELSEWHERE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Freeze (`true`) or thaw (`false`) session persistence — see [`FROZEN`].
-pub(crate) fn set_frozen(frozen: bool) {
-    FROZEN.with(|f| f.set(frozen));
+/// Leave the saved session to the running instance, which holds its windows, even while
+/// frozen: from here on this process does not start from it ([`is_held_elsewhere`]) and
+/// [`save`] writes nothing. Otherwise closing this process's one window would replace every
+/// window of the other's. Not undone by thawing [`FROZEN`], and [`amend`] still works.
+pub(crate) fn leave_to_running_instance() {
+    HELD_ELSEWHERE.with(|h| h.set(true));
+}
+
+/// Whether another instance holds the saved session — see [`leave_to_running_instance`].
+pub(crate) fn is_held_elsewhere() -> bool {
+    HELD_ELSEWHERE.with(|h| h.get())
+}
+
+/// Undoes [`leave_to_running_instance`], which production never does, when a test ends.
+#[cfg(test)]
+pub(crate) struct HeldElsewhereGuard;
+
+#[cfg(test)]
+impl HeldElsewhereGuard {
+    pub(crate) fn set() -> Self {
+        leave_to_running_instance();
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for HeldElsewhereGuard {
+    fn drop(&mut self) {
+        HELD_ELSEWHERE.with(|h| h.set(false));
+    }
+}
+
+/// Freeze session persistence for as long as `quitting` answers true — see [`FROZEN`].
+pub(crate) fn freeze_while(quitting: impl Fn() -> bool + 'static) {
+    FROZEN.with(|f| *f.borrow_mut() = Some(Box::new(quitting)));
+}
+
+/// End a freeze early, because the quit it belongs to was called off — see [`FROZEN`].
+pub(crate) fn thaw() {
+    FROZEN.with(|f| *f.borrow_mut() = None);
+}
+
+/// Whether a coordinated quit is still under way — see [`FROZEN`].
+pub(crate) fn is_frozen() -> bool {
+    FROZEN.with(|f| f.borrow().as_ref().is_some_and(|quitting| quitting()))
 }
 
 /// Parse on-disk TOML text into a [`Session`], transparently migrating older
@@ -172,6 +225,21 @@ pub(crate) fn amend(change: impl FnOnce(&mut Session)) {
     write(&session);
 }
 
+/// A document was saved to `path`. Outside a quit there is nothing to do, because the
+/// session is saved as each window closes; but a quit saved it before asking about unsaved
+/// changes, when the untitled document it is now saving had no file (TDD 15.10g).
+pub(crate) fn note_saved_as(doc_id: &str, path: &std::path::Path) {
+    if !is_frozen() || is_held_elsewhere() {
+        return;
+    }
+    amend(|session| {
+        let mut tabs = session.windows.iter_mut().flat_map(|w| &mut w.tabs);
+        if let Some(tab) = tabs.find(|t| t.doc_id.as_deref() == Some(doc_id)) {
+            tab.path = Some(path.to_path_buf());
+        }
+    });
+}
+
 /// Persist the session (best effort — a write failure is non-fatal, but is
 /// now logged rather than silently swallowed, QA round-1 L1: a permissions or
 /// full-disk problem used to fail invisibly, leaving no trace for a future bug
@@ -183,7 +251,12 @@ pub(crate) fn amend(change: impl FnOnce(&mut Session)) {
 pub(crate) fn save(session: &Session) {
     // Suppressed during a coordinated quit's window-close sequence so the upfront
     // full-session snapshot is not overwritten by a shrinking set (see [`FROZEN`]).
-    if FROZEN.with(|f| f.get()) {
+    if is_frozen() {
+        return;
+    }
+    lent::notice_return();
+    if is_held_elsewhere() {
+        log::info!("session not saved: another instance holds it");
         return;
     }
     write(session);
@@ -396,6 +469,30 @@ mod tests {
         });
     }
 
+    /// TDD 8.7: a process started beside a frozen instance leaves that one's windows saved.
+    #[test]
+    fn a_session_another_instance_holds_is_never_saved_over() {
+        let dir = tempfile::tempdir().unwrap();
+        with_state_home(dir.path(), || {
+            let theirs = sample_session();
+            save(&theirs);
+            let held = super::HeldElsewhereGuard::set();
+            save(&Session::default());
+            super::freeze_while(|| true);
+            super::thaw();
+            save(&Session::default());
+            assert_eq!(load(), theirs, "thawing does not take the session over");
+
+            super::amend(|session| session.spell_check = !theirs.spell_check);
+            assert_eq!(load().spell_check, !theirs.spell_check);
+            assert_eq!(load().windows, theirs.windows);
+
+            drop(held);
+            save(&Session::default());
+            assert_eq!(load(), Session::default());
+        });
+    }
+
     #[test]
     fn frozen_save_is_suppressed_and_thaw_restores_it() {
         // TDD 15.10 regression: `quit_all_windows` snapshots all windows once and
@@ -407,7 +504,7 @@ mod tests {
             save(&full); // the upfront multi-window snapshot
             assert_eq!(load(), full);
 
-            super::set_frozen(true);
+            super::freeze_while(|| true);
             // A shrinking single-window write, as the last closing window would attempt.
             let shrunk = Session {
                 preview_theme: full.preview_theme.clone(),
@@ -428,7 +525,7 @@ mod tests {
                 "a frozen save must not overwrite the snapshot"
             );
 
-            super::set_frozen(false);
+            super::thaw();
             save(&shrunk);
             assert_eq!(load(), shrunk, "a thawed save persists normally");
         });

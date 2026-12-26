@@ -14,9 +14,14 @@
 # long a wedge is allowed to look like slowness.
 set -uo pipefail
 
-# Generous: ~10x the reference host's runtime. Raise it rather than let a slow machine
-# learn to distrust this gate.
-BUDGET="${SCRIB_INTEGRATION_BUDGET:-1200}"
+# A wedge bound, not a duration target: raise it rather than let a slow machine learn to
+# distrust this gate. It covers the build too.
+#
+# RAISED 1200 -> 2700, 2026-12-24: MEASURED, 1861 s on the reference host with the tree
+# built (library tests 941 s, gtk_suite 840 s). The run waits more than it computes (41 %
+# of one core), and the library half took 878-972 s from a CI runner to a busy host, so an
+# idle machine is not expected to fit 1200 s either.
+BUDGET="${SCRIB_INTEGRATION_BUDGET:-2700}"
 
 exec "$(dirname "$0")/gtk-run.sh" integration "$BUDGET" \
     cargo test --features gtk-integration-tests

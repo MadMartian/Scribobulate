@@ -248,7 +248,7 @@ fn restore_window(
 /// uninterrupted synchronous pass, so nothing the user does — or another `open`
 /// invocation does — can interleave with a half-restored session.
 pub(crate) async fn restore_session(app: &Application) -> bool {
-    let session = crate::session::load();
+    let mut session = crate::session::load();
     if session.windows.is_empty() {
         log::info!("session restore: no saved session, starting with a blank window");
         return false;
@@ -258,6 +258,13 @@ pub(crate) async fn restore_session(app: &Application) -> bool {
         "session restore: {} window(s), {tabs} tab(s)",
         session.windows.len()
     );
+    if crate::session::lent::is_lent() {
+        // The separate copy that borrowed this session files its unsaved work under these
+        // ids. Sharing them would let an edit here replace that work if the copy crashed;
+        // recovery finds the tab by its file instead.
+        let tabs = session.windows.iter_mut().flat_map(|w| &mut w.tabs);
+        tabs.for_each(|t| t.doc_id = None);
+    }
     let mut docs: Vec<Vec<LoadedDoc>> = Vec::with_capacity(session.windows.len());
     for ws in &session.windows {
         let mut per_tab = Vec::with_capacity(ws.tabs.len().max(1));

@@ -64,9 +64,14 @@ pub(crate) use documents::{
 /// not a bare `#[cfg(test)]`, per POLICY's test-helper rule.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use lifecycle::build_tab_editor;
+/// With [`close_specific_tab`], two of the routes to a close prompt, for the tests of what
+/// its Save writes (`window::save`).
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(in crate::window) use lifecycle::close_other_tabs;
+pub(in crate::window) use lifecycle::close_specific_tab;
 pub(crate) use lifecycle::{
-    add_new_document_tab, assemble_tab_core, create_tab_in_window, host_window, resolve_tab_window,
-    window_of_content_box,
+    add_new_document_tab, assemble_tab_core, create_tab_in_window, editor_face_css, host_window,
+    resolve_tab_window, window_of_content_box,
 };
 pub(crate) use switch::{
     drop_background_preview, retarget_format_overlay, start_deferred_prerender_pump,

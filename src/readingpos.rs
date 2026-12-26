@@ -150,6 +150,24 @@ pub(crate) fn to_preview_char(
     src_byte_to_buf_char(waypoint_map_inv, cleaned)
 }
 
+/// The number of the source line `pos` is in, counted from 0.
+pub(crate) fn source_line(original: &str, pos: DocPosition) -> usize {
+    let end = pos.original().raw().min(original.len());
+    original.as_bytes()[..end]
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count()
+}
+
+/// The start of source line `line`, or `None` when the text has fewer lines.
+pub(crate) fn source_line_start(original: &str, line: usize) -> Option<DocPosition> {
+    let byte = match line.checked_sub(1) {
+        None => 0,
+        Some(before) => original.match_indices('\n').nth(before)?.0 + 1,
+    };
+    Some(DocPosition::new(OriginalByteOffset::new(byte)))
+}
+
 /// The start of an editor LINE -> preview buffer char, for the split pane's
 /// editor-driven projection: the first waypoint STRICTLY inside the line (after its
 /// first byte), otherwise [`to_preview_char`]'s at-or-before.
@@ -571,6 +589,26 @@ mod tests {
     /// LATER waypoint. The line lookup would jump forward to that waypoint; the held
     /// position must keep the one at or before it. The fixture above has no waypoint
     /// after its mid-line byte, so there both lookups agree and cannot tell them apart.
+    #[test]
+    fn a_source_line_and_its_start_name_each_other() {
+        let text = "one\n\nthrée\nfour";
+        for (line, start) in [(0, 0), (1, 4), (2, 5), (3, 12)] {
+            let pos = source_line_start(text, line).expect("a line");
+            assert_eq!(pos.original().raw(), start, "line {line}");
+            assert_eq!(source_line(text, pos), line);
+        }
+        assert!(source_line_start(text, 4).is_none(), "past the last line");
+        // Inside a line, and past the end of a text that has become shorter.
+        assert_eq!(
+            source_line(text, DocPosition::new(OriginalByteOffset::new(7))),
+            2
+        );
+        assert_eq!(
+            source_line(text, DocPosition::new(OriginalByteOffset::new(99))),
+            3
+        );
+    }
+
     #[test]
     fn a_mid_line_position_does_not_jump_to_a_later_waypoint_on_its_line() {
         let original = "alpha beta gamma\n";

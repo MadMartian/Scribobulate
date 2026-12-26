@@ -18,8 +18,8 @@ use super::super::markup::{escape_pango, inline_markup, RunInks};
 use super::super::paginate::Fragment;
 use super::super::{Block, ExportDoc, ImageRef, ImageSource, Inline, ListItem};
 use super::decide::{
-    heading_scale_index, list_marker_ink, list_marker_markup, list_marker_sprite, split_on_images,
-    Seg,
+    code_pieces, heading_scale_index, list_marker_ink, list_marker_markup, list_marker_sprite,
+    split_on_images, task_box, Seg,
 };
 use super::geometry::{
     indent_on_page, pango_to_pt, printable_width, pt_to_pango, px_to_pt, MIN_PRINTABLE_PT,
@@ -27,9 +27,10 @@ use super::geometry::{
 };
 use super::{
     decode, BlockFill, GutterMarker, Laid, LayoutSpec, Line, LineKind, MarkerImage, MarkerInk,
-    QuoteRef, BASE_PT, BLOCK_GAP_PT, PANGO_WEIGHT_NORMAL,
+    QuoteRef, TaskBoxInk, BASE_PT, BLOCK_GAP_PT, PANGO_WEIGHT_NORMAL,
 };
 use crate::pangospan::{family_with_fallback, MONOSPACE};
+use crate::renderer::itemsplit::{line_overflows, split_layout_items};
 use crate::theme::{CssSafeFontStack, Theme};
 use gtk::pango;
 
@@ -54,6 +55,7 @@ pub(crate) fn lay_out(
         ctx,
         theme,
         task_boxes: TaskBoxRasters::for_theme(theme, paper.body_fg),
+        box_face: super::boxface::new(),
         chips: paper.code_chips,
         link_inks: paper.link_inks,
         width_pt,
@@ -61,6 +63,7 @@ pub(crate) fn lay_out(
         lines: Vec::new(),
         fragments: Vec::new(),
         quote_seq: 0,
+        text_overflows: false,
         script_fallback: crate::platform::script_fallback_family(),
     };
     for block in &doc.blocks {
@@ -70,6 +73,7 @@ pub(crate) fn lay_out(
         lines: b.lines,
         fragments: b.fragments,
         printable_width_pt: width_pt,
+        text_overflows: b.text_overflows,
     }
 }
 
@@ -102,7 +106,7 @@ struct ParagraphSpec {
 
 /// The two task boxes this sink draws itself once a theme states a tick (TDD 18.63),
 /// rasterised once per export rather than once per item. Both `None` for a theme stating
-/// no tick, which leaves the `☐`/`☑` text markers exactly as before.
+/// no tick, whose boxes are text ([`super::boxface`]).
 #[derive(Default)]
 struct TaskBoxRasters {
     empty: Option<crate::sprite::Raster>,
@@ -146,6 +150,8 @@ struct Layouter<'a> {
     ctx: &'a pango::Context,
     theme: &'a Theme,
     task_boxes: TaskBoxRasters,
+    /// The face a task's box is written in where nothing pictures it.
+    box_face: gtk::cairo::FontFace,
     /// The inline-code chip's fill per surface, resolved from the PAPER palette this
     /// export was prepared with — the same one the drawing pass inks from, handed in
     /// rather than re-derived so the two stages cannot answer differently.
@@ -159,6 +165,8 @@ struct Layouter<'a> {
     fragments: Vec<Fragment>,
     /// Hands out one [`QuoteRef::id`] per blockquote met, in document order.
     quote_seq: u32,
+    /// See [`Laid::text_overflows`].
+    text_overflows: bool,
     /// The face a run falls back to for a character its own faces cannot draw, where
     /// the platform's font map needs telling (`platform::script_fallback_family`). Read
     /// once per export: it is the desktop's face, which does not change mid-layout.
@@ -243,6 +251,9 @@ impl Layouter<'_> {
         // text is not touched, so it still extracts byte-exact (TDD 25.18). Nothing
         // happens off Windows or in a layout without a mark (`pangospan::mark_cover`).
         crate::pangospan::cover_marks_in_layout(&layout);
+        // A paragraph, a cell or a code line past Pango's limit on one run would come
+        // back as a single unwrapped line running off the page.
+        split_layout_items(&layout);
         layout
     }
 
@@ -509,11 +520,6 @@ impl Layouter<'_> {
                     self.script_fallback.as_deref(),
                 )
                 .unwrap_or_else(|| MONOSPACE.to_string());
-                let markup = format!(
-                    "<span font_family=\"{}\">{}</span>",
-                    escape_pango(&family),
-                    escape_pango(text.trim_end_matches('\n'))
-                );
                 // The block's CARD (TDD 18.7): the same rect at the same column a
                 // banded heading gets, which is why they share `BlockFill`. This sink
                 // drew none at all, so `code_block_bg` reached the preview and the
@@ -523,20 +529,30 @@ impl Layouter<'_> {
                     wash: super::decide::Wash::Flat(bg),
                 });
                 let first = self.lines.len();
-                self.paragraph(
-                    &markup,
-                    ParagraphSpec {
-                        family: None,
-                        space_above: BLOCK_GAP_PT,
-                        space_below: 0.0,
-                        size_pt: BASE_PT,
-                        weight: PANGO_WEIGHT_NORMAL,
-                        indent,
-                        quote,
-                        keep_with_next: false,
-                        right_inset: 0.0,
-                    },
-                );
+                // In pieces, one paragraph each: the time a layout takes grows with the
+                // square of its line count (see `code_pieces`). Only the first carries
+                // the gap above the block, so nothing shows where it was cut.
+                for (n, piece) in code_pieces(text.trim_end_matches('\n')).enumerate() {
+                    let markup = format!(
+                        "<span font_family=\"{}\">{}</span>",
+                        escape_pango(&family),
+                        escape_pango(piece)
+                    );
+                    self.paragraph(
+                        &markup,
+                        ParagraphSpec {
+                            family: None,
+                            space_above: if n == 0 { BLOCK_GAP_PT } else { 0.0 },
+                            space_below: 0.0,
+                            size_pt: BASE_PT,
+                            weight: PANGO_WEIGHT_NORMAL,
+                            indent,
+                            quote,
+                            keep_with_next: false,
+                            right_inset: 0.0,
+                        },
+                    );
+                }
                 // EVERY line of the block, so a multi-line listing is one continuous
                 // card rather than a stripe per row — the same reason a wrapped
                 // heading's band is applied per line.
@@ -784,17 +800,16 @@ impl Layouter<'_> {
             },
         );
 
-        let count = layout.line_count();
-        for index in 0..count {
-            let Some(line) = layout.line_readonly(index) else {
-                continue;
-            };
+        let lines = layout.lines_readonly();
+        let count = lines.len();
+        for (index, line) in lines.into_iter().enumerate() {
+            self.text_overflows |= line_overflows(&line);
             let (_ink, logical) = line.extents();
             let height = pango_to_pt(logical.height());
             self.push_line(
                 LineKind::Text {
                     layout: layout.clone(),
-                    index,
+                    line,
                 },
                 Fragment {
                     height,
@@ -821,72 +836,83 @@ impl Layouter<'_> {
         quote: Option<QuoteRef>,
         list_depth: u32,
     ) {
-        let row_height = pango_to_pt(self.marker_layout("0").extents().1.height());
-        for (n, item) in items.iter().enumerate() {
-            // A sprite marker is a PICTURE, so unlike a glyph or a numeral it cannot ride
-            // inside the item's own text run: it is drawn in the gutter beside the first
-            // line (see `Line::marker`). When one applies, the text run carries NO marker
-            // prefix — the same substitution the drawn gutter makes, in this sink's terms.
-            //
-            // `crate::sprite::surface` MEMOISES on the reference, so a 500-item list with
-            // one themed bullet decodes once and hands out refcounted clones; the decode
-            // is deliberately not hoisted into a local here, because the cache is the
-            // shared one every sink reads and a second cache beside it is the drift this
-            // project keeps paying for.
-            let mut sprite = list_marker_sprite(item.task, start, list_depth, &self.theme.sprites)
-                .and_then(crate::sprite::surface)
-                // A themed TICK makes the task box a picture too: a box with a glyph
-                // inside it cannot be one text run either (TDD 18.63).
-                .or_else(|| self.task_boxes.for_item(item.task, start, self.theme));
-            let marker = if sprite.is_some() {
-                String::new()
-            } else {
-                list_marker_markup(
-                    item.task,
-                    start,
-                    n,
-                    list_depth,
-                    &self.theme.list_glyphs,
-                    list_marker_ink(item.task, start, list_depth, self.theme),
-                )
-            };
-            let item_indent = indent + px_to_pt(self.theme.metrics.list_step);
+        let numeral = self.marker_layout("0");
+        let row_height = pango_to_pt(numeral.extents().1.height());
+        let ascent = pango_to_pt(numeral.baseline());
+        // Measured by itself: beside a character an emoji face draws, that face draws the
+        // space as well, and wider.
+        let space = pango_to_pt(self.marker_layout("\u{a0}").extents().1.width());
+        // A sprite marker is a PICTURE, drawn beside the item's first line. A glyph, a
+        // numeral or a box character is text, and stands there too.
+        //
+        // `crate::sprite::surface` MEMOISES on the reference, so a 500-item list with
+        // one themed bullet decodes once and hands out refcounted clones; the decode
+        // is deliberately not hoisted into a local here, because the cache is the
+        // shared one every sink reads and a second cache beside it is the drift this
+        // project keeps paying for.
+        let markers: Vec<ItemMarker> = items
+            .iter()
+            .enumerate()
+            .map(|(n, item)| {
+                list_marker_sprite(item.task, start, list_depth, &self.theme.sprites)
+                    .and_then(crate::sprite::surface)
+                    // A themed TICK makes the task box a picture too: a box with a glyph
+                    // inside it cannot be one text run either (TDD 18.63).
+                    .or_else(|| self.task_boxes.for_item(item.task, start, self.theme))
+                    .map_or_else(
+                        || {
+                            let ink = list_marker_ink(item.task, start, list_depth, self.theme);
+                            if let Some(character) =
+                                task_box(item.task, list_depth, &self.theme.list_glyphs)
+                            {
+                                return ItemMarker::TaskBox {
+                                    ink: TaskBoxInk {
+                                        face: self.box_face.clone(),
+                                        character,
+                                        ink,
+                                        ascent,
+                                    },
+                                    width: super::boxface::WIDTH_PT + space,
+                                };
+                            }
+                            let markup = list_marker_markup(
+                                item.task,
+                                start,
+                                n,
+                                list_depth,
+                                &self.theme.list_glyphs,
+                                ink,
+                            );
+                            let layout = self.marker_layout(markup.trim_end());
+                            let width = pango_to_pt(layout.extents().1.width()) + space;
+                            ItemMarker::Text { layout, width }
+                        },
+                        ItemMarker::Picture,
+                    )
+            })
+            .collect();
+        // The items' text is one column, with room to its left for the widest marker: a long
+        // number would otherwise stand in the page's margin, or on a quote's bar.
+        let item_indent = indent
+            + markers
+                .iter()
+                .map(|marker| marker.room(row_height))
+                .fold(px_to_pt(self.theme.metrics.list_step), f64::max);
+        for (item, marker) in items.iter().zip(markers) {
             // Where this item's first line will land, recorded BEFORE any block is laid
             // out. The sprite used to be attached inside the "first block is a paragraph
             // or a heading" branch, so an item beginning with a fenced code block or a
             // nested list — ordinary Markdown, reachable and untested — decoded its
             // sprite, discarded it, and rendered with NO marker at all, glyph or picture.
             let first_line = self.lines.len();
-            // Prose carries its glyph or numeral as TEXT, in its own run. Whatever else an
-            // item begins with has no run for it, so the marker is a drawing of its own
-            // beside the first line, and what it stands beside is set in by its width, where
-            // the prose of the items around it begins too. A list needs no setting in: its
-            // own step is the room.
+            // The marker is no part of the item's text: all of the item, a wrapped line and
+            // a second paragraph too, begins where its first line does (TDD 25.3c).
             let mut blocks = item.blocks.as_slice();
-            let mut beside = None;
             match blocks.split_first() {
                 Some((Block::Paragraph(inlines), rest))
                     if !inlines.iter().any(super::decide::contains_image) =>
                 {
-                    self.item_paragraph(&marker, inlines, doc, item_indent, quote);
-                    blocks = rest;
-                }
-                Some((first, rest)) if !marker.is_empty() => {
-                    let layout = self.marker_layout(&marker);
-                    let width = pango_to_pt(layout.extents().1.width());
-                    let (x, set_in) = match first {
-                        Block::List { .. } => {
-                            let step = px_to_pt(self.theme.metrics.list_step);
-                            (item_indent + (step - width).min(0.0), 0.0)
-                        }
-                        _ => (item_indent, width),
-                    };
-                    self.block(first, doc, item_indent + set_in, quote, list_depth);
-                    beside = Some(GutterMarker {
-                        ink: MarkerInk::Text(layout),
-                        x: self.indent_on_page(x),
-                        quoted: quote.is_some(),
-                    });
+                    self.item_paragraph(inlines, doc, item_indent, quote);
                     blocks = rest;
                 }
                 _ => {}
@@ -894,52 +920,54 @@ impl Layouter<'_> {
             for block in blocks {
                 self.block(block, doc, item_indent, quote, list_depth);
             }
+            if self.lines.len() == first_line {
+                // Nothing of the item reached the page, so its marker is all there is of it.
+                self.item_paragraph(&[], doc, item_indent, quote);
+            }
+            let text_x = self.indent_on_page(item_indent);
             let Some(line) = self.lines.get_mut(first_line) else {
-                // Nothing of the item reached the page, so its glyph or numeral is all there
-                // is of it.
-                if !marker.is_empty() {
-                    self.item_paragraph(&marker, &[], doc, item_indent, quote);
-                }
                 continue;
             };
-            // Attach the sprite to the FIRST line the item produced — whatever produced
-            // it, which is the half that was inside the block-kind guard. An item that
-            // produced no line at all (an empty item) has nothing to hang it on and
-            // simply gets no marker.
-            if let Some((surface, nw, nh)) = sprite.take() {
-                // A square at the row's own height, so the marker tracks the text size
-                // with no metric of its own — the same relationship the drawn gutter's
-                // marker box has to its row. The row is one of prose at most: a table's
-                // or a picture's height is no size for a marker.
-                let size = line.height.clamp(1.0, row_height);
-                // Half the marker's own side as the gap to the text: derived from the thing
-                // being drawn rather than stated, so it tracks the row height at any page
-                // size and adds no literal to a file POLICY forbids them in.
-                let gap = size / 2.0;
-                beside = Some(GutterMarker {
-                    ink: MarkerInk::Image(MarkerImage {
+            let (ink, x) = match marker {
+                ItemMarker::Text { layout, width } => (MarkerInk::Text(layout), text_x - width),
+                ItemMarker::TaskBox { ink, width } => (MarkerInk::TaskBox(ink), text_x - width),
+                ItemMarker::Picture((surface, nw, nh)) => {
+                    // A square at the row's own height, so the marker tracks the text size
+                    // with no metric of its own — the same relationship the drawn gutter's
+                    // marker box has to its row. The row is one of prose at most: a table's
+                    // or a picture's height is no size for a marker.
+                    let size = line.height.clamp(1.0, row_height);
+                    // Half the marker's own side as the gap to the text: derived from the
+                    // thing being drawn rather than stated, so it tracks the row height at
+                    // any page size and adds no literal to a file POLICY forbids them in.
+                    let gap = size * PICTURE_GAP;
+                    let image = MarkerImage {
                         surface,
                         natural: (nw, nh),
                         size,
-                    }),
-                    x: item_indent - size - gap,
-                    quoted: quote.is_some(),
-                });
-            }
-            // Before those of the items inside this one, as they are read.
-            if let Some(marker) = beside {
-                line.markers.insert(0, marker);
-                // A horizontal rule is thinner than the marker beside it.
-                line.height = line.height.max(row_height);
-                let height = line.height;
-                // The theme's own space between list items (TDD 18.26), whatever the item
-                // begins with; a heading asks for more.
-                if let Some(fragment) = self.fragments.get_mut(first_line) {
-                    fragment.height = height;
-                    fragment.space_before = fragment
-                        .space_before
-                        .max(px_to_pt(self.theme.metrics.list_item_gap));
+                    };
+                    (MarkerInk::Image(image), text_x - size - gap)
                 }
+            };
+            // Before those of the items inside this one, as they are read.
+            line.markers.insert(
+                0,
+                GutterMarker {
+                    ink,
+                    x,
+                    quoted: quote.is_some(),
+                },
+            );
+            // A horizontal rule is thinner than the marker beside it.
+            line.height = line.height.max(row_height);
+            let height = line.height;
+            // The theme's own space between list items (TDD 18.26), whatever the item
+            // begins with; a heading asks for more.
+            if let Some(fragment) = self.fragments.get_mut(first_line) {
+                fragment.height = height;
+                fragment.space_before = fragment
+                    .space_before
+                    .max(px_to_pt(self.theme.metrics.list_item_gap));
             }
         }
     }
@@ -958,14 +986,9 @@ impl Layouter<'_> {
         )
     }
 
-    /// The prose a list item begins with, `marker` at its head.
-    ///
-    /// The marker arrives as MARKUP, already escaped for this grammar by the projection that
-    /// knows it — so it is spliced in rather than run through `escape_pango` a second time,
-    /// which would put a literal `&amp;` on the page for a themed glyph.
+    /// The prose a list item begins with.
     fn item_paragraph(
         &mut self,
-        marker: &str,
         inlines: &[Inline],
         doc: &ExportDoc,
         indent: f64,
@@ -974,7 +997,7 @@ impl Layouter<'_> {
         let inks = self.inks(None, quote.as_ref());
         let text = inline_markup(inlines, doc, self.theme, inks);
         self.paragraph(
-            &format!("{marker}{text}"),
+            &text,
             ParagraphSpec {
                 family: None,
                 // The theme's own space between list items (TDD 18.26), converted from
@@ -991,6 +1014,29 @@ impl Layouter<'_> {
                 right_inset: 0.0,
             },
         );
+    }
+}
+
+/// The gap between a pictured marker and its item's text, in sides of the marker.
+const PICTURE_GAP: f64 = 0.5;
+
+/// What stands beside a list item's first line.
+enum ItemMarker {
+    /// A picture, and its natural size.
+    Picture((gtk::cairo::ImageSurface, f64, f64)),
+    /// A glyph or a numeral, `width` points wide with the space after it.
+    Text { layout: pango::Layout, width: f64 },
+    /// A task's box, `width` points wide with the space after it.
+    TaskBox { ink: TaskBoxInk, width: f64 },
+}
+
+impl ItemMarker {
+    /// The room it takes beside its item's text, on a row `row_height` points tall.
+    fn room(&self, row_height: f64) -> f64 {
+        match self {
+            Self::Picture(_) => row_height * (1.0 + PICTURE_GAP),
+            Self::Text { width, .. } | Self::TaskBox { width, .. } => *width,
+        }
     }
 }
 
