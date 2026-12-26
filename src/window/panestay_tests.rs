@@ -4,7 +4,7 @@
 use super::panestay::shown_places;
 use super::testkit::settle_panes;
 use super::*;
-use crate::preview::lineanchor::{is_on_top_row, LineAnchor};
+use crate::preview::lineanchor::LineAnchor;
 use crate::testpump::{drain_for, until, until_for, Clock};
 use std::time::Duration;
 
@@ -107,16 +107,31 @@ fn tops(st: &TabState) -> Vec<(ScrollDriver, LineAnchor)> {
 
 /// Each pane has the text of `before` in its top row; `or_end` also accepts a pane that
 /// is scrolled as far as it goes and shows that text lower down.
+///
+/// Measured here, not asked of `is_on_top_row`: the app uses that to decide whether a pane
+/// has to be moved, so one that said yes too easily would hide what it let through.
 fn assert_shown(st: &TabState, before: &[(ScrollDriver, LineAnchor)], or_end: bool, what: &str) {
     for (pane, at) in before {
         let view = view(st, *pane);
         let value = view.vadjustment().expect("a scroller").value();
-        let row = view.iter_location(&at.iter_in(&view.buffer()));
-        let at_end = furthest(st, *pane) - value < 1.0 && row.y() >= view.visible_rect().y();
+        let iter = at.iter_in(&view.buffer());
+        let (row, edge) = (view.iter_location(&iter), view.visible_rect().y());
+        // A row put flush with the edge stands up to a pixel off it, for a position is whole
+        // pixels and a row need not be. A line put back by its start goes there with the
+        // space above its first row, which is then what is at the edge.
+        let top = if at.is_line_start() {
+            view.line_yrange(&iter).0
+        } else {
+            row.y()
+        };
+        let on_top = top <= edge + 1 && row.y() + row.height() > edge;
+        let at_end = furthest(st, *pane) - value < 1.0 && row.y() >= edge;
         assert!(
-            is_on_top_row(&view, *at) || (or_end && at_end),
-            "{what}: the {pane:?} had {at:?} at the top, which is now {} px below it",
-            row.y() - view.visible_rect().y()
+            on_top || (or_end && at_end),
+            "{what}: the {pane:?} had {at:?} at the top, whose row is now from {} to {} px \
+             below it",
+            row.y() - edge,
+            row.y() + row.height() - edge
         );
     }
 }
@@ -591,4 +606,108 @@ fn a_scroll_after_typing_into_a_new_layout_is_not_undone() {
     settle_panes(&st);
     let value = st.split.editor_scroller().vadjustment().value();
     assert!(value < 1.0, "the editor went from the top to {value}");
+}
+
+/// A click in a pane, or a letter typed into it, where the app listens for them.
+fn click_or_letter(st: &TabState, pane: ScrollDriver, click: bool) {
+    use glib::translate::IntoGlib;
+    let scroller = view(st, pane).parent().expect("a scroller");
+    let mut taken = false;
+    for controller in scroller.observe_controllers().into_iter().flatten() {
+        if let (true, Some(press)) = (click, controller.downcast_ref::<gtk::GestureClick>()) {
+            press.emit_by_name::<()>("pressed", &[&1i32, &50.0f64, &50.0f64]);
+            taken = true;
+        } else if let (false, Some(keys)) =
+            (click, controller.downcast_ref::<gtk::EventControllerKey>())
+        {
+            let (key, none) = (gdk::Key::a.into_glib(), gdk::ModifierType::empty());
+            keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &none]);
+            taken = true;
+        }
+    }
+    assert!(
+        taken && st.scroll.driver.get() == pane,
+        "the input is heard"
+    );
+}
+
+/// GTK goes on moving the panes for as long as it measures a new layout, and after a click or
+/// a letter those moves were taken for the reader's: the page went up to 68 lines away, and
+/// took the other pane along.
+#[gtktest::test]
+fn a_click_or_a_letter_while_a_new_layout_is_measured_moves_neither_pane() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open_with("click", "split", 400);
+    let mut width = WIDE;
+    for by_zoom in [true, false] {
+        for pane in [ScrollDriver::Preview, ScrollDriver::Editor] {
+            for click in [true, false] {
+                super::zoom::apply_zoom(&window, 1.0);
+                settle_panes(&st);
+                wheel_to(&st, pane, 0.0);
+                wheel_to(&st, pane, furthest(&st, pane) * 0.5);
+                let before = tops(&st);
+                if by_zoom {
+                    super::zoom::apply_zoom(&window, 1.25);
+                } else {
+                    let was = st.split.width();
+                    width = if width == WIDE { NARROW } else { WIDE };
+                    crate::window::testkit::resize_mapped_window(&window, width, HEIGHT);
+                    until(Clock::Frame, "the panes to take the new width", || {
+                        st.split.width() != was
+                    });
+                }
+                let preview = view(&st, ScrollDriver::Preview);
+                until(Clock::Frame, "the place to be on screen", || {
+                    crate::preview::place_still_to_come(&preview).is_none()
+                });
+                let what = format!("zoom {by_zoom}, {pane:?}, click {click}");
+                assert!(
+                    st.scroll.held.get().is_some(),
+                    "precondition, {what}: still being measured"
+                );
+                click_or_letter(&st, pane, click);
+                settle_panes(&st);
+                assert_shown(&st, &before, false, &what);
+            }
+        }
+    }
+}
+
+/// The other side of it: the scrollbar and the page keys scroll a pane as the wheel does.
+#[gtktest::test]
+fn the_scrollbar_or_a_page_key_ends_the_hold_on_a_new_layout() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open_with("bar", "split", 150);
+    for pane in [ScrollDriver::Preview, ScrollDriver::Editor] {
+        for by_bar in [true, false] {
+            super::zoom::apply_zoom(&window, 1.0);
+            settle_panes(&st);
+            wheel_to(&st, pane, 0.0);
+            wheel_to(&st, pane, furthest(&st, pane) * 0.5);
+            let view = view(&st, pane);
+            let (middle, _) = view.line_at_y(view.visible_rect().y() + HEIGHT / 3);
+            view.buffer().place_cursor(&middle);
+            super::zoom::apply_zoom(&window, 1.25);
+            until(Clock::Frame, "the place to be on screen", || {
+                crate::preview::place_still_to_come(&view).is_none()
+            });
+            assert!(st.scroll.held.get().is_some(), "precondition: held");
+            if by_bar {
+                let scroller: gtk::ScrolledWindow =
+                    view.parent().and_downcast().expect("a scroller");
+                let range = scroller.vscrollbar().first_child();
+                let range: gtk::Range = range.and_downcast().expect("a range");
+                range.emit_by_name::<bool>("change-value", &[&gtk::ScrollType::Jump, &0.0f64]);
+            } else {
+                let (step, count) = (gtk::MovementStep::Pages, 1i32);
+                view.emit_by_name::<()>("move-cursor", &[&step, &count, &false]);
+            }
+            assert!(
+                st.scroll.held.get().is_none(),
+                "{pane:?}, by the bar {by_bar}: the reader has the pane"
+            );
+            settle_panes(&st);
+        }
+    }
 }

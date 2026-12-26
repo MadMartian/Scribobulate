@@ -248,4 +248,56 @@ mod gtk_integration_tests {
             &wrong[..wrong.len().min(4)]
         );
     }
+
+    /// Where the edge is against a row that is not its line's first: the row is the top one
+    /// from flush with the edge until none of it shows, and not when it is wholly above or
+    /// starts further down, by a character at its start or in its middle.
+    #[gtktest::test]
+    fn a_row_is_the_top_one_only_while_it_is_at_the_edge() {
+        let buffer = gtk::TextBuffer::new(None::<&gtk::TextTagTable>);
+        buffer.set_text(&"Some words that wrap. ".repeat(400));
+        let view = gtk::TextView::with_buffer(&buffer);
+        view.set_wrap_mode(gtk::WrapMode::Word);
+        let sw = gtk::ScrolledWindow::builder().child(&view).build();
+        let win = gtk::Window::builder()
+            .default_width(400)
+            .default_height(300)
+            .child(&sw)
+            .build();
+        win.present();
+        let adj = sw.vadjustment();
+        crate::testpump::until(crate::testpump::Clock::Frame, "the text's height", || {
+            adj.upper() > 4.0 * adj.page_size() && adj.page_size() > 0.0
+        });
+        let mut start = buffer.start_iter();
+        for _ in 0..20 {
+            assert!(view.forward_display_line(&mut start), "precondition: rows");
+        }
+        let mut middle = start;
+        middle.forward_chars(5);
+        let row = view.iter_location(&start);
+        assert_eq!(view.iter_location(&middle).y(), row.y(), "one row");
+        assert!(row.height() > 6, "precondition: a row of text");
+        for (what, edge, on_top) in [
+            ("a row's height below the edge", -row.height(), false),
+            ("two pixels below it", -2, false),
+            ("flush with it", 0, true),
+            ("cut by it", row.height() / 2, true),
+            ("showing three pixels", row.height() - 3, true),
+            ("just above it, none of it showing", row.height(), false),
+            ("a row's height above it", 2 * row.height(), false),
+        ] {
+            crate::saferizer::scrollpos::jump(&adj, f64::from(row.y() + edge));
+            let now = view.visible_rect().y();
+            assert_eq!(now, row.y() + edge, "precondition: the edge is there");
+            for (whose, at) in [("first", start), ("a middle", middle)] {
+                assert_eq!(
+                    is_on_top_row(&view, LineAnchor::at(&at)),
+                    on_top,
+                    "the row is {what}, asked by {whose} character"
+                );
+            }
+        }
+        win.destroy();
+    }
 }

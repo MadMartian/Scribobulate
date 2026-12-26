@@ -68,6 +68,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [P](#p-page-down-pressed-right-after-ctrlhome-and-a-zoom-can-fall-short) | Linux | Production | Page Down pressed right after Ctrl+Home, within about half a second of a zoom in a large document, can leave the page at the top | Low |
 | [C](#c-after-a-sheet-inside-a-macos-file-panel-closes-the-panel-takes-no-typing) | Mac | Production | After a sheet inside a macOS file panel closes (Go to Folder, Replace?), typing and Escape do nothing in the panel; only the mouse closes it | Low |
+| [L](#l-a-movement-key-straight-after-a-resize-can-drift-the-wrong-way) | Any | Production | An arrow key or Page Down in the preview straight after the window is resized can leave the page some lines from where it should be | Low |
 | [H](#h-two-reload-scroll-tests-fail-on-the-macos-seats-machine) | Mac | Test | Two tests in `window::reload_scroll_tests` usually fail on the macOS seat's machine, on their preconditions | Low |
 | [D](#d-clicking-the-section-the-outline-already-marks-does-nothing) | Any | Production | Clicking the outline row that is already marked does nothing, also after the page was scrolled elsewhere within that section | Low |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
@@ -1161,3 +1162,16 @@ or ⌘Q, puts the panel out of sight though it stays open.
 precondition.
 
 **Cause**: unproven. The page is probably measured too fast there for the state they wait for.
+
+## L. A movement key straight after a resize can drift the wrong way
+
+**Severity**: Low (a moment later the same keys are right).
+
+**Symptom** (Linux, large document, 2026-12-25): while the preview is still being measured after a resize,
+Page Down left the page 5 to 21 lines from where it should be, and an arrow key 9 to 23, sometimes in the
+wrong direction. Older than 1.3.4. Also seen once in 3 runs with 1.3.4's fix for clicks and letters: a
+letter typed straight after a resize left the preview 2 lines high.
+
+**Cause** (read in the code): these keys scroll, so they rightly end the hold on the reader's place
+(`input_since_hold` in `src/window/scrollsync.rs`), and nothing then corrects for the heights GTK is still
+measuring. The letter's case is unexplained.

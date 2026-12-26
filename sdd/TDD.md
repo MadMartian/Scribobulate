@@ -1409,6 +1409,7 @@
 - **Then** each pane shows at its top the text it showed there before, within a line, or is scrolled as far as it goes when the document now ends sooner
 - **And** undoing the change, however often the two are repeated, brings back the same text
 - **And** the reader's next scroll, or a command that goes somewhere, is not undone by it, and in Side by Side brings the other pane along
+- **And** a click, a letter or a modifier key while the page is still being measured moves neither pane; only input that scrolls a pane is taken for the reader moving it
 
 ### 7.15b The preview scrolls no further than its text
 - **Given** a document in Preview that is longer than the pane
