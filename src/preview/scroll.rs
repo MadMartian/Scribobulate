@@ -572,6 +572,31 @@ pub(crate) fn restore_rerendered_preview(
     restore_textview_scroll_to_line_progressive(sw, view.upcast_ref(), at, into, Until::Settled);
 }
 
+/// The place on its first line a page in the background is put back to when it is shown.
+const FIRST_LINE_WHEN_SHOWN: crate::saferizer::qdata_key::QdataKey<FirstLine> =
+    crate::saferizer::qdata_key::QdataKey::new("scrib-first-line-when-shown");
+
+/// The reader's place in a preview that is dropped, for the one built instead.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DroppedPlace {
+    pub(crate) at: LineAnchor,
+    first_line: FirstLine,
+}
+
+impl DroppedPlace {
+    pub(crate) fn of(sw: &ScrolledWindow) -> Option<Self> {
+        Some(Self {
+            at: preview_reading_anchor(sw)?,
+            first_line: FirstLine::of(sw),
+        })
+    }
+
+    /// The page's place against its first line, if it was on that line.
+    pub(crate) fn on_first_line(self) -> Option<FirstLine> {
+        (self.at == LineAnchor::line_start(0)).then_some(self.first_line)
+    }
+}
+
 /// Where the page stands against its first line, for a restore to that line.
 ///
 /// The line alone is not the place there. Above it is the page's top margin, and a line put
@@ -598,6 +623,9 @@ impl FirstLine {
         let Some(view) = sw.child().and_downcast::<TextView>() else {
             return Self::VERY_TOP;
         };
+        if let Some(waiting) = Self::waiting_for(&view) {
+            return waiting;
+        }
         let margin = view.top_margin();
         let top = ViewportTopIter::of(&view);
         let into = match place_still_to_come(&view) {
@@ -615,8 +643,13 @@ impl FirstLine {
         let Some(view) = sw.child().and_downcast::<CodePreviewView>() else {
             return;
         };
-        let into = self.into_of(view.upcast_ref());
         view.cancel_scheduled_scroll();
+        if !view.is_mapped() {
+            self.restore_when_shown(&view);
+            return;
+        }
+        FIRST_LINE_WHEN_SHOWN.steal(&view);
+        let into = self.into_of(view.upcast_ref());
         refillnav::refilled(view.upcast_ref());
         restore_textview_scroll_to_line_progressive(
             sw,
@@ -625,15 +658,39 @@ impl FirstLine {
             Within::Pixels(into),
             Until::Settled,
         );
-        if !view.is_mapped() {
-            // That waits for the page to be shown and measured anew, and one measured in the
-            // background is not: GTK has put its first line flush by then.
-            crate::farscroll::after_scroll_settles(view.upcast_ref(), move |view| {
-                if !view.is_mapped() && !viewport_was_taken(view, LineAnchor::line_start(0)) {
-                    self.jump(view);
+    }
+
+    /// [`Self::restore`] `view`'s page once it is shown, and answer [`Self::of`] with this
+    /// until then. A page in the background cannot be put there: one never shown has no
+    /// height to scroll in, and one shown before is put flush by GTK whenever it is laid out
+    /// anew.
+    fn restore_when_shown(self, view: &CodePreviewView) {
+        view.adopt_programmatic_target(LineAnchor::line_start(0));
+        if FIRST_LINE_WHEN_SHOWN.steal(view).is_none() {
+            let handler: Rc<RefCell<Option<gtk::glib::SignalHandlerId>>> = Rc::default();
+            let this = Rc::clone(&handler);
+            let id = view.connect_map(move |view| {
+                if let Some(id) = this.borrow_mut().take() {
+                    view.disconnect(id);
+                }
+                let waiting = Self::waiting_for(view.upcast_ref());
+                FIRST_LINE_WHEN_SHOWN.steal(view);
+                let sw = view.parent().and_downcast::<ScrolledWindow>();
+                if let (Some(waiting), Some(sw)) = (waiting, sw) {
+                    waiting.restore(&sw);
                 }
             });
+            *handler.borrow_mut() = Some(id);
         }
+        FIRST_LINE_WHEN_SHOWN.set(view, self);
+    }
+
+    /// What [`Self::restore_when_shown`] keeps for `view`, unless the page was sent elsewhere
+    /// since.
+    fn waiting_for(view: &TextView) -> Option<Self> {
+        FIRST_LINE_WHEN_SHOWN
+            .get(view)
+            .filter(|_| !viewport_was_taken(view, LineAnchor::line_start(0)))
     }
 
     /// Put a page just built in `sw` there, with one scroll that any newer one replaces. A

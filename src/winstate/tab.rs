@@ -343,7 +343,7 @@ pub(crate) struct TabState {
     /// Where the reader was in a preview that was dropped while the tab was in the
     /// background, for the one built in its place (Reading-Position Preservation CAM
     /// row 4). A line and character of the rendered text, which a new theme does not change.
-    pub(crate) dropped_place: Cell<Option<crate::preview::lineanchor::LineAnchor>>,
+    pub(crate) dropped_place: Cell<Option<crate::preview::DroppedPlace>>,
     /// Coalesced, frame-clock-driven split editor↔preview scroll sync state
     /// (modeled on GtkSourceView's GtkSourceMap — see [`ScrollSync`], GTK4Rs/AP-16).
     pub(crate) scroll: ScrollSync,

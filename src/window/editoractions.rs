@@ -897,9 +897,9 @@ mod gtk_integration_tests {
                 .and_then(|c| c.downcast::<crate::codeview::CodePreviewView>().ok())
                 .expect("the preview view")
         };
-        // The first buffer line at the viewport's top. Not `value() == 0`: the preview's
-        // top margin puts its topmost scroll position past zero once it has scrolled.
-        let at_top = || preview().visible_rect().y() == 0;
+        // The first buffer line at the viewport's top, with or without the empty space
+        // above it, which a scroll to that line brings along.
+        let at_top = || preview().visible_rect().y() <= 0;
         let at_bottom = || {
             let a = adjustment();
             a.value() > 0.0 && a.value() + a.page_size() >= a.upper() - 1.0

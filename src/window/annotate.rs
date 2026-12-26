@@ -765,7 +765,7 @@ mod gtk_integration_tests {
         crate::testpump::until(
             crate::testpump::Clock::Frame,
             "precondition: the preview at the top",
-            || preview.visible_rect().y() == 0,
+            || preview.visible_rect().y() <= 0,
         );
 
         window.lookup_action("undo").unwrap().activate(None);

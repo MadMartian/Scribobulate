@@ -12,6 +12,10 @@ use gtk::prelude::*;
 /// parked request too (see `preview::restore_refilled_preview_to_line`).
 pub(crate) const OUTLINE_TARGET_MARK: &str = "scrib-outline-target";
 
+/// The most of the view's height `scroll_to_mark` takes for its `within_margin`, which must
+/// be less than half of it.
+const MAX_WITHIN_MARGIN: f64 = 0.49;
+
 /// Move a persistent, left-gravity `GtkTextMark` named `name` to `iter`, creating
 /// it (left-gravity) on first use. Reusing ONE persistent mark — never a
 /// create-then-delete each call — is a documented correctness rule: a
@@ -416,9 +420,28 @@ impl CodePreviewView {
             // validation on ANY path (pure cached-height btree read), so that call was
             // vestigial and has been removed (ANTI-PATTERNS deferred-work meta-pattern,
             // myth-bust #1). yalign 0.0 puts the heading at the top of the viewport.
+            //
+            // The empty space above the page's first row goes with that row: it is part of
+            // the band of a heading there. GTK moves the target up by `within_margin`, and
+            // still glides, which a write of the position does not.
+            let above = view.space_above_page(&view.buffer().iter_at_mark(mark));
+            let height = f64::from(view.visible_rect().height()).max(1.0);
+            // GTK rounds the share of the height down to a pixel, and takes less than half.
+            let share = above.map_or(0.0, |above| (f64::from(above) + 0.5) / height);
             #[expect(clippy::disallowed_methods)] // deliberate raw call — see clippy.toml
-            view.scroll_to_mark(mark, 0.0, true, 0.0, 0.0);
+            view.scroll_to_mark(mark, share.min(MAX_WITHIN_MARGIN), true, 0.0, 0.0);
         });
+    }
+
+    /// The empty space above `at`'s row, if that is the page's first row. Builds the line's
+    /// display, so never for a `size_allocate` or a snapshot (GTK4Rs/AP-22).
+    pub(crate) fn space_above_page(&self, at: &gtk::TextIter) -> Option<i32> {
+        if at.line() != 0 {
+            return None;
+        }
+        let row = self.iter_location(at).y();
+        (row == self.iter_location(&self.buffer().start_iter()).y())
+            .then(|| self.top_margin() + row)
     }
 
     /// Re-anchor the viewport to the user's tracked reading line after a GEOMETRY

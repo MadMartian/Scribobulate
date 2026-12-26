@@ -90,7 +90,15 @@ pub(crate) fn land_while_refill_settles(
     let iter = buffer.iter_at_offset(offset);
     // A scroll GTK still has parked is aimed at this mark: aim it here too.
     crate::codeview::move_or_create_mark(&buffer, OUTLINE_TARGET_MARK, &iter);
-    let at = LineAnchor::at(&iter);
+    // The page's first row takes the empty space above it along, as in the view's own scroll.
+    let above = match cell {
+        None => view.space_above_page(&iter),
+        Some(_) => None,
+    };
+    let at = match above {
+        Some(_) => LineAnchor::line_start(0),
+        None => LineAnchor::at(&iter),
+    };
     CELL.set(
         pane,
         cell.map(|(table, cell)| TargetCell {
@@ -99,7 +107,10 @@ pub(crate) fn land_while_refill_settles(
             cell: cell.downgrade(),
         }),
     );
-    let into = within(pane, at);
+    let into = match above {
+        Some(above) => Within::Pixels(-above),
+        None => within(pane, at),
+    };
     restore_textview_scroll_to_line_progressive(&sw, pane, at, into, Until::Settled);
     true
 }

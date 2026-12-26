@@ -303,6 +303,8 @@ enum Reissue {
 /// run-last), so they are what GTK's viewport travel was computed from.
 struct ReissueInputs {
     to_end: bool,
+    /// A later key took the reader back, or to an end of its own.
+    superseded: bool,
     caret_visible: bool,
     caret_at_requested_end: bool,
     caret_offset: i32,
@@ -330,7 +332,17 @@ struct ReissueInputs {
 /// where the key was pressed means the reader scrolled down. With the setting on, GTK moves the hidden caret like a shown one,
 /// and the caret branch applies. Both hold on every GTK from 4.6 (the setting dates
 /// from 2016). The 1 px slack is the adjustment's rounding, not a tolerance for movement.
+///
+/// Where the viewport is does not show a key that has only just begun to scroll it back, so
+/// with a hidden caret such a key counts for itself (`superseded`). Without that, a Page Down
+/// some 60 ms after a Ctrl+Home was undone when the re-issue came after it. The re-issue is an
+/// idle, and where a frame takes longer to paint than the display leaves for it, GTK gets to
+/// no idle until the travel ends (MEASURED on GTK 4.6.9 in a window of 5100 by 2800: some
+/// 350 ms after the first key, and 3 of 12 presses lost).
 fn decide_reissue(i: &ReissueInputs) -> Reissue {
+    if i.superseded && !i.caret_visible {
+        return Reissue::StandDown;
+    }
     if i.caret_at_requested_end {
         return Reissue::Caret;
     }
@@ -455,6 +467,40 @@ thread_local! {
     static REISSUING: Cell<bool> = const { Cell::new(false) };
 }
 
+/// A press of a buffer-ends key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct EndsKey {
+    to_end: bool,
+    /// Tells one press from the next.
+    number: u64,
+}
+
+/// The newest buffer-ends key on a view, unless a key has taken the reader back since.
+const ENDS_KEY: crate::saferizer::qdata_key::QdataKey<EndsKey> =
+    crate::saferizer::qdata_key::QdataKey::new("scrib-buffer-ends-key");
+
+fn next_ends_key() -> u64 {
+    thread_local! {
+        static KEYS: Cell<u64> = const { Cell::new(0) };
+    }
+    KEYS.with(|keys| {
+        keys.set(keys.get().wrapping_add(1));
+        keys.get()
+    })
+}
+
+/// Whether `step`, which moves a shown caret, scrolls the page up or down where the caret is
+/// hidden (`gtk_text_view_move_cursor`).
+fn scrolls_a_hidden_caret_page(step: gtk::MovementStep) -> bool {
+    matches!(
+        step,
+        gtk::MovementStep::Pages
+            | gtk::MovementStep::DisplayLines
+            | gtk::MovementStep::Paragraphs
+            | gtk::MovementStep::ParagraphEnds
+    )
+}
+
 /// Make Ctrl+Home / Ctrl+End reach the real ends of a large document in `view`.
 ///
 /// Wire this once per text view, at the view's construction site. It observes
@@ -484,13 +530,23 @@ pub(crate) fn wire_buffer_ends_scroll(view: &gtk::TextView) {
         if step == gtk::MovementStep::Pages {
             retire::disarm(view); // a page key scrolls for itself, from where a travel leads
         }
+        let to_end = count > 0;
+        if scrolls_a_hidden_caret_page(step)
+            && ENDS_KEY.get(view).is_some_and(|key| key.to_end != to_end)
+        {
+            ENDS_KEY.steal(view); // the reader goes back: the end is not wanted any more
+        }
         if step != gtk::MovementStep::BufferEnds || REISSUING.with(Cell::get) {
             // Every other step moves within or beside the viewport, which is
             // validated by definition — only the buffer ends can be beyond the
             // frontier.
             return;
         }
-        let to_end = count > 0;
+        let key = EndsKey {
+            to_end,
+            number: next_ends_key(),
+        };
+        ENDS_KEY.set(view, key);
         // Read before GTK's own handler runs (`move-cursor` is run-last): the caret and
         // the range GTK's viewport travel is computed from.
         let caret_offset_at_key = {
@@ -529,6 +585,7 @@ pub(crate) fn wire_buffer_ends_scroll(view: &gtk::TextView) {
             let iter = buffer.iter_at_mark(&insert);
             let decision = decide_reissue(&ReissueInputs {
                 to_end,
+                superseded: ENDS_KEY.get(view) != Some(key),
                 caret_visible: view.is_cursor_visible(),
                 caret_at_requested_end: caret_still_at_requested_end(
                     to_end,
@@ -853,6 +910,7 @@ mod decision_tests {
     fn hidden_end() -> ReissueInputs {
         ReissueInputs {
             to_end: true,
+            superseded: false,
             caret_visible: false,
             caret_at_requested_end: false,
             caret_offset: 40,
@@ -887,6 +945,26 @@ mod decision_tests {
     #[test]
     fn a_hidden_caret_left_alone_after_the_travel_scrolls_to_the_real_end() {
         assert_eq!(decide_reissue(&hidden_end()), Reissue::BufferEnd);
+    }
+
+    #[test]
+    fn a_key_back_since_the_ends_key_stands_down_wherever_the_page_is() {
+        for caret_at_requested_end in [true, false] {
+            let i = ReissueInputs {
+                superseded: true,
+                caret_at_requested_end,
+                ..hidden_end()
+            };
+            assert_eq!(decide_reissue(&i), Reissue::StandDown);
+        }
+        // A shown caret at the end says that the end is still wanted.
+        let i = ReissueInputs {
+            superseded: true,
+            caret_visible: true,
+            caret_at_requested_end: true,
+            ..hidden_end()
+        };
+        assert_eq!(decide_reissue(&i), Reissue::Caret);
     }
 
     #[test]
