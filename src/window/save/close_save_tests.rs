@@ -308,3 +308,102 @@ fn a_save_as_cancelled_while_closing_keeps_the_tab() {
         choosers.answer(None);
     });
 }
+
+/// What a save is waiting on when the window close is answered with Discard.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Waiting {
+    FileCheck,
+    Chooser,
+}
+
+/// **Discard, answered while a window is closing, stops a save of that tab that is still
+/// waiting (TDD 4.12a)**, while the close goes on to ask about the next tab.
+///
+/// Mutations: not recording the discard on the tab writes the file in both cases; without
+/// the check after the chooser answers, the second is written.
+#[gtktest::test]
+fn discard_in_a_window_close_stops_a_save_that_is_waiting() {
+    for waiting in [Waiting::FileCheck, Waiting::Chooser] {
+        let case = format!("{waiting:?}");
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = Teardown::new();
+            let choosers = Withheld::new();
+            let file = dir.path().join("closing.md");
+            let titled = waiting == Waiting::FileCheck;
+            if titled {
+                std::fs::write(&file, "before\n").unwrap();
+            }
+            let app = format!("closediscards{case}");
+            let at = Closing::new(&app, dir.path(), titled.then_some(&*file));
+            let done = Rc::new(std::cell::Cell::new(false));
+            let slow = crate::docio::slow_io(std::time::Duration::from_millis(300));
+            match waiting {
+                Waiting::FileCheck => {
+                    let done = Rc::clone(&done);
+                    save_with_guard_tab(
+                        &at.window,
+                        Rc::clone(&at.closing),
+                        Some(Box::new(move |_| done.set(true))),
+                    );
+                }
+                Waiting::Chooser => {
+                    at.bring_to_front(&at.closing);
+                    let done = Rc::clone(&done);
+                    save_as_tab(&at.window, Rc::clone(&at.closing), move |_, _| {
+                        done.set(true)
+                    });
+                }
+            }
+
+            at.window.close();
+            assert_eq!(
+                at.asked_about(),
+                super::super::tabs::tab_display_name(&at.closing),
+                "{case}: precondition"
+            );
+            answer_prompt(&at.window, ResponseType::Reject);
+            if waiting == Waiting::Chooser {
+                choosers.answer(Some(&file));
+            }
+            assert!(crate::docio::settle(|| done.get()), "{case}: the save ends");
+
+            assert_eq!(
+                std::fs::read_to_string(&file).ok().as_deref(),
+                titled.then_some("before\n"),
+                "{case}: the discarded text is not written"
+            );
+            assert_eq!(at.asked_about(), "front.md", "{case}: the close goes on");
+            drop(slow);
+            answer_prompt(&at.window, ResponseType::Cancel);
+            assert!(
+                at.closing.may_still_be_saved(),
+                "{case}: a close called off withdraws the Discard"
+            );
+        });
+    }
+}
+
+/// **A save the reader asks for after Discard is not refused by it**, while the close is
+/// still under way. Mutation: without the withdrawal in `save_with_guard` nothing is written.
+#[gtktest::test]
+fn a_save_asked_for_after_discard_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = Teardown::new();
+        let file = dir.path().join("closing.md");
+        std::fs::write(&file, "before\n").unwrap();
+        let at = Closing::new("closediscardresave", dir.path(), Some(&file));
+        at.window.close();
+        answer_prompt(&at.window, ResponseType::Reject);
+
+        at.bring_to_front(&at.closing);
+        save_with_guard(&at.window);
+
+        assert!(
+            crate::docio::settle(|| std::fs::read_to_string(&file).unwrap() == TYPED),
+            "the save the reader asked for is made"
+        );
+        answer_prompt(&at.window, ResponseType::Cancel);
+    });
+}

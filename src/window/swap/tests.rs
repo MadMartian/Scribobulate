@@ -344,19 +344,10 @@ fn a_tab_discarded_in_a_cancelled_close_gets_its_snapshot_back() {
             pump_until(|| swap_files(dir.path()).len() == 2),
             "precondition: both have a snapshot"
         );
-        let answer = |response| {
-            toplevels_for_test()
-                .into_iter()
-                .filter(|w| w.is_visible() && w.transient_for().as_ref() == Some(win.upcast_ref()))
-                .find_map(|w| w.downcast::<gtk::MessageDialog>().ok())
-                .expect("a prompt is up")
-                .response(response);
-        };
-
         win.close();
-        answer(gtk::ResponseType::Reject);
+        answer(&win, gtk::ResponseType::Reject);
         assert_eq!(swap_files(dir.path()).len(), 1, "precondition: discarded");
-        answer(gtk::ResponseType::Cancel);
+        answer(&win, gtk::ResponseType::Cancel);
 
         // After the ordinary pause, which is longer than `pump_until` waits.
         crate::testpump::until(
@@ -386,11 +377,17 @@ fn a_discard_during_an_in_flight_write_leaves_no_snapshot() {
         let win = new_window(&app, "IT", "original", None);
         let tab = winstate::state(&win).expect("the window has a tab");
 
+        // A first write claims the document's id. Before that, a flush only starts the
+        // header read, and no write is out to overtake.
+        tab.editor_buf.set_text("an earlier snapshot");
+        flush_now(&tab);
+        assert!(pump_until(|| !tab.swap.in_flight.get()), "the first lands");
+
         tab.editor_buf
             .set_text("work the user is about to throw away");
         flush_now(&tab);
         assert!(
-            tab.swap.in_flight.get(),
+            tab.swap.id_claimed.get() && tab.swap.in_flight.get(),
             "precondition: the write is in flight"
         );
         discard_tab_swap(&tab);
@@ -403,6 +400,143 @@ fn a_discard_during_an_in_flight_write_leaves_no_snapshot() {
             Vec::<std::path::PathBuf>::new(),
             "the write that was in flight across the Discard must not promote"
         );
+    });
+}
+
+/// Answer the prompt that is up over `win`.
+fn answer(win: &ApplicationWindow, response: gtk::ResponseType) {
+    toplevels_for_test()
+        .into_iter()
+        .filter(|w| w.is_visible() && w.transient_for().as_ref() == Some(win.upcast_ref()))
+        .find_map(|w| w.downcast::<gtk::MessageDialog>().ok())
+        .expect("a prompt is up")
+        .response(response);
+}
+
+/// A window closing with two unsaved tabs, both with a claimed id and a snapshot on disk.
+/// The second tab is the one asked about first.
+fn closing_two(win: &ApplicationWindow) -> (Rc<TabState>, Rc<TabState>) {
+    let first = winstate::state(win).expect("the window has a tab");
+    let second = crate::window::create_tab_in_window(win, "", None, false, true)
+        .and_then(winstate::tab_by_id)
+        .expect("tab");
+    for tab in [&first, &second] {
+        tab.editor_buf.set_text("unsaved work");
+        flush_now(tab);
+        assert!(
+            pump_until(|| !tab.swap.in_flight.get()),
+            "precondition: snapshot"
+        );
+    }
+    (first, second)
+}
+
+/// Whether a debounce is armed, without disturbing it.
+fn is_armed(tab: &TabState) -> bool {
+    let id = tab.swap.pending.take();
+    let armed = id.is_some();
+    tab.swap.pending.set(id);
+    armed
+}
+
+/// **A tab answered with Discard gets no new snapshot while the close asks about the other
+/// tabs** (TDD 22.2), by any of three routes: brought to the front, its first write still
+/// waiting on the header read, or a second write queued behind the one that was out.
+///
+/// Mutation: `sync_tab_swap` deciding on `needs_close_prompt` arms a debounce in all three.
+#[gtktest::test]
+fn a_discarded_tab_is_not_backed_up_again_while_the_close_goes_on() {
+    #[derive(Clone, Copy, Debug)]
+    enum Route {
+        BroughtToFront,
+        FirstWriteWaiting,
+        SecondWriteQueued,
+    }
+    for route in [
+        Route::BroughtToFront,
+        Route::FirstWriteWaiting,
+        Route::SecondWriteQueued,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
+            let app = super::gtk_integration_tests::test_app(&format!(
+                "com.extollit.scribobulate.it.swapkeptout{route:?}"
+            ));
+            let win = new_window(&app, "IT", "original", None);
+            let (first, second) = closing_two(&win);
+            let tab = second;
+            if matches!(route, Route::FirstWriteWaiting) {
+                tab.swap.id_claimed.set(false);
+            }
+            win.close();
+            match route {
+                Route::BroughtToFront => {}
+                Route::FirstWriteWaiting => {
+                    flush_now(&tab);
+                    assert!(tab.swap.in_flight.get() && !tab.swap.id_claimed.get());
+                }
+                Route::SecondWriteQueued => {
+                    for text in ["one", "two"] {
+                        tab.editor_buf.set_text(text);
+                        flush_now(&tab);
+                    }
+                    assert!(tab.swap.in_flight.get() && tab.swap.coalesced.get());
+                }
+            }
+            answer(&win, gtk::ResponseType::Reject);
+            if matches!(route, Route::BroughtToFront) {
+                winstate::chrome(&win)
+                    .expect("chrome")
+                    .tabs
+                    .focus_page(&tab.content_box);
+                refresh_dirty_status(&win);
+            }
+            assert!(
+                pump_until(|| !tab.swap.in_flight.get()),
+                "{route:?}: settles"
+            );
+
+            assert!(!is_armed(&tab), "{route:?}: a debounce is armed again");
+            assert_eq!(
+                swap_files(dir.path()).len(),
+                1,
+                "{route:?}: only the other tab's snapshot is left"
+            );
+            assert!(first.wants_recovery_copy(), "{route:?}: the other is kept");
+            answer(&win, gtk::ResponseType::Cancel);
+        });
+    }
+}
+
+/// **A discarded tab moved out of the closing window is backed up again**: it is open and
+/// unsaved where it lands. Moving is possible while a save of another tab is out.
+///
+/// Mutation: without the withdrawal at the tab's arrival it has no snapshot.
+#[gtktest::test]
+fn a_discarded_tab_moved_to_another_window_is_backed_up_again() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapmoved");
+        let win = new_window(&app, "IT", "original", None);
+        let (_first, second) = closing_two(&win);
+        win.close();
+        answer(&win, gtk::ResponseType::Reject);
+        assert_eq!(swap_files(dir.path()).len(), 1, "precondition: discarded");
+
+        winstate::chrome(&win)
+            .expect("chrome")
+            .tabs
+            .focus_page(&second.content_box);
+        gtk::prelude::ActionGroupExt::activate_action(&win, "move-tab-new-window", None);
+
+        crate::testpump::until(
+            crate::testpump::Clock::Worker,
+            "the moved tab to be backed up where it landed",
+            || swap_files(dir.path()).len() == 2,
+        );
+        answer(&win, gtk::ResponseType::Cancel);
     });
 }
 

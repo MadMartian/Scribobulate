@@ -899,3 +899,57 @@ fn a_page_left_at_its_top_comes_back_at_its_top() {
         o.window.close();
     }
 }
+
+/// **File ▸ Reload of a file that has been deleted says so and keeps the tab (TDD 5.3)**,
+/// with its text: only "Discard recovery" closes a tab whose file is gone (TDD 22.9).
+///
+/// Mutation: without the `IfGone::CloseTab` condition in `land_reload`, the tab closes and
+/// the text goes with it.
+#[gtktest::test]
+fn reloading_a_deleted_file_keeps_the_tab_and_its_text() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for (case, typed) in [("edited", Some("typed, not saved\n")), ("clean", None)] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("gone.md");
+        std::fs::write(&path, "on disk\n").expect("a document");
+        let app = crate::window::testkit::test_app_suffixed(&format!("reloadgone{case}"));
+        let window = crate::window::new_window(&app, "IT", "on disk\n", Some(&path));
+        let st = state(&window).expect("the window has a tab");
+        if let Some(text) = typed {
+            st.editor_buf.set_text(text);
+        }
+        let text = typed.unwrap_or("on disk\n");
+        std::fs::remove_file(&path).expect("removed");
+        let prompt = || {
+            gtk::Window::list_toplevels()
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::MessageDialog>().ok())
+                .find(|d| d.is_visible() && d.transient_for().as_ref() == Some(window.upcast_ref()))
+        };
+
+        // The File ▸ Reload command's own handler.
+        super::reload::reload_command(&window);
+        if typed.is_some() {
+            prompt()
+                .expect("Reload asks over unsaved changes")
+                .response(gtk::ResponseType::Accept);
+        }
+        assert!(
+            crate::docio::settle(|| { winstate::tab_by_id(st.id).is_none() || prompt().is_some() }),
+            "{case}: the reload lands"
+        );
+
+        assert!(
+            winstate::tab_by_id(st.id).is_some(),
+            "{case}: the tab stays"
+        );
+        assert_eq!(st.editor_text(), text, "{case}: with its text");
+        let error = prompt().expect("an error is shown");
+        assert_eq!(
+            error.text().as_deref(),
+            Some("Could not reload the file"),
+            "{case}"
+        );
+        error.response(gtk::ResponseType::Close);
+    }
+}

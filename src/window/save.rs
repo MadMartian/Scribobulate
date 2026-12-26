@@ -264,6 +264,8 @@ fn do_save(
 /// handled by `check_and_reload` + the conflict toast; see TDD §5.)
 pub(super) fn save_with_guard(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
+    // Asked for by name, so it outranks an earlier Discard.
+    st.revoke_discard();
     if !st.has_path() {
         // No backing file → Save As (choose a location, then write + promote).
         save_as(window, |_, _| {});
@@ -379,10 +381,10 @@ pub(super) fn save_with_guard_tab(
             }
             return;
         }
-        // Closed while the read was out, with its changes discarded: they are not written
-        // (TDD 4.12a).
+        // Closed, or answered in a window close, while the read was out: discarded changes
+        // are not written (TDD 4.12a).
         if !st.may_still_be_saved() {
-            log::info!("tab {}: closed while the save guard read; abandoning", st.id);
+            log::info!("tab {}: closed or discarded while the save guard read; abandoning", st.id);
             if let Some(f) = after_slot.borrow_mut().take() {
                 f(&window);
             }
@@ -605,6 +607,7 @@ pub(super) fn save_as(
         after(window, false);
         return;
     };
+    st.revoke_discard();
     save_as_tab(window, st, after);
 }
 
@@ -654,6 +657,17 @@ fn save_as_tab(
             }
             return;
         };
+        // Closed, or discarded by a window close, while the chooser was up (TDD 4.12a).
+        if !st.may_still_be_saved() {
+            log::info!(
+                "tab {}: closed or discarded while Save As asked; abandoning",
+                st.id
+            );
+            if let Some(f) = after.borrow_mut().take() {
+                f(&w, false);
+            }
+            return;
+        }
         remember_dialog_dir(&path);
         let after = Rc::clone(&after);
         let st = Rc::clone(&st);
@@ -678,6 +692,10 @@ pub(super) fn save_all(window: &ApplicationWindow) {
         .into_iter()
         .filter(|t| t.needs_close_prompt())
         .collect();
+    // Asked for by name, so it outranks an earlier Discard.
+    for tab in &todo {
+        tab.revoke_discard();
+    }
     // Process first-to-last: reverse so `pop` yields the first collected tab.
     todo.reverse();
     save_all_next(window, todo, original_active);
@@ -805,9 +823,10 @@ struct CloseSweep {
     /// Set from the first question until the close is called off. A close that goes through
     /// leaves it set: `force_close` is what counts by then.
     asking: Rc<Cell<bool>>,
-    /// The tabs the user chose to discard, each at the edit it was discarded at: text typed
-    /// into one of them afterwards is work nobody has been asked about.
-    discarded: std::cell::RefCell<Vec<(winstate::TabId, u64)>>,
+    /// The tabs the user chose to discard, so that calling the close off can withdraw it.
+    /// The discard itself is recorded on each tab (`TabState::discard_text`), where the
+    /// saves and the crash recovery still waiting on it can see it.
+    discarded: std::cell::RefCell<Vec<winstate::TabId>>,
     /// The tab in front when the close began. The sweep brings each tab it asks about
     /// forward, and the session persists "which tab was active" per window: it should be the
     /// user's own last choice, not whichever tab was asked about last.
@@ -824,8 +843,9 @@ impl CloseSweep {
         // A tab the user discarded is still open after all, unsaved, and its recovery copy
         // went with the answer. Asked for again here: waiting for the next edit would leave
         // the text unprotected for as long as nobody types (TDD 22.2a).
-        for (id, _) in self.discarded.take() {
+        for id in self.discarded.take() {
             if let Some(tab) = winstate::tab_by_id(id) {
+                tab.revoke_discard();
                 crate::window::sync_tab_swap(&tab);
             }
         }
@@ -864,10 +884,7 @@ fn confirm_next_tab(window: &ApplicationWindow, sweep: Rc<CloseSweep>) {
     let next = winstate::tabs_for_window(window)
         .into_iter()
         .rev()
-        .find(|t| {
-            let answered = (t.id, t.text_generation.get());
-            t.needs_close_prompt() && !sweep.discarded.borrow().contains(&answered)
-        });
+        .find(|t| t.needs_close_prompt() && !t.text_is_discarded());
     let Some(tab) = next else {
         // Every tab resolved (or none ever needed it): restore the tab the
         // user actually had focused before this sweep started switching pages
@@ -925,9 +942,11 @@ fn confirm_next_tab(window: &ApplicationWindow, sweep: Rc<CloseSweep>) {
                 // freezes session writes across a shrinking window set (GTK4Rs/AP-113) and
                 // may itself be cancelled. Without this, the next launch resurrects
                 // exactly the work the user chose to discard.
+                // Recorded on the tab before the next question, during which a save or
+                // a snapshot of it may still be waiting (TDD 4.12a, 22.2).
+                tab.discard_text();
                 crate::window::discard_tab_swap(&tab);
-                let answered = (tab.id, tab.text_generation.get());
-                sweep.discarded.borrow_mut().push(answered);
+                sweep.discarded.borrow_mut().push(tab.id);
                 confirm_next_tab(w, Rc::clone(&sweep));
             }
             // Cancel / dismissed: abort the whole close.

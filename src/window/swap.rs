@@ -51,7 +51,8 @@ use gtk::gio;
 
 /// Apply the governing invariant to one tab: **a swap file exists for this document if
 /// and only if closing it would prompt to save** — it is dirty, or its file was deleted
-/// or truncated and the buffer is the only copy (TDD 22.18).
+/// or truncated and the buffer is the only copy (TDD 22.18). Text the reader discarded in
+/// a close that is still asking about other tabs is the exception: it gets none (TDD 22.2).
 ///
 /// This is the choke point. Every path that can change either — save, Save As, discard,
 /// reload, revert, undo, a file vanishing or coming back, and every future one — reaches
@@ -60,7 +61,7 @@ use gtk::gio;
 /// mitigation re-applied per call site is a latent regression, because the next site
 /// added will forget it and the feature test will still pass (GTK4Rs/AP-108, GEP-25).
 pub(crate) fn sync_tab_swap(tab: &Rc<TabState>) {
-    match swapfile::sync_action(tab.needs_close_prompt()) {
+    match swapfile::sync_action(tab.wants_recovery_copy()) {
         SwapSync::Write => request_snapshot(tab),
         SwapSync::Delete => {
             cancel_pending(tab);
@@ -921,6 +922,32 @@ mod close_semantics_tests {
         }
 
         panic!("the promote never succeeded in {ATTEMPTS} attempts: {refusals:#?}");
+    }
+
+    /// A complete write whose snapshot was withdrawn while it was out is unlinked, not
+    /// renamed (TDD 22.18). Mutation: dropping the `!still_wanted` arm renames it.
+    #[test]
+    fn a_withdrawn_write_is_unlinked_and_not_promoted() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("snapshot.swap");
+        let temp = dir.path().join("snapshot.swap.tmp");
+        let stream = gio::File::for_path(&temp)
+            .replace(
+                None,
+                false,
+                gio::FileCreateFlags::PRIVATE,
+                gio::Cancellable::NONE,
+            )
+            .expect("opens the temp");
+        stream
+            .write_all(b"DISCARDED TEXT", gio::Cancellable::NONE)
+            .expect("writes");
+
+        let outcome = super::promote_snapshot(&stream, &temp, &destination, None, false);
+
+        assert_eq!(outcome, Ok(super::Promotion::Withdrawn));
+        assert!(!destination.exists(), "nothing is put in place");
+        assert!(!temp.exists(), "and the temp is gone");
     }
 
     /// The contrast that makes the test above meaningful: a **plain** close finalises
