@@ -1614,6 +1614,7 @@
 - **And given** the running instance is frozen
 - **When** a file is opened with a second launch
 - **Then** the file opens in a process of its own once the running instance has not answered for about 25 seconds, and that process neither restores nor saves over the windows of the frozen instance, which works as before if it runs again and does not open the file a second time
+- **And** at whatever point it froze, that wait is one, not one for each step of the handoff; and a running instance that later launches cannot reach at all keeps its saved windows in the same way
 - **And** an instance that is only shutting down is never taken for a frozen one: a launch made meanwhile takes its place: without a file it brings the saved windows back, with one it opens that file, once; no launch is reported as handed over unless the running instance took it
 - *(This rubric exists because a hand-rolled rendezvous can strand state in a way GIO's D-Bus registration cannot: a bus name vanishes with its process, whereas a lock file and socket outlive theirs. It is numbered 8.7 rather than 8.6 because `tests/MANUAL-TEST.md` already uses 8.6 for the per-window memory-reclamation gate.)*
 
@@ -2170,7 +2171,8 @@
 - **Given** a document with an edit and a selection on macOS, and a save, open or export panel on screen
 - **When** the user presses an editing shortcut while the panel has the keyboard, also after a sheet of the panel's own was dismissed
 - **Then** the document's text and undo history do not change
-- **And** ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V and ⌘A act on the panel's text field, and every other command of the application does nothing, except Quit and Hide
+- **And** ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V and ⌘A act on the panel's text field, and every other command of the application does nothing, except Quit, whatever shortcut the keymap gives it, and Hide
+- **And** after such a sheet closes the panel has the keyboard: typing goes into its name field, and Escape closes it
 - **And** once the panel closes, the shortcuts are the document's again
 
 ### 10.1 An inline command wraps the selection

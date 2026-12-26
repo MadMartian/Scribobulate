@@ -66,13 +66,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [C](#c-after-a-sheet-inside-a-macos-file-panel-closes-the-panel-takes-no-typing) | Mac | Production | After a sheet inside a macOS file panel closes (Go to Folder, Replace?), typing and Escape do nothing in the panel; only the mouse closes it | Low |
-| [H](#h-two-reload-scroll-tests-fail-on-the-macos-seats-machine) | Mac | Test | Two tests in `window::reload_scroll_tests` usually fail on the macOS seat's machine, on their preconditions | Low |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
-| [Y](#y-a-keymap-that-moves-quit-disables-it-in-a-macos-file-panel) | Mac | Production | With a user keymap that moves Quit off Cmd+Q, Quit does nothing while a file panel has the keyboard, and another command given Cmd+Q acts on the document behind it | Low |
-| [AA](#aa-a-macos-launch-that-finds-no-socket-can-overwrite-the-running-copys-session) | Mac | Production | A launch that finds the instance lock held but no socket to reach runs on without leaving the saved session to the holder, so it can overwrite the running copy's session | Low |
-| [AB](#ab-a-macos-launch-can-wait-for-ever-on-a-copy-that-freezes-mid-hand-off) | Mac | Production | A launch with many files can wait for ever if the running copy freezes just after answering it | Low |
-| [AC](#ac-opening-past-a-frozen-copy-on-macos-can-take-twice-the-stated-time) | Mac | Production | A launch against a frozen running copy can take about 50 seconds to open, where TDD 8.7 says about 25 | Low |
 | [AH](#ah-some-comments-and-documents-no-longer-match-the-code) | Any | Project | A few comments and documents say something the code or the tree no longer does | Low |
 | [AI](#ai-some-code-is-repeated-oversized-or-inconsistent) | Any | Project | Code tidying: repeated blocks, two over-grown functions and two inconsistencies with no known visible effect | Low |
 
@@ -1125,52 +1119,6 @@ like wheel input lost while the app is busy (inference).
 
 Not reproduced on Linux (2026-12-26, release build, driven wheel, Preview and Side by Side, a small file
 appended mid-scroll): the run with a reload ended within 2 px of the run without one.
-
-## C. After a sheet inside a macOS file panel closes, the panel takes no typing
-
-**Severity**: Low (the mouse still works the panel).
-
-**Symptom** (macOS seat, 2026-12-25, GTK 4.24.1): in Save As or Open, open Go to Folder and press Escape,
-or answer Cancel to "Replace?". Typing and Escape then do nothing in the panel, and only the mouse
-closes it. The same with and without 1.3.4's fix for shortcuts in file panels. Clicking the document,
-or ⌘Q, puts the panel out of sight though it stays open.
-
-**Cause**: unknown. Whether it is GTK's or AppKit's has not been checked.
-
-## H. Two reload-scroll tests fail on the macOS seat's machine
-
-**Severity**: Low (test-only; they pass on GitHub's macOS runner).
-
-**Symptom** (macOS seat, 2026-12-25, GTK 4.24.1), with and without 1.3.4's change to the restore:
-`a_scroll_the_unmeasured_page_has_no_room_for_is_added_to_the_place`, run alone, fails 9 of 10, and
-`a_scroll_under_way_when_a_reload_arrives_does_not_lose_the_place`, in its module, 2 or 3 of 3. Each fails on a
-precondition.
-
-**Cause**: unproven. The page is probably measured too fast there for the state they wait for.
-
-## Y. A keymap that moves Quit disables it in a macOS file panel
-
-`command_for` (`src/platform/mac/nativekeys.rs`) excepts whatever carries Cmd+Q, not the Quit action, which is what TDD 9.49 excepts. Read from the code; not run on macOS.
-
-**Deferred from 1.3.4:** only a changed user keymap meets it.
-
-## AA. A macOS launch that finds no socket can overwrite the running copy's session
-
-`join` (`src/platform/mac/single_instance.rs`) returns `Independent` both when the lock cannot be tried and when it is held with nobody listening, and `elect_at` does not call `leave_to_running_instance` for either.
-
-**Deferred from 1.3.4:** it needs the running copy's socket to have failed.
-
-## AB. A macOS launch can wait for ever on a copy that freezes mid hand-off
-
-Only reads on the hand-off socket are bounded; `forward` (`src/platform/mac/single_instance.rs`) writes its message with no write timeout.
-
-**Deferred from 1.3.4:** it needs a freeze in a very short window and a message too large for the socket buffer; ending the launch recovers.
-
-## AC. Opening past a frozen copy on macOS can take twice the stated time
-
-The 25-second limit is given afresh to the question and to the hand-off (`join`, `src/platform/mac/single_instance.rs`) instead of one deadline for both.
-
-**Deferred from 1.3.4:** the launch still opens, and only a copy that freezes between the two steps reaches the full time.
 
 ## AH. Some comments and documents no longer match the code
 

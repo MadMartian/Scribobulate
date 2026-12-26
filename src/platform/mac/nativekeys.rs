@@ -29,13 +29,12 @@
 //!
 //! * a GTK window: GTK's own methods run, as if this module did not exist;
 //! * any other window: the standard editing keys (⌘Z ⇧⌘Z ⌘X ⌘C ⌘V ⌘A) go to that window's
-//!   text field as the AppKit actions a Mac application's Edit menu sends, ⌘Q still quits,
-//!   and every other item is disabled;
+//!   text field as the AppKit actions a Mac application's Edit menu sends, the items that
+//!   quit still do, whatever their shortcut ([`quits`]), and every other item is disabled;
 //! * none: as for a GTK window, unless a file panel is on screen, when it is as for a
-//!   panel. Dismissing a sheet of the panel's own (Go to Folder, or the question about
-//!   replacing a file) leaves the panel on screen, looking focused, and MEASURED (macOS
-//!   27.3) ⌘Z then undid the edit in the document. That no window is key then is INFERRED:
-//!   the document's title bar stays inactive, and the keys reach only the menu bar.
+//!   panel. When a sheet of the panel's own closes (Go to Folder, or the question about
+//!   replacing a file) no window is key until `sheetkey.rs` sees to it, 0.26 s later, and
+//!   MEASURED (macOS 27.3) ⌘Z then undid the edit in the document.
 //!
 //! Nothing is remembered, so there is nothing to restore when a panel closes, and clicking
 //! the document while the panel stays open gives the document its shortcuts back.
@@ -55,13 +54,13 @@ use std::ffi::{c_char, c_void, CStr};
 use std::sync::OnceLock;
 
 // Declared by hand rather than by taking `objc2`, as `fullscreenmenu.rs` does.
-type Id = *mut c_void;
-type Sel = *const c_void;
+pub(super) type Id = *mut c_void;
+pub(super) type Sel = *const c_void;
 type Method = *mut c_void;
 
 #[link(name = "objc")]
 unsafe extern "C" {
-    fn objc_getClass(name: *const c_char) -> Id;
+    pub(super) fn objc_getClass(name: *const c_char) -> Id;
     fn sel_registerName(name: *const c_char) -> Sel;
     fn class_getInstanceMethod(class: Id, name: Sel) -> Method;
     fn method_getImplementation(method: Method) -> *const c_void;
@@ -102,7 +101,7 @@ static ORIGINALS: OnceLock<Originals> = OnceLock::new();
 
 /// Whose window has the keyboard.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum KeyWindow {
+pub(super) enum KeyWindow {
     /// No window of this application is key, and no file panel is on screen.
     None,
     /// One of GDK's: a document window or a GTK dialog.
@@ -128,7 +127,9 @@ const CONTROL: usize = 1 << 18;
 const OPTION: usize = 1 << 19;
 const COMMAND: usize = 1 << 20;
 
-/// The rule: what the item with this key equivalent does while `key_window` is key.
+/// The rule: what the item with this key equivalent does while `key_window` is key. The
+/// items that quit are not its concern ([`command_of`]): a keymap may give them any key, or
+/// none, and give Cmd+Q to a command of the document's.
 fn command_for(key_window: KeyWindow, key: &str, modifiers: usize) -> Command {
     if key_window != KeyWindow::Native {
         return Command::App;
@@ -140,8 +141,6 @@ fn command_for(key_window: KeyWindow, key: &str, modifiers: usize) -> Command {
         (COMMAND, "c") => Command::Field(c"copy:"),
         (COMMAND, "v") => Command::Field(c"paste:"),
         (COMMAND, "a") => Command::Field(c"selectAll:"),
-        // The application's, not the document's: quitting asks about unsaved changes.
-        (COMMAND, "q") => Command::App,
         _ => Command::Nothing,
     }
 }
@@ -304,7 +303,8 @@ fn sealed<R>(fallback: R, f: impl FnOnce() -> R) -> R {
 }
 
 /// What `item` does now. An item that opens a submenu is GTK's throughout: disabling it
-/// would take the editing keys inside it away as well.
+/// would take the editing keys inside it away as well. So is one that quits, which is the
+/// application's and not the document's: quitting asks about unsaved changes.
 ///
 /// # Safety
 /// `item` must be a live `NSMenuItem`, on the main thread.
@@ -316,7 +316,10 @@ unsafe fn command_of(item: Id) -> Command {
         unsafe {
             let key_window = key_window();
             let has_submenu: extern "C" fn(Id, Sel) -> bool = typed();
-            if key_window != KeyWindow::Native || has_submenu(item, sel(c"hasSubmenu")) {
+            if key_window != KeyWindow::Native
+                || has_submenu(item, sel(c"hasSubmenu"))
+                || quits(item)
+            {
                 return Command::App;
             }
             let id: extern "C" fn(Id, Sel) -> Id = typed();
@@ -328,6 +331,32 @@ unsafe fn command_of(item: Id) -> Command {
             )
         }
     })
+}
+
+/// Whether `item` is one of the two that quit: the last of the application's own menu,
+/// which GTK makes, and the last of File.
+///
+/// By where it stands, because an `NSMenuItem` of GTK's does not say which action it has,
+/// and its shortcut is the reader's to change.
+///
+/// # Safety
+/// `item` must be a live `NSMenuItem`, on the main thread.
+unsafe fn quits(item: Id) -> bool {
+    // SAFETY: per the contract; `-[NSMenuItem menu]`, `-[NSMenuItem submenu]`,
+    // `-[NSApplication mainMenu]` and `-[NSMenu itemArray]` (→ id), `-[NSArray lastObject]`
+    // (→ id) and `-[NSArray count]` (→ NSUInteger), `-objectAtIndex:` within that count.
+    unsafe {
+        let id: extern "C" fn(Id, Sel) -> Id = typed();
+        let count: extern "C" fn(Id, Sel) -> usize = typed();
+        let at: extern "C" fn(Id, Sel, usize) -> Id = typed();
+        let items = |menu: Id| id(menu, sel(c"itemArray"));
+        let menu = id(item, sel(c"menu"));
+        let bar = items(id(application(), sel(c"mainMenu")));
+        !menu.is_null()
+            && id(items(menu), sel(c"lastObject")) == item
+            && (0..count(bar, sel(c"count")).min(2))
+                .any(|i| id(at(bar, sel(c"objectAtIndex:"), i), sel(c"submenu")) == menu)
+    }
 }
 
 /// The text of an `NSString`; empty for null.
@@ -354,17 +383,35 @@ unsafe fn text(string: Id) -> String {
 /// Main thread only.
 unsafe fn key_window() -> KeyWindow {
     #[cfg(all(test, feature = "gtk-integration-tests"))]
-    if let Some((window, panel)) = gtk_integration_tests::STAND_IN.with(std::cell::Cell::get) {
+    if let Some((_, panel)) = gtk_integration_tests::STAND_IN.with(std::cell::Cell::get) {
+        // SAFETY: per the contract.
+        return holder(unsafe { key_window_owner() }, || panel);
+    }
+    // SAFETY: per the contract.
+    unsafe { holder(key_window_owner(), || file_panel_on_screen()) }
+}
+
+/// Whose the key window is, whatever panel is on screen.
+///
+/// # Safety
+/// Main thread only.
+pub(super) unsafe fn key_window_owner() -> KeyWindow {
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    if let Some((window, _)) = gtk_integration_tests::STAND_IN.with(std::cell::Cell::get) {
         // SAFETY: the test keeps it alive while it is set.
-        return holder(unsafe { owner_of(window) }, || panel);
+        return unsafe { owner_of(window) };
     }
     // SAFETY: `-[NSApplication keyWindow]` (→ id), on the process's singleton.
     unsafe {
         let id: extern "C" fn(Id, Sel) -> Id = typed();
-        holder(owner_of(id(application(), sel(c"keyWindow"))), || {
-            file_panel_on_screen()
-        })
+        owner_of(id(application(), sel(c"keyWindow")))
     }
+}
+
+/// Test-only: have `window` taken for the key window, null for none, until given `None`.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(super) fn stand_in_key_window(window: Option<Id>) {
+    gtk_integration_tests::STAND_IN.with(|s| s.set(window.map(|window| (window, false))));
 }
 
 /// Whose the keyboard is, given the key window's owner: with no key window, a file panel
@@ -401,7 +448,7 @@ unsafe fn file_panel_on_screen() -> bool {
 
 /// # Safety
 /// `window` must be null or a live object.
-unsafe fn owner_of(window: Id) -> KeyWindow {
+pub(super) unsafe fn owner_of(window: Id) -> KeyWindow {
     if window.is_null() {
         KeyWindow::None
     // SAFETY: per the contract. Every GDK surface, popups included, is a `GdkMacosWindow`.
@@ -499,12 +546,12 @@ unsafe fn application() -> Id {
 ///
 /// # Safety
 /// `F` must be an `extern "C" fn` type matching the selector it will be used with.
-unsafe fn typed<F: Copy>() -> F {
+pub(super) unsafe fn typed<F: Copy>() -> F {
     // SAFETY: per the contract; function pointers are all one size.
     unsafe { std::mem::transmute_copy(&(objc_msgSend as *const ())) }
 }
 
-fn sel(name: &CStr) -> Sel {
+pub(super) fn sel(name: &CStr) -> Sel {
     // SAFETY: a live NUL-terminated string; selectors are interned for the process.
     unsafe { sel_registerName(name.as_ptr()) }
 }
@@ -515,10 +562,11 @@ mod tests {
 
     /// Shortcuts of the application's of every shape: letters, a shifted letter that
     /// differs from an editing key only by ⇧ or ⌥, a function key, and an item with none.
-    const APP_SHORTCUTS: [(&str, usize); 9] = [
+    const APP_SHORTCUTS: [(&str, usize); 10] = [
         ("s", COMMAND),
         ("w", COMMAND),
         ("n", COMMAND),
+        ("q", COMMAND),
         ("x", COMMAND | SHIFT),
         ("a", COMMAND | SHIFT),
         ("s", COMMAND | OPTION),
@@ -554,7 +602,6 @@ mod tests {
                 "{key:?} {modifiers:#x}"
             );
         }
-        assert_eq!(command_for(KeyWindow::Native, "q", COMMAND), Command::App);
     }
 
     /// **The GTK this is built with still has what the rule is put into**: its methods, with
@@ -840,5 +887,84 @@ mod gtk_integration_tests {
              while it is key nor while it is on screen and no window is"
         );
         assert_eq!(sent, [c"undo:", c"cut:", c"paste:"].map(CStr::to_owned));
+    }
+
+    /// **Quit works while a panel has the keyboard whatever its shortcut, and no other
+    /// command does with ⌘Q** (TDD 9.49): from the keyboard, and both items that quit from
+    /// the menu, with a shortcut or none. Through the real menu bar, so it fails if either
+    /// item is no longer where [`quits`] looks. Mutation: telling Quit by ⌘Q, as this module
+    /// once did, fails every round but the first.
+    #[gtktest::test]
+    fn quit_works_in_a_native_panel_whatever_its_shortcut() {
+        let previous = gtk::gio::Application::default();
+        let app = crate::window::testkit::test_app_suffixed("nativequit");
+        crate::platform::mac::menubar::track_active_window(&app);
+        app.set_default();
+        let window = gtk::ApplicationWindow::new(&app);
+        let counter = |name: &str, on: &dyn Fn(&gtk::gio::SimpleAction)| {
+            let runs = Rc::new(Cell::new(0));
+            let action = gtk::gio::SimpleAction::new(name, None);
+            let counted = runs.clone();
+            action.connect_activate(move |_, _| counted.set(counted.get() + 1));
+            on(&action);
+            runs
+        };
+        let quits = counter("quit", &|action| app.add_action(action));
+        let saves = counter("save", &|action| window.add_action(action));
+
+        // SAFETY: main thread; `+alloc`/`-init`, and the signatures `super::quits` names.
+        // The panel is never put on screen.
+        let id: extern "C" fn(Id, Sel) -> Id = unsafe { typed() };
+        let at: extern "C" fn(Id, Sel, usize) -> Id = unsafe { typed() };
+        let panel = unsafe {
+            id(
+                id(objc_getClass(c"NSPanel".as_ptr()), sel(c"alloc")),
+                sel(c"init"),
+            )
+        };
+        let bar = id(
+            id(unsafe { application() }, sel(c"mainMenu")),
+            sel(c"itemArray"),
+        );
+        let choose_last_of = |menu: usize| {
+            let items = id(
+                id(at(bar, sel(c"objectAtIndex:"), menu), sel(c"submenu")),
+                sel(c"itemArray"),
+            );
+            let item = id(items, sel(c"lastObject"));
+            let nothing = std::ptr::null_mut();
+            // As AppKit does: ask whether it may run, then run it.
+            if validate_item(item, sel(c"validateMenuItem:"), item) {
+                select_item(item, sel(c"didSelectItem:"), nothing);
+            }
+        };
+
+        STAND_IN.with(|s| s.set(Some((panel, true))));
+        let mut rounds = Vec::new();
+        for (quit, save) in [
+            (&["<Meta>q"][..], &["<Meta>s"][..]),
+            (&["<Meta>e"], &["<Meta>q"]),
+            (&[], &["<Meta>q"]),
+        ] {
+            app.set_accels_for_action("app.quit", quit);
+            app.set_accels_for_action("win.save", save);
+            quits.set(0);
+            for key in [c"q", c"e", c"s"] {
+                press(key);
+            }
+            let by_key = quits.replace(0);
+            choose_last_of(0);
+            let from_the_application_menu = quits.replace(0);
+            choose_last_of(1);
+            rounds.push((by_key, from_the_application_menu, quits.get(), saves.get()));
+        }
+
+        STAND_IN.with(|s| s.set(None));
+        id(panel, sel(c"release"));
+        window.destroy();
+        if let Some(previous) = previous {
+            previous.set_default();
+        }
+        assert_eq!(rounds, [(1, 1, 1, 0), (1, 1, 1, 0), (0, 1, 1, 0)]);
     }
 }
