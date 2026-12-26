@@ -159,6 +159,7 @@ fn restore_window(
         // active by construction — resolve it explicitly rather than letting
         // `attach_file_backing` assume "whichever tab is active" (QA round-1 H6).
         if let Some(t) = state(&window) {
+            t.never_on_disk.set(first_doc.never_on_disk);
             crate::app::attach_file_backing(&window, &t, p);
         }
     }
@@ -194,6 +195,7 @@ fn restore_window(
             // to (and stash this layout on) the wrong tab (QA round-1 H6).
             if let Some(t) = winstate::tab_by_id(tab_id) {
                 if let Some(p) = path {
+                    t.never_on_disk.set(doc.never_on_disk);
                     crate::app::attach_file_backing(&window, &t, p);
                 }
                 adopt_persisted_doc_id(&t, tab);

@@ -101,6 +101,8 @@ pub(crate) struct LoadedDoc {
     pub(crate) title: String,
     pub(crate) source: String,
     pub(crate) backing: Option<PathBuf>,
+    /// `backing` names no file yet: the document was opened as a new one.
+    pub(crate) never_on_disk: bool,
 }
 
 /// What the filesystem said about a document path — the whole result of the
@@ -378,6 +380,7 @@ fn describe(path: &Path, title: String, read: DocRead) -> LoadedDoc {
                 // never saw this content, so a later save must not be able to
                 // overwrite it with the refusal notice (C3).
                 backing: None,
+                never_on_disk: false,
             }
         }
         DocRead::Loaded(content) => {
@@ -388,6 +391,7 @@ fn describe(path: &Path, title: String, read: DocRead) -> LoadedDoc {
                 title,
                 source: content,
                 backing: Some(path.to_path_buf()),
+                never_on_disk: false,
             }
         }
         DocRead::Missing => {
@@ -396,6 +400,7 @@ fn describe(path: &Path, title: String, read: DocRead) -> LoadedDoc {
                 title,
                 source: String::new(),
                 backing: Some(path.to_path_buf()),
+                never_on_disk: true,
             }
         }
         DocRead::Failed(e) => {
@@ -405,6 +410,7 @@ fn describe(path: &Path, title: String, read: DocRead) -> LoadedDoc {
                 title,
                 source: read_error_doc(path, &e),
                 backing: None,
+                never_on_disk: false,
             }
         }
     }
@@ -438,6 +444,7 @@ pub(crate) async fn read_document(path: Option<&Path>) -> LoadedDoc {
             title: "Scribobulate".to_string(),
             source: crate::app::WELCOME.to_string(),
             backing: None,
+            never_on_disk: false,
         };
     };
     let title = title_for(p);

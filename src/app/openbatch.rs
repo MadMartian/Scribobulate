@@ -259,6 +259,7 @@ async fn build_opened_batch(
             title,
             source,
             backing,
+            never_on_disk,
         } = doc;
 
         // **Already open? Asked again here, after the reads.** `on_open` asks before
@@ -360,6 +361,7 @@ async fn build_opened_batch(
         // only touches window-level actions when the tab IS active, and the
         // monitor's own change handler drives the background badge otherwise.
         if let (Some(p), Some(tab)) = (backing, tab) {
+            tab.never_on_disk.set(never_on_disk);
             attach_file_backing(&window, &tab, p);
         }
         target_window = Some(window);

@@ -198,6 +198,7 @@ pub(super) fn open_doc_link_target(
         };
         let new_tab = crate::winstate::tab_by_id(tab_id);
         if let (Some(p), Some(t)) = (doc.backing, new_tab.as_ref()) {
+            t.never_on_disk.set(doc.never_on_disk);
             crate::app::attach_file_backing(&window, t, p);
         }
         // MEASURED, not assumed: this call site passes `defer = false`, and

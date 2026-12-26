@@ -3,15 +3,17 @@
 //! GtkSourceView's own definition matches link text with a lazy `\[(.*?)\]\(`, which
 //! still starts at the FIRST `[` on a line, so in `- [ ] caption [link](http://x)` the
 //! task box, the caption and the link's text all came out as link text. The copy in
-//! `data/language-specs/markdown.lang` changes only the bracketed-text and the underscore
-//! patterns; its header says exactly what, which upstream version it was taken from, and
+//! `data/language-specs/markdown.lang` changes only the bracketed-text and the emphasis
+//! patterns, underscore and asterisk; its header says exactly what, which upstream version it was taken from, and
 //! the duty to follow upstream. It keeps the id `markdown`, so the style schemes apply
 //! unchanged.
 //!
 //! The underscore change is about speed as much as colour. GTK walks a line from its
 //! start for every tag applied to it, so a rule that matches once per word costs the
 //! square of a long line's length: upstream reads `my_long_name` as emphasis round
-//! `long`, and 1 MB of such names on one line took minutes to open.
+//! `long`, and 1 MB of such names on one line took minutes to open. The emphasis
+//! patterns also stop looking for a closing delimiter at the next one that could only
+//! open, so unclosed openers do not each read the rest of the line.
 //!
 //! **How it is loaded, and why it is a seam.** The file is compiled into the binary as a
 //! GResource of its own (no packaging step on any platform) and its `resource://`
@@ -294,20 +296,50 @@ mod gtk_integration_tests {
         );
     }
 
-    /// The search for a closing delimiter stops, or a line of `_private` names reads the
-    /// rest of the line once per name. Emphasis of an ordinary length is unaffected.
+    /// TDD 4.2: emphasis is coloured however long it is.
     #[gtktest::test]
-    fn the_search_for_closing_emphasis_is_bounded() {
+    fn very_long_emphasis_is_coloured() {
         for delimiter in ["_", "__", "*", "**"] {
-            let line = |n: usize| format!("{delimiter}{}{delimiter}", "a ".repeat(n / 2) + "a");
+            let line = format!("{delimiter}{}a{delimiter}", "a ".repeat(10_000));
             assert!(
-                !emphasis_mask(&line(4_000)).contains('.'),
-                "{delimiter}: 4000 emphasised characters lost their colour"
+                !emphasis_mask(&line).contains('.'),
+                "{delimiter}: 20000 emphasised characters lost their colour"
             );
+        }
+    }
+
+    /// The search for a closing delimiter gives up at the next one that could only open,
+    /// so a line of openers with nothing to close them is read once, not once per opener.
+    /// Each line here is 200 kB: read once per opener it takes minutes.
+    #[gtktest::test]
+    fn unclosed_openers_do_not_each_read_the_rest_of_the_line() {
+        // `(*a ` and `\\*a ` are not here: they match, or are escapes, and GtkSourceView's
+        // own cost per match on one long line swamps the thing measured.
+        for opener in ["_a ", "(_a ", "__a ", "___a ", "*a ", "**a ", "***a "] {
+            let line = opener.repeat(200_000 / opener.len());
+            let started = std::time::Instant::now();
+            let _ = tag_applications(&line);
+            let took = started.elapsed();
             assert!(
-                emphasis_mask(&line(6_000)).chars().all(|c| c == '.'),
-                "{delimiter}: the search ran past its bound"
+                took < std::time::Duration::from_secs(10),
+                "{opener:?}: highlighting took {took:?}"
             );
+        }
+    }
+
+    /// The colouring around a delimiter that cannot close, and around a nested one.
+    #[gtktest::test]
+    fn emphasis_ends_at_the_delimiter_that_closes_it() {
+        for (line, expected) in [
+            ("a * b *c * d* e", "......iiiiiii.."),
+            ("*a **b** c*", "iiiiiiiiiii"),
+            ("**a *b* c**", "sssssssssss"),
+            ("_a b_c d_", "iiiiiiiii"),
+            ("*a *b* c", "...iii.."),
+            ("_a _b_ c", "...iii.."),
+            ("\\*a b*", "......"),
+        ] {
+            assert_eq!(emphasis_mask(line), expected, "{line:?}");
         }
     }
 }

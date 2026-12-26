@@ -178,6 +178,8 @@ pub(super) fn make_backing_loss_toast(window: &ApplicationWindow) -> (gtk::Box, 
                 st.suppress_backing_toast.set(true);
                 st.chrome().backing_loss_toast.set_visible(false);
             }
+            // The recovery notice waits behind this prompt (TDD 22.8).
+            sync_recovery_toast(&w);
         }
     ));
     (toast, label)
@@ -194,6 +196,13 @@ pub(super) fn make_backing_loss_toast(window: &ApplicationWindow) -> (gtk::Box, 
 /// is window-shared while the state it reports is per tab — the same obligation
 /// [`sync_recovery_toast`] carries, for the same reason.
 pub(crate) fn sync_backing_loss_toast(window: &ApplicationWindow) {
+    apply_backing_loss_toast(window);
+    // The recovery notice stands down while this prompt is up, and takes the corner
+    // back when it goes, so it is re-derived with every change here.
+    sync_recovery_toast(window);
+}
+
+fn apply_backing_loss_toast(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
     let chrome = st.chrome();
     let Some(loss) = st.backing_loss.get() else {
@@ -256,7 +265,9 @@ pub(crate) fn sync_recovery_toast(window: &ApplicationWindow) {
     // entirely: the reader was not told the file had changed until they had answered
     // Keep, and a Save in the meantime went ahead. The notice is not lost, only
     // deferred — `recovered_at` still holds it, and answering the conflict re-syncs it.
-    if chrome.conflict_toast.is_visible() {
+    // The backing-loss prompt takes it too: recovered work whose file was deleted
+    // raises both, and drawn one over the other the recovery's buttons were unreachable.
+    if chrome.conflict_toast.is_visible() || chrome.backing_loss_toast.is_visible() {
         chrome.recovery_toast.set_visible(false);
         return;
     }
