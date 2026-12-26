@@ -139,9 +139,8 @@ fn give_back(
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
     use super::*;
-    use crate::testpump::{drain_for, until, Clock};
+    use crate::testpump::{until, Clock};
     use crate::winstate::state;
-    use std::time::Duration;
 
     fn window(suffix: &str, mode: &str) -> ApplicationWindow {
         let app = crate::window::testkit::test_app(&format!(
@@ -189,8 +188,27 @@ mod gtk_integration_tests {
         until(Clock::Frame, what, || focus(win).as_ref() == Some(to));
     }
 
-    fn settle() {
-        drain_for(Clock::Frame, Duration::from_millis(300));
+    /// Wait until anything [`install`] does about a focus move already made has been done:
+    /// one whole frame, then an idle callback of [`give_back`]'s own priority, which the
+    /// loop runs after any `give_back` queued before it.
+    ///
+    /// Never a span of time. The first frame a process draws took about half a second here,
+    /// in one main-loop turn: a wait of 300 ms ended inside it, before `give_back` had run,
+    /// so the test below failed when run alone.
+    fn settle(win: &ApplicationWindow) {
+        let clock = win
+            .frame_clock()
+            .expect("a mapped window has a frame clock");
+        let drawn = Rc::new(Cell::new(false));
+        let on_drawn = Rc::clone(&drawn);
+        let handler = clock.connect_after_paint(move |_| on_drawn.set(true));
+        win.queue_draw();
+        until(Clock::Frame, "a frame to be drawn", || drawn.get());
+        clock.disconnect(handler);
+        let ran = Rc::new(Cell::new(false));
+        let on_ran = Rc::clone(&ran);
+        glib::idle_add_local_once(move || on_ran.set(true));
+        until(Clock::Frame, "the queued callbacks to run", || ran.get());
     }
 
     /// After a menu-bar menu closes, the keyboard is back where it was before the menu
@@ -220,6 +238,9 @@ mod gtk_integration_tests {
 
     /// A command that moves the focus while its menu is open keeps it there: here the
     /// command's choice is the preview, in Side by Side.
+    ///
+    /// Mutation checks: without [`install`] the focus stays on the bar's item, and with the
+    /// remembered widget never updated while a menu is open the editor takes it.
     #[gtktest::test]
     fn a_command_that_moves_the_focus_keeps_it() {
         let _teardown = crate::window::testkit::Teardown::new();
@@ -238,14 +259,13 @@ mod gtk_integration_tests {
         });
         preview.grab_focus();
         menu.popdown();
-        until(Clock::Frame, "the focus to settle on the preview", || {
-            focus(&win).as_ref() == Some(&preview)
-        });
-        settle();
+        // Not a wait for the preview to have the focus: it has it now, before GTK's own move
+        // to the bar.
+        settle(&win);
         assert_eq!(
             focus(&win).as_ref(),
             Some(&preview),
-            "the editor took it back"
+            "the command's choice did not stand"
         );
     }
 
@@ -280,7 +300,7 @@ mod gtk_integration_tests {
             return;
         };
         give_focus(&win, &item, "the bar to take the focus");
-        settle();
+        settle(&win);
         assert_eq!(
             focus(&win).as_ref(),
             Some(&item),

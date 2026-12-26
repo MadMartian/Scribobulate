@@ -440,6 +440,7 @@ mod tests {
             "seed",
             "a field's initial text was dropped"
         );
+        dialog.close();
     }
 
     /// On the Mac a dialog's lettered buttons are pressed with Command+letter, because

@@ -141,7 +141,8 @@ without the operator recording why.
   passes on geometry production does not have (ScrAP-381, GEP-114).
 - A `window::` GTK test opens with `let _teardown = crate::window::testkit::Teardown::new();`
   and never destroys its own windows: the barrier destroys them and fails the test that
-  leaves a closed window, its tabs' state or their views alive. A window closed mid-test
+  leaves a dialog open, or a closed window, its tabs' state or their views alive. A test
+  answers or closes each dialog it opens, one the app raised included. A window closed mid-test
   goes through `window::testkit::teardown`. `cargo xtask lint-references` enforces it.
   Something the barrier finds alive is a production holder to fix; only a holder GTK
   itself keeps goes on the barrier's allow-list, with its reason.

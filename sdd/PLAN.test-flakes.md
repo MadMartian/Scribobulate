@@ -67,13 +67,13 @@ ISSUES.md.
 
 ### ✅ 6. A window-teardown barrier with a death assertion (implemented; adoption incomplete)
 
-`window::testkit::Teardown` destroys a test's windows, drains the main loop, and fails the test if a
-window, its tabs' state or their views are still alive. It was built to find the holder behind the
-finalized-object death. That turned out to be GTK's, but the barrier earns its place: it found a
-production leak on its first run (GTK4Rs/AP-407) and gives every window test a known end state.
-POLICY § GTK-object integration tests makes it mandatory, and `cargo xtask lint-references` check 27
-enforces it. **Not covered:** a late callback holding only a weak reference or a raw pointer;
-approach 7 covers that.
+`window::testkit::Teardown` destroys a test's windows, drains the main loop, and fails the test if
+it left a dialog open, or if a window, its tabs' state or their views are still alive. It was built
+to find the holder behind the finalized-object death. That turned out to be GTK's, but the barrier
+earns its place: it found a production leak on its first run (GTK4Rs/AP-407) and gives every window
+test a known end state. POLICY § GTK-object integration tests makes it mandatory, and `cargo xtask
+lint-references` check 27 enforces it. **Not covered:** a late callback holding only a weak
+reference or a raw pointer; approach 7 covers that.
 
 ### ✅ 7. A weekly memory-checker run (implemented; running)
 

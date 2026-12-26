@@ -162,6 +162,7 @@ fn a_modal_confirmation_carries_a_window_title() {
             "a confirmation built with no title renders as a lone '.' on the \
              native Win32 frame"
         );
+        answer_prompt(&window, gtk::ResponseType::Cancel);
     });
 }
 
@@ -622,15 +623,12 @@ fn save_all_saves_every_dirty_titled_tab_and_tracks_any_dirty() {
     });
 }
 
-/// Every tooltip in `widget`'s subtree — where the preview states why an image is not
-/// shown (`renderer::image_placeholder_tooltip`).
-fn tooltips_under(widget: &gtk::Widget, out: &mut Vec<String>) {
-    if let Some(tip) = widget.tooltip_text() {
-        out.push(tip.to_string());
-    }
+/// Show `visit` every widget in `widget`'s subtree.
+fn walk(widget: &gtk::Widget, visit: &mut impl FnMut(&gtk::Widget)) {
+    visit(widget);
     let mut child = widget.first_child();
     while let Some(c) = child {
-        tooltips_under(&c, out);
+        walk(&c, visit);
         child = c.next_sibling();
     }
 }
@@ -652,8 +650,9 @@ fn save_as_into_another_folder_re_resolves_the_previews_images() {
         let (from, to) = (dir.path().join("from"), dir.path().join("to"));
         std::fs::create_dir_all(&from).unwrap();
         std::fs::create_dir_all(&to).unwrap();
+        const PIC: i32 = 4;
         let picture =
-            gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 4, 4)
+            gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, PIC, PIC)
                 .expect("allocate pixbuf");
         picture.fill(0xff_00_00_ff);
         picture
@@ -666,17 +665,40 @@ fn save_as_into_another_folder_re_resolves_the_previews_images() {
         let app = test_app("saveasimagedir");
         let window = crate::window::new_window(&app, "IT", md, Some(&doc));
         let st = state(&window).expect("state");
+        // Every tooltip in the preview, which is where it states why an image is not shown
+        // (`renderer::image_placeholder_tooltip`).
         let placeholders = || {
-            let mut out = Vec::new();
+            let mut out: Vec<String> = Vec::new();
             if let Some(pane) = st.split.preview_scroller() {
-                tooltips_under(pane.upcast_ref(), &mut out);
+                walk(pane.upcast_ref(), &mut |w| {
+                    out.extend(w.tooltip_text().map(String::from));
+                });
             }
             out
         };
+        let picture_shown = || {
+            let mut shown = false;
+            if let Some(pane) = st.split.preview_scroller() {
+                walk(pane.upcast_ref(), &mut |w| {
+                    shown |= w
+                        .downcast_ref::<gtk::Picture>()
+                        .and_then(|pic| pic.paintable())
+                        .is_some_and(|p| (p.intrinsic_width(), p.intrinsic_height()) == (PIC, PIC));
+                });
+            }
+            shown
+        };
+        // Waits for the picture, not for a placeholder that must never come: that wait could
+        // only end at its limit.
         assert!(
-            !crate::docio::settle(|| !placeholders().is_empty()),
+            crate::docio::settle(picture_shown),
             "precondition: the picture beside the document loads: {:?}",
             placeholders()
+        );
+        assert_eq!(
+            placeholders(),
+            Vec::<String>::new(),
+            "precondition: nothing in the preview says an image is missing"
         );
 
         assert!(drive_save_as(&window, &st, to.join("doc.md")));
@@ -688,6 +710,7 @@ fn save_as_into_another_folder_re_resolves_the_previews_images() {
              the old folder's picture: {:?}",
             placeholders()
         );
+        assert!(!picture_shown(), "the old folder's picture is gone");
     });
 }
 
@@ -1027,5 +1050,6 @@ fn a_failed_save_as_keeps_the_documents_own_file() {
             Some(&*dir.path().join("first.md"))
         );
         assert!(edited.is_dirty(), "the edits are still unsaved, and say so");
+        answer_prompt(&window, gtk::ResponseType::Close);
     });
 }

@@ -9,7 +9,8 @@
 //!
 //! It also holds the window-teardown barrier ([`Teardown`], [`teardown`]): every `window::`
 //! GTK test ends there instead of destroying its own windows, and the barrier fails the
-//! test that leaves a closed window, its tabs' state or their views alive. `cargo xtask
+//! test that leaves a dialog open, or a closed window, its tabs' state or their views
+//! alive. `cargo xtask
 //! lint-references` check 27 refuses a `destroy()` in a window test anywhere else.
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -326,6 +327,43 @@ fn drain() -> bool {
     !ctx.pending()
 }
 
+/// The dialogs on screen: every visible toplevel among `windows` that belongs to another.
+///
+/// By the parent and not by the type, because a dialog here is a `GtkMessageDialog`, a
+/// `GtkDialog`, a file chooser or a plain window, and the one thing they share is the
+/// window they are over. Visible, because every document window keeps a hidden Keyboard
+/// Shortcuts window transient for it.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+fn dialogs_among(windows: &[gtk::Window]) -> Vec<gtk::Window> {
+    windows
+        .iter()
+        .filter(|w| w.is_visible() && w.transient_for().is_some())
+        .cloned()
+        .collect()
+}
+
+/// The dialogs on screen over `window`, for a test to answer or close the ones it opened.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) fn dialogs_over(window: &gtk::ApplicationWindow) -> Vec<gtk::Window> {
+    let parent: &gtk::Window = window.upcast_ref();
+    dialogs_among(&crate::window::toplevels_for_test())
+        .into_iter()
+        .filter(|w| w.transient_for().as_ref() == Some(parent))
+        .collect()
+}
+
+/// What to call `dialog` in the barrier's verdict: a message dialog by what it says,
+/// since they all share one title.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+fn describe_dialog(dialog: &gtk::Window) -> String {
+    let says = dialog
+        .downcast_ref::<gtk::MessageDialog>()
+        .and_then(|message| message.text())
+        .or_else(|| dialog.title())
+        .unwrap_or_default();
+    format!("{} {says:?}", dialog.type_().name())
+}
+
 /// The window-teardown barrier as a scope guard, and the way a `window::` GTK test adopts
 /// it: `let _teardown = Teardown::new();` as the test's FIRST statement (inside its
 /// `with_state_home_for_test` closure, where it has one, so the barrier runs before that
@@ -333,6 +371,11 @@ fn drain() -> bool {
 /// opened since. Rust drops locals in reverse order of declaration, so by then everything
 /// the test holds — windows, tab state, views, helpers' fixtures — is already gone; a holder
 /// declared before the guard outlives it, and the barrier names it.
+///
+/// It also fails the test that leaves a dialog open. One left up outlives the window it was
+/// over (GTK does not destroy it with its parent), and a later test that looks at every
+/// dialog in the process meets it. The dialogs are destroyed before the verdict, so the
+/// test that left them is the only one that fails.
 ///
 /// A test that is already panicking skips the barrier: its failure is the verdict, and a
 /// second panic in a drop would abort the process.
@@ -357,7 +400,8 @@ impl Drop for Teardown {
             .filter(|window| !self.0.contains(window))
             .collect();
         self.0.clear();
-        teardown(opened, ());
+        let left_open = dialogs_among(&opened).iter().map(describe_dialog).collect();
+        close_out(opened, (), left_open);
     }
 }
 
@@ -377,6 +421,18 @@ impl Drop for Teardown {
 /// later than the drain. Those keep nothing alive, so no weak ref can witness them.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) fn teardown<W: IsA<gtk::Window>, H>(windows: impl IntoIterator<Item = W>, held: H) {
+    close_out(windows, held, Vec::new());
+}
+
+/// [`teardown`], failing also for each dialog in `left_open`, which the caller found on
+/// screen. Not looked for here: a test may close a dialog mid-test by passing it to
+/// [`teardown`].
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+fn close_out<W: IsA<gtk::Window>, H>(
+    windows: impl IntoIterator<Item = W>,
+    held: H,
+    left_open: Vec<String>,
+) {
     let mut targets: Vec<gtk::Window> = windows.into_iter().map(|w| w.upcast()).collect();
     let mut watched = Vec::new();
     for window in &targets {
@@ -393,12 +449,74 @@ pub(crate) fn teardown<W: IsA<gtk::Window>, H>(windows: impl IntoIterator<Item =
         .filter(|s| !GTK_HELD.iter().any(|(pattern, _)| s.contains(pattern)))
         .collect();
     assert!(
-        quiesced && survivors.is_empty(),
-        "window-teardown barrier: {}; still alive after the windows were destroyed: {survivors:#?}",
+        quiesced && survivors.is_empty() && left_open.is_empty(),
+        "window-teardown barrier: {}; dialogs left open, which the test must close: \
+         {left_open:#?}; still alive after the windows were destroyed: {survivors:#?}",
         if quiesced {
             "the main loop drained".to_string()
         } else {
             format!("the main loop still had a ready source after {DRAIN_CAP} turns")
         }
     );
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod gtk_integration_tests {
+    use super::*;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    /// The barrier's verdict on `body`: what it panicked with, or `None` where it passed.
+    fn verdict(body: impl FnOnce()) -> Option<String> {
+        let failed = catch_unwind(AssertUnwindSafe(|| {
+            let _teardown = Teardown::new();
+            body();
+        }));
+        failed.err().map(|panic| {
+            let said = panic.downcast_ref::<String>().cloned();
+            said.expect("the barrier's own message")
+        })
+    }
+
+    /// The barrier fails the test that leaves a dialog open, by name, and takes the dialog
+    /// down, so the tests after it do not meet it. A dialog the test answered is no fault.
+    ///
+    /// Mutation check: with [`Teardown`]'s drop reporting no dialogs, the first half fails.
+    #[gtktest::test]
+    fn a_dialog_left_open_fails_the_test_that_left_it() {
+        let ask = |window: &gtk::ApplicationWindow| {
+            crate::window::save::confirm_dialog(
+                window,
+                gtk::MessageType::Error,
+                "Left open",
+                "",
+                &[("OK", gtk::ResponseType::Close)],
+                gtk::ResponseType::Close,
+                |_, _| {},
+            );
+        };
+        let before = crate::window::toplevels_for_test();
+        let app = test_app_suffixed("teardowndialog");
+
+        let left = verdict(|| ask(&crate::window::new_window(&app, "IT", "text\n", None)));
+        assert!(
+            left.as_deref()
+                .is_some_and(|said| said.contains("Left open")),
+            "a dialog left open must be named: {left:?}"
+        );
+        let still_there: Vec<gtk::Window> = crate::window::toplevels_for_test()
+            .into_iter()
+            .filter(|w| !before.contains(w))
+            .collect();
+        assert!(dialogs_among(&still_there).is_empty(), "{still_there:?}");
+
+        let answered = verdict(|| {
+            let window = crate::window::new_window(&app, "IT", "text\n", None);
+            ask(&window);
+            for dialog in dialogs_over(&window) {
+                let dialog = dialog.downcast::<gtk::MessageDialog>().expect("the prompt");
+                dialog.response(gtk::ResponseType::Close);
+            }
+        });
+        assert_eq!(answered, None);
+    }
 }
