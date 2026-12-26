@@ -66,13 +66,9 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [P](#p-page-down-pressed-right-after-ctrlhome-and-a-zoom-can-fall-short) | Linux | Production | Page Down pressed right after Ctrl+Home, within about half a second of a zoom in a large document, can leave the page at the top | Low |
 | [C](#c-after-a-sheet-inside-a-macos-file-panel-closes-the-panel-takes-no-typing) | Mac | Production | After a sheet inside a macOS file panel closes (Go to Folder, Replace?), typing and Escape do nothing in the panel; only the mouse closes it | Low |
-| [S](#s-a-movement-key-straight-after-a-resize-can-drift-the-wrong-way) | Any | Production | An arrow key or Page Down in the preview straight after the window is resized can leave the page some lines from where it should be | Low |
-| [U](#u-undo-pressed-before-a-new-preview-is-laid-out-does-not-scroll-to-the-change) | Any | Production | Undo pressed in the instant after switching to Preview, before the page is laid out, undoes the edit but does not scroll to it | Low |
 | [H](#h-two-reload-scroll-tests-fail-on-the-macos-seats-machine) | Mac | Test | Two tests in `window::reload_scroll_tests` usually fail on the macOS seat's machine, on their preconditions | Low |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
-| [Q](#q-a-scroll-made-just-before-a-tab-switch-does-not-reach-the-other-pane) | Any | Production | In Side by Side, a scroll made in the last frame before switching tabs is not passed to the other pane of the tab left behind | Low |
 | [Y](#y-a-keymap-that-moves-quit-disables-it-in-a-macos-file-panel) | Mac | Production | With a user keymap that moves Quit off Cmd+Q, Quit does nothing while a file panel has the keyboard, and another command given Cmd+Q acts on the document behind it | Low |
 | [AA](#aa-a-macos-launch-that-finds-no-socket-can-overwrite-the-running-copys-session) | Mac | Production | A launch that finds the instance lock held but no socket to reach runs on without leaving the saved session to the holder, so it can overwrite the running copy's session | Low |
 | [AB](#ab-a-macos-launch-can-wait-for-ever-on-a-copy-that-freezes-mid-hand-off) | Mac | Production | A launch with many files can wait for ever if the running copy freezes just after answering it | Low |
@@ -1111,20 +1107,6 @@ off real images.
 **Upstream ticket**: none searched for or filed (2026-12-24). The limit is deliberate, so a ticket would ask for a
 faster highlighter.
 
-## P. Page Down pressed right after Ctrl+Home and a zoom can fall short
-
-**Severity**: Low (a second press moves the page).
-
-**Symptom** (Linux, Preview, GTK 4.6.9, 2026-12-25): in a 600 KB document, within about half a second
-of a zoom, Ctrl+Home and then Page Down some 60 ms later left the page at the top in 0 of 10, 7 of 10,
-5 of 10 and 1 of 6 runs. Sometimes it stops about 100 px from where it started. With the page at rest
-the same keys are fixed in 1.3.4. Windows and macOS have not been checked.
-
-**Cause** (from a trace): both keys arrive before GTK has measured the page again. It knows only part
-of the height then (1303 px in the traced failure) and clamps the scroll to it.
-
-**Not checked**: turning the wheel straight after Ctrl+Home, which may have the same weakness.
-
 ## R. Scrolling without a stop while a large file reloads ends short
 
 **Severity**: Low (the page never jumps back; a further turn gets there).
@@ -1140,6 +1122,9 @@ Linux has not been checked.
 
 **Cause**: unproven. On macOS, stopping the process for 0.8 s with no reload costs more, so it looks
 like wheel input lost while the app is busy (inference).
+
+Not reproduced on Linux (2026-12-26, release build, driven wheel, Preview and Side by Side, a small file
+appended mid-scroll): the run with a reload ended within 2 px of the run without one.
 
 ## C. After a sheet inside a macOS file panel closes, the panel takes no typing
 
@@ -1162,36 +1147,6 @@ or ⌘Q, puts the panel out of sight though it stays open.
 precondition.
 
 **Cause**: unproven. The page is probably measured too fast there for the state they wait for.
-
-## S. A movement key straight after a resize can drift the wrong way
-
-**Severity**: Low (a moment later the same keys are right).
-
-**Symptom** (Linux, large document, 2026-12-25): while the preview is still being measured after a resize,
-Page Down left the page 5 to 21 lines from where it should be, and an arrow key 9 to 23, sometimes in the
-wrong direction. Older than 1.3.4. Also seen once in 3 runs with 1.3.4's fix for clicks and letters: a
-letter typed straight after a resize left the preview 2 lines high.
-
-**Cause** (read in the code): these keys scroll, so they rightly end the hold on the reader's place
-(`input_since_hold` in `src/window/scrollsync.rs`), and nothing then corrects for the heights GTK is still
-measuring. The letter's case is unexplained.
-
-## U. Undo pressed before a new preview is laid out does not scroll to the change
-
-**Severity**: Low (the undo itself happens; scrolling there by hand shows it).
-
-**Symptom** (macOS seat, 2026-12-26, GTK 4.24.1, in a test only): Undo sent while a preview just switched to
-had no height yet left the page at its top for good, 10 of 10. Not tried in the running app, where it needs
-the key within the moment the page takes to appear, longest in a large document.
-
-**Cause** (read in the code): `has_viewport` in `src/farscroll.rs` is false then, so the scroll is dropped,
-and nothing asks again once the page has a height.
-
-## Q. A scroll made just before a tab switch does not reach the other pane
-
-The queued scroll sync runs for whichever tab is in front when its frame comes (`queue_scroll_sync`, `src/window/scrollsync.rs`), so a tab left within that frame keeps its panes slightly out of step.
-
-**Deferred from 1.3.4:** a one-frame window, and the next scroll lines the panes up.
 
 ## Y. A keymap that moves Quit disables it in a macOS file panel
 
