@@ -1564,7 +1564,7 @@ mod disclosure_reveal_tests {
 
         assert_eq!(sites.len(), 3, "one site per SOURCE heading: {sites:?}");
         assert!(
-            sites[1].hidden_by.len() == 1,
+            sites[1].hidden_by.to_vec().len() == 1,
             "the middle heading is hidden"
         );
         assert!(
@@ -1784,7 +1784,7 @@ mod slug_tests {
         (0..n)
             .map(|i| HeadingSite {
                 offset: i as i32,
-                hidden_by: Vec::new(),
+                hidden_by: Default::default(),
                 slug: Some(format!("site-{i}")),
             })
             .collect()

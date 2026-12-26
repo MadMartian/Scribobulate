@@ -16,14 +16,26 @@ use super::walk::{Builder, Destinations};
 use super::{Block, ExportAnnotation, ExportDoc, Inline, RenderOptions};
 use crate::renderer::frontmatter;
 
-/// Build the export model for `source`.
+/// Build the export model for `source`, or `None` for a document nested deeper than
+/// [`crate::limits::MAX_NEST_DEPTH`]: the model is written, walked and dropped by recursion,
+/// and a stack overflow takes every open window with it.
 ///
 /// `source` is the document's **buffer** text, never the bytes on disk: an export is
 /// of what the reader is looking at, including unsaved edits and an untitled buffer
 /// that has never been written (TDD 25.5).
+pub(crate) fn build_bounded(source: &str, opts: &RenderOptions) -> Option<ExportDoc> {
+    build_with(
+        source,
+        opts,
+        Destinations::Resolved,
+        crate::limits::MAX_NEST_DEPTH,
+    )
+}
+
+/// [`build_bounded`] of a document a test knows to be within the limit.
+#[cfg(test)]
 pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
-    // Unlimited, so there is always a document.
-    build_with(source, opts, Destinations::Resolved, usize::MAX).unwrap_or_default()
+    build_bounded(source, opts).expect("within the nesting limit")
 }
 
 /// Build the model of a copied selection, whose links and images keep the destination
@@ -32,8 +44,7 @@ pub(crate) fn build(source: &str, opts: &RenderOptions) -> ExportDoc {
 /// Nothing is looked up, so no image is read from disk: what is copied may be pasted
 /// beside the file an image names, and the receiving application does its own finding.
 ///
-/// `None` for a document nested deeper than [`crate::limits::MAX_NEST_DEPTH`], because the
-/// model is written and dropped by recursion, or one whose suggested deletions cost
+/// `None` for a document [`build_bounded`] refuses, or one whose suggested deletions cost
 /// more than [`crate::limits::MAX_COPIED_DELETION_READS`]: a copy happens on a keystroke.
 pub(crate) fn build_for_clipboard(source: &str) -> Option<ExportDoc> {
     build_with(
@@ -73,12 +84,13 @@ fn build_with(
         destinations,
         scripts.clone(),
         crate::renderer::disclosure::scan_document(cleaned, frontmatter::Show::Omitted),
+        depth,
     );
     // Front matter omitted: it is the document's metadata, not its content, and an
     // exported page or PDF carries content (TDD 2.27).
     for (ev, src) in frontmatter::events(cleaned, frontmatter::Show::Omitted) {
         builder.event(ev, src);
-        if builder.depth() > depth {
+        if builder.too_deep() {
             return None;
         }
     }
@@ -1667,5 +1679,48 @@ mod disclosure_export_tests {
             html.matches("class=\"claim\"").count() >= n,
             "while every fragment still carries the highlight class"
         );
+    }
+}
+
+#[cfg(test)]
+mod nesting_tests {
+    use super::{build_bounded, RenderOptions};
+    use crate::winstate::statusbar::TextCount;
+
+    /// Run `f` on a stack the size of a pool thread's, where a document nested this far
+    /// overflows whatever recurses over it.
+    fn on_a_thread(f: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(f)
+            .expect("spawn")
+            .join()
+            .expect("no panic");
+    }
+
+    fn details(levels: usize) -> String {
+        // No blank line: the whole nest is one raw-HTML block, one parser event.
+        "<details>\n".repeat(levels) + &"</details>\n".repeat(levels)
+    }
+
+    /// TDD 25.28. Mutations: export without a limit; check it only between events.
+    #[test]
+    fn a_document_nested_past_the_limit_is_refused() {
+        on_a_thread(|| {
+            for source in ["> ".repeat(20_000) + "a", details(20_000)] {
+                assert!(build_bounded(&source, &RenderOptions::default()).is_none());
+            }
+            let within = "> ".repeat(crate::limits::MAX_NEST_DEPTH - 2) + "a";
+            assert!(build_bounded(&within, &RenderOptions::default()).is_some());
+        });
+    }
+
+    /// The status bar counts any open document, so its count must not overflow either.
+    #[test]
+    fn a_deeply_nested_documents_words_are_still_counted() {
+        on_a_thread(|| {
+            let count = TextCount::of_markdown(&("> ".repeat(20_000) + "two words"));
+            assert_eq!(count.words, 2);
+        });
     }
 }

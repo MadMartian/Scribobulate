@@ -51,13 +51,18 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
     // there is no colour named here.
     let theme = std::rc::Rc::new(crate::theme::themes().resolve(crate::theme::SYSTEM_ID));
     let palette = crate::palette::Palette::for_paper(&theme);
-    let doc = export::doc::build(
+    let Some(doc) = export::doc::build_bounded(
         &st.editor_text(),
         &export::RenderOptions {
             doc_dir: st.doc_dir(),
             allow_unsafe_images: st.allow_unsafe_images.get(),
         },
-    );
+    ) else {
+        let refusal = export::too_deep_to_export();
+        log::error!("export to {} refused: {refusal}", path.display());
+        super::export::report(&st.chrome(), Some(window), &path, Err(refusal));
+        return;
+    };
 
     // Staged BEFORE the operation exists, so there is no window in which GTK holds
     // the reader's destination. The temp is created private (0600) first and cairo's

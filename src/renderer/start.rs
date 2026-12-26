@@ -442,7 +442,13 @@ impl Renderer {
                 let foldable = self.opening_details_is_closed(block_start);
                 let collapsed = foldable && self.folds.is_collapsed(key, open);
                 cuts.opens(key, at, self.end_offset(), self.hidden_by());
+                let outer = self.inter.disclosure_stack.last();
+                let mut chain = outer.map(|f| f.chain.clone()).unwrap_or_default();
+                if collapsed {
+                    chain = chain.within(key);
+                }
                 self.inter.disclosure_stack.push(super::DisclosureFrame {
+                    chain,
                     key,
                     block_start,
                     foldable,

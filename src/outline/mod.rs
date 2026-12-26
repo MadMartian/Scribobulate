@@ -114,7 +114,7 @@ pub(crate) struct HeadingSite {
     /// itself can be scrolled to (rubric 12.22) — a collapsed block nested inside
     /// another renders nothing, not even its own summary line, so opening the outer
     /// one alone still leaves the heading unreachable.
-    pub hidden_by: Vec<crate::fold::FoldKey>,
+    pub hidden_by: crate::fold::FoldChain,
     /// The heading's anchor slug, or `None` when it is hidden — a slug names a
     /// buffer position, and a hidden heading has none of its own.
     pub slug: Option<String>,

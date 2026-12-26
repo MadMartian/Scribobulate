@@ -71,7 +71,7 @@ pub(crate) fn scroll_preview_to_heading(
     else {
         return Vec::new();
     };
-    site.hidden_by
+    site.hidden_by.to_vec()
 }
 
 /// Scroll a preview scroller (a `ScrolledWindow` wrapping the `CodePreviewView`)

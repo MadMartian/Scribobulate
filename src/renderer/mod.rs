@@ -754,6 +754,8 @@ pub(crate) struct DisclosureFrame {
     /// paired with the fold it drives, rather than re-derived later from a widget's
     /// position (which would not survive a re-render).
     pub key: crate::fold::FoldKey,
+    /// The collapsed blocks enclosing this one's content, itself included if it is one.
+    pub chain: crate::fold::FoldChain,
     /// The source offset the enclosing raw-HTML BLOCK begins at.
     ///
     /// Distinct from [`Self::key`] since two `<details>` can share a block, and both
@@ -974,7 +976,7 @@ pub(crate) struct CollapsedSite {
     /// only reveals the inner block's summary. Handing back the whole chain lets a
     /// caller reach hidden content in ONE re-render instead of discovering the next
     /// ancestor after each one. Never empty.
-    pub chain: Vec<crate::fold::FoldKey>,
+    pub chain: crate::fold::FoldChain,
     /// Buffer char offset of the OUTERMOST block's summary line — the only position
     /// in the buffer any of this content owns, and the nearest one a reader can see.
     pub summary_offset: i32,
@@ -1320,13 +1322,8 @@ impl Renderer {
     pub(crate) fn collapsed_site(&self) -> Option<CollapsedSite> {
         let outermost = self.inter.disclosure_stack.iter().find(|f| f.collapsed)?;
         Some(CollapsedSite {
-            chain: self
-                .inter
-                .disclosure_stack
-                .iter()
-                .filter(|f| f.collapsed)
-                .map(|f| f.key)
-                .collect(),
+            // Shared, never gathered here: this is asked for every parser event.
+            chain: self.inter.disclosure_stack.last()?.chain.clone(),
             summary_offset: outermost.summary_offset,
         })
     }
