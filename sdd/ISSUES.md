@@ -61,11 +61,26 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
+| [C](#c-on-macos-the-undo-shortcut-in-a-native-file-window-undoes-the-document-behind-it) | Mac | Production | In the Open and Save As windows on macOS, ⌘Z undoes the last edit in the document behind, ⌘A selects the document's text, and ⌘X and ⌘V do nothing | Medium |
+| [D](#d-discard-recovery-on-a-document-whose-file-has-been-deleted-keeps-the-recovered-text) | Any | Production | "Discard recovery" on a document whose file has since been deleted shows a read error and keeps the recovered text. Read in the code, not reproduced | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
+| [H](#h-the-icon-finalizing-test-crashed-once-on-macos-ci-with-refs-of-a-dead-object) | Mac | Test | `iconhold::tests::an_unused_icon_goes_on_the_main_thread_and_goes` died with signal 11 on macOS CI after more than 100 `g_object_ref: assertion 'G_IS_OBJECT (object)' failed`. Whether the app can hit it is unknown | Medium |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
+| [O](#o-the-same-file-opened-twice-at-once-from-outside-can-get-two-tabs) | Any | Production | Two requests from outside to open the same file, arriving together, can each give it a tab | Low |
+| [P](#p-page-down-pressed-right-after-ctrlhome-sometimes-does-not-move-the-page) | Linux | Production | Page Down pressed about 60 ms after Ctrl+Home leaves the page at the top, about 1 time in 10 | Low |
+| [Q](#q-on-macos-the-first-reload-after-scrolling-moves-the-preview-by-half-a-point) | Mac | Production | In Preview, the first reload after a scroll moves the page down by one device pixel (half a point); later reloads do not | Low |
+| [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
+| [S](#s-a-background-tab-scrolled-a-few-pixels-goes-to-the-top-on-a-theme-change) | Linux | Production | A tab in the background whose preview is a few pixels down goes to the very top when the theme changes | Low |
+| [T](#t-clicking-the-first-heading-in-the-outline-cuts-the-top-of-its-band) | Linux | Production | Clicking the document's first heading in the outline puts its text flush with the top edge and cuts its band by 16 px | Low |
+| [U](#u-with-the-preview-at-its-end-the-editor-stops-short-of-its-own) | Windows | Production | In Side by Side, scrolling the preview to its end leaves the editor 54 px short of its own end | Low |
+| [V](#v-a-menu-focus-test-fails-when-it-is-run-alone) | Linux | Test | `window::menufocus::gtk_integration_tests::a_command_that_moves_the_focus_keeps_it` fails when run by itself and passes in the full suite | Low |
+| [W](#w-a-rename-test-leaves-its-error-dialog-open-for-the-tests-after-it) | Linux | Test | A `window::rename` test leaves its "Could not rename the document" dialog open for the tests that follow | Low |
+| [X](#x-the-short-window-split-test-never-runs-on-windows) | Windows | Test | `a_clamp_from_a_short_window_is_not_remembered_as_the_readers_split` is always skipped on Windows, after waiting 30 seconds | Low |
+| [Y](#y-a-save-as-test-spends-its-time-waiting-for-something-that-must-not-happen) | Any | Test | `save_as_into_another_folder_re_resolves_the_previews_images` takes about 20 seconds, because its precondition waits out the full limit | Low |
+| [Z](#z-the-coverage-step-runs-the-gtk-suite-a-second-time) | Linux | Test | The coverage step repeats the GTK suite that the integration step has already run, about 690 seconds of every Linux run | Low |
 
 ## Monitored issues
 
@@ -506,6 +521,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51686560082 (`bug/issue-batch-7`): pass (Windows, macOS; both jobs failed on other tests)
 - run 51712845252 (`bug/issue-batch-7`): pass (all three jobs green)
 - run 51842716486 (`bug/issue-batch-7`): pass (all three jobs green)
+- run 51858080806 (`release/1.3.3`, packaging): pass (all three jobs green)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -643,6 +659,8 @@ run since 50603901797):
 - run 51686560082 (`bug/issue-batch-7`): pass (macOS; the Linux job ran out of time in the GTK suite, without the message)
 - run 51712845252 (`bug/issue-batch-7`): pass (all three jobs green)
 - run 51842716486 (`bug/issue-batch-7`): pass (all three jobs green)
+- run 51858080806 (`release/1.3.3`, packaging): pass (all three jobs green)
+- run 51865086562 (`v1.3.3` release, macOS attempt 1): undecided (a child died with signal 11 on a different message, in this fix's own test; see H)
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -1079,3 +1097,182 @@ off real images.
 
 **Upstream ticket**: none searched for or filed (2026-12-24). The limit is deliberate, so a ticket would ask for a
 faster highlighter.
+
+## C. On macOS, the Undo shortcut in a native file window undoes the document behind it
+
+**Severity**: Medium (an edit is undone out of sight; Redo brings it back).
+
+**Symptom** (macOS seat, 2026-12-25): with the name field of Save As focused, ⌘Z undoes the last
+edit in the document behind, 3 of 3; the same in Open, 3 of 3. ⌘A selects all of the document,
+Save As 6 of 6, Open 2 of 2. ⌘X and ⌘V do nothing to either. ⌘C in Save As copies the document's
+selection. Backspace edits the field only. Insert Link and Rename are not affected. 1.3.2 does the
+same (Save As, one try of each key).
+
+**Cause** (read in GTK 4.24.1's source): GDK ignores events of windows that are not its own, but
+the native menu's key equivalents still fire, and GTK's menu item acts on the last focused GTK
+window.
+
+**Candidate fix, not judged good**: on the macOS seat's branch. When
+the key window is not GDK's, the editing items go to that window instead. Its first version
+failed after a sheet inside the panel closed (Go to Folder then Escape, or "Replace?"
+then Cancel): ⌘Z reached the document again, and ⌘X and ⌘V still did nothing. The second version
+passes its own test, the Save As name field and Open's two fields, 3 of 3 each. The
+sheet-inside-the-panel case has NOT been run on it.
+
+**Next step**: rebase it, then drive the sheet case first.
+
+## D. Discard recovery on a document whose file has been deleted keeps the recovered text
+
+**Severity**: Low (no text is lost; the reader cannot throw the recovered text away this way).
+
+**Not reproduced: read in the code only** (2026-12-25). `discard_recovery` in `src/window/reload.rs`
+re-reads the file of any document that has a path. When the file is gone the read fails, so an
+error is shown and the notice goes, but the recovered text stays.
+
+**Next step**: reproduce it (recover a titled document, delete its file, press the button), then
+decide what the tab should hold when there is no file to go back to.
+
+## H. The icon-finalizing test crashed once on macOS CI with refs of a dead object
+
+**Severity**: Medium (seen in a test only, but the code under test runs in the app).
+
+**Symptom**: one sighting, run 51865086562 (`v1.3.3` release), macOS `execute`, attempt 1, GTK
+4.24.2: more than 100 `GLib-GObject-CRITICAL g_object_ref: assertion 'G_IS_OBJECT (object)' failed`,
+then `FAILED (killed by signal 11)`. The same commit passed the test on macOS in run 51858080806,
+and `src/iconhold.rs` and its tests are unchanged since 1.3.2.
+
+**Cause**: unknown. It resembles K, but the message differs (K's is
+`'!object_already_finalized'`), and it hit the test of K's own candidate fix. Not settled: whether
+an icon is still finalized off the main thread, whether `iconhold` itself drops one too early, or
+whether only the test's 2 000 rapid lookups can do this.
+
+**Next step**: loop the test on macOS for a crash report with both threads' stacks. If it shows
+K's mechanism, K's fix is falsified and this entry merges into K.
+
+## O. The same file opened twice at once from outside can get two tabs
+
+**Severity**: Low (a duplicate tab; no text is at risk by itself).
+
+**Known from the design, not reproduced by hand**: each request asks "already open?" before its
+reads, and neither has built a tab yet, so both miss. It is an open cell (1/A) in CAM.md's
+asynchronous document I/O matrix, which names two ways to close it: ask again inside the build
+pass, or reserve the path up front.
+
+**Next step**: a test that overlaps two opens deterministically, then one of those two fixes.
+
+## P. Page Down pressed right after Ctrl+Home sometimes does not move the page
+
+**Severity**: Low (a second press moves the page).
+
+**Symptom** (Linux, Preview, 2026-12-25): with Page Down about 60 ms after Ctrl+Home, the page stayed
+at the top in 1 of 10 runs on GTK 4.22.5 before the page-key fix of 1.3.3, and in 1 of 10 on 4.6.9
+after it. It did not recur in 14 more runs on 4.6.9. At a normal pace it is 0 of 10 since that fix.
+Windows and macOS have not been checked.
+
+**Cause**: unknown. The key arrives while the view is still travelling to the top.
+
+## Q. On macOS the first reload after scrolling moves the preview by half a point
+
+**Severity**: Low (one device pixel, once).
+
+**Symptom** (macOS seat, 2026-12-25, TDD 3.2g and 3.2h): in Preview the first reload after a scroll
+moves the page down one device pixel; later ones 0. After a pixel-precise scroll 5 of 5 fresh
+starts; after a line-by-line wheel 0 of 3 on that file and 1 of 3 on a big one; at the document's
+end 0 of 4. Side by Side is not affected. Not checked: 1.3.2, and other platforms at a scale of 2.
+
+**Cause**: unknown. That a pixel-precise scroll shows it best suggests a fractional scroll value
+rounded by the restore (inference).
+
+## R. Scrolling without a stop while a large file reloads ends short
+
+**Severity**: Low (the page never jumps back; a further turn gets there).
+
+**Symptom**, against the same wheel turns with no reload:
+- macOS (2026-12-25, 2.7 MB): Preview 2 to 3 notches short, 5 of 5; Edit 1 notch, 2 of 2; Side by Side
+  about 6 sections, 6 of 6.
+- Windows (2026-12-24, GTK 4.24.1, 2.5 MB, Side by Side, wheel over the preview): the preview 204 to
+  415 px short of 2 800, 5 of 5. Exact over the editor, in Edit and in Preview alone. This predates
+  the later scrolling fixes of 1.3.3. 1.3.2 loses some too.
+
+Linux has not been checked.
+
+**Cause**: unproven. On macOS, stopping the process for 0.8 s with no reload costs more, so it looks
+like wheel input lost while the app is busy (inference).
+
+## S. A background tab scrolled a few pixels goes to the top on a theme change
+
+**Severity**: Low (a few pixels).
+
+**Symptom** (Linux, 2026-12-25): a background tab whose page is a few px down, not at the very top, goes
+to the very top on a theme change. The tab in front keeps its place. After several fast zooms it
+landed flush in 1 run of 4 at 7 px. Windows and macOS have not been checked.
+
+**Where to look**: `src/preview/scroll.rs` (`FirstLine`), which tells a page at the very top from one
+whose first line is flush.
+
+## T. Clicking the first heading in the outline cuts the top of its band
+
+**Severity**: Low (cosmetic; scrolling up shows the band whole).
+
+**Symptom** (Linux, 2026-12-25): clicking the first heading in the outline puts the heading's text flush
+with the pane's edge, so the 16 px above it, part of the heading's band, are cut off. Older than
+1.3.3's fix for the same cut on theme, zoom and view changes, which does not cover this route.
+Back was not checked, nor Windows and macOS.
+
+## U. With the preview at its end the editor stops short of its own
+
+**Severity**: Low (the last text row and the blank lines after it stay below the edge).
+
+**Symptom** (Windows seat, 2026-12-25): scroll the preview to its end in Side by Side, and the editor
+stops 54 px short of its own end. The other way round both reach the end. The same 54 px
+before 1.3.3's theme-switch fix, so that is not the cause; 1.3.2 was not tried. Linux and macOS
+have not been checked.
+
+## V. A menu-focus test fails when it is run alone
+
+**Severity**: Low (test-only; it misleads whoever runs one test).
+
+6 of 6 failures alone on Linux, on `bug/issue-batch-7` and on a branch from it; it passes in the full
+suite, so it depends on what ran before it (2026-12-25). Skipped on macOS, whose menu bar is the
+system's. Cause unknown.
+
+## W. A rename test leaves its error dialog open for the tests after it
+
+**Severity**: Low (test-only; a later test that looks at every dialog in the process meets it).
+
+Measured on Linux, 2026-12-25: it made an unrelated new test fail in the full library run, until that
+test looked only at its own window. Not isolated to one test; the ones that make a rename fail are
+the candidates.
+
+**Next step**: have that test close its dialog, and `testkit::Teardown` fail on one left behind.
+
+## X. The short-window split test never runs on Windows
+
+**Severity**: Low (test-only; TDD 20.21 is unverified on Windows).
+
+`set_default_size` does not resize a mapped window there, so the sidebar stays too tall, the test waits
+30 s for it and reports SKIPPED (most recently run 51858080806). `testkit::resize_mapped_window` would
+probably make it run (not tried).
+
+## Y. A Save As test spends its time waiting for something that must not happen
+
+**Severity**: Low (test-only; about 20 s of every run of the suite).
+
+Its precondition is `!docio::settle(|| !placeholders().is_empty())`: it proves that no placeholder
+appears by letting `settle` run to its limit.
+
+**Next step**: wait for the picture itself to be loaded instead, then check that there is no
+placeholder.
+
+## Z. The coverage step runs the GTK suite a second time
+
+**Severity**: Low (pipeline time; it has run into the step's limit twice, runs 51542529381 and
+51686560082, with no test failing).
+
+`cargo llvm-cov` in `scripts/coverage.sh`'s leg B runs the GTK cases both in the library's test binary
+and in `gtk_suite`. Three slow modules are already left out of the second pass
+(`SCRIB_GTK_SUITE_SKIP`). Leaving all of it out would save about 690 s more (estimated from one local
+run). The Windows integration step already avoids the same repeat.
+
+**Next step**: measure the coverage figures without the second pass. If they hold, drop it and with
+it the skip list; the integration step still runs `gtk_suite`.
