@@ -517,6 +517,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51865086562 (`v1.3.3` release, macOS attempt 1): pass (the macOS job failed on another test)
 - run 51865086562 (`v1.3.3` release, macOS attempt 2): pass
 - run 51877253364 (`chore/bump-1.3.4`): pass (all three jobs failed on the documentation check only)
+- run 51883953186 (`chore/bump-1.3.4`): pass (all three jobs green)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -655,9 +656,10 @@ run since 50603901797):
 - run 51712845252 (`bug/issue-batch-7`): pass (all three jobs green)
 - run 51842716486 (`bug/issue-batch-7`): pass (all three jobs green)
 - run 51858080806 (`release/1.3.3`, packaging): pass (all three jobs green)
-- run 51865086562 (`v1.3.3` release, macOS attempt 1): undecided (a child died with signal 11 on a different message, in this fix's own test; see H)
+- run 51865086562 (`v1.3.3` release, macOS attempt 1): undecided (a child died with signal 11 on a different message, in this fix's own test: the other fault, below)
 - run 51865086562 (`v1.3.3` release, macOS attempt 2): pass
 - run 51877253364 (`chore/bump-1.3.4`): pass (all three jobs failed on the documentation check only)
+- run 51883953186 (`chore/bump-1.3.4`): pass (all three jobs green)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists. That is another fault (seen in a test of ours,
