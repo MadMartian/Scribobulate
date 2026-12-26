@@ -26,7 +26,7 @@
 | 22 | Crash recovery (swap files) | 22.1 – 22.20 |
 | 23 | Back / Forward navigation history | 23.1 – 23.16 |
 | 24 | Renaming an open document | 24.1 – 24.14 |
-| 25 | Exporting a document | 25.1 – 25.26 |
+| 25 | Exporting a document | 25.1 – 25.28 |
 | 26 | Self-contained macOS bundle | 26.1 – 26.11 |
 | 27 | Animated images | 27.1 – 27.9 |
 | 28 | Keymaps | 28.1 – 28.6 |
@@ -5177,6 +5177,12 @@ up doing.
 - **When** the document is exported to PDF
 - **Then** every word of it is in the file, once and in order, wrapped to the page's width and carried over as many pages as it needs, with nothing to show where it was divided for measuring
 - **And** if a line still cannot be fitted to the page, the export fails with a message saying so and leaves the destination as it was, rather than delivering a file with text missing
+
+### 25.28 A document nested too deeply is refused by name
+- **Given** a document whose quotes, lists or disclosures nest far past anything a person would write
+- **When** it is exported to HTML or PDF
+- **Then** the export fails with a message saying the document is nested too deeply, the destination is left as it was, and the application stays alive
+- **And** the status bar still counts the document's words
 
 ### 25.26 An export shows suggested edits as the page does
 - **Given** a document with suggested edits

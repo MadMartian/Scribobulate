@@ -258,8 +258,9 @@ pub(super) async fn off_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + '
 /// Discard landing during the read could not remove the snapshot (error 32).
 ///
 /// Past the gate, on the threads [`super::budget::RESERVED_FOR_SNAPSHOT`] keeps free: this is
-/// the snapshot writer's own read, one per tab at most, and behind the gate a tab's first
-/// snapshot would wait for documents stuck on a dead share.
+/// the snapshot writer's own read, and behind the gate a tab's first snapshot would wait for
+/// documents stuck on a dead share. Nothing counts these reads: one per tab can be out at
+/// once, so the reserve covers them for that many tabs at a time and no more.
 pub(crate) async fn read_snapshot_head(path: std::path::PathBuf) -> Option<Vec<u8>> {
     let read = move || {
         use std::io::Read;
@@ -271,7 +272,7 @@ pub(crate) async fn read_snapshot_head(path: std::path::PathBuf) -> Option<Vec<u
     };
     #[expect(
         clippy::disallowed_methods,
-        reason = "the snapshot writer's own read, counted in docio::budget::RESERVED_FOR_SNAPSHOT"
+        reason = "the snapshot writer's own read, ungated: it uses the headroom docio::budget::RESERVED_FOR_SNAPSHOT keeps from the gates, which caps no count of these reads"
     )]
     match gtk::gio::spawn_blocking(read).await {
         Ok(head) => head.ok(),

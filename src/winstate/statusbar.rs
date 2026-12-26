@@ -121,14 +121,16 @@ impl TextCount {
     /// counted; the text an annotation claims is. No document folder is passed, so no
     /// image file is ever read to produce a count.
     pub(crate) fn of_markdown(source: &str) -> Self {
-        let doc = crate::export::doc::build(
-            source,
-            &crate::export::RenderOptions {
-                doc_dir: None,
-                allow_unsafe_images: false,
-            },
-        );
-        Self::of_text(&readable_text(&doc))
+        let options = crate::export::RenderOptions {
+            doc_dir: None,
+            allow_unsafe_images: false,
+        };
+        match crate::export::doc::build_bounded(source, &options) {
+            Some(doc) => Self::of_text(&readable_text(&doc)),
+            // Too deeply nested to model: this runs on a pool thread for any document
+            // that is merely open, so it must not recurse.
+            None => Self::of_text(&unnested_text(source)),
+        }
     }
 }
 
@@ -145,6 +147,27 @@ pub(crate) struct TextStats {
 /// What a screen reader announces for the line/column indicator (TDD 16.17).
 pub(crate) fn position_accessible_name(line: i32, col: u32) -> String {
     format!("Line {line}, column {col}")
+}
+
+/// The text of `source`'s events read flat, for a document the export model refuses:
+/// near what [`readable_text`] gives, without what only the model reads out of raw HTML.
+fn unnested_text(source: &str) -> String {
+    use crate::renderer::frontmatter;
+    use pulldown_cmark::Event;
+    let normalised = crate::renderer::NormalizedMd::new(source);
+    let cleaned = crate::annotate::extract(normalised.as_str()).cleaned;
+    let mut out = String::new();
+    for (event, _) in frontmatter::events(&cleaned, frontmatter::Show::Omitted) {
+        match event {
+            Event::Text(text) | Event::Code(text) => out.push_str(&text),
+            Event::SoftBreak | Event::HardBreak => out.push('\n'),
+            Event::Start(tag) if crate::export::walk::is_block_start(&tag) => out.push('\n'),
+            // dispatch-selector: selects the events that carry readable text or end a line
+            // of it, for a rough count; it renders nothing, so no construct can be lost.
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The readable text of `doc`, one block per line, with inline formatting boundaries
