@@ -91,6 +91,33 @@ fn reload(window: &ApplicationWindow) {
     super::reload::apply_external_reload(window, &format!("{}A last line.\n", document()));
 }
 
+/// Reload, and turn the loop until the page stands as `stands` has it on its way back.
+///
+/// It may never do so: at times the page is measured and back in place within one turn, so
+/// no input can come early, and another reload is made. MEASURED (macOS, GTK 4.24.1): that
+/// is so for the first reload with the pointer resting on the text, and for one during
+/// which the window loses the focus.
+fn reload_until(
+    window: &ApplicationWindow,
+    st: &TabState,
+    mode: &str,
+    what: &str,
+    stands: impl Fn(&gtk::Adjustment) -> bool,
+) {
+    const RELOADS: usize = 20;
+    for _ in 0..RELOADS {
+        reload(window);
+        while crate::preview::is_place_being_measured(&view(st, mode)) {
+            if stands(&pane(st, mode).vadjustment()) {
+                return;
+            }
+            glib::MainContext::default().iteration(true);
+        }
+        settle_panes(st);
+    }
+    panic!("precondition: {mode}: in {RELOADS} reloads the page never stood {what}");
+}
+
 /// Turn the loop until the restore has put the pane back at its place.
 fn until_back(st: &TabState, mode: &str) {
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
@@ -140,7 +167,9 @@ fn a_scroll_under_way_when_a_reload_arrives_does_not_lose_the_place() {
     // Not in Preview: it paints its new page at the place from the first frame.
     for mode in ["edit", "split"] {
         let (window, st, place) = open("during", mode);
-        reload(&window);
+        reload_until(&window, &st, mode, "short of the place", |adj| {
+            adj.value() < place - 60.0
+        });
         // Turning for as long as the page stands short of the place. One that lost its
         // place would not come back, hence the limit.
         let (mut early, mut low) = (0, place);
@@ -209,11 +238,10 @@ fn a_scroll_the_unmeasured_page_has_no_room_for_is_added_to_the_place() {
     let _teardown = crate::window::testkit::Teardown::new();
     for mode in ["edit", "split", "preview"] {
         let (window, st, place) = open("cut", mode);
-        reload(&window);
-        let adj = pane(&st, mode).vadjustment();
-        until(Clock::Frame, "the page to stand at a false end", || {
+        reload_until(&window, &st, mode, "at a false end", |adj| {
             adj.value() < place - 60.0 && adj.value() >= adj.upper() - adj.page_size() - 1.0
         });
+        let adj = pane(&st, mode).vadjustment();
         let stood = adj.value();
         for _ in 0..3 {
             notch(&st, mode);
