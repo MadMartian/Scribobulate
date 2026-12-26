@@ -3450,8 +3450,7 @@ fn a_code_line_without_a_direction_keeps_its_neighbours_where_the_block_is_cut()
 /// One right-to-left line and then thousands with no direction of their own: every layout
 /// stays within the limit, the lines read as they do in a short block, and the line that
 /// tells a piece its direction is not among them.
-#[cfg(feature = "gtk-integration-tests")]
-#[gtktest::test]
+#[test]
 fn code_after_right_to_left_text_is_cut_too_and_keeps_its_direction() {
     use crate::export::pdf::{decide::PIECE_PARAGRAPHS, LineKind};
     let laid_out = |digits: usize| {
@@ -3489,8 +3488,7 @@ fn code_after_right_to_left_text_is_cut_too_and_keeps_its_direction() {
 /// and the style that runs across a cut is on both sides of it.
 ///
 /// Mutation: piece code blocks alone, or split them at LF alone.
-#[cfg(feature = "gtk-integration-tests")]
-#[gtktest::test]
+#[test]
 fn no_layout_holds_more_paragraphs_than_a_piece() {
     use crate::export::pdf::{decide::PIECE_PARAGRAPHS, LineKind};
     const WORDS: usize = PIECE_PARAGRAPHS * 2 + 10;

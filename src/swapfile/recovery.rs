@@ -212,8 +212,8 @@ pub(crate) fn holds_nothing_new(header: &SwapHeader, body: &str, on_disk: Option
 #[cfg(test)]
 mod tests {
     use super::{
-        baseline_is_current, claim_doc_id, disposition, holds_nothing_new, identity_matches_first,
-        sync_action, DocIdClaim, SwapDisposition, SwapSync,
+        baseline_is_current, claim_doc_id, disposition, had_file_on_disk, holds_nothing_new,
+        identity_matches_first, sync_action, DocIdClaim, SwapDisposition, SwapSync,
     };
     use crate::swapfile::{content_digest, DocId, SwapHeader};
 
@@ -232,6 +232,21 @@ mod tests {
             owner_pid: 1,
             app_version: "0.1.0".to_string(),
         }
+    }
+
+    /// The recorded answer decides; only a snapshot without one is judged by its digest.
+    #[test]
+    fn whether_there_was_a_file_is_read_from_the_record_before_the_digest() {
+        let mut h = header(id('a'));
+        h.baseline_digest = content_digest(b"");
+        assert!(had_file_on_disk(&h), "an empty file that existed");
+        h.on_disk = Some(false);
+        h.baseline_digest = content_digest(b"on disk");
+        assert!(!had_file_on_disk(&h));
+        h.on_disk = None;
+        assert!(had_file_on_disk(&h), "unrecorded, with content");
+        h.baseline_digest = content_digest(b"");
+        assert!(!had_file_on_disk(&h), "unrecorded, and empty");
     }
 
     #[test]
