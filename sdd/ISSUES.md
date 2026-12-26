@@ -69,7 +69,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [P](#p-page-down-pressed-right-after-ctrlhome-and-a-zoom-can-fall-short) | Linux | Production | Page Down pressed right after Ctrl+Home, within about half a second of a zoom in a large document, can leave the page at the top | Low |
 | [C](#c-after-a-sheet-inside-a-macos-file-panel-closes-the-panel-takes-no-typing) | Mac | Production | After a sheet inside a macOS file panel closes (Go to Folder, Replace?), typing and Escape do nothing in the panel; only the mouse closes it | Low |
 | [S](#s-a-movement-key-straight-after-a-resize-can-drift-the-wrong-way) | Any | Production | An arrow key or Page Down in the preview straight after the window is resized can leave the page some lines from where it should be | Low |
-| [T](#t-a-right-to-left-code-block-sits-at-the-left-margin-in-a-pdf) | Any | Production | A code block that starts with a right-to-left word sits at the right in the preview and at the left margin in an exported PDF | Low |
 | [U](#u-undo-pressed-before-a-new-preview-is-laid-out-does-not-scroll-to-the-change) | Any | Production | Undo pressed in the instant after switching to Preview, before the page is laid out, undoes the edit but does not scroll to it | Low |
 | [V](#v-the-linux-coverage-step-on-ci-sometimes-hangs-in-a-gtk-test) | Linux | Test | The pipeline's coverage step stops making progress in the GTK tests and is killed at its time limit | Medium |
 | [H](#h-two-reload-scroll-tests-fail-on-the-macos-seats-machine) | Mac | Test | Two tests in `window::reload_scroll_tests` usually fail on the macOS seat's machine, on their preconditions | Low |
@@ -77,16 +76,12 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
 | [O](#o-a-recovered-document-whose-file-is-gone-raises-two-notices-in-one-corner) | Any | Production | A recovered document whose file was deleted since the crash raises two notices in one corner, and the deletion notice covers the recovery notice and its Discard recovery button | Low |
 | [Q](#q-a-scroll-made-just-before-a-tab-switch-does-not-reach-the-other-pane) | Any | Production | In Side by Side, a scroll made in the last frame before switching tabs is not passed to the other pane of the tab left behind | Low |
-| [W](#w-a-tab-closed-during-a-pdf-export-can-leave-an-empty-window) | Any | Production | A tab close that waited for a PDF export to stop can leave a window with no tabs, or a tab with no state behind it, if the tabs changed while it waited | Low |
-| [X](#x-closing-a-tab-cancels-a-pdf-export-whose-document-has-moved-to-another-window) | Any | Production | After the tab being exported is moved to another window, closing any tab left behind cancels the export | Low |
 | [Y](#y-a-keymap-that-moves-quit-disables-it-in-a-macos-file-panel) | Mac | Production | With a user keymap that moves Quit off Cmd+Q, Quit does nothing while a file panel has the keyboard, and another command given Cmd+Q acts on the document behind it | Low |
 | [Z](#z-the-deletion-of-an-empty-file-since-a-crash-is-not-reported) | Any | Production | Recovering a document whose file existed, was empty and has since been deleted does not report the deletion | Low |
 | [AA](#aa-a-macos-launch-that-finds-no-socket-can-overwrite-the-running-copys-session) | Mac | Production | A launch that finds the instance lock held but no socket to reach runs on without leaving the saved session to the holder, so it can overwrite the running copy's session | Low |
 | [AB](#ab-a-macos-launch-can-wait-for-ever-on-a-copy-that-freezes-mid-hand-off) | Mac | Production | A launch with many files can wait for ever if the running copy freezes just after answering it | Low |
 | [AC](#ac-opening-past-a-frozen-copy-on-macos-can-take-twice-the-stated-time) | Mac | Production | A launch against a frozen running copy can take about 50 seconds to open, where TDD 8.7 says about 25 | Low |
-| [AD](#ad-emphasis-that-leaves-a-task-summary-cuts-the-section-short-on-export) | Any | Production | Emphasis that opens inside a task's section summary and closes after it makes an export end the section before its body | Low |
 | [AE](#ae-very-long-emphasis-is-not-coloured-in-the-editor) | Any | Production | Emphasis longer than about 5000 characters on one line is not coloured in the editor, asterisks included | Low |
-| [AF](#af-a-failed-pdf-export-can-be-blamed-on-a-line-that-is-too-long) | Any | Production | A PDF export that fails for another reason, on a document with an overlong line, is reported as a line too long, and GTK's own error text is never shown or logged | Low |
 | [AG](#ag-some-behaviour-can-be-broken-with-every-test-still-passing) | Any | Test | Several tests and manual checks miss the behaviour they are for, or fail a correct build | Low |
 | [AH](#ah-some-comments-and-documents-no-longer-match-the-code) | Any | Project | A few comments and documents say something the code or the tree no longer does | Low |
 | [AI](#ai-some-code-is-repeated-oversized-or-inconsistent) | Any | Project | Code tidying: repeated blocks, two over-grown functions and two inconsistencies with no known visible effect | Low |
@@ -1200,16 +1195,6 @@ letter typed straight after a resize left the preview 2 lines high.
 (`input_since_hold` in `src/window/scrollsync.rs`), and nothing then corrects for the heights GTK is still
 measuring. The letter's case is unexplained.
 
-## T. A right-to-left code block sits at the left margin in a PDF
-
-**Severity**: Low (every line is there and reads in the right direction).
-
-**Symptom** (Linux, 2026-12-25; 1.3.3 does the same): a code block whose first line is a Hebrew word and whose
-other lines are `1 + (23)`. The preview sets its lines from the right. The exported PDF orders them from
-right to left too, but places them at the left margin.
-
-**Cause**: not looked into.
-
 ## U. Undo pressed before a new preview is laid out does not scroll to the change
 
 **Severity**: Low (the undo itself happens; scrolling there by hand shows it).
@@ -1248,18 +1233,6 @@ The queued scroll sync runs for whichever tab is in front when its frame comes (
 
 **Deferred from 1.3.4:** a one-frame window, and the next scroll lines the panes up.
 
-## W. A tab closed during a PDF export can leave an empty window
-
-`close_tab_now` (`src/window/tabs/lifecycle.rs`) puts the close off until the export has stopped and then finishes against the window captured at the click. If the tab has meanwhile become the window's last one, or moved to another window, the last-tab case is not handled.
-
-**Deferred from 1.3.4:** it needs the tabs to be rearranged in the moment an export takes to stop; closing the window clears it.
-
-## X. Closing a tab cancels a PDF export whose document has moved to another window
-
-`export_draws_another_tab` (`src/window/statusbar.rs`) answers no once the exported tab is no longer in the window that runs the export, so the close cancels it and waits. No test covers that state.
-
-**Deferred from 1.3.4:** it needs a tab to be moved during an export, and exporting again works.
-
 ## Y. A keymap that moves Quit disables it in a macOS file panel
 
 `command_for` (`src/platform/mac/nativekeys.rs`) excepts whatever carries Cmd+Q, not the Quit action, which is what TDD 9.49 excepts. Read from the code; not run on macOS.
@@ -1290,23 +1263,11 @@ The 25-second limit is given afresh to the question and to the hand-off (`join`,
 
 **Deferred from 1.3.4:** the launch still opens, and only a copy that freezes between the two steps reaches the full time.
 
-## AD. Emphasis that leaves a task summary cuts the section short on export
-
-`take_label` (`src/renderer/tasksection.rs`) moves the summary out with the start of the emphasis and leaves its end behind, unmatched.
-
-**Deferred from 1.3.4:** it needs malformed input, and no text is lost.
-
 ## AE. Very long emphasis is not coloured in the editor
 
 The emphasis patterns in `data/language-specs/markdown.lang` look at most 5000 characters ahead. TDD 4.2 states no limit, and the header of `src/mdlanguage.rs` and `notices/30-gtksourceview.md` do not name the change to the asterisk patterns.
 
 **Deferred from 1.3.4:** editor colouring only; the preview and exports are unaffected.
-
-## AF. A failed PDF export can be blamed on a line that is too long
-
-`src/window/export_pdf.rs` infers the reason from one boolean, whether the pages hold all the text, when `finish` rejects an export.
-
-**Deferred from 1.3.4:** the export is still reported as failed and the destination is left untouched.
 
 ## AG. Some behaviour can be broken with every test still passing
 
