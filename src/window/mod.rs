@@ -45,6 +45,8 @@ mod foldsplice;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod frontmost_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
+mod gotoline_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 mod htmlclip_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod longpara_reload_tests;
@@ -55,6 +57,8 @@ mod outline_nav;
 mod outline_reload_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod outline_rerender_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod pagetop_tests;
 mod panefocus;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod panefocus_tests;
@@ -210,9 +214,9 @@ mod spelling_tests;
 mod spellmenu;
 mod statusbar;
 pub(crate) use statusbar::{
-    clear_hover_target, defer_until_export_stops, note_buffer_changed, note_selection_changed,
-    refresh_position_indicator, refresh_status_indicators, refresh_zoom_indicator,
-    set_hover_target, ExportProgress, StatusBar,
+    clear_hover_target, defer_until_export_stops, export_draws_another_tab, note_buffer_changed,
+    note_selection_changed, refresh_position_indicator, refresh_status_indicators,
+    refresh_zoom_indicator, set_hover_target, ExportProgress, StatusBar,
 };
 mod splitview;
 mod swap;
@@ -1792,7 +1796,7 @@ pub(crate) mod gtk_integration_tests {
         // As short as the window will go, so a quarter of the sidebar is below the
         // outline's minimum: GTK clamps the request to the window's own minimum height,
         // which differs per platform (a fixed 300 never got there on Windows CI).
-        win.set_default_size(800, 1);
+        crate::window::testkit::resize_mapped_window(&win, 800, 1);
         let shrunk = crate::testpump::until_or_for(
             crate::testpump::Clock::Frame,
             std::time::Duration::from_secs(30),
@@ -1821,7 +1825,7 @@ pub(crate) mod gtk_integration_tests {
             "the clamp from a short window was stored as the reader's split ({stored}, not 0.25)"
         );
 
-        win.set_default_size(800, 760);
+        crate::window::testkit::resize_mapped_window(&win, 800, 760);
         crate::testpump::until(
             crate::testpump::Clock::Frame,
             "the window has grown again",

@@ -52,6 +52,14 @@ pub(crate) struct TabState {
     /// tab is now active — the same shape the external-change conflict prompt already
     /// uses for exactly the same reason.
     pub(crate) recovered_at: Cell<Option<i64>>,
+    /// The tab's close is settled, but a PDF export holds it back: still on screen, and its
+    /// text, which may have been discarded, is no longer to be written (TDD 4.12a).
+    pub(crate) is_closing: Cell<bool>,
+    /// The [`text_generation`](Self::text_generation) at which the reader chose Discard in a
+    /// close that is still asking about other tabs: until they edit it, that text is neither
+    /// to be written (TDD 4.12a) nor backed up (TDD 22.2). See
+    /// [`text_is_discarded`](Self::text_is_discarded).
+    discarded_at: Cell<Option<u64>>,
     /// Backing file path, or `None` for an untitled WELCOME window.
     pub(crate) path: RefCell<Option<PathBuf>>,
     /// Current source text (drives re-render on theme change / reload).
@@ -343,7 +351,7 @@ pub(crate) struct TabState {
     /// Where the reader was in a preview that was dropped while the tab was in the
     /// background, for the one built in its place (Reading-Position Preservation CAM
     /// row 4). A line and character of the rendered text, which a new theme does not change.
-    pub(crate) dropped_place: Cell<Option<crate::preview::lineanchor::LineAnchor>>,
+    pub(crate) dropped_place: Cell<Option<crate::preview::DroppedPlace>>,
     /// Coalesced, frame-clock-driven split editor↔preview scroll sync state
     /// (modeled on GtkSourceView's GtkSourceMap — see [`ScrollSync`], GTK4Rs/AP-16).
     pub(crate) scroll: ScrollSync,
@@ -779,6 +787,8 @@ impl TabState {
             spelling: Default::default(),
             swap_fail_status: Cell::new(None),
             recovered_at: Cell::new(None),
+            is_closing: Cell::new(false),
+            discarded_at: Cell::new(None),
             path: RefCell::new(path),
             baseline: super::baseline::Baseline::of(text.clone(), &editor_buf),
             recovered_basis: RefCell::new(None),
@@ -998,6 +1008,34 @@ impl TabState {
     /// The crash-recovery snapshot keys off the same answer (TDD 22.18).
     pub(crate) fn needs_close_prompt(&self) -> bool {
         self.is_dirty() || self.backing_loss.get().is_some()
+    }
+
+    /// Whether a save that waited may still write this tab: it is open, no close of it
+    /// is under way, and its text has not been discarded (TDD 4.12a).
+    pub(crate) fn may_still_be_saved(&self) -> bool {
+        !self.is_closing.get() && !self.text_is_discarded() && super::tab_by_id(self.id).is_some()
+    }
+
+    /// Whether to keep a crash-recovery copy: closing would prompt, and the reader has not
+    /// already answered that prompt with Discard.
+    pub(crate) fn wants_recovery_copy(&self) -> bool {
+        self.needs_close_prompt() && !self.text_is_discarded()
+    }
+
+    /// Record that the reader discarded the text as it stands.
+    pub(crate) fn discard_text(&self) {
+        self.discarded_at.set(Some(self.text_generation.get()));
+    }
+
+    /// Whether the text is one the reader discarded and has not edited since.
+    pub(crate) fn text_is_discarded(&self) -> bool {
+        self.discarded_at.get() == Some(self.text_generation.get())
+    }
+
+    /// Withdraw a Discard: the close was called off, the tab left the closing window, or
+    /// the reader asked for a save. `true` where there was one.
+    pub(crate) fn revoke_discard(&self) -> bool {
+        self.discarded_at.take().is_some()
     }
 
     pub(crate) fn has_path(&self) -> bool {

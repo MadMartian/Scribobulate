@@ -101,8 +101,8 @@ pub(crate) struct ScrollSync {
     /// The render the preview is still catching up with the editor after, `None` once it
     /// has settled. Where the preview stands until then is not where the reader had it.
     pub(crate) following_render: Cell<Option<u64>>,
-    /// Whether the reader has used the wheel, a button or a key in either pane since the
-    /// place hold began, which tells their scroll from the restore's own writes.
+    /// Whether the reader has scrolled either pane since the place hold began, by whatever
+    /// means, which tells their scroll from the restore's own writes and from GTK's.
     pub(crate) input_since_hold: Cell<bool>,
     /// Whether the reader scrolled a pane before the reload had brought it back. The restore
     /// adds that to the pane's place, so the other pane has to follow when the hold ends.

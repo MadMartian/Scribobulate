@@ -180,13 +180,18 @@ fn export_html(window: &ApplicationWindow, st: Rc<TabState>, path: PathBuf) {
     // the desktop through a style context. Everything downstream of this is pure.
     let theme = crate::theme::active();
     let palette = crate::palette::Palette::for_theme(&theme);
-    let doc = export::doc::build(
+    let Some(doc) = export::doc::build_bounded(
         &st.editor_text(),
         &export::RenderOptions {
             doc_dir: st.doc_dir(),
             allow_unsafe_images: st.allow_unsafe_images.get(),
         },
-    );
+    ) else {
+        let refusal = export::too_deep_to_export();
+        log::error!("export to {} refused: {refusal}", path.display());
+        report(&st.chrome(), Some(window), &path, Err(refusal));
+        return;
+    };
     let html = export::html::render(&doc, &palette, &theme);
     let bytes = html.len();
 
@@ -437,5 +442,51 @@ mod export_error_tests {
     fn an_unrecognised_error_falls_through_to_the_os_text() {
         let e = Error::other("some novel failure");
         assert_eq!(describe_export_error(&e), e.to_string());
+    }
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod nesting_tests {
+    use super::run_export;
+    use crate::export::ExportTarget;
+    use crate::winstate::state;
+    use gtk::prelude::*;
+
+    /// TDD 25.28: both sinks refuse through the export's own notice, and the file at the
+    /// destination stays as it was. Mutation: either sink builds without a limit.
+    #[gtktest::test]
+    fn an_export_of_a_document_nested_too_deeply_says_so_and_writes_nothing() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = gtk::Application::new(
+            Some("com.extollit.scribobulate.integrationtest.exportnesting"),
+            gtk::gio::ApplicationFlags::NON_UNIQUE,
+        );
+        app.register(gtk::gio::Cancellable::NONE)
+            .expect("register before building a window");
+        let source = "> ".repeat(crate::limits::MAX_NEST_DEPTH + 1) + "deep\n";
+        let window = crate::window::new_window(&app, "IT", &source, None);
+        window.present();
+        let pump = |what: &str, done: &mut dyn FnMut() -> bool| {
+            crate::testpump::until_for(
+                crate::testpump::Clock::Idle,
+                std::time::Duration::from_secs(20),
+                what,
+                done,
+            )
+        };
+        pump("toplevel to map", &mut || window.is_mapped());
+        let st = state(&window).expect("state after new_window");
+        let shown = || st.chrome().status.borrow().label_text();
+        let dir = tempfile::tempdir().expect("temp dir");
+
+        for target in [ExportTarget::Html, ExportTarget::Pdf] {
+            let path = dir.path().join(format!("out.{}", target.extension()));
+            std::fs::write(&path, "before").expect("seed the destination");
+            run_export(&window, std::rc::Rc::clone(&st), target, path.clone());
+            pump("the refusal", &mut || {
+                shown().starts_with("Export failed") && shown().contains("nested too deeply")
+            });
+            assert_eq!(std::fs::read_to_string(&path).expect("kept"), "before");
+        }
     }
 }

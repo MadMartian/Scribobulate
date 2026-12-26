@@ -101,14 +101,59 @@ impl ViewportTopIter {
 
 /// The whole-pixel offset a `GtkTextView` paints at when its vadjustment reads `value`.
 ///
-/// The view paints at the TRUNCATED value (`gtk_text_view_value_changed`, GTK 4.6.9
-/// gtktextview.c:8397, `(int) gtk_adjustment_get_value`). A wheel step leaves a fraction
+/// Before GTK 4.18 the view paints at the TRUNCATED value (`gtk_text_view_value_changed`,
+/// GTK 4.6.9 gtktextview.c:8397, `(int) gtk_adjustment_get_value`). From 4.18 it paints at
+/// the value rounded to a device pixel ([`painted_at`]), so there this can be up to a pixel
+/// short of what is painted. A wheel step leaves a fraction
 /// in the value, and the view's next allocation writes the truncated value back
 /// (`gtk_text_view_set_vadjustment_values`, :8331-8365). That write emits `value-changed`
 /// and moves nothing, so a handler that hides something on scroll compares what is
 /// painted, not the value it was signalled with (GTK4Rs/AP-360).
 fn painted_offset(value: f64) -> i32 {
     value.trunc() as i32
+}
+
+/// Where a `GtkTextView` paints from GTK 4.18 on, on a surface of this scale: `value`
+/// rounded to a device pixel (`quantize_value`, read in 4.24.1 gtktextview.c:10556, and
+/// computed as there).
+fn painted_at(value: f64, scale: f64) -> f64 {
+    let device_pixel = 1.0 / scale;
+    (value / device_pixel).round() * device_pixel
+}
+
+/// What `shown_y`, the whole-pixel top edge `visible_rect` answers, leaves out of where the
+/// view paints at `value`; 0 at scale 1. Has the sign of the edge, which GTK truncates.
+/// Also 0 when the two are a pixel or more apart: the view has not caught up with `value`.
+fn fraction_beyond(shown_y: i32, value: f64, margin: i32, scale: f64) -> f64 {
+    let left_out = painted_at(value, scale) - f64::from(margin) - f64::from(shown_y);
+    if left_out.abs() < 1.0 {
+        left_out
+    } else {
+        0.0
+    }
+}
+
+/// The part of a pixel `view.visible_rect().y()` leaves out. 0 before GTK 4.18, which paints
+/// whole pixels (read in 4.16.0 and 4.18.0), and for a view not on a surface.
+///
+/// The surface's `scale` is read as a property: it is newer (4.12) than the GTK this is
+/// built for, and `scale_factor` rounds 1.5 up.
+pub(crate) fn painted_fraction(view: &impl IsA<gtk::TextView>) -> f64 {
+    let view: &gtk::TextView = view.as_ref();
+    let surface = view.native().and_then(|native| native.surface());
+    let (Some(surface), Some(adj)) = (surface, view.vadjustment()) else {
+        return 0.0;
+    };
+    if gtk::minor_version() < 18 || surface.find_property("scale").is_none() {
+        return 0.0;
+    }
+    let scale = surface.property::<f64>("scale");
+    fraction_beyond(
+        view.visible_rect().y(),
+        adj.value(),
+        view.top_margin(),
+        scale,
+    )
 }
 
 /// The text at the top of a `GtkTextView`'s viewport when its vadjustment reads a value:
@@ -214,7 +259,7 @@ pub(crate) fn truncated_writeback_measured() -> bool {
 
 #[cfg(test)]
 mod painted_text_tests {
-    use super::painted_offset;
+    use super::{fraction_beyond, painted_at, painted_offset};
 
     fn moves(prev: f64, next: f64) -> bool {
         painted_offset(prev) != painted_offset(next)
@@ -228,6 +273,48 @@ mod painted_text_tests {
         assert!(!moves(83.280_321_840_085_28, 83.0));
         assert!(!moves(10.0, 10.0));
         assert!(!moves(10.2, 10.9));
+    }
+
+    /// What GTK does with a page: paint at a device pixel, and answer the whole pixels of it.
+    fn shown(value: f64, margin: i32, scale: f64) -> i32 {
+        (painted_at(value, scale) - f64::from(margin)).trunc() as i32
+    }
+
+    /// **The whole pixels and the fraction together are where the page was painted**, so
+    /// writing them back paints it there again. Mutation: a fraction of 0 fails it at every
+    /// scale but 1, and rounding by a whole pixel does too.
+    #[test]
+    fn the_fraction_puts_the_page_back_on_its_device_pixel() {
+        for (value, scale, fraction) in [
+            (416.0, 1.0, 0.0),
+            (416.5, 1.0, 0.0),
+            (416.7, 1.0, 0.0),
+            (416.0, 1.5, 0.0),
+            (416.5, 1.5, 2.0 / 3.0),
+            (416.7, 1.5, 2.0 / 3.0),
+            (416.0, 2.0, 0.0),
+            (416.5, 2.0, 0.5),
+            (416.7, 2.0, 0.5),
+            // Within the margin of 16, where the edge is above the text and truncates up.
+            (3.5, 2.0, -0.5),
+        ] {
+            let y = shown(value, 16, scale);
+            let beyond = fraction_beyond(y, value, 16, scale);
+            assert!(
+                (beyond - fraction).abs() < 1e-6,
+                "{value} at {scale}: {beyond}"
+            );
+            let back = painted_at(f64::from(y + 16) + beyond, scale);
+            assert!(
+                (back - painted_at(value, scale)).abs() < 1e-6,
+                "{value} at {scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_view_behind_its_value_has_no_fraction() {
+        assert_eq!(fraction_beyond(100, 416.5, 16, 2.0), 0.0);
     }
 
     #[test]

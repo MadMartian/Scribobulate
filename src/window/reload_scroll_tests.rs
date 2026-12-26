@@ -528,7 +528,6 @@ fn typing_while_a_reload_is_measured_keeps_the_place() {
             "{mode}: the place was {place}, now {now}; the caret was at {caret:?}, now {:?}",
             caret_at(&st, mode)
         );
-        window.close();
     }
 }
 
@@ -538,7 +537,7 @@ fn typing_while_a_reload_is_measured_keeps_the_place() {
 fn a_scroll_of_the_preview_after_an_edit_goes_on_from_what_it_shows() {
     let _teardown = crate::window::testkit::Teardown::new();
     let _motion = crate::testmotion::AnimatedScrolls::pin();
-    let (window, st, _) = open("edited", "split");
+    let (_window, st, _) = open("edited", "split");
     // The first edit lines the preview up with the editor.
     let edit = || {
         let mut end = st.editor_buf.end_iter();
@@ -584,7 +583,6 @@ fn a_scroll_of_the_preview_after_an_edit_goes_on_from_what_it_shows() {
         edit();
         settle_panes(&st);
     }
-    window.close();
 }
 
 /// GTK leaves the range of a page alone that is resized while a scroll is animated, so it

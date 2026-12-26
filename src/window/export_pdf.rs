@@ -51,13 +51,18 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
     // there is no colour named here.
     let theme = std::rc::Rc::new(crate::theme::themes().resolve(crate::theme::SYSTEM_ID));
     let palette = crate::palette::Palette::for_paper(&theme);
-    let doc = export::doc::build(
+    let Some(doc) = export::doc::build_bounded(
         &st.editor_text(),
         &export::RenderOptions {
             doc_dir: st.doc_dir(),
             allow_unsafe_images: st.allow_unsafe_images.get(),
         },
-    );
+    ) else {
+        let refusal = export::too_deep_to_export();
+        log::error!("export to {} refused: {refusal}", path.display());
+        super::export::report(&st.chrome(), Some(window), &path, Err(refusal));
+        return;
+    };
 
     // Staged BEFORE the operation exists, so there is no window in which GTK holds
     // the reader's destination. The temp is created private (0600) first and cairo's
@@ -94,7 +99,7 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
     let drawn = Rc::new(export::pdf::PageTally::default());
     // Registers the operation as this window's running export (Cancel, the disabled
     // Export command, a deferred close) and arms the progress display (TDD 25.23).
-    let progress = Rc::new(super::ExportProgress::arm(&st.chrome(), &op));
+    let progress = Rc::new(super::ExportProgress::arm(&st.chrome(), st.id, &op));
     super::export::update_export_action_state(window);
 
     op.connect_begin_print({
@@ -781,7 +786,8 @@ mod export_destination_tests {
             .arg("-v")
             .output()
             .ok()
-            .filter(|out| out.status.success())
+            // Its own banner, not its exit status: xpdf's `-v` exits 99.
+            .filter(|out| String::from_utf8_lossy(&out.stderr).contains("pdftotext version"))
             .map(|_| "pdftotext")
     }
 

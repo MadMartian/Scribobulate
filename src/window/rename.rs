@@ -327,6 +327,7 @@ mod gtk_integration_tests {
     /// treated as edited, and the surfaces that name it follow.
     #[gtktest::test]
     fn renaming_moves_the_file_and_repoints_the_document_without_editing_it() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (window, tab, dir) = window_over_file(
             "com.extollit.scribobulate.integrationtest.rename.basic",
             "# body\n",
@@ -368,8 +369,6 @@ mod gtk_integration_tests {
             "the window title must name the new file, got {:?}",
             window.title()
         );
-
-        window.destroy();
     }
 
     /// **TDD 24.5, with the control the researcher specified — and the control is not
@@ -391,7 +390,8 @@ mod gtk_integration_tests {
     /// because it only ever consumes `DELETED`.
     #[gtktest::test]
     fn a_rename_does_not_look_like_a_deletion() {
-        let (window, tab, dir) = window_over_file(
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_window, tab, dir) = window_over_file(
             "com.extollit.scribobulate.integrationtest.rename.notadeletion",
             "# body\n",
         );
@@ -425,8 +425,6 @@ mod gtk_integration_tests {
             "CONTROL FAILED: a genuine external deletion must still be reported. \
              The monitor is not working, so the assertion above was vacuous."
         );
-
-        window.destroy();
     }
 
     /// **The load-bearing guard for the choreography: the old monitor is already
@@ -452,7 +450,8 @@ mod gtk_integration_tests {
     /// MUTATION-CHECKED: removing `cancel_monitor(&tab)` fails this (and only this).
     #[gtktest::test]
     fn the_old_monitor_is_cancelled_before_the_rename_touches_the_filesystem() {
-        let (window, tab, dir) = window_over_file(
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_window, tab, dir) = window_over_file(
             "com.extollit.scribobulate.integrationtest.rename.cancelfirst",
             "# body\n",
         );
@@ -501,7 +500,6 @@ mod gtk_integration_tests {
         let _ = crate::docio::settle(|| {
             tab.path.borrow().as_deref() == Some(&*dir.path().join("after.md"))
         });
-        window.destroy();
     }
 
     /// **TDD 24.4** — live reload follows the file to its new name.
@@ -512,7 +510,8 @@ mod gtk_integration_tests {
     /// property that actually matters.
     #[gtktest::test]
     fn live_reload_follows_the_renamed_file() {
-        let (window, tab, dir) = window_over_file(
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_window, tab, dir) = window_over_file(
             "com.extollit.scribobulate.integrationtest.rename.livereload",
             "# body\n",
         );
@@ -541,14 +540,13 @@ mod gtk_integration_tests {
             "a write to the NEW path must be picked up — the monitor has to have \
              moved with the file"
         );
-
-        window.destroy();
     }
 
     /// **TDD 24.7** — an occupied destination is refused, and the other file survives.
     /// The document keeps its old name *and* its monitor: the failure path re-attaches.
     #[gtktest::test]
     fn a_refused_rename_leaves_the_document_and_its_monitor_intact() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (window, tab, dir) = window_over_file(
             "com.extollit.scribobulate.integrationtest.rename.refused",
             "# mine\n",
@@ -559,10 +557,27 @@ mod gtk_integration_tests {
         pump_for(300);
 
         perform_rename(&tab, "taken.md".to_string());
-        // The re-attach is the observable: the tab holds a monitor again once the
-        // failure path has run.
+        // The error dialog is the last thing the failure path does, so it says the rename
+        // has been refused. The monitor cannot say it: the tab still holds its first one
+        // until the rename starts, on a later turn of the loop.
+        let error_dialog = || {
+            crate::window::testkit::dialogs_over(&window)
+                .into_iter()
+                .find_map(|dialog| dialog.downcast::<gtk::MessageDialog>().ok())
+        };
         assert!(
-            crate::docio::settle(|| tab.file_monitor.borrow().is_some()),
+            crate::docio::settle(|| error_dialog().is_some()),
+            "a refused rename must tell the reader"
+        );
+        let told = error_dialog().expect("the dialog just seen");
+        assert_eq!(
+            told.text().as_deref(),
+            Some("Could not rename the document")
+        );
+        // Dismissed as the reader would, so it is not left over the tests that follow.
+        told.response(gtk::ResponseType::Close);
+        assert!(
+            tab.file_monitor.borrow().is_some(),
             "a failed rename must re-attach the monitor it cancelled — an unwatched \
              tab fails SILENTLY, which is why this is asserted rather than assumed"
         );
@@ -596,8 +611,6 @@ mod gtk_integration_tests {
             crate::docio::settle(|| tab.source().contains("externally changed")),
             "the re-attached monitor must actually watch"
         );
-
-        window.destroy();
     }
 
     /// **TDD 24.11** — renaming from the tab strip acts on the tab that was clicked,
@@ -606,6 +619,7 @@ mod gtk_integration_tests {
     /// and the dialog opens over the wrong document).
     #[gtktest::test]
     fn rename_for_tab_focuses_the_clicked_tab() {
+        let _teardown = crate::window::testkit::Teardown::new();
         let (window, tab_a, dir) = window_over_file(
             "com.extollit.scribobulate.integrationtest.rename.clickedtab",
             "# A\n",
@@ -630,8 +644,12 @@ mod gtk_integration_tests {
             "rename_for_tab must focus the CLICKED tab, so the dialog names the \
              document the reader pointed at"
         );
-
-        window.destroy();
+        let forms = crate::window::testkit::dialogs_over(&window);
+        let [form] = &forms[..] else {
+            panic!("the command opens one rename dialog, got {forms:?}");
+        };
+        assert_eq!(form.title().as_deref(), Some("Rename Document"));
+        form.close();
     }
 
     /// **TDD 24.6** — the per-tab predicate the context-menu button reads, exercised
@@ -640,7 +658,8 @@ mod gtk_integration_tests {
     /// the right fields.
     #[gtktest::test]
     fn rename_is_gated_on_live_tab_state() {
-        let (window, tab, _dir) = window_over_file(
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_window, tab, _dir) = window_over_file(
             "com.extollit.scribobulate.integrationtest.rename.gate",
             "# body\n",
         );
@@ -670,7 +689,5 @@ mod gtk_integration_tests {
             !rename_enabled_for(&tab),
             "an untitled document has no file to rename"
         );
-
-        window.destroy();
     }
 }

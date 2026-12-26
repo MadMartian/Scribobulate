@@ -18,8 +18,8 @@ use super::super::markup::{escape_pango, inline_markup, RunInks};
 use super::super::paginate::Fragment;
 use super::super::{Block, ExportDoc, ImageRef, ImageSource, Inline, ListItem};
 use super::decide::{
-    code_pieces, heading_scale_index, list_marker_ink, list_marker_markup, list_marker_sprite,
-    split_on_images, task_box, Seg,
+    heading_scale_index, list_marker_ink, list_marker_markup, list_marker_sprite, needs_pieces,
+    split_on_images, task_box, text_pieces, Seg, RTL_LEAD_IN,
 };
 use super::geometry::{
     indent_on_page, pango_to_pt, printable_width, pt_to_pango, px_to_pt, MIN_PRINTABLE_PT,
@@ -198,6 +198,20 @@ impl Layouter<'_> {
     /// prose and never reached a cell. Neither difference was intended — they are what two
     /// copies of six lines become.
     fn layout_of(&self, markup: &str, spec: LayoutSpec) -> pango::Layout {
+        self.layout_with(spec, |layout| {
+            layout.set_markup(markup);
+            // A table cell is one layout whatever it holds, and U+2029 is the one paragraph
+            // separator it can hold. As a line separator, of the same length in bytes, it
+            // breaks the line without starting a paragraph.
+            let text = layout.text();
+            if needs_pieces(&text) {
+                layout.set_text(&text.replace('\u{2029}', "\u{2028}"));
+            }
+        })
+    }
+
+    /// [`Self::layout_of`], with the text and its attributes set by `fill`.
+    fn layout_with(&self, spec: LayoutSpec, fill: impl FnOnce(&pango::Layout)) -> pango::Layout {
         let layout = pango::Layout::new(self.ctx);
         match spec.width_pt {
             // A negative width is Pango's "do not wrap", which is what an unconstrained
@@ -244,7 +258,7 @@ impl Layouter<'_> {
         desc.set_size(pt_to_pango(spec.size_pt));
         desc.set_weight(pango::Weight::__Unknown(spec.weight));
         layout.set_font_description(Some(&desc));
-        layout.set_markup(markup);
+        fill(&layout);
         // A letter whose combining marks the face Pango put it in lacks is set in a face
         // that keeps them on it, cluster by cluster: on Windows `serif` leads with
         // Georgia, which lacks U+0303, and `n` + U+0303 printed a detached tilde. The
@@ -529,30 +543,25 @@ impl Layouter<'_> {
                     wash: super::decide::Wash::Flat(bg),
                 });
                 let first = self.lines.len();
-                // In pieces, one paragraph each: the time a layout takes grows with the
-                // square of its line count (see `code_pieces`). Only the first carries
-                // the gap above the block, so nothing shows where it was cut.
-                for (n, piece) in code_pieces(text.trim_end_matches('\n')).enumerate() {
-                    let markup = format!(
-                        "<span font_family=\"{}\">{}</span>",
-                        escape_pango(&family),
-                        escape_pango(piece)
-                    );
-                    self.paragraph(
-                        &markup,
-                        ParagraphSpec {
-                            family: None,
-                            space_above: if n == 0 { BLOCK_GAP_PT } else { 0.0 },
-                            space_below: 0.0,
-                            size_pt: BASE_PT,
-                            weight: PANGO_WEIGHT_NORMAL,
-                            indent,
-                            quote,
-                            keep_with_next: false,
-                            right_inset: 0.0,
-                        },
-                    );
-                }
+                let markup = format!(
+                    "<span font_family=\"{}\">{}</span>",
+                    escape_pango(&family),
+                    escape_pango(text.trim_end_matches('\n'))
+                );
+                self.paragraph(
+                    &markup,
+                    ParagraphSpec {
+                        family: None,
+                        space_above: BLOCK_GAP_PT,
+                        space_below: 0.0,
+                        size_pt: BASE_PT,
+                        weight: PANGO_WEIGHT_NORMAL,
+                        indent,
+                        quote,
+                        keep_with_next: false,
+                        right_inset: 0.0,
+                    },
+                );
                 // EVERY line of the block, so a multi-line listing is one continuous
                 // card rather than a stripe per row — the same reason a wrapped
                 // heading's band is applied per line.
@@ -768,9 +777,12 @@ impl Layouter<'_> {
         );
     }
 
-    /// Lay a marked-up run out as one Pango paragraph and split it into per-line
-    /// fragments — which is what makes "a page break never splits a line" structural
-    /// rather than a rule someone has to remember (TDD 25.16).
+    /// Lay a marked-up run out and split it into per-line fragments — which is what makes
+    /// "a page break never splits a line" structural rather than a rule someone has to
+    /// remember (TDD 25.16).
+    ///
+    /// One layout, unless the run holds more paragraphs than one may (see `text_pieces`):
+    /// then one per piece, with nothing to show where it was cut.
     fn paragraph(&mut self, markup: &str, spec: ParagraphSpec) {
         let ParagraphSpec {
             size_pt,
@@ -783,47 +795,74 @@ impl Layouter<'_> {
             space_above,
             space_below,
         } = spec;
-        let layout = self.layout_of(
-            markup,
-            LayoutSpec {
-                // `right_inset` is taken off the WRAP width without moving the block's
-                // left edge, which is the only way to inset a banded heading's text from
-                // both sides of its band: a position and a width derived from one
-                // `indent` are locked to each other, so the right side is unreachable
-                // without decoupling them. Floored, because a hostile theme's padding
-                // must not be able to drive a column negative.
-                width_pt: Some((self.printable_width(indent) - right_inset).max(MIN_PRINTABLE_PT)),
-                size_pt,
-                weight,
-                family,
-                align: pango::Alignment::Left,
-            },
-        );
+        let layout_spec = || LayoutSpec {
+            // `right_inset` is taken off the WRAP width without moving the block's
+            // left edge, which is the only way to inset a banded heading's text from
+            // both sides of its band: a position and a width derived from one
+            // `indent` are locked to each other, so the right side is unreachable
+            // without decoupling them. Floored, because a hostile theme's padding
+            // must not be able to drive a column negative.
+            width_pt: Some((self.printable_width(indent) - right_inset).max(MIN_PRINTABLE_PT)),
+            size_pt,
+            weight,
+            family: family.clone(),
+            align: pango::Alignment::Left,
+        };
 
-        let lines = layout.lines_readonly();
-        let count = lines.len();
-        for (index, line) in lines.into_iter().enumerate() {
-            self.text_overflows |= line_overflows(&line);
-            let (_ink, logical) = line.extents();
-            let height = pango_to_pt(logical.height());
-            self.push_line(
-                LineKind::Text {
-                    layout: layout.clone(),
-                    line,
-                },
-                Fragment {
+        // Each layout, and how many of its first lines are not on the page.
+        let parsed = needs_pieces(markup)
+            .then(|| pango::parse_markup(markup, '\0').ok())
+            .flatten();
+        let layouts: Vec<(pango::Layout, usize)> = match parsed {
+            None => vec![(self.layout_of(markup, layout_spec()), 0)],
+            Some((attributes, text, _)) => {
+                let attributes = attributes.attributes();
+                text_pieces(&text)
+                    .map(|piece| {
+                        let lead_in = if piece.follows_rtl { RTL_LEAD_IN } else { "" };
+                        let layout = self.layout_with(layout_spec(), |layout| {
+                            layout.set_text(&format!("{lead_in}{}", piece.text));
+                            layout.set_attributes(Some(&attributes_of(
+                                &attributes,
+                                piece.start..piece.start + piece.text.len(),
+                                lead_in.len(),
+                            )));
+                        });
+                        (layout, lead_in.lines().count())
+                    })
+                    .collect()
+            }
+        };
+
+        let pieces = layouts.len();
+        for (piece, (layout, hidden)) in layouts.into_iter().enumerate() {
+            let lines = layout.lines_readonly();
+            let count = lines.len();
+            for (index, line) in lines.into_iter().enumerate().skip(hidden) {
+                self.text_overflows |= line_overflows(&line);
+                let (_ink, logical) = line.extents();
+                let height = pango_to_pt(logical.height());
+                let first = piece == 0 && index == hidden;
+                let last = piece == pieces - 1 && index == count - 1;
+                self.push_line(
+                    LineKind::Text {
+                        layout: layout.clone(),
+                        line,
+                    },
+                    Fragment {
+                        height,
+                        // Only the first line of a block carries the inter-block gap, and
+                        // only its last line carries the gap below it.
+                        space_before: if first { space_above } else { 0.0 },
+                        space_after: if last { space_below } else { 0.0 },
+                        // A keep-with-next block keeps only its LAST line with what follows.
+                        keep_with_next: keep_with_next && last,
+                    },
+                    indent,
                     height,
-                    // Only the first line of a block carries the inter-block gap, and
-                    // only its last line carries the gap below it.
-                    space_before: if index == 0 { space_above } else { 0.0 },
-                    space_after: if index == count - 1 { space_below } else { 0.0 },
-                    // A keep-with-next block keeps only its LAST line with what follows.
-                    keep_with_next: keep_with_next && index == count - 1,
-                },
-                indent,
-                height,
-                quote,
-            );
+                    quote,
+                );
+            }
         }
     }
 
@@ -1015,6 +1054,27 @@ impl Layouter<'_> {
             },
         );
     }
+}
+
+/// Those of `attributes` that reach into `bytes` of their text, placed for a text that
+/// begins with `lead` bytes of its own and then holds those.
+fn attributes_of(
+    attributes: &[pango::Attribute],
+    bytes: std::ops::Range<usize>,
+    lead: usize,
+) -> pango::AttrList {
+    let list = pango::AttrList::new();
+    for attribute in attributes {
+        let start = (attribute.start_index() as usize).max(bytes.start);
+        let end = (attribute.end_index() as usize).min(bytes.end);
+        if start < end {
+            let mut attribute = attribute.clone();
+            attribute.set_start_index((start - bytes.start + lead) as u32);
+            attribute.set_end_index((end - bytes.start + lead) as u32);
+            list.insert(attribute);
+        }
+    }
+    list
 }
 
 /// The gap between a pictured marker and its item's text, in sides of the marker.

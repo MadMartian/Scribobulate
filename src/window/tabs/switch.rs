@@ -368,8 +368,7 @@ pub(crate) fn drop_background_preview(st: &Rc<TabState>) {
     };
     if read_in_preview {
         if let Some(sw) = st.split.preview_scroller() {
-            st.dropped_place
-                .set(crate::preview::preview_reading_anchor(&sw));
+            st.dropped_place.set(crate::preview::DroppedPlace::of(&sw));
         }
     }
     st.split.set_preview(None);
@@ -454,7 +453,7 @@ fn materialize_deferred_preview(window: &ApplicationWindow, st: &Rc<TabState>) {
 /// be on screen, and until then the view answers with this place, so a second change before
 /// the reader comes back carries it on.
 fn restore_dropped_place(st: &Rc<TabState>, mode: ViewMode) {
-    let (Some(at), Some(sw)) = (st.dropped_place.take(), st.split.preview_scroller()) else {
+    let (Some(place), Some(sw)) = (st.dropped_place.take(), st.split.preview_scroller()) else {
         return;
     };
     let Some(view) = sw.child().and_downcast::<gtk::TextView>() else {
@@ -462,11 +461,14 @@ fn restore_dropped_place(st: &Rc<TabState>, mode: ViewMode) {
     };
     // In Split the preview leads here, and the editor follows once it has landed.
     let on_settled = foldsplice::hold_sync_until_settled(st, mode);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a reading-position restore: a background tab's rebuilt preview takes back the reader's place and must not lead (Reading-Position Preservation CAM)"
-    )]
-    restore_preview_scroll_to_line_fresh(&sw, at);
+    match place.on_first_line() {
+        Some(first_line) => first_line.restore(&sw),
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a reading-position restore: a background tab's rebuilt preview takes back the reader's place and must not lead (Reading-Position Preservation CAM)"
+        )]
+        None => restore_preview_scroll_to_line_fresh(&sw, place.at),
+    }
     crate::farscroll::after_scroll_settles(&view, move |_| drop(on_settled));
 }
 

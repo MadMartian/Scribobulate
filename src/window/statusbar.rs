@@ -738,12 +738,12 @@ struct ProgressInner {
 }
 
 impl ExportProgress {
-    /// Register `op` as `chrome`'s running export and arm its display, which appears
+    /// Register `op`, which draws `tab`'s document, as `chrome`'s running export and arm its display, which appears
     /// only if the export is still running after the busy delay — triggered by elapsed
     /// time, never by a page count. `run(Export)` iterates the main loop while it draws,
     /// so the timer fires and the display repaints between pages.
-    pub(crate) fn arm(chrome: &Rc<WindowChrome>, op: &gtk::PrintOperation) -> Self {
-        *chrome.export_op.borrow_mut() = Some(op.clone());
+    pub(crate) fn arm(chrome: &Rc<WindowChrome>, tab: TabId, op: &gtk::PrintOperation) -> Self {
+        *chrome.export_op.borrow_mut() = Some((tab, op.clone()));
         let inner = Rc::new(ProgressInner {
             chrome: Rc::downgrade(chrome),
             shown: Cell::new(None),
@@ -836,11 +836,25 @@ impl Drop for ProgressInner {
     }
 }
 
+/// Whether the PDF export running in `window`, if any, draws the document of a tab there
+/// that is not `tab`: closing `tab` then takes nothing from it, and the window stays.
+pub(crate) fn export_draws_another_tab(window: &ApplicationWindow, tab: TabId) -> bool {
+    let drawn = crate::winstate::chrome(window)
+        .and_then(|chrome| chrome.export_op.borrow().as_ref().map(|(drawn, _)| *drawn));
+    drawn.is_some_and(|drawn| {
+        drawn != tab
+            && crate::winstate::tabs_for_window(window)
+                .iter()
+                .any(|open| open.id == drawn)
+    })
+}
+
 /// If a PDF export is running in `window`, cancel it and run `then` once it has
 /// stopped, returning `true`; otherwise `false`, and the caller proceeds.
 ///
 /// A window or tab closed while `run(Export)` is iterating the main loop would be
-/// destroyed beneath the operation drawing into it (Deferred-operation CAM row 8).
+/// destroyed beneath the operation drawing into it (Deferred-operation CAM row 8). A close
+/// of another tab asks [`export_draws_another_tab`] first.
 pub(crate) fn defer_until_export_stops(
     window: &ApplicationWindow,
     then: impl FnOnce() + 'static,
@@ -848,7 +862,7 @@ pub(crate) fn defer_until_export_stops(
     let Some(chrome) = crate::winstate::chrome(window) else {
         return false;
     };
-    let Some(op) = chrome.export_op.borrow().clone() else {
+    let Some((_, op)) = chrome.export_op.borrow().clone() else {
         return false;
     };
     log::info!("export: a close arrived while exporting — cancelling the export first");
@@ -1438,7 +1452,8 @@ mod tests {
         };
 
         let op = gtk::PrintOperation::new();
-        let progress = ExportProgress::arm(&chrome, &op);
+        let tab = crate::window::state(&window).expect("a tab").id;
+        let progress = ExportProgress::arm(&chrome, tab, &op);
         super::super::export::update_export_action_state(&window);
         assert!(
             !enabled(&window),

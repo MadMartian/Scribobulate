@@ -213,39 +213,94 @@ pub(crate) fn list_marker_ink(
     )
 }
 
-/// The source lines of a code block laid out together, more only where [`code_pieces`]
-/// finds no place to cut.
-pub(crate) const CODE_PIECE_LINES: usize = 500;
+/// The most paragraphs laid out together: lines of a code block, hard breaks in prose.
+pub(crate) const PIECE_PARAGRAPHS: usize = 500;
 
-/// A code block's text in pieces of [`CODE_PIECE_LINES`] lines, without the line break
+/// A line that is right to left and shows nothing.
+pub(crate) const RTL_LEAD_IN: &str = "\u{200f}\n";
+
+/// Some paragraphs of a text, to be laid out by themselves.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TextPiece<'a> {
+    pub(crate) text: &'a str,
+    /// Where `text` begins in the whole, in bytes.
+    pub(crate) start: usize,
+    /// Its first line has no direction of its own and follows a right-to-left one, whose
+    /// direction it takes: it is to be laid out after [`RTL_LEAD_IN`], which is not drawn.
+    pub(crate) follows_rtl: bool,
+}
+
+/// Where the first paragraph of `text` ends and the next one begins, or `None` where no
+/// other follows. The separators are Pango's: LF, CR, CR LF and U+2029.
+///
+/// Scanned here because `pango::find_paragraph_boundary`'s binding copies all the text it is
+/// given, which over every paragraph of a long text costs the square of its length.
+fn paragraph_break(text: &str) -> Option<(usize, usize)> {
+    let (at, c) = text
+        .char_indices()
+        .find(|&(_, c)| matches!(c, '\n' | '\r' | '\u{2029}'))?;
+    let len = if text[at..].starts_with("\r\n") {
+        2
+    } else {
+        c.len_utf8()
+    };
+    Some((at, at + len))
+}
+
+/// Whether `text` holds more paragraphs than one layout may.
+pub(crate) fn needs_pieces(text: &str) -> bool {
+    let mut rest = text;
+    (0..PIECE_PARAGRAPHS).all(|_| match paragraph_break(rest) {
+        Some((_, next)) => {
+            rest = &rest[next..];
+            true
+        }
+        None => false,
+    })
+}
+
+/// A text in pieces of at most [`PIECE_PARAGRAPHS`] paragraphs, without the separator
 /// between two pieces.
 ///
 /// Pango's time over one layout grows with the square of the number of its paragraphs,
-/// and each line of code is one. Measured on Pango 1.57.1: exporting a block of 30 000
-/// lines as one layout took 18 s, with the window frozen.
+/// and each line of code and each hard break in prose makes one. Measured on Pango 1.57.1:
+/// exporting a block of 30 000 lines as one layout took 18 s, with the window frozen. So the
+/// limit has no exception: a document may be made to need one.
 ///
 /// Pango gives a line with no direction of its own (`1 + (23)`) that of the lines before
-/// it, which it sees only within one layout. So such a line never begins a piece where
-/// the direction it takes is right to left; left to right is what it gets anyway.
-pub(crate) fn code_pieces(text: &str) -> impl Iterator<Item = &str> {
-    let mut rest = Some(text);
+/// it, which it sees only within one layout. A piece that begins with such a line is told
+/// when that is right to left; left to right is what it gets anyway.
+pub(crate) fn text_pieces(text: &str) -> impl Iterator<Item = TextPiece<'_>> {
+    let mut from = Some(0);
     let mut after_rtl = false;
     std::iter::from_fn(move || {
-        let text = rest.take()?;
-        let mut start = 0;
-        for (n, line) in text.split('\n').enumerate() {
-            let own = gtk::pango::find_base_dir(line);
-            let has_own = own != gtk::pango::Direction::Neutral;
-            if n >= CODE_PIECE_LINES && (has_own || !after_rtl) {
-                rest = Some(&text[start..]);
-                return Some(&text[..start - 1]);
+        let start = from.take()?;
+        let was_after_rtl = after_rtl;
+        let mut follows_rtl = false;
+        let mut at = start;
+        let mut n = 0;
+        loop {
+            let rest = &text[at..];
+            let broken = paragraph_break(rest);
+            let line = broken.map_or(rest, |(end, _)| &rest[..end]);
+            match gtk::pango::find_base_dir(line) {
+                gtk::pango::Direction::Neutral => follows_rtl |= n == 0 && was_after_rtl,
+                own => after_rtl = own == gtk::pango::Direction::Rtl,
             }
-            if has_own {
-                after_rtl = own == gtk::pango::Direction::Rtl;
+            n += 1;
+            let end = at + line.len();
+            match broken {
+                Some((_, next)) if n < PIECE_PARAGRAPHS => at += next,
+                _ => {
+                    from = broken.map(|(_, next)| at + next);
+                    return Some(TextPiece {
+                        text: &text[start..end],
+                        start,
+                        follows_rtl,
+                    });
+                }
             }
-            start += line.len() + 1;
         }
-        Some(text)
     })
 }
 
@@ -280,27 +335,60 @@ mod tests {
                     .map(|n| if n % blank == 0 { "" } else { "x" })
                     .collect::<Vec<_>>()
                     .join("\n");
-                let pieces: Vec<&str> = code_pieces(&text).collect();
+                let pieces: Vec<&str> = text_pieces(&text).map(|p| p.text).collect();
                 assert_eq!(pieces.join("\n"), text, "{lines} lines");
-                assert_eq!(pieces.len(), lines.div_ceil(CODE_PIECE_LINES));
+                assert_eq!(pieces.len(), lines.div_ceil(PIECE_PARAGRAPHS));
                 assert!(pieces
                     .iter()
-                    .all(|piece| piece.split('\n').count() <= CODE_PIECE_LINES));
+                    .all(|piece| piece.split('\n').count() <= PIECE_PARAGRAPHS));
             }
         }
     }
 
+    /// Every separator Pango starts a paragraph at counts against the limit. Mutation:
+    /// split at LF alone.
     #[test]
-    fn a_code_block_is_not_cut_where_a_line_would_lose_its_right_to_left_direction() {
-        let sizes = |rows: &[&str]| -> Vec<usize> {
+    fn every_paragraph_separator_counts_toward_a_piece() {
+        for separator in ["\n", "\r", "\r\n", "\u{2029}"] {
+            let text = format!("x{}", format!("{separator}x").repeat(PIECE_PARAGRAPHS));
+            assert!(needs_pieces(&text), "{separator:?}");
+            assert!(!needs_pieces(&text[..text.len() - separator.len() - 1]));
+            let pieces: Vec<_> = text_pieces(&text).collect();
+            assert_eq!(pieces.len(), 2, "{separator:?}");
+            assert_eq!(pieces[1].text, "x");
+            assert_eq!(pieces[0].text.len() + separator.len(), pieces[1].start);
+            // Pango's own answer for where a paragraph of it ends.
+            let (end, next) = gtk::pango::find_paragraph_boundary(&format!("x{separator}x"));
+            assert_eq!(paragraph_break(&text), Some((end as usize, next as usize)));
+        }
+    }
+
+    /// Mutation: an exception to the limit lets one right-to-left line, then lines of digits,
+    /// make one layout of any length.
+    #[test]
+    fn a_code_piece_that_begins_after_right_to_left_text_says_so() {
+        let pieces = |rows: &[&str]| -> Vec<(usize, bool)> {
             let text = rows.join("\n");
-            code_pieces(&text).map(|p| p.split('\n').count()).collect()
+            text_pieces(&text)
+                .map(|p| (p.text.split('\n').count(), p.follows_rtl))
+                .collect()
         };
-        let mut rows = vec!["x"; CODE_PIECE_LINES - 1];
-        rows.extend(["\u{5d0}", "1", "", "(2)", "y", "3"]);
-        assert_eq!(sizes(&rows), [CODE_PIECE_LINES + 3, 2]);
-        rows[CODE_PIECE_LINES - 1] = "x";
-        assert_eq!(sizes(&rows), [CODE_PIECE_LINES, 5]);
+        const N: usize = PIECE_PARAGRAPHS;
+        let mut rows = vec!["\u{5d0}"];
+        rows.extend(vec!["1"; 3 * N]);
+        assert_eq!(pieces(&rows), [(N, false), (N, true), (N, true), (1, true)]);
+        // A direction of its own, first in its piece or before it, ends what it took over.
+        rows[N] = "y";
+        assert_eq!(
+            pieces(&rows),
+            [(N, false), (N, false), (N, false), (1, false)]
+        );
+        rows[N] = "1";
+        rows[N + 1] = "y";
+        assert_eq!(
+            pieces(&rows),
+            [(N, false), (N, true), (N, false), (1, false)]
+        );
     }
 
     /// TDD 18.24 — a themed glyph stands in for each of the four markers, and the task

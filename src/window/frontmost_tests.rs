@@ -57,7 +57,7 @@ impl Pair {
 }
 
 /// The open dialog over `window` that `T` and `title` name.
-fn dialog<T: IsA<gtk::Window>>(window: &ApplicationWindow, title: &str) -> Option<T> {
+pub(super) fn dialog<T: IsA<gtk::Window>>(window: &ApplicationWindow, title: &str) -> Option<T> {
     toplevels_for_test()
         .into_iter()
         .filter(|w| w.is_visible() && w.transient_for().as_ref() == Some(window.upcast_ref()))
@@ -72,7 +72,7 @@ fn answer(window: &ApplicationWindow, response: gtk::ResponseType) {
 }
 
 /// Fill `form`'s fields in order and confirm it.
-fn confirm_form(form: &gtk::Window, values: &[&str]) {
+pub(super) fn confirm_form(form: &gtk::Window, values: &[&str]) {
     fn entries(root: &gtk::Widget, out: &mut Vec<gtk::Entry>) {
         out.extend(root.downcast_ref::<gtk::Entry>().cloned());
         let mut child = root.first_child();
@@ -389,5 +389,167 @@ fn a_command_on_a_moved_tab_finishes_in_the_tabs_own_window() {
                 "{route}: finishes where the tab is"
             );
         }
+    });
+}
+
+/// TDD 4.12a, for a plain Save: the tab is closed with its changes discarded while the check
+/// of the file before the write, or the overwrite prompt that check raised, is out. What was
+/// discarded is not written. Mutation: checking the path alone writes it, on both routes.
+#[gtktest::test]
+fn a_save_does_not_write_a_document_closed_while_it_waited() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        for prompted in [false, true] {
+            let pair = Pair::open(&format!("saveclosed{prompted}"), dir.path(), "saved\n");
+            pair.one.editor_buf.set_text("discarded\n");
+            let file = dir.path().join("one.md");
+            let on_disk = if prompted { "newer\n" } else { "saved\n" };
+            std::fs::write(&file, on_disk).unwrap();
+
+            let after_ran = Rc::new(std::cell::Cell::new(false));
+            let ran = Rc::clone(&after_ran);
+            let slow = slow_io(SLOW);
+            save::save_with_guard_tab(
+                &pair.window,
+                Rc::clone(&pair.one),
+                Some(Box::new(move |_| ran.set(true))),
+            );
+            let overwrite = prompted.then(|| {
+                let up = || dialog::<gtk::MessageDialog>(&pair.window, winstate::APP_NAME);
+                assert!(settle(|| up().is_some()), "the overwrite prompt is up");
+                up().expect("a prompt is up")
+            });
+            tabs::discard_tab(&pair.one);
+            assert!(winstate::tab_by_id(pair.one.id).is_none(), "precondition");
+            if let Some(prompt) = overwrite {
+                prompt.response(gtk::ResponseType::Accept);
+            }
+            assert!(settle(|| after_ran.get()), "a batch behind it goes on");
+            // A write, had one started, would be out for no longer than this read.
+            let read = Rc::new(std::cell::Cell::new(false));
+            let done = Rc::clone(&read);
+            let path = file.clone();
+            gtk::glib::MainContext::default().spawn_local(async move {
+                let _ = crate::docio::read_document_bytes(path).await;
+                done.set(true);
+            });
+            assert!(settle(|| read.get()));
+            drop(slow);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), on_disk);
+        }
+    });
+}
+
+/// TDD 4.12a, while a PDF export holds the discarded tab's close back: the tab is still there
+/// when the check of its file ends, and its text is still not to be written, by a Save or by
+/// Save All. Mutation: asking only whether the tab is still open writes it.
+#[gtktest::test]
+fn a_save_does_not_write_a_discarded_document_an_export_keeps_open() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        for all in [false, true] {
+            let pair = Pair::open(&format!("saveexport{all}"), dir.path(), "saved\n");
+            pair.one.editor_buf.set_text("one\n");
+            pair.two.editor_buf.set_text("discarded\n");
+            let chrome = winstate::chrome(&pair.window).expect("chrome");
+            let export =
+                statusbar::ExportProgress::arm(&chrome, pair.two.id, &gtk::PrintOperation::new());
+            let over = Rc::new(std::cell::Cell::new(false));
+
+            let slow = slow_io(SLOW);
+            if all {
+                save::save_all(&pair.window);
+            } else {
+                let ran = Rc::clone(&over);
+                let after = Box::new(move |_: &ApplicationWindow| ran.set(true));
+                save::save_with_guard_tab(&pair.window, Rc::clone(&pair.two), Some(after));
+            }
+            tabs::close_specific_tab(&pair.window, Rc::clone(&pair.two));
+            answer(&pair.window, gtk::ResponseType::Reject);
+            assert!(winstate::tab_by_id(pair.two.id).is_some(), "precondition");
+            assert!(settle(|| if all {
+                !pair.one.is_dirty()
+            } else {
+                over.get()
+            }));
+            // Longer than a read and a write that were still to come would take.
+            let until = std::time::Instant::now() + 4 * SLOW;
+            assert!(settle(|| std::time::Instant::now() > until));
+            drop(slow);
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("two.md")).unwrap(),
+                "saved\n",
+                "Save All: {all}"
+            );
+            export.finish();
+            assert!(settle(|| winstate::tab_by_id(pair.two.id).is_none()));
+        }
+    });
+}
+
+/// TDD 7.4b: Discard in Close Other Tabs is the answer for that tab, also while a PDF export
+/// holds its close back. Mutation: keeping it on the list asks about it again, and Save then
+/// writes what was discarded.
+#[gtktest::test]
+fn close_other_tabs_asks_once_about_a_tab_an_export_keeps_open() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        let pair = Pair::open("othersexport", dir.path(), "saved\n");
+        pair.two.editor_buf.set_text("discarded\n");
+        let chrome = winstate::chrome(&pair.window).expect("chrome");
+        let export =
+            statusbar::ExportProgress::arm(&chrome, pair.two.id, &gtk::PrintOperation::new());
+
+        tabs::close_other_tabs(&pair.window, Rc::clone(&pair.one));
+        answer(&pair.window, gtk::ResponseType::Reject);
+        assert!(
+            winstate::tab_by_id(pair.two.id).is_some(),
+            "precondition: the export holds the close back"
+        );
+        assert!(
+            dialog::<gtk::MessageDialog>(&pair.window, winstate::APP_NAME).is_none(),
+            "the question was answered"
+        );
+
+        export.finish();
+        assert!(settle(|| winstate::tab_by_id(pair.two.id).is_none()));
+        assert!(pair.is_in_front(&pair.one));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("two.md")).unwrap(),
+            "saved\n"
+        );
+    });
+}
+
+/// TDD 25.23: closing another document leaves a running PDF export alone. Mutation: a close
+/// that asks only whether the window is exporting cancels the export, and the tab waits.
+#[gtktest::test]
+fn closing_another_tab_leaves_a_running_export_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        let pair = Pair::open("exportgoeson", dir.path(), "saved\n");
+        let chrome = winstate::chrome(&pair.window).expect("chrome");
+        let export =
+            statusbar::ExportProgress::arm(&chrome, pair.one.id, &gtk::PrintOperation::new());
+
+        tabs::close_other_tabs(&pair.window, Rc::clone(&pair.one));
+        assert!(winstate::tab_by_id(pair.two.id).is_none(), "closed at once");
+        assert!(chrome.export_op.borrow().is_some(), "still exporting");
+        assert!(
+            chrome.after_export.borrow().is_empty(),
+            "nothing waits for the export, so nothing cancelled it"
+        );
+
+        tabs::close_specific_tab(&pair.window, Rc::clone(&pair.one));
+        assert_eq!(
+            chrome.after_export.borrow().len(),
+            1,
+            "its own document waits for it to stop"
+        );
+        export.finish();
     });
 }

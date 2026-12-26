@@ -707,7 +707,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
                 },
                 (None, Some((slugs, offset))) => crate::outline::HeadingSite {
                     offset: *offset,
-                    hidden_by: Vec::new(),
+                    hidden_by: Default::default(),
                     slug: Some(slugs.slug.clone()),
                 },
                 // A rendered heading always records itself at its `End` event, so
@@ -716,7 +716,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
                 // a gap.
                 (None, None) => crate::outline::HeadingSite {
                     offset: before,
-                    hidden_by: Vec::new(),
+                    hidden_by: Default::default(),
                     slug: None,
                 },
             });
@@ -4361,7 +4361,7 @@ mod gtk_integration_tests {
         // reader can see — and names the fold that has to be expanded to reach it.
         assert_eq!(sites[1].offset, char_off(&slice, "S") - 2);
         assert_eq!(
-            sites[1].hidden_by.len(),
+            sites[1].hidden_by.to_vec().len(),
             1,
             "the one fold to expand is named"
         );
@@ -4378,6 +4378,27 @@ mod gtk_integration_tests {
         assert!(
             sites.windows(2).all(|w| w[0].offset <= w[1].offset),
             "sites must stay in document order: {sites:?}"
+        );
+    }
+
+    /// Headings under the same folds share one chain, and the chain under a further fold
+    /// adds a link to it: a copy each cost depth times headings, which a small document
+    /// could drive to gigabytes. Mutation: build a chain per heading.
+    #[gtktest::test]
+    fn headings_share_the_folds_that_hide_them() {
+        let md = "<details>\n\n# a\n\n# b\n\n<details>\n\n# c\n\n</details>\n\n</details>\n";
+        let products = build_render_products(md, None, 1.0, false);
+        let chains: Vec<_> = products
+            .maps
+            .heading_sites
+            .iter()
+            .map(|s| s.hidden_by.clone())
+            .collect();
+        assert_eq!(chains.len(), 3);
+        assert!(chains[0].shares_links_with(&chains[1]), "same folds");
+        assert!(
+            chains[2].outer().shares_links_with(&chains[0]),
+            "one further in"
         );
     }
 

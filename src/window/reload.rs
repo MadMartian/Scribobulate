@@ -7,26 +7,36 @@ use super::*;
 /// toast + suppression, and clear the unsaved indicator (TDD 5.3).
 pub(crate) fn reload_from_disk(window: &ApplicationWindow) {
     if let Some(st) = state(window) {
-        reload_tab_from_disk(window, &st);
+        reload_tab_from_disk(window, &st, IfGone::Report);
     }
 }
 
 /// The recovery notice's "Discard recovery" (TDD 22.9): put the active tab back to what it
 /// was before the recovered text went in. That is its file, read again; or, for a document
-/// that never had one, the page its tab was opened on (TDD 22.9a). Either leaves the tab
-/// clean, which is what removes the recovery data.
+/// that never had one, the page its tab was opened on (TDD 22.9a); or, when the file has
+/// been deleted, no tab at all ([`IfGone::CloseTab`], TDD 22.9).
 pub(super) fn discard_recovery(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
     if st.has_path() {
-        reload_tab_from_disk(window, &st);
+        reload_tab_from_disk(window, &st, IfGone::CloseTab);
     } else {
         let before = st.saved_baseline().clone();
         apply_reload_from_disk(window, &st, before);
     }
 }
 
+/// What a reload does when the file it is asked to read no longer exists.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IfGone {
+    /// Say so and leave the tab alone: the text on screen may be the only copy.
+    Report,
+    /// Close the tab: the reader asked for the text on screen to go, and there is no file
+    /// to show in its place.
+    CloseTab,
+}
+
 /// [`reload_from_disk`] for a named tab, which the caller has made the active one.
-fn reload_tab_from_disk(window: &ApplicationWindow, st: &Rc<TabState>) {
+fn reload_tab_from_disk(window: &ApplicationWindow, st: &Rc<TabState>, if_gone: IfGone) {
     let Some(path) = st.path.borrow().clone() else {
         return;
     };
@@ -49,7 +59,7 @@ fn reload_tab_from_disk(window: &ApplicationWindow, st: &Rc<TabState>) {
         // for a reload that is over.
         let yielded = st.doc_epoch.finish_explicit(ticket);
         if let Some(window) = win_weak.upgrade() {
-            land_reload(&window, &st, ticket, read);
+            land_reload(&window, &st, ticket, read, if_gone);
         }
         // A re-read that stood aside was prompted by a change that may postdate this
         // read, so it runs now, against whatever this reload left.
@@ -66,6 +76,7 @@ fn land_reload(
     st: &Rc<TabState>,
     ticket: winstate::DocTicket,
     read: std::io::Result<String>,
+    if_gone: IfGone,
 ) {
     if !st.doc_epoch.is_current(ticket) {
         // Something happened to this document while the read was out — a newer
@@ -89,6 +100,14 @@ fn land_reload(
     // background tab would be worse than doing nothing.)
     let content = match read {
         Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && if_gone == IfGone::CloseTab => {
+            log::info!(
+                "tab {}: its file is gone; closing it with its recovery",
+                st.id
+            );
+            super::tabs::discard_tab(st);
+            return;
+        }
         Err(e) => {
             show_reload_error(window, &e);
             return;
@@ -162,6 +181,9 @@ pub(crate) fn write_loaded_text(window: &ApplicationWindow, st: &Rc<TabState>, c
 /// uninterrupted block, exactly as they were when the read was inline.
 fn apply_reload_from_disk(window: &ApplicationWindow, st: &Rc<TabState>, content: String) {
     st.suppress_conflict.set(false);
+    // The change a recovery or a background re-read left waiting is answered by this
+    // reload; left set, the tab keeps its ⟳ badge with nothing behind it.
+    st.pending_external.set(false);
     st.chrome().conflict_toast.set_visible(false);
     // An explicit reload accepts whatever the file holds — even a blank one (TDD 3.5). It
     // takes the live reload's own route in every mode, which keeps the reader's place and
@@ -480,7 +502,7 @@ pub(super) fn reload_command(window: &ApplicationWindow) {
                     let _no_history = winstate::nav_suppress(w);
                     chrome.tabs.focus_page(&st.content_box);
                 }
-                reload_tab_from_disk(w, &st);
+                reload_tab_from_disk(w, &st, IfGone::Report);
             }
         },
     );

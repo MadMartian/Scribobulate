@@ -856,6 +856,100 @@ fn discarding_a_recovery_reverts_the_tab_and_clears_its_recovery_data() {
     });
 }
 
+/// What is on disk at the launch, for a recovery whose file is gone by the time it is
+/// discarded.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FileAtLaunch {
+    /// There, and deleted while the notice is up.
+    Present,
+    /// Deleted between the crash and the launch.
+    Deleted,
+    /// Never written: the document was opened by a name that did not exist yet.
+    NeverWritten,
+}
+
+/// TDD 22.9 and 22.7, for a file that is gone. "Discard recovery" closes the tab with its
+/// recovery data and asks nothing, and the window stays, on a blank tab if that was its
+/// only one. Before that, a file deleted since the snapshot is told as deleted, never as
+/// "changed on disk" with a Reload that has nothing to read.
+/// Mutations: `IfGone::Report` keeps the tab; dropping `!gone` raises the conflict prompt;
+/// dropping `had_text_on_disk` calls a file that never existed deleted.
+#[gtktest::test]
+fn a_recovery_whose_file_is_gone_says_so_and_discarding_it_closes_the_tab() {
+    use FileAtLaunch::{Deleted, NeverWritten, Present};
+    for (n, (at_launch, only_tab)) in [
+        (Present, false),
+        (Deleted, false),
+        (NeverWritten, false),
+        (Deleted, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
+            let file = dir.path().join("notes.md");
+            let baseline = if at_launch == NeverWritten {
+                ""
+            } else {
+                "on disk"
+            };
+            // What the restore loads: a missing file opens as an empty document.
+            let loaded = if at_launch == Present { "on disk" } else { "" };
+            if at_launch == Present {
+                std::fs::write(&file, loaded).unwrap();
+            }
+            let app = super::super::gtk_integration_tests::test_app(&format!(
+                "com.extollit.scribobulate.it.recgone{n}"
+            ));
+            let win = new_window(&app, "IT", loaded, Some(&file));
+            let tab = winstate::state(&win).expect("a tab");
+            crate::app::attach_file_backing(&win, &tab, file.clone());
+            if !only_tab {
+                create_tab_in_window(&win, "unrelated", None, false, true).expect("a second tab");
+            }
+            let doc_id = DocId::generate();
+            tab.adopt_doc_id(doc_id.clone());
+            seed_swap(
+                dir.path(),
+                &header(doc_id, Some(&file), baseline.as_bytes()),
+                "recovered work",
+            );
+            gtk::glib::MainContext::default().block_on(recover_after_restore(&app));
+            assert_eq!(tab.editor_text(), "recovered work", "precondition");
+
+            let chrome = tab.chrome();
+            assert!(!chrome.conflict_toast.is_visible(), "{at_launch:?}");
+            assert!(!tab.pending_external.get(), "{at_launch:?}");
+            assert_eq!(
+                tab.backing_loss.get(),
+                (at_launch == Deleted).then_some(winstate::BackingLoss::Deleted),
+                "{at_launch:?}"
+            );
+            assert!(chrome.recovery_toast.is_visible(), "{at_launch:?}");
+            if at_launch == Present {
+                std::fs::remove_file(&file).unwrap();
+            }
+
+            super::reload::discard_recovery(&win);
+            assert!(
+                crate::docio::settle(|| winstate::tab_by_id(tab.id).is_none()),
+                "the tab must close ({at_launch:?}, only tab: {only_tab})"
+            );
+
+            let left = winstate::tabs_for_window(&win);
+            assert_eq!(left.len(), 1, "the window stays, with one tab");
+            assert!(!left[0].has_path() && !left[0].needs_close_prompt());
+            assert!(!chrome.recovery_toast.is_visible());
+            assert!(!chrome.backing_loss_toast.is_visible());
+            assert!(!file.exists(), "nothing is written to the reader's file");
+            let swap = crate::swapfile::swap_path(Some(&file), &tab.doc_id()).unwrap();
+            assert!(!swap.exists(), "and no recovery data remains");
+        });
+    }
+}
+
 /// **Derived-view CAM row 8, column B** — saving a recovered tab retires its notice.
 ///
 /// The defect this pins is not cosmetic. The notice's action is "Discard recovery",

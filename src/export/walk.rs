@@ -51,6 +51,9 @@ pub(super) struct Builder<'a> {
     /// same pre-scan the preview renderer consults, so the two sinks agree about
     /// which blocks are real disclosures and which are unclosed markup (rubric
     /// 2.26d). Consumed in document order.
+    /// The most constructs that may be open at once, and whether more have been.
+    limit: usize,
+    too_deep: bool,
     disclosures: Vec<crate::renderer::disclosure::DisclosureSpan>,
     /// The document-order cursor over `disclosures`, the SAME type the preview
     /// renderer holds — so the offset cross-check and its diagnostic reach both walks
@@ -143,6 +146,7 @@ impl<'a> Builder<'a> {
         destinations: Destinations,
         scripts: BlockScripts,
         disclosures: Vec<crate::renderer::disclosure::DisclosureSpan>,
+        limit: usize,
     ) -> Self {
         Self {
             opts,
@@ -163,6 +167,8 @@ impl<'a> Builder<'a> {
             picture_open: false,
             picture_taken: false,
             pending_declared: None,
+            limit,
+            too_deep: false,
             disclosures,
             disclosure_cursor: crate::renderer::disclosure::SpanCursor::default(),
             event_src: 0..0,
@@ -660,6 +666,12 @@ impl<'a> Builder<'a> {
                             summary: String::new(),
                             open: *open,
                         });
+                        // One block can open and close any number of them, so the
+                        // caller's check between events would come after the tree.
+                        if self.open.len() > self.limit {
+                            self.too_deep = true;
+                            return;
+                        }
                     }
                 }
                 // F-SPEC-002: an allowlisted block's literal text reached the preview
@@ -795,9 +807,10 @@ impl<'a> Builder<'a> {
         self.pending_declared = None;
     }
 
-    /// How many constructs are open.
-    pub(super) fn depth(&self) -> usize {
-        self.open.len()
+    /// Whether the document has nested past the limit, after which the model is not
+    /// to be finished.
+    pub(super) fn too_deep(&self) -> bool {
+        self.too_deep || self.open.len() > self.limit
     }
 
     /// Resolve an image `src` through the SAME gate the preview resolves it through,
@@ -949,7 +962,7 @@ fn drop_shadowed_aliases(
 /// Whether `tag` opens a BLOCK — the complement of the inline set, which
 /// `renderer::segments` owns because the same split decides where a tight fence
 /// may span (one definition, two consumers).
-fn is_block_start(tag: &Tag<'_>) -> bool {
+pub(crate) fn is_block_start(tag: &Tag<'_>) -> bool {
     !is_inline_tag(tag)
 }
 

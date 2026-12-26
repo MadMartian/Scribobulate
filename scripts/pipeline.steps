@@ -368,7 +368,9 @@ cmd.windows memory  cargo test --release --features memory-gates --test gtk_suit
 # here (5, 5b, 5c) for integration, memory growth and coverage, because each has its
 # own commands, classes and non-applicable declarations. On Linux this step's leg B is
 # the ONLY run of the GTK suite: step 5 is declared non-applicable there because leg B
-# runs the same suite, instrumented, and refuses on any failure.
+# runs the same cases, instrumented, and refuses on any failure. It runs them once, in the
+# library's test binary; the `gtk_suite` target, which runs them again on the main thread,
+# is left to macOS and Windows, and to scripts/run-integration.sh by hand.
 #
 # Linux-canonical BY DESIGN. See the header's "record the semantic reason" note: the
 # declarations below cite the semantics, never the missing tool.

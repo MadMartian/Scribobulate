@@ -69,6 +69,15 @@ pub(crate) mod pdf;
 pub(crate) mod pdftable;
 pub(crate) mod walk;
 
+/// Why [`doc::build_bounded`]'s refusal stops an export.
+pub(crate) fn too_deep_to_export() -> std::io::Error {
+    std::io::Error::other(format!(
+        "the document is nested too deeply to export (more than {} levels). \
+         Nothing was written.",
+        crate::limits::MAX_NEST_DEPTH
+    ))
+}
+
 /// What the builder needs to know about the document beyond its text: where it sits
 /// (for resolving relative image and link references) and whether its reader has
 /// consented to unsafe images.

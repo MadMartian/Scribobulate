@@ -88,6 +88,9 @@ pub(crate) const POOL_THREADS: usize = 10;
 /// for a second pool, and `io_priority` does not help, because GLib sorts its queue by
 /// a flag set only for tasks queued from inside a pool thread. So headroom is the only
 /// lever, and a late snapshot is unsaved work left unprotected for exactly that long.
+///
+/// Headroom kept from the gated consumers, not a cap on snapshot work: nothing counts the
+/// writer's own reads ([`super::pool::read_snapshot_head`]).
 pub(crate) const RESERVED_FOR_SNAPSHOT: usize = 3;
 
 /// The application's worst case: every gate simultaneously full.
