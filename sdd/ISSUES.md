@@ -662,7 +662,7 @@ run since 50603901797):
 - run 51883953186 (`chore/bump-1.3.4`): pass (all three jobs green)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
-threads load SVG icons before the first widget exists. That is another fault (seen in a test of ours,
+threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
 now fixed there); the thread stacks tell them apart.
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux

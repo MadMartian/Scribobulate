@@ -423,7 +423,7 @@ impl CodePreviewView {
             //
             // The empty space above the page's first row goes with that row: it is part of
             // the band of a heading there. GTK moves the target up by `within_margin`, and
-            // still glides, which a write of the position does not.
+            // still glides, which a write of the position does not (GTK4Rs/AP-430).
             let above = view.space_above_page(&view.buffer().iter_at_mark(mark));
             let height = f64::from(view.visible_rect().height()).max(1.0);
             // GTK rounds the share of the height down to a pixel, and takes less than half.

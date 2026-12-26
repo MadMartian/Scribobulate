@@ -2,7 +2,7 @@
 //! document while a window that is not GTK's (a save, open or folder panel) has the
 //! keyboard, and gives the standard editing keys to that window's text field.
 //!
-//! ## What the platform does, and why it is a problem here
+//! ## What the platform does, and why it is a problem here (GTK4Rs/AP-431)
 //!
 //! A key pressed in a native panel never becomes a GTK event: GDK leaves an event for a
 //! foreign `NSWindow` alone (`_gdk_macos_display_translate`, `gdkmacosdisplay-translate.c`
