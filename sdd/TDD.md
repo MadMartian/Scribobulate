@@ -1420,11 +1420,11 @@
 - **When** the text is laid out anew, by any change 7.15a names or a change of view that leaves the editor shown, and the user types at once
 - **Then** the editor scrolls so that the caret is in view, as it does when they type later, without another key being needed
 - **And** if the user scrolls away after typing, the editor stays where they scrolled it
-- **And** Page Down and Page Up in a layout at rest move the page by a whole page, wherever on it the caret is, and so does the first press after Ctrl+Home or Ctrl+End
+- **And** Page Down and Page Up in a layout at rest move the page by a whole page, wherever on it the caret is, and so does the first press after Ctrl+Home or Ctrl+End: the page is not taken back to the end the first key went to
 
 ### 7.15d A page at its top keeps the space above its first line
 - **Given** a document in Preview or Side by Side, with its page at the very top or so little scrolled that part of the empty space above the first line still shows
-- **When** the text is laid out anew by any change 7.15a names, the document reloads, or the user changes between Preview and Side by Side
+- **When** the text is laid out anew by any change 7.15a names, the document reloads, or the user changes between Preview and Side by Side, in the tab in front or in one behind it
 - **Then** the page stands where it stood: that space is neither scrolled away nor brought back, and only grows and shrinks with the zoom
 - **And** in Side by Side, scrolling the editor back to its very top brings the page to its very top
 
@@ -2623,6 +2623,7 @@
 - **Given** the outline is shown in preview or split mode
 - **When** the user activates an outline entry
 - **Then** the preview scrolls so that heading is at the top of the view
+- **And** for a heading on the page's first line the page goes to its very top, so that the space above it, part of its band, shows; the same for a link to it, Back to it, and a match in its first row
 - **And given** pure-edit mode
 - **When** the user activates an entry
 - **Then** the editor caret moves to that heading in the source

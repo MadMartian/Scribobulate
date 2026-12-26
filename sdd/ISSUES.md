@@ -68,11 +68,10 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [P](#p-page-down-pressed-right-after-ctrlhome-sometimes-does-not-move-the-page) | Linux | Production | Page Down pressed about 60 ms after Ctrl+Home leaves the page at the top, about 1 time in 10 | Low |
+| [P](#p-page-down-pressed-right-after-ctrlhome-and-a-zoom-can-fall-short) | Linux | Production | Page Down pressed right after Ctrl+Home, within about half a second of a zoom in a large document, can leave the page at the top | Low |
+| [D](#d-clicking-the-section-the-outline-already-marks-does-nothing) | Any | Production | Clicking the outline row that is already marked does nothing, also after the page was scrolled elsewhere within that section | Low |
 | [Q](#q-on-macos-the-first-reload-after-scrolling-moves-the-preview-by-half-a-point) | Mac | Production | In Preview, the first reload after a scroll moves the page down by one device pixel (half a point); later reloads do not | Low |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
-| [S](#s-a-background-tab-scrolled-a-few-pixels-goes-to-the-top-on-a-theme-change) | Linux | Production | A tab in the background whose preview is a few pixels down goes to the very top when the theme changes | Low |
-| [T](#t-clicking-the-first-heading-in-the-outline-cuts-the-top-of-its-band) | Linux | Production | Clicking the document's first heading in the outline puts its text flush with the top edge and cuts its band by 16 px | Low |
 
 ## Monitored issues
 
@@ -1136,16 +1135,32 @@ whether only the test's 2 000 rapid lookups can do this.
 **Next step**: loop the test on macOS for a crash report with both threads' stacks. If it shows
 K's mechanism, K's fix is falsified and this entry merges into K.
 
-## P. Page Down pressed right after Ctrl+Home sometimes does not move the page
+## P. Page Down pressed right after Ctrl+Home and a zoom can fall short
 
 **Severity**: Low (a second press moves the page).
 
-**Symptom** (Linux, Preview, 2026-12-25): with Page Down about 60 ms after Ctrl+Home, the page stayed
-at the top in 1 of 10 runs on GTK 4.22.5 before the page-key fix of 1.3.3, and in 1 of 10 on 4.6.9
-after it. It did not recur in 14 more runs on 4.6.9. At a normal pace it is 0 of 10 since that fix.
-Windows and macOS have not been checked.
+**Symptom** (Linux, Preview, GTK 4.6.9, 2026-12-25): in a 600 KB document, within about half a second
+of a zoom, Ctrl+Home and then Page Down some 60 ms later left the page at the top in 0 of 10, 7 of 10,
+5 of 10 and 1 of 6 runs. Sometimes it stops about 100 px from where it started. With the page at rest
+the same keys are fixed in 1.3.4. Windows and macOS have not been checked.
 
-**Cause**: unknown. The key arrives while the view is still travelling to the top.
+**Cause** (from a trace): both keys arrive before GTK has measured the page again. It knows only part
+of the height then (1303 px in the traced failure) and clamps the scroll to it.
+
+**Not checked**: turning the wheel straight after Ctrl+Home, which may have the same weakness.
+
+## D. Clicking the section the outline already marks does nothing
+
+**Severity**: Low (clicking another section and back gets there).
+
+**Symptom** (Linux, Side by Side, 2026-12-25; 1.3.3 does the same): the outline marks the section the
+caret is in. After the panes are scrolled elsewhere, a click on that row does not go to its heading.
+
+**Cause** (read in the code): the outline navigates when its selection changes, and a click on the
+selected row changes nothing. `make_outline_activate` in `src/window/outline_nav.rs`.
+
+**Why it waits**: navigating on activation instead changes what the mouse and the arrow keys do in
+the list, in every mode, and needs a decision on that first.
 
 ## Q. On macOS the first reload after scrolling moves the preview by half a point
 
@@ -1174,23 +1189,3 @@ Linux has not been checked.
 
 **Cause**: unproven. On macOS, stopping the process for 0.8 s with no reload costs more, so it looks
 like wheel input lost while the app is busy (inference).
-
-## S. A background tab scrolled a few pixels goes to the top on a theme change
-
-**Severity**: Low (a few pixels).
-
-**Symptom** (Linux, 2026-12-25): a background tab whose page is a few px down, not at the very top, goes
-to the very top on a theme change. The tab in front keeps its place. After several fast zooms it
-landed flush in 1 run of 4 at 7 px. Windows and macOS have not been checked.
-
-**Where to look**: `src/preview/scroll.rs` (`FirstLine`), which tells a page at the very top from one
-whose first line is flush.
-
-## T. Clicking the first heading in the outline cuts the top of its band
-
-**Severity**: Low (cosmetic; scrolling up shows the band whole).
-
-**Symptom** (Linux, 2026-12-25): clicking the first heading in the outline puts the heading's text flush
-with the pane's edge, so the 16 px above it, part of the heading's band, are cut off. Older than
-1.3.3's fix for the same cut on theme, zoom and view changes, which does not cover this route.
-Back was not checked, nor Windows and macOS.

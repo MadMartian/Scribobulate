@@ -103,13 +103,16 @@ pub(super) fn queue_scroll_sync(window: &ApplicationWindow) {
     if st.scroll.tick.borrow().is_some() {
         return; // already scheduled for the next frame
     }
+    let queued_for = st.id;
     let id = window.add_tick_callback(glib::clone!(
         #[weak(rename_to = window)]
         window,
         #[upgrade_or]
         glib::ControlFlow::Break,
         move |_w, _clock| {
-            if let Some(st) = state(&window) {
+            // The tab it was queued for: another can be in front by now, and the mark left
+            // on the first would refuse every later sync there.
+            if let Some(st) = winstate::tab_by_id(queued_for) {
                 st.scroll.tick.replace(None);
             }
             project_scroll(&window);

@@ -73,11 +73,6 @@ fn behind(o: &Open, change: impl FnOnce()) -> f64 {
     show(&o.other);
     settle_panes(&o.other);
     change();
-    // Not between a sync being queued for the tab in front and its frame, which clears the
-    // queue of whichever tab is in front by then.
-    until(Clock::Frame, "the queued sync", || {
-        o.other.scroll.tick.borrow().is_none()
-    });
     show(&o.st);
     until(Clock::Frame, "the preview to be rebuilt", || {
         !o.st.needs_render.get() && o.st.split.preview_scroller().is_some()
@@ -203,4 +198,19 @@ fn going_to_the_first_line_shows_the_space_above_it() {
         );
         o.window.close();
     }
+}
+
+/// TDD 7.5: a tab left between a sync being queued for it and the next frame is not left
+/// marked as having one queued, which would keep its panes from following each other for
+/// good. Mutation: clearing the mark on the tab in front at the frame leaves it set.
+#[gtktest::test]
+fn a_tab_left_before_its_queued_sync_runs_can_queue_another() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("syncqueue", "split");
+    crate::window::scrollsync::queue_scroll_sync(&o.window);
+    assert!(o.st.scroll.tick.borrow().is_some(), "precondition: queued");
+    show(&o.other);
+    until(Clock::Frame, "the queued sync to be over", || {
+        o.st.scroll.tick.borrow().is_none()
+    });
 }
