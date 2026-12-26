@@ -705,10 +705,12 @@ fn the_scrollbar_or_a_page_key_ends_the_hold_on_a_new_layout() {
                 let (step, count) = (gtk::MovementStep::Pages, 1i32);
                 view.emit_by_name::<()>("move-cursor", &[&step, &count, &false]);
             }
-            assert!(
-                st.scroll.held.get().is_none(),
-                "{pane:?}, by the bar {by_bar}: the reader has the pane"
-            );
+            let what = format!("{pane:?}, by the bar {by_bar}");
+            assert!(st.scroll.input_since_hold.get(), "{what}: taken as input");
+            // Not always at once: on the pipeline's newer GTKs the pane moves only later.
+            until(Clock::Frame, "the reader to have the pane", || {
+                st.scroll.held.get().is_none()
+            });
             settle_panes(&st);
         }
     }
