@@ -191,13 +191,37 @@ fn going_to_the_first_line_shows_the_space_above_it() {
         let view = sw.child().and_downcast::<gtk::TextView>().expect("a view");
         let edge = view.visible_rect().y();
         let (line, y) = view.line_at_y(edge);
+        let mut end = line;
+        end.forward_to_line_end();
+        let text = view.buffer().slice(&line, &end, false);
         assert!(
-            line.line() > 0 && y == edge,
-            "{mode}: line {} at {y}, edge {edge}",
-            line.line()
+            text == "Part 5" && y == edge,
+            "{mode}: {text:?} at {y}, edge {edge}"
         );
         o.window.close();
     }
+}
+
+/// A theme with space above its first heading puts that row further down the page than the
+/// margin alone, and going there still shows all of it.
+#[gtktest::test]
+fn going_to_a_first_heading_with_space_above_it_shows_all_of_that_space() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let mut themes = crate::theme::themes();
+    themes.merge_over_for_test("[themes.spaced]\nheading_space_above_h1 = 40\n");
+    let _theme = crate::theme::activate_for_test(themes.resolve("spaced"));
+    let o = open("spaced", "preview");
+    let view = o.st.split.preview_scroller().and_then(|sw| sw.child());
+    let view = view.and_downcast::<gtk::TextView>().expect("a view");
+    let row = view.iter_location(&view.buffer().start_iter()).y();
+    assert!(row >= 40, "precondition: the theme's space is there, {row}");
+    for from in [page(&o.st).upper() / 2.0, 0.0, 40.0] {
+        scroll_to(&o.st, from.round());
+        super::panescroll::preview_to_heading(&o.st, 0);
+        settle_panes(&o.st);
+        assert_eq!(page(&o.st).value(), 0.0, "from {from}");
+    }
+    o.window.close();
 }
 
 /// TDD 7.5: a tab left between a sync being queued for it and the next frame is not left

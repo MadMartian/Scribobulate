@@ -836,17 +836,27 @@ impl Drop for ProgressInner {
     }
 }
 
-/// Whether the PDF export running in `window`, if any, draws the document of a tab there
-/// that is not `tab`: closing `tab` then takes nothing from it, and the window stays.
-pub(crate) fn export_draws_another_tab(window: &ApplicationWindow, tab: TabId) -> bool {
-    let drawn = crate::winstate::chrome(window)
-        .and_then(|chrome| chrome.export_op.borrow().as_ref().map(|(drawn, _)| *drawn));
-    drawn.is_some_and(|drawn| {
-        drawn != tab
-            && crate::winstate::tabs_for_window(window)
-                .iter()
-                .any(|open| open.id == drawn)
-    })
+/// The window whose running PDF export draws the document of `tab`, looked for in every
+/// window of `window`'s application: a tab moved since the export began is still the one
+/// it draws, and the tabs it left behind are not.
+pub(crate) fn window_exporting(
+    window: &ApplicationWindow,
+    tab: TabId,
+) -> Option<ApplicationWindow> {
+    window
+        .application()?
+        .windows()
+        .into_iter()
+        .filter_map(|w| w.downcast::<ApplicationWindow>().ok())
+        .find(|w| {
+            crate::winstate::chrome(w).is_some_and(|chrome| {
+                chrome
+                    .export_op
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(drawn, _)| *drawn == tab)
+            })
+        })
 }
 
 /// If a PDF export is running in `window`, cancel it and run `then` once it has
@@ -854,7 +864,7 @@ pub(crate) fn export_draws_another_tab(window: &ApplicationWindow, tab: TabId) -
 ///
 /// A window or tab closed while `run(Export)` is iterating the main loop would be
 /// destroyed beneath the operation drawing into it (Deferred-operation CAM row 8). A close
-/// of another tab asks [`export_draws_another_tab`] first.
+/// of a tab asks [`window_exporting`] which window, if any, to ask this of.
 pub(crate) fn defer_until_export_stops(
     window: &ApplicationWindow,
     then: impl FnOnce() + 'static,

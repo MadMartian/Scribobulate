@@ -26,7 +26,7 @@
 | 22 | Crash recovery (swap files) | 22.1 – 22.20 |
 | 23 | Back / Forward navigation history | 23.1 – 23.16 |
 | 24 | Renaming an open document | 24.1 – 24.14 |
-| 25 | Exporting a document | 25.1 – 25.28 |
+| 25 | Exporting a document | 25.1 – 25.29 |
 | 26 | Self-contained macOS bundle | 26.1 – 26.11 |
 | 27 | Animated images | 27.1 – 27.9 |
 | 28 | Keymaps | 28.1 – 28.6 |
@@ -887,6 +887,7 @@
 - **Then** a floating prompt appears naming which loss happened and offering **Save** and **Dismiss**, alongside the persistent status line that states the condition — two surfaces with different jobs, the line naming the condition for as long as it holds and the prompt carrying the control
 - **And** its Save is the same `win.save` command every other surface uses, so it is enabled exactly when Save is (which, over a lost file, is true even with a clean buffer — 9.13)
 - **And** **Dismiss retires the prompt and nothing else**: the ⚠ badge, the close prompt and the crash-recovery snapshot all stay, because the buffer is still the only copy
+- **And** the loss prompt takes precedence over the recovery notice (22.8), which shares the same corner and returns once the prompt is dismissed or the loss is retired
 - **And** the dismissal retires when the loss does, so a *later* loss raises a fresh prompt rather than being swallowed by an answer given about an earlier one
 - **And** where a document is both lost and in conflict (3.6), the conflict prompt takes precedence while it is shown and the loss prompt returns once it is answered — they share one corner, and the conflict prompt asks the question whose wrong answer discards content
 - **And** the prompt is derived from the recorded loss alone, so a loss that was never concluded (3.4, 3.5) raises no prompt any more than it raises the status line
@@ -915,6 +916,7 @@
 - **Then** the source text is syntax-highlighted as Markdown
 - **And** a link or image is highlighted as exactly itself: text before it on the same line — a task checkbox and its caption, or another bracketed word — is never highlighted as part of the link's text or the image's description
 - **And** underscores inside a word, as in `my_long_name`, are plain text and never highlighted as emphasis, so a long paragraph of such names opens about as fast as the same paragraph without underscores
+- **And** emphasis is highlighted however long it is on its line, and a long line of delimiters that nothing closes does not add a search of the rest of the line for each one
 
 ### 4.3 Saving to disk
 - **Given** unsaved edits in the editor
@@ -1320,6 +1322,11 @@
 - **Then** they stay where they scrolled to, and the next mode switch keeps that place
 - **And** at the very end of a document the two still agree on the text at the top, so one pane may reach its end while the other stops short of its own: what shows last can be taller in one than in the other
 
+### 7.5g A scroll made just before leaving a tab reaches both panes
+- **Given** Side by Side, in one of several tabs
+- **When** the reader scrolls either pane and goes to another tab at once
+- **Then** on return both panes show the place the reader scrolled to
+
 ### 7.6 A tab dragged into another window moves there
 - **Given** two Scribobulate windows are open
 - **When** the user drags a tab from one window's tab strip and drops it onto the other window's tab strip
@@ -1428,6 +1435,11 @@
 - **When** the text is laid out anew by any change 7.15a names, the document reloads, or the user changes between Preview and Side by Side, in the tab in front or in one behind it
 - **Then** the page stands where it stood: that space is neither scrolled away nor brought back, and only grows and shrinks with the zoom
 - **And** in Side by Side, scrolling the editor back to its very top brings the page to its very top
+
+### 7.15f A key that pages straight after a new layout goes on from the reader's place
+- **Given** a long document in Preview or Side by Side, its preview focused, scrolled to some place
+- **When** the text is laid out anew by a zoom or a resize, and the reader presses Page Down, Page Up or a line key while the page is still being measured
+- **Then** the preview moves as far from the place it showed as the same key moves it once the page is measured, within a line
 
 ### 7.16 Dragging a tab onto the desktop opens a new window (macOS)
 - **Given** a macOS desktop
@@ -1602,6 +1614,7 @@
 - **And given** the running instance is frozen
 - **When** a file is opened with a second launch
 - **Then** the file opens in a process of its own once the running instance has not answered for about 25 seconds, and that process neither restores nor saves over the windows of the frozen instance, which works as before if it runs again and does not open the file a second time
+- **And** at whatever point it froze, that wait is one, not one for each step of the handoff; and a running instance that later launches cannot reach at all keeps its saved windows in the same way
 - **And** an instance that is only shutting down is never taken for a frozen one: a launch made meanwhile takes its place: without a file it brings the saved windows back, with one it opens that file, once; no launch is reported as handed over unless the running instance took it
 - *(This rubric exists because a hand-rolled rendezvous can strand state in a way GIO's D-Bus registration cannot: a bus name vanishes with its process, whereas a lock file and socket outlive theirs. It is numbered 8.7 rather than 8.6 because `tests/MANUAL-TEST.md` already uses 8.6 for the per-window memory-reclamation gate.)*
 
@@ -1825,6 +1838,11 @@
 - **And given** the preview-only view, and the edit being undone or redone lies outside the preview's viewport
 - **When** the user invokes Undo or Redo, from any surface
 - **Then** the preview scrolls to the reverted or re-applied text, so the user sees what changed; a change already on screen does not move the view
+
+### 9.16a Undo and Redo in Preview show the change, however soon
+- **Given** a long document with an edit far from its top
+- **When** the reader switches to Preview and invokes Undo or Redo at once, before the preview has appeared
+- **Then** the preview opens showing the change
 
 ### 9.18 Help > About opens the About dialog
 - **Given** a document window
@@ -2153,7 +2171,8 @@
 - **Given** a document with an edit and a selection on macOS, and a save, open or export panel on screen
 - **When** the user presses an editing shortcut while the panel has the keyboard, also after a sheet of the panel's own was dismissed
 - **Then** the document's text and undo history do not change
-- **And** ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V and ⌘A act on the panel's text field, and every other command of the application does nothing, except Quit and Hide
+- **And** ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V and ⌘A act on the panel's text field, and every other command of the application does nothing, except Quit, whatever shortcut the keymap gives it, and Hide
+- **And** after such a sheet closes the panel has the keyboard: typing goes into its name field, and Escape closes it
 - **And** once the panel closes, the shortcuts are the document's again
 
 ### 10.1 An inline command wraps the selection
@@ -2641,6 +2660,7 @@
 - **Given** the outline has focus or is clicked
 - **When** the user single-clicks an entry, or moves the selection with the arrow keys
 - **Then** navigation happens immediately (no double-click required)
+- **And** a single click on the entry the outline already marks navigates to it again, so the reader can get back to a section after scrolling away from it; a click on its disclosure chevron only folds it (12.6)
 
 ### 12.6 Subtrees collapse and expand via a visible chevron
 - **Given** an outline entry that has nested sub-headings
@@ -4658,11 +4678,13 @@ buffer holds the only copy.
 - **And** a Save made before the user has reloaded asks before overwriting the file, as 5.2 does — the recovered work was made against the file as it was before the crash, so the newer file is never overwritten unasked
 - **And** a recovered tab that is not the one in front is marked as changed on disk and shows the prompt when the user reaches it, as any background change does (15.13)
 - **And** a file deleted since the crash is reported as deleted (3.4), never as changed, and no reload of it is offered
+- **And** that holds for a file that was empty, while a document opened by a name that never had a file is not reported as deleted
 
 ### 22.8 Recovery is visible, and an empty recovery is silent
 - **Given** an unclean exit that left recoverable documents
 - **When** the application restarts
 - **Then** each recovered tab shows a dismissible notice naming when the recovered changes were captured, and the window's status bar reports how many of its documents were recovered
+- **And** a recovered document whose file was deleted shows one notice at a time: the deletion prompt first (3.7), then the recovery notice once that is dismissed
 - **And** a recovered tab that is not in front shows its unsaved marker in the tab strip at once, not only when it is selected
 - **And** a window that recovered nothing shows neither — never "Recovered 0 documents"
 
@@ -4981,6 +5003,7 @@ up doing.
 - **And** a construct that renders through more than one widget shape in the preview (a table cell is a link button when its whole content is a link and a label otherwise) exports the same either way — the shapes are indistinguishable to a reader, so they must be indistinguishable in the artefact
 - **And** a **list item's content stays one paragraph**: an item holding several inline runs — text, inline code, a link, a soft break — is one block, not one block per run. A *tight* item's content reaches the exporter as bare inline events with no paragraph around it, unlike a loose item's, so the two arrive differently and must leave identically. **The fixture must give an item two or more inline runs**: with a single run the broken and correct paths produce the same output, which is why this went unnoticed until a real document was exported
 - **And** a list **mixing** task items with plain ones exports **every plain item's marker** — a bullet or number, exactly as the preview draws it in the gutter. Deciding "does this LIST contain a task" and "does this ITEM need its own marker suppressed" are different questions; answering the second with the first strips the marker from every item once any one of them is a task, and that failure has **no on-screen symptom** — the preview is unaffected because it draws markers per item — so only comparing an exported file against the preview catches it
+- **And** a section that begins a task item keeps its body inside it, whatever its summary holds: emphasis or a link that opens in the summary and closes after it leaves its words, and ends nothing around it
 
 ### 25.3c All of a list item begins at one edge
 - **Given** a bulleted, numbered or task item, at any depth and in a quote, whose text wraps to a second line and which holds more than its first line: another paragraph, a code block, a quote or a list of its own
@@ -5155,7 +5178,8 @@ up doing.
 - **Then** an indicator appears in the **status bar** — not a dialog — reading "Exporting page P of N…" with a progress bar in the message area, driven by pages completed and triggered by **elapsed time**, never by a page count
 - **And** the window stays responsive enough to repaint the indicator
 - **And** while it runs Export is unavailable, and closing the exported document's tab or the window cancels the export first, which stops after the current page and leaves the destination as 25.21 requires
-- **And** closing any other tab closes it at once, and the export goes on to the end
+- **And** closing any other tab closes it at once, and the export goes on to the end, also after the exported document has moved to another window, where closing it still cancels the export
+- **And** a close that waited for the export is made on the tab wherever it is by then, and a window it leaves with no tab closes
 
 > **There is deliberately no way for the reader to cancel an export directly.** A status-bar
 > Cancel button was built, tested on all three platforms and then withdrawn: flat and
@@ -5177,6 +5201,7 @@ up doing.
 - **When** the document is exported to PDF
 - **Then** every word of it is in the file, once and in order, wrapped to the page's width and carried over as many pages as it needs, with nothing to show where it was divided for measuring
 - **And** if a line still cannot be fitted to the page, the export fails with a message saying so and leaves the destination as it was, rather than delivering a file with text missing
+- **And** that message is given for no other failure: an export that fails for another reason says so, in GTK's own words where GTK gave any
 
 ### 25.28 A document nested too deeply is refused by name
 - **Given** a document whose quotes, lists or disclosures nest far past anything a person would write
@@ -5188,6 +5213,11 @@ up doing.
 - **Given** a document with suggested edits
 - **When** it is exported to HTML or PDF
 - **Then** each reads as it does on the page: in the theme's addition and deletion colours, the removed text struck through, with its note beside it as any annotation's
+
+### 25.29 A right-to-left line stands where the preview puts it
+- **Given** a paragraph, heading or code block whose line reads from the right, including a line with no direction of its own that takes it from the lines before
+- **When** the document is exported to PDF
+- **Then** the line stands at the right of its column, as in the preview, and a marker at the end of a heading stands after its words, which is to their left
 
 ## 26. Self-contained macOS bundle
 

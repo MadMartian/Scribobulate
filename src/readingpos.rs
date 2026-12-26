@@ -585,10 +585,6 @@ mod tests {
         );
     }
 
-    /// The case the line-start test exists for: a mid-line position on a line that holds a
-    /// LATER waypoint. The line lookup would jump forward to that waypoint; the held
-    /// position must keep the one at or before it. The fixture above has no waypoint
-    /// after its mid-line byte, so there both lookups agree and cannot tell them apart.
     #[test]
     fn a_source_line_and_its_start_name_each_other() {
         let text = "one\n\nthrée\nfour";
@@ -609,6 +605,10 @@ mod tests {
         );
     }
 
+    /// The case the line-start test exists for: a mid-line position on a line that holds a
+    /// LATER waypoint. The line lookup would jump forward to that waypoint; the held
+    /// position must keep the one at or before it. The fixture above has no waypoint
+    /// after its mid-line byte, so there both lookups agree and cannot tell them apart.
     #[test]
     fn a_mid_line_position_does_not_jump_to_a_later_waypoint_on_its_line() {
         let original = "alpha beta gamma\n";

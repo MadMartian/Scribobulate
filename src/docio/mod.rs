@@ -101,6 +101,8 @@ pub(crate) struct LoadedDoc {
     pub(crate) title: String,
     pub(crate) source: String,
     pub(crate) backing: Option<PathBuf>,
+    /// `backing` names no file yet: the document was opened as a new one.
+    pub(crate) never_on_disk: bool,
 }
 
 /// What the filesystem said about a document path — the whole result of the
@@ -378,6 +380,7 @@ fn describe(path: &Path, title: String, read: DocRead) -> LoadedDoc {
                 // never saw this content, so a later save must not be able to
                 // overwrite it with the refusal notice (C3).
                 backing: None,
+                never_on_disk: false,
             }
         }
         DocRead::Loaded(content) => {
@@ -388,6 +391,7 @@ fn describe(path: &Path, title: String, read: DocRead) -> LoadedDoc {
                 title,
                 source: content,
                 backing: Some(path.to_path_buf()),
+                never_on_disk: false,
             }
         }
         DocRead::Missing => {
@@ -396,6 +400,7 @@ fn describe(path: &Path, title: String, read: DocRead) -> LoadedDoc {
                 title,
                 source: String::new(),
                 backing: Some(path.to_path_buf()),
+                never_on_disk: true,
             }
         }
         DocRead::Failed(e) => {
@@ -405,6 +410,7 @@ fn describe(path: &Path, title: String, read: DocRead) -> LoadedDoc {
                 title,
                 source: read_error_doc(path, &e),
                 backing: None,
+                never_on_disk: false,
             }
         }
     }
@@ -438,6 +444,7 @@ pub(crate) async fn read_document(path: Option<&Path>) -> LoadedDoc {
             title: "Scribobulate".to_string(),
             source: crate::app::WELCOME.to_string(),
             backing: None,
+            never_on_disk: false,
         };
     };
     let title = title_for(p);
@@ -725,6 +732,35 @@ mod tests {
         let bound = crate::swapfile::HEADER_PEEK_BYTES;
         std::fs::write(dir.path().join("long.swap"), vec![b'x'; bound + 1]).unwrap();
         assert_eq!(read("long.swap").map(|head| head.len()), Some(bound));
+    }
+
+    /// A Discard can land while the snapshot writer is reading the head, and has to remove
+    /// the file. Only Windows can refuse that: a handle opened without delete sharing
+    /// makes the removal fail with error 32 (GEP-62).
+    #[test]
+    fn a_snapshot_can_be_removed_while_its_head_is_being_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("held.swap");
+        std::fs::write(&path, b"header").unwrap();
+        let (is_open, resume) = pool::hold_snapshot_head(&path);
+        let remover = std::thread::spawn({
+            let path = path.clone();
+            move || {
+                is_open
+                    .recv_timeout(std::time::Duration::from_secs(30))
+                    .expect("the read never held the file open");
+                let removed = std::fs::remove_file(path);
+                let _ = resume.send(());
+                removed
+            }
+        });
+        let head = drive(read_snapshot_head(path.clone()));
+        remover
+            .join()
+            .expect("the remover")
+            .expect("removed while the head was being read");
+        assert_eq!(head.as_deref(), Some(&b"header"[..]));
+        assert!(!path.exists());
     }
 
     /// A document stranded by a crash mid-rename comes back through the module's own

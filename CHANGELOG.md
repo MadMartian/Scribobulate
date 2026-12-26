@@ -35,6 +35,16 @@ you close another tab.
 - **Page Down straight after Ctrl+Home**, or Page Up after Ctrl+End, is no longer undone.
 - **Switching tabs quickly in Side by Side** no longer stops the editor and the preview of the
   tab you left from following each other.
+- **Clicking the section the outline already marks** goes to it again.
+- **Page Down or an arrow key just after resizing or zooming** moves as far as it should, and
+  Undo pressed just after switching to Preview shows the change.
+- **A scroll made just before switching tabs** reaches the other pane in Side by Side.
+- **PDF export**: right-to-left text sits at the right, moving or closing tabs during an export
+  no longer cancels it or leaves an empty window, and a failed export says why.
+- **A recovered document whose file is gone** shows one notice at a time, and the deletion of an
+  empty file is reported too.
+- **Very long bold or italic passages** are coloured in the editor, and markup running out of a
+  section's title no longer cuts the section short on export.
 - **A small document made to exhaust memory**, with thousands of collapsible sections inside
   one another, now opens in a normal amount of it.
 - **HTML and PDF export of a document nested more than 64 levels deep** is refused with a
@@ -45,6 +55,10 @@ you close another tab.
 
 ### macOS
 
+- **After closing Go to Folder or the "Replace?" question** in a save or open panel, the panel
+  takes typing again.
+- **Launching while another copy is frozen or out of reach** leaves that copy's saved session
+  alone, and no longer waits without end.
 - **Shortcuts in a save, open or export panel** act on the name you are typing. Cmd+Z there
   used to undo the last edit in your document, and Cmd+X and Cmd+V did nothing.
 - **The first reload after scrolling with a trackpad** no longer moves the page by half a point.

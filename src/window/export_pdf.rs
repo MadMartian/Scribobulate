@@ -168,22 +168,17 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
                 super::export::report(&chrome, Some(window), &path, Err(e));
             }
         },
-        Outcome::Discard { report_error } => {
+        Outcome::Discard { failure } => {
             // The temp goes with the guard; the destination is byte-identical to what
             // it was, because GTK never had it (TDD 25.21).
             publish.abandon();
-            if report_error {
-                let why = if holds_all_text {
-                    "the export did not complete"
-                } else {
-                    "a line of the document is too long to fit on a page"
-                };
-                log::warn!("export to {} abandoned: {why}", path.display());
+            if let Some(failure) = failure {
+                log::warn!("export to {} abandoned: {failure}", path.display());
                 super::export::report(
                     &chrome,
                     Some(window),
                     &path,
-                    Err(std::io::Error::other(why)),
+                    Err(std::io::Error::other(failure.to_string())),
                 );
             } else {
                 log::info!("export to {} cancelled", path.display());
@@ -317,7 +312,9 @@ mod export_destination_tests {
         );
         assert_eq!(
             finish(result, drawn.count(), expected, true),
-            Outcome::Discard { report_error: true },
+            Outcome::Discard {
+                failure: Some(crate::export::pdf::Failure::Incomplete)
+            },
             "a run that drew no pages must never promote over the reader's file"
         );
     }
@@ -348,13 +345,7 @@ mod export_destination_tests {
             "the fixture must be taller than one page, got {pages}"
         );
 
-        let out = std::process::Command::new(pdftotext)
-            .args(["-enc", "UTF-8", "-raw"])
-            .arg(&path)
-            .arg("-")
-            .output()
-            .expect("run pdftotext");
-        let text = String::from_utf8_lossy(&out.stdout);
+        let text = text_layer(pdftotext, &path);
         let found: std::collections::HashSet<&str> = text.split_whitespace().collect();
         let missing: Vec<&String> = words
             .iter()
@@ -412,13 +403,7 @@ mod export_destination_tests {
         let path = dir.path().join("cells.pdf");
         export_markdown(&md, &path);
 
-        let out = std::process::Command::new(pdftotext)
-            .args(["-enc", "UTF-8", "-raw"])
-            .arg(&path)
-            .arg("-")
-            .output()
-            .expect("run pdftotext");
-        let text = String::from_utf8_lossy(&out.stdout);
+        let text = text_layer(pdftotext, &path);
         let want = CELL.replace(" | ", " ");
         assert!(
             text_lines(&text).any(|l| l == want),
@@ -476,13 +461,7 @@ mod export_destination_tests {
             println!("SKIPPED [TDD 25.3d]: no `pdftotext` on this host to read the text layer");
             return;
         };
-        let out = std::process::Command::new(pdftotext)
-            .args(["-enc", "UTF-8", "-raw"])
-            .arg(&path)
-            .arg("-")
-            .output()
-            .expect("run pdftotext");
-        let text = String::from_utf8_lossy(&out.stdout);
+        let text = text_layer(pdftotext, &path);
         let got: Vec<&str> = text_lines(&text)
             .filter(|line| !line.contains("More"))
             .collect();
@@ -526,12 +505,7 @@ mod export_destination_tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("hangul.pdf");
         let paged = export_markdown_paged(&md, &path);
-        let runs: Vec<(String, String, usize)> = paged
-            .laid()
-            .lines
-            .iter()
-            .flat_map(|line| line.runs_for_test())
-            .collect();
+        let runs = drawn_runs(&paged);
 
         let tofu: Vec<&(String, String, usize)> =
             runs.iter().filter(|(_, _, boxes)| *boxes > 0).collect();
@@ -568,13 +542,7 @@ mod export_destination_tests {
             println!("SKIPPED [TDD 25.18]: no `pdftotext` on this host to read the text layer");
             return;
         };
-        let out = std::process::Command::new(pdftotext)
-            .args(["-enc", "UTF-8", "-raw"])
-            .arg(&path)
-            .arg("-")
-            .output()
-            .expect("run pdftotext");
-        let text = String::from_utf8_lossy(&out.stdout);
+        let text = text_layer(pdftotext, &path);
         assert!(
             text_lines(&text).any(|l| l == KOREAN),
             "the Korean line must extract byte-exact as {KOREAN:?}; got:\n{text:?}"
@@ -616,12 +584,7 @@ mod export_destination_tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("marks.pdf");
         let paged = export_markdown_paged(&md, &path);
-        let runs: Vec<(String, String, usize)> = paged
-            .laid()
-            .lines
-            .iter()
-            .flat_map(|line| line.runs_for_test())
-            .collect();
+        let runs = drawn_runs(&paged);
         let is_mark = |c: char| {
             // SAFETY: a pure lookup in GLib's Unicode tables, defined for every code point.
             unsafe { gtk::glib::ffi::g_unichar_ismark(u32::from(c)) != 0 }
@@ -659,17 +622,17 @@ mod export_destination_tests {
             println!("SKIPPED [TDD 25.18]: no `pdftotext` on this host to read the text layer");
             return;
         };
-        let out = std::process::Command::new(pdftotext)
-            .args(["-enc", "UTF-8", "-raw"])
-            .arg(&path)
-            .arg("-")
-            .output()
-            .expect("run pdftotext");
-        let text = String::from_utf8_lossy(&out.stdout);
+        let text = text_layer(pdftotext, &path);
         assert!(
             text_lines(&text).any(|l| l == LINE),
             "the line must extract byte-exact as {LINE:?}, uncomposed; got:\n{text:?}"
         );
+    }
+
+    /// Each run the page was drawn from: its text, its face and its unknown-glyph boxes.
+    fn drawn_runs(paged: &crate::export::pdf::Paged) -> Vec<(String, String, usize)> {
+        let lines = paged.laid().lines.iter();
+        lines.flat_map(|line| line.runs_for_test()).collect()
     }
 
     /// The `/BaseFont` names a PDF's font dictionaries declare. cairo writes those
@@ -739,13 +702,7 @@ mod export_destination_tests {
         ] {
             let path = dir.path().join("long.pdf");
             let pages = export_markdown(&md, &path);
-            let out = std::process::Command::new(pdftotext)
-                .args(["-enc", "UTF-8", "-raw"])
-                .arg(&path)
-                .arg("-")
-                .output()
-                .expect("run pdftotext");
-            let text = String::from_utf8_lossy(&out.stdout);
+            let text = text_layer(pdftotext, &path);
             let found: Vec<&str> = text
                 .split_whitespace()
                 .filter(|w| w.len() == 6 && w.starts_with('w'))
@@ -757,6 +714,17 @@ mod export_destination_tests {
                 words.len()
             );
         }
+    }
+
+    /// The text layer of the PDF at `path`, in its own reading order.
+    fn text_layer(pdftotext: &str, path: &std::path::Path) -> String {
+        let out = std::process::Command::new(pdftotext)
+            .args(["-enc", "UTF-8", "-raw"])
+            .arg(path)
+            .arg("-")
+            .output()
+            .expect("run pdftotext");
+        String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
     /// The lines of a `pdftotext` text layer, empty ones dropped. A page end is a line end:
@@ -900,9 +868,7 @@ mod export_destination_tests {
         if cancel_after.is_some() {
             assert_eq!(
                 outcome,
-                Outcome::Discard {
-                    report_error: false
-                },
+                Outcome::Discard { failure: None },
                 "a cancel must reach the gate as a clean discard"
             );
         } else {

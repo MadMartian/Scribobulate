@@ -18,5 +18,6 @@ pub(crate) mod openwake;
 pub(crate) mod pasteboard;
 pub(crate) mod pointercrossing;
 pub(crate) mod process;
+pub(crate) mod sheetkey;
 pub(crate) mod single_instance;
 pub(crate) mod tabbing;

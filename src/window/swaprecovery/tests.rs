@@ -28,6 +28,7 @@ pub(super) fn header(doc_id: DocId, path: Option<&std::path::Path>, baseline: &[
         path: path.and_then(|p| p.to_str()).map(str::to_string),
         untitled: path.is_none(),
         baseline_digest: crate::swapfile::content_digest(baseline),
+        on_disk: None,
         written_at: 1_754_000_000,
         // A pid that is not ours and is not a live Scribobulate, so the liveness
         // guard resolves to "recover" — which is what a real post-crash scan sees.
@@ -866,6 +867,61 @@ enum FileAtLaunch {
     Deleted,
     /// Never written: the document was opened by a name that did not exist yet.
     NeverWritten,
+    /// An empty file, deleted between the crash and the launch.
+    DeletedEmpty,
+}
+
+/// The button of a toast captioned `label`.
+fn button_labelled(toast: &gtk::Box, label: &str) -> gtk::Button {
+    let mut child = toast.first_child();
+    while let Some(widget) = child {
+        child = widget.next_sibling();
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            if button.label().as_deref() == Some(label) {
+                return button.clone();
+            }
+        }
+    }
+    panic!("no {label} button on the toast");
+}
+
+/// TDD 22.7: the snapshot itself says whether there was ever a file, so an empty one
+/// deleted after a crash is told from a name that was never written.
+#[gtktest::test]
+fn a_snapshot_records_whether_its_empty_document_had_a_file() {
+    for (n, exists) in [true, false].into_iter().enumerate() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
+            let file = dir.path().join("empty.md");
+            if exists {
+                std::fs::write(&file, "").unwrap();
+            }
+            let app = super::super::gtk_integration_tests::test_app(&format!(
+                "com.extollit.scribobulate.it.recempty{n}"
+            ));
+            crate::app::open_interactively_for_test(&app, gtk::gio::File::for_path(&file));
+            let backed = || {
+                app.windows()
+                    .into_iter()
+                    .filter_map(|w| w.downcast::<ApplicationWindow>().ok())
+                    .filter_map(|w| winstate::state(&w))
+                    .find(|t| t.has_path())
+            };
+            assert!(crate::docio::settle(|| backed().is_some()), "it opens");
+            let tab = backed().unwrap();
+            tab.editor_buf.set_text("typed");
+            super::sync_tab_swap(&tab);
+            let swap = crate::swapfile::swap_path(Some(&file), &tab.doc_id()).unwrap();
+            assert!(
+                crate::docio::settle(|| swap.exists()),
+                "a snapshot is written"
+            );
+            let (header, _) =
+                crate::swapfile::decode(&std::fs::read(&swap).unwrap()).expect("it reads back");
+            assert_eq!(header.on_disk, Some(exists));
+        });
+    }
 }
 
 /// TDD 22.9 and 22.7, for a file that is gone. "Discard recovery" closes the tab with its
@@ -876,12 +932,13 @@ enum FileAtLaunch {
 /// dropping `had_text_on_disk` calls a file that never existed deleted.
 #[gtktest::test]
 fn a_recovery_whose_file_is_gone_says_so_and_discarding_it_closes_the_tab() {
-    use FileAtLaunch::{Deleted, NeverWritten, Present};
+    use FileAtLaunch::{Deleted, DeletedEmpty, NeverWritten, Present};
     for (n, (at_launch, only_tab)) in [
         (Present, false),
         (Deleted, false),
         (NeverWritten, false),
         (Deleted, true),
+        (DeletedEmpty, false),
     ]
     .into_iter()
     .enumerate()
@@ -890,7 +947,7 @@ fn a_recovery_whose_file_is_gone_says_so_and_discarding_it_closes_the_tab() {
         crate::session::with_state_home_for_test(dir.path(), || {
             let _teardown = crate::window::testkit::Teardown::new();
             let file = dir.path().join("notes.md");
-            let baseline = if at_launch == NeverWritten {
+            let baseline = if matches!(at_launch, NeverWritten | DeletedEmpty) {
                 ""
             } else {
                 "on disk"
@@ -911,22 +968,38 @@ fn a_recovery_whose_file_is_gone_says_so_and_discarding_it_closes_the_tab() {
             }
             let doc_id = DocId::generate();
             tab.adopt_doc_id(doc_id.clone());
-            seed_swap(
-                dir.path(),
-                &header(doc_id, Some(&file), baseline.as_bytes()),
-                "recovered work",
-            );
+            let mut swap = header(doc_id, Some(&file), baseline.as_bytes());
+            // The two empty baselines differ only in what the snapshot says of the file.
+            swap.on_disk = match at_launch {
+                NeverWritten => Some(false),
+                DeletedEmpty => Some(true),
+                Present | Deleted => None,
+            };
+            seed_swap(dir.path(), &swap, "recovered work");
             gtk::glib::MainContext::default().block_on(recover_after_restore(&app));
             assert_eq!(tab.editor_text(), "recovered work", "precondition");
+            let lost = matches!(at_launch, Deleted | DeletedEmpty);
 
             let chrome = tab.chrome();
             assert!(!chrome.conflict_toast.is_visible(), "{at_launch:?}");
             assert!(!tab.pending_external.get(), "{at_launch:?}");
             assert_eq!(
                 tab.backing_loss.get(),
-                (at_launch == Deleted).then_some(winstate::BackingLoss::Deleted),
+                lost.then_some(winstate::BackingLoss::Deleted),
                 "{at_launch:?}"
             );
+            // The deletion prompt and the recovery notice share a corner: one at a time,
+            // the recovery notice back once the other is dismissed (TDD 22.8).
+            assert_eq!(
+                chrome.backing_loss_toast.is_visible(),
+                lost,
+                "{at_launch:?}"
+            );
+            assert_eq!(chrome.recovery_toast.is_visible(), !lost, "{at_launch:?}");
+            if lost {
+                button_labelled(&chrome.backing_loss_toast, "Dismiss").emit_clicked();
+                assert!(!chrome.backing_loss_toast.is_visible(), "{at_launch:?}");
+            }
             assert!(chrome.recovery_toast.is_visible(), "{at_launch:?}");
             if at_launch == Present {
                 std::fs::remove_file(&file).unwrap();

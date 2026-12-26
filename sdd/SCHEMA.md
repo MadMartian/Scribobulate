@@ -225,6 +225,7 @@ doc_id = "3f2ac91b4d5e6f708192a3b4c5d6e7f8"
 path = "/home/u/Documents/notes.md"
 untitled = false
 baseline_digest = "ae25375ee0bc0092275a5f0e9b031b5b-39"
+on_disk = true
 written_at = 1785634894
 owner_pid = 4075958
 app_version = "0.1.0"
@@ -238,6 +239,7 @@ app_version = "0.1.0"
 | `path` | string, optional | The twin's absolute path. Absent for an untitled buffer **and** for a path not representable as text — which is why `untitled` is carried separately rather than inferred. |
 | `untitled` | bool | Whether the document was never saved. Explicit, so a header that lost its `path` cannot silently become an untitled recovery. |
 | `baseline_digest` | `<32 hex>-<len>` | FNV-1a 128 of the twin's content as of the last load or save, plus its byte length. Change detection, not integrity — it decides whether the file moved under the snapshot. |
+| `on_disk` | bool, optional | Whether a file had been seen at `path`. The digest cannot say, since an empty file and a name never written digest alike. Absent for an untitled buffer and from earlier builds, where a non-empty baseline stands in for it. |
 | `written_at` | int | Unix epoch seconds; drives the recovery notice's wording. |
 | `owner_pid` | int | The writing process, for the liveness guard. |
 | `app_version` | string | Which build wrote it. |

@@ -3382,7 +3382,10 @@ fn a_long_code_block_is_laid_out_in_pieces_that_do_not_show() {
 
     let mut drawn = Vec::new();
     for (line, fragment) in laid.lines.iter().zip(&laid.fragments) {
-        let LineKind::Text { layout, line: at } = &line.kind else {
+        let LineKind::Text {
+            layout, line: at, ..
+        } = &line.kind
+        else {
             panic!("a code block is lines of text");
         };
         assert!(
@@ -3447,8 +3450,7 @@ fn a_code_line_without_a_direction_keeps_its_neighbours_where_the_block_is_cut()
 /// One right-to-left line and then thousands with no direction of their own: every layout
 /// stays within the limit, the lines read as they do in a short block, and the line that
 /// tells a piece its direction is not among them.
-#[cfg(feature = "gtk-integration-tests")]
-#[gtktest::test]
+#[test]
 fn code_after_right_to_left_text_is_cut_too_and_keeps_its_direction() {
     use crate::export::pdf::{decide::PIECE_PARAGRAPHS, LineKind};
     let laid_out = |digits: usize| {
@@ -3459,7 +3461,7 @@ fn code_after_right_to_left_text_is_cut_too_and_keeps_its_direction() {
         lay_out(&doc, &ctx(), 468.0, 700.0, &theme())
     };
     let shape = |line: &crate::export::pdf::Line| {
-        let LineKind::Text { layout, line } = &line.kind else {
+        let LineKind::Text { layout, line, .. } = &line.kind else {
             panic!("a code block is lines of text");
         };
         let from = line.start_index();
@@ -3486,8 +3488,7 @@ fn code_after_right_to_left_text_is_cut_too_and_keeps_its_direction() {
 /// and the style that runs across a cut is on both sides of it.
 ///
 /// Mutation: piece code blocks alone, or split them at LF alone.
-#[cfg(feature = "gtk-integration-tests")]
-#[gtktest::test]
+#[test]
 fn no_layout_holds_more_paragraphs_than_a_piece() {
     use crate::export::pdf::{decide::PIECE_PARAGRAPHS, LineKind};
     const WORDS: usize = PIECE_PARAGRAPHS * 2 + 10;
@@ -3541,4 +3542,58 @@ fn no_layout_holds_more_paragraphs_than_a_piece() {
         }
         assert_eq!(words, WORDS, "{name}");
     }
+}
+
+/// TDD 25.29: a line that reads from the right stands at the right of its column, as the
+/// preview sets it, in a code block as in prose, and on into the lines that take their
+/// direction from it. Read off the drawn page. Mutation: drawing every line from the
+/// column's left edge.
+#[cfg(feature = "gtk-integration-tests")]
+#[gtktest::test]
+fn a_right_to_left_line_is_drawn_at_the_right_of_its_column() {
+    const WIDTH: f64 = 468.0;
+    const MARGIN: f64 = 54.0;
+    let dir = tempfile::tempdir().unwrap();
+    let end = dir.path().join("end.png");
+    std::fs::write(&end, png(4, 4, [255, 0, 255])).unwrap();
+    let ink_left = |md: &str| {
+        let mut theme = theme();
+        // A marker at the end of each first-level heading, which is at the left of one
+        // that reads from the right.
+        theme.sprites.heading_marker[0] = Some(crate::sprite::SpriteRef::File(end.clone()));
+        theme.metrics.heading_marker_size[0] = 16;
+        // The card spans the column whatever the text does.
+        theme.code_block_bg = None;
+        let palette = crate::palette::Palette::for_paper(&theme);
+        let paged = crate::export::pdf::Paged::prepare(
+            &doc::build(md, &RenderOptions::default()),
+            &ctx(),
+            WIDTH,
+            700.0,
+            std::rc::Rc::new(theme),
+            MARGIN,
+        );
+        let surface = cairo::RecordingSurface::create(cairo::Content::ColorAlpha, None)
+            .expect("a recording surface");
+        let cr = cairo::Context::new(&surface).expect("a context");
+        assert!(paged.draw(&cr, 0, &palette).is_some(), "a page");
+        let (x, _, width, _) = surface.ink_extents();
+        (x, x + width)
+    };
+    for md in [
+        "\u{5e9}\u{5dc}\u{5d5}\u{5dd}\n",
+        "# \u{5e9}\u{5dc}\u{5d5}\u{5dd}\n",
+        "```\n\u{5e9}\u{5dc}\u{5d5}\u{5dd}\n1 + (23)\n```\n",
+    ] {
+        let (left, right) = ink_left(md);
+        assert!(
+            left > MARGIN + WIDTH / 2.0 && right <= MARGIN + WIDTH + 1.0,
+            "{md:?}: drawn from {left:.1} to {right:.1}"
+        );
+    }
+    let (left, _) = ink_left("```\nabc\n1 + (23)\n```\n");
+    assert!(
+        left < MARGIN + 10.0,
+        "left to right stays at the left: {left:.1}"
+    );
 }

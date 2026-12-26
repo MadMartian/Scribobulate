@@ -328,6 +328,9 @@ fn check_disk(tab: &Rc<TabState>, settled: bool) {
         if !tab.doc_epoch.is_current(ticket) {
             return;
         }
+        if content.is_some() {
+            tab.never_on_disk.set(false);
+        }
         let decision = decide(&tab, seen, settled);
         match window_for_tab(&tab).filter(|w| state(w).is_some_and(|a| a.id == tab.id)) {
             Some(window) => apply_for_active(&window, &tab, seen, decision),

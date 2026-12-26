@@ -42,15 +42,20 @@
  longer opens, and one with a letter or digit after it no longer closes. It
  matters for speed too: GtkSourceView tags every match, and GTK walks the line
  from its start for each tag, so a 1 MB one-line paragraph of such names took
- minutes. For the same reason a match looks at most 5000 characters ahead for
- its closing underscore: without a bound, every `_private` name with nothing to
- close it reads the rest of the line. Emphasis longer than that on one physical
- line is not coloured. The asterisk patterns have the same bound.
+ minutes.
+
+ Long emphasis (2026-12-26): upstream's `.*?` reads on to the end of the line,
+ so every opener with nothing to close it reads the rest of the line. The body
+ of the four emphasis patterns, underscore and asterisk alike, now gives up at
+ the next delimiter that could open and cannot close, so those openers read the
+ line once between them, and emphasis of any length is coloured. Two visible
+ differences follow: in `*a *b* c` only `*b*` is emphasis, and a delimiter
+ after a backslash does not open.
 
  Upstream-tracking duty: on a GtkSourceView upgrade, diff upstream's
  markdown.lang against 5.4.1 and carry any change into this copy, or this
  copy silently hides it (it is first on the search path). Delete this copy
- once upstream ships both fixes. Licence: LGPL-2.1-or-later, as above;
+ once upstream ships these fixes. Licence: LGPL-2.1-or-later, as above;
  the notice is in THIRD-PARTY-LICENSES.md (notices/30-gtksourceview.md).
 -->
 <!-- Note: this language definition file adds support for Markdown syntax,
@@ -371,18 +376,18 @@
          Here's an _emphasized text containing an underscore (\_)_.
     -->
     <!-- Scribobulate: no opening after a letter or digit, no closing before one, and a
-         bounded search for the closing underscores (header). -->
+         search that stops at the next possible opener (header). -->
     <context id="underscores-emphasis" style-ref="emphasis">
-      <match>(?&lt;!_|[\p{L}\p{M}\p{N}])_[^_ \t].{0,5000}?(?&lt;!\\|_| |\t)_(?!_|[\p{L}\p{M}\p{N}])</match>
+      <match>(?&lt;![_\\]|[\p{L}\p{M}\p{N}])_[^_ \t](?&gt;[^_\n\r]++|(?!(?&lt;![\\_ \t])_(?!_|[\p{L}\p{M}\p{N}]))(?!(?&lt;=[ \t])_(?=[^_ \t])|(?&lt;![_\\]|[\p{L}\p{M}\p{N}])_(?=[\p{L}\p{M}\p{N}]))_)*+(?&lt;![\\_ \t])_(?!_|[\p{L}\p{M}\p{N}])</match>
     </context>
 
     <!-- Examples:
          Lorem *ipsum dolor* sit amet.
          Here's an *emphasized text containing an asterisk (\*)*.
     -->
-    <!-- Scribobulate: a bounded search for the closing asterisks (header). -->
+    <!-- Scribobulate: a search that stops at the next possible opener (header). -->
     <context id="asterisks-emphasis" style-ref="emphasis">
-      <match>(?&lt;!\*)\*[^\* \t].{0,5000}?(?&lt;!\\|\*| |\t)\*(?!\*)</match>
+      <match>(?&lt;![*\\])\*[^* \t](?&gt;[^*\n\r]++|(?!(?&lt;![\\* \t])\*(?!\*))(?!(?&lt;=[ \t])\*(?=[^* \t]))\*)*+(?&lt;![\\* \t])\*(?!\*)</match>
     </context>
 
     <!-- Examples:
@@ -390,18 +395,18 @@
          Here's a __strongly emphasized text containing an underscore (\_)__.
     -->
     <!-- Scribobulate: no opening after a letter or digit, no closing before one, and a
-         bounded search for the closing underscores (header). -->
+         search that stops at the next possible opener (header). -->
     <context id="underscores-strong-emphasis" style-ref="strong-emphasis">
-      <match>(?&lt;![\p{L}\p{M}\p{N}]|[\p{L}\p{M}\p{N}]_)__[^_ \t].{0,5000}?(?&lt;!\\|_| |\t)__(?!_*[\p{L}\p{M}\p{N}])</match>
+      <match>(?&lt;![\p{L}\p{M}\p{N}]|[\p{L}\p{M}\p{N}]_|\\)__[^_ \t](?&gt;[^_\n\r]++|(?!(?&lt;![\\_ \t])__(?!_*[\p{L}\p{M}\p{N}]))(?!(?&lt;=[ \t_])__(?=[^_ \t])|(?&lt;![\p{L}\p{M}\p{N}])__(?=[\p{L}\p{M}\p{N}]))_)*+(?&lt;![\\_ \t])__(?!_*[\p{L}\p{M}\p{N}])</match>
     </context>
 
     <!-- Examples:
          Lorem **ipsum dolor** sit amet.
          Here's a **strongly emphasized text containing an asterisk (\*).**
     -->
-    <!-- Scribobulate: a bounded search for the closing asterisks (header). -->
+    <!-- Scribobulate: a search that stops at the next possible opener (header). -->
     <context id="asterisks-strong-emphasis" style-ref="strong-emphasis">
-      <match>\*\*[^\* \t].{0,5000}?(?&lt;!\\|\*| |\t)\*\*</match>
+      <match>(?&lt;!\\)\*\*[^* \t](?&gt;[^*\n\r]++|(?!(?&lt;![\\* \t])\*\*)(?!(?&lt;=[ \t*])\*\*(?=[^* \t]))\*)*+(?&lt;![\\* \t])\*\*</match>
     </context>
 
     <context id="backslash-escape" style-ref="backslash-escape">

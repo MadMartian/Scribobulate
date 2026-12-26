@@ -34,7 +34,7 @@
 
 use super::*;
 use crate::swapfile::recovery::{
-    baseline_is_current, disposition, had_text_on_disk, holds_nothing_new, identity_matches_first,
+    baseline_is_current, disposition, had_file_on_disk, holds_nothing_new, identity_matches_first,
 };
 use crate::swapfile::{self, SwapDecodeError, SwapDisposition, SwapHeader};
 
@@ -344,6 +344,7 @@ async fn reopen_recovered(app: &Application, swap: &FoundSwap) -> Option<Applica
     };
     let tab = winstate::tab_by_id(tab_id)?;
     if let Some(p) = resolved {
+        tab.never_on_disk.set(doc.never_on_disk);
         crate::app::attach_file_backing(&window, &tab, p);
     }
     // Adopt the snapshot's identity so a later save (or another crash) files this
@@ -417,6 +418,11 @@ async fn apply_recovered_content(
     // of it (`winstate::DocEpoch`). The baseline is deliberately NOT touched: the
     // recovered tab must stay dirty against what is on disk.
     super::write_loaded_text(window, tab, &body);
+    // A file that is gone is gone either way; what the tab's next snapshot must still say
+    // is whether there was ever one.
+    if gone {
+        tab.never_on_disk.set(!had_file_on_disk(&swap.header));
+    }
     // Before the invariant runs, never after: it is what tells the tab that a snapshot
     // already sits on disk under its name. Run the other way round, a recovery that left
     // the tab clean met an invariant that believed there was nothing to delete, and the
@@ -502,7 +508,7 @@ async fn apply_recovered_content(
             crate::window::badge_tab_label(tab);
         }
     }
-    if gone && had_text_on_disk(&swap.header) {
+    if gone && had_file_on_disk(&swap.header) {
         log::info!("crash recovery: the file was deleted since the snapshot was taken");
         super::mark_backing_lost(tab, winstate::BackingLoss::Deleted);
     }

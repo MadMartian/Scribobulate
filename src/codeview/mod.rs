@@ -630,6 +630,7 @@ mod imp {
             if width != prev_w {
                 self.last_alloc_width.set(width);
                 if prev_w > 0 && width > 0 {
+                    crate::farscroll::note_rewrap(view.upcast_ref());
                     view.reanchor_to_reading_line();
                 }
             }

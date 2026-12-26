@@ -52,6 +52,8 @@ mod htmlclip_tests;
 mod longpara_reload_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod menuveil_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod movekey_tests;
 mod outline_nav;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod outline_reload_tests;
@@ -214,9 +216,9 @@ mod spelling_tests;
 mod spellmenu;
 mod statusbar;
 pub(crate) use statusbar::{
-    clear_hover_target, defer_until_export_stops, export_draws_another_tab, note_buffer_changed,
-    note_selection_changed, refresh_position_indicator, refresh_status_indicators,
-    refresh_zoom_indicator, set_hover_target, ExportProgress, StatusBar,
+    clear_hover_target, defer_until_export_stops, note_buffer_changed, note_selection_changed,
+    refresh_position_indicator, refresh_status_indicators, refresh_zoom_indicator,
+    set_hover_target, window_exporting, ExportProgress, StatusBar,
 };
 mod splitview;
 mod swap;
