@@ -1112,9 +1112,9 @@ same (Save As, one try of each key).
 the native menu's key equivalents still fire, and GTK's menu item acts on the last focused GTK
 window.
 
-**Candidate fix, not judged good**: `44e6e7a8`, local on the macOS seat's `mac/issue-batch-7`. When
+**Candidate fix, not judged good**: on the macOS seat's branch. When
 the key window is not GDK's, the editing items go to that window instead. Its first version
-(`36ca9b8b`) failed after a sheet inside the panel closed (Go to Folder then Escape, or "Replace?"
+failed after a sheet inside the panel closed (Go to Folder then Escape, or "Replace?"
 then Cancel): ⌘Z reached the document again, and ⌘X and ⌘V still did nothing. The second version
 passes its own test, the Save As name field and Open's two fields, 3 of 3 each. The
 sheet-inside-the-panel case has NOT been run on it.
@@ -1224,9 +1224,9 @@ Back was not checked, nor Windows and macOS.
 **Severity**: Low (the last text row and the blank lines after it stay below the edge).
 
 **Symptom** (Windows seat, 2026-12-25): scroll the preview to its end in Side by Side, and the editor
-stops 54 px short of its own end. The other way round both reach the end. The same 54 px on
-`023db4f0`, so it is not from the theme-switch fix; 1.3.2 was not tried. Linux and macOS have not
-been checked.
+stops 54 px short of its own end. The other way round both reach the end. The same 54 px
+before 1.3.3's theme-switch fix, so that is not the cause; 1.3.2 was not tried. Linux and macOS
+have not been checked.
 
 ## V. A menu-focus test fails when it is run alone
 
