@@ -71,16 +71,12 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [S](#s-a-movement-key-straight-after-a-resize-can-drift-the-wrong-way) | Any | Production | An arrow key or Page Down in the preview straight after the window is resized can leave the page some lines from where it should be | Low |
 | [U](#u-undo-pressed-before-a-new-preview-is-laid-out-does-not-scroll-to-the-change) | Any | Production | Undo pressed in the instant after switching to Preview, before the page is laid out, undoes the edit but does not scroll to it | Low |
 | [H](#h-two-reload-scroll-tests-fail-on-the-macos-seats-machine) | Mac | Test | Two tests in `window::reload_scroll_tests` usually fail on the macOS seat's machine, on their preconditions | Low |
-| [D](#d-clicking-the-section-the-outline-already-marks-does-nothing) | Any | Production | Clicking the outline row that is already marked does nothing, also after the page was scrolled elsewhere within that section | Low |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
-| [O](#o-a-recovered-document-whose-file-is-gone-raises-two-notices-in-one-corner) | Any | Production | A recovered document whose file was deleted since the crash raises two notices in one corner, and the deletion notice covers the recovery notice and its Discard recovery button | Low |
 | [Q](#q-a-scroll-made-just-before-a-tab-switch-does-not-reach-the-other-pane) | Any | Production | In Side by Side, a scroll made in the last frame before switching tabs is not passed to the other pane of the tab left behind | Low |
 | [Y](#y-a-keymap-that-moves-quit-disables-it-in-a-macos-file-panel) | Mac | Production | With a user keymap that moves Quit off Cmd+Q, Quit does nothing while a file panel has the keyboard, and another command given Cmd+Q acts on the document behind it | Low |
-| [Z](#z-the-deletion-of-an-empty-file-since-a-crash-is-not-reported) | Any | Production | Recovering a document whose file existed, was empty and has since been deleted does not report the deletion | Low |
 | [AA](#aa-a-macos-launch-that-finds-no-socket-can-overwrite-the-running-copys-session) | Mac | Production | A launch that finds the instance lock held but no socket to reach runs on without leaving the saved session to the holder, so it can overwrite the running copy's session | Low |
 | [AB](#ab-a-macos-launch-can-wait-for-ever-on-a-copy-that-freezes-mid-hand-off) | Mac | Production | A launch with many files can wait for ever if the running copy freezes just after answering it | Low |
 | [AC](#ac-opening-past-a-frozen-copy-on-macos-can-take-twice-the-stated-time) | Mac | Production | A launch against a frozen running copy can take about 50 seconds to open, where TDD 8.7 says about 25 | Low |
-| [AE](#ae-very-long-emphasis-is-not-coloured-in-the-editor) | Any | Production | Emphasis longer than about 5000 characters on one line is not coloured in the editor, asterisks included | Low |
 | [AH](#ah-some-comments-and-documents-no-longer-match-the-code) | Any | Project | A few comments and documents say something the code or the tree no longer does | Low |
 | [AI](#ai-some-code-is-repeated-oversized-or-inconsistent) | Any | Project | Code tidying: repeated blocks, two over-grown functions and two inconsistencies with no known visible effect | Low |
 
@@ -1129,19 +1125,6 @@ of the height then (1303 px in the traced failure) and clamps the scroll to it.
 
 **Not checked**: turning the wheel straight after Ctrl+Home, which may have the same weakness.
 
-## D. Clicking the section the outline already marks does nothing
-
-**Severity**: Low (clicking another section and back gets there).
-
-**Symptom** (Linux, Side by Side, 2026-12-25; 1.3.3 does the same): the outline marks the section the
-caret is in. After the panes are scrolled elsewhere, a click on that row does not go to its heading.
-
-**Cause** (read in the code): the outline navigates when its selection changes, and a click on the
-selected row changes nothing. `make_outline_activate` in `src/window/outline_nav.rs`.
-
-**Why it waits**: navigating on activation instead changes what the mouse and the arrow keys do in
-the list, in every mode, and needs a decision on that first.
-
 ## R. Scrolling without a stop while a large file reloads ends short
 
 **Severity**: Low (the page never jumps back; a further turn gets there).
@@ -1204,12 +1187,6 @@ the key within the moment the page takes to appear, longest in a large document.
 **Cause** (read in the code): `has_viewport` in `src/farscroll.rs` is false then, so the scroll is dropped,
 and nothing asks again once the page has a height.
 
-## O. A recovered document whose file is gone raises two notices in one corner
-
-After a crash, recover a document whose file has since been deleted. The "file deleted" notice and the recovery notice are both raised, and the first hides the second, with its Discard recovery button, until it is dismissed (`apply_recovery`, `src/window/swaprecovery.rs`). Both notices should not be visible at once, as each already yields to the conflict prompt.
-
-**Deferred from 1.3.4:** both are reachable by dismissing the top one, and no text is lost.
-
 ## Q. A scroll made just before a tab switch does not reach the other pane
 
 The queued scroll sync runs for whichever tab is in front when its frame comes (`queue_scroll_sync`, `src/window/scrollsync.rs`), so a tab left within that frame keeps its panes slightly out of step.
@@ -1221,12 +1198,6 @@ The queued scroll sync runs for whichever tab is in front when its frame comes (
 `command_for` (`src/platform/mac/nativekeys.rs`) excepts whatever carries Cmd+Q, not the Quit action, which is what TDD 9.49 excepts. Read from the code; not run on macOS.
 
 **Deferred from 1.3.4:** only a changed user keymap meets it.
-
-## Z. The deletion of an empty file since a crash is not reported
-
-`had_text_on_disk` (`src/swapfile/recovery.rs`) tells a file that never existed from a deleted one by the digest of empty content, so an empty file looks like one never written, against TDD 22.7.
-
-**Deferred from 1.3.4:** the recovered text still comes back, and only a file that was empty is affected.
 
 ## AA. A macOS launch that finds no socket can overwrite the running copy's session
 
@@ -1245,12 +1216,6 @@ Only reads on the hand-off socket are bounded; `forward` (`src/platform/mac/sing
 The 25-second limit is given afresh to the question and to the hand-off (`join`, `src/platform/mac/single_instance.rs`) instead of one deadline for both.
 
 **Deferred from 1.3.4:** the launch still opens, and only a copy that freezes between the two steps reaches the full time.
-
-## AE. Very long emphasis is not coloured in the editor
-
-The emphasis patterns in `data/language-specs/markdown.lang` look at most 5000 characters ahead. TDD 4.2 states no limit, and the header of `src/mdlanguage.rs` and `notices/30-gtksourceview.md` do not name the change to the asterisk patterns.
-
-**Deferred from 1.3.4:** editor colouring only; the preview and exports are unaffected.
 
 ## AH. Some comments and documents no longer match the code
 
