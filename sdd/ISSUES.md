@@ -71,6 +71,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [S](#s-a-movement-key-straight-after-a-resize-can-drift-the-wrong-way) | Any | Production | An arrow key or Page Down in the preview straight after the window is resized can leave the page some lines from where it should be | Low |
 | [T](#t-a-right-to-left-code-block-sits-at-the-left-margin-in-a-pdf) | Any | Production | A code block that starts with a right-to-left word sits at the right in the preview and at the left margin in an exported PDF | Low |
 | [U](#u-undo-pressed-before-a-new-preview-is-laid-out-does-not-scroll-to-the-change) | Any | Production | Undo pressed in the instant after switching to Preview, before the page is laid out, undoes the edit but does not scroll to it | Low |
+| [V](#v-the-linux-coverage-step-on-ci-sometimes-hangs-in-a-gtk-test) | Linux | Test | The pipeline's coverage step stops making progress in the GTK tests and is killed at its time limit | Medium |
 | [H](#h-two-reload-scroll-tests-fail-on-the-macos-seats-machine) | Mac | Test | Two tests in `window::reload_scroll_tests` usually fail on the macOS seat's machine, on their preconditions | Low |
 | [D](#d-clicking-the-section-the-outline-already-marks-does-nothing) | Any | Production | Clicking the outline row that is already marked does nothing, also after the page was scrolled elsewhere within that section | Low |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
@@ -1200,3 +1201,18 @@ the key within the moment the page takes to appear, longest in a large document.
 
 **Cause** (read in the code): `has_viewport` in `src/farscroll.rs` is false then, so the scroll is dropped,
 and nothing asks again once the page has a height.
+
+## V. The Linux coverage step on CI sometimes hangs in a GTK test
+
+**Severity**: Medium (a whole run is lost, about an hour, and a rerun is needed).
+
+**Symptom** (run 51903798998, `bug/issue-batch-8`, 2026-12-26): the coverage step's second leg made no more
+progress and was killed at 2700 s. Its four test threads each held a GTK test that had run over 60 s:
+`platform::linux::handoff`'s `a_separate_copy_leaves_the_session_to_any_other_copy`, `platform::tooltipinput`'s
+`a_press_on_a_tooltip_reaches_what_it_covers`, `platform::x11reply`'s
+`an_empty_clipboard_reply_from_another_program_is_survived` and `popoverrelease`'s
+`a_closed_popover_is_unrealized_after_the_tooltip_delay_and_reopens`. Run 51686560082 (1.3.3's branch) lost its
+Linux job in the GTK suite the same way, with no test named.
+
+**Cause**: unknown. GTK tests take turns on one thread, so one of them never returned and the others waited;
+which one is not shown. 40 runs of those four together on the Linux machine did not hang.
