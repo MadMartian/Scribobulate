@@ -214,8 +214,9 @@ fn preview_view(st: &TabState) -> Option<CodePreviewView> {
 /// `None` when the preview is not on screen.
 pub(crate) fn preview_lines_on_screen(st: &TabState) -> Option<(i32, i32)> {
     let view = preview_view(st)?;
-    // An unmapped view answers `line_at_y` with the buffer's last line (GTK4Rs/AP-263).
-    if !view.is_mapped() {
+    // A view that is unmapped or not yet laid out answers `line_at_y` with the buffer's
+    // last line (GTK4Rs/AP-263): a change there would pass for one already on screen.
+    if !view.is_mapped() || !crate::saferizer::viewport::has_viewport(view.upcast_ref()) {
         return None;
     }
     let rect = view.visible_rect();

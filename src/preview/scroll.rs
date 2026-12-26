@@ -1018,6 +1018,11 @@ pub(super) fn measure_for_key(view: &TextView, distance: f64) -> bool {
     arranged
 }
 
+/// Whether moving the page by `distance` brings text without a height into view.
+pub(super) fn is_unmeasured_within(view: &TextView, distance: f64) -> bool {
+    unmeasured_within(view, distance).is_some()
+}
+
 /// The first text without a height that comes into view when the page moves by `distance`,
 /// as a character offset.
 fn unmeasured_within(view: &TextView, distance: f64) -> Option<i32> {

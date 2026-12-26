@@ -52,6 +52,8 @@ mod htmlclip_tests;
 mod longpara_reload_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod menuveil_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod movekey_tests;
 mod outline_nav;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod outline_reload_tests;

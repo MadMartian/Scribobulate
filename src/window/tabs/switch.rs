@@ -33,6 +33,8 @@ pub(crate) fn wire_tab_switch_page(window: &ApplicationWindow, tab_view: &TabVie
                 log::warn!("switch-page: page widget doesn't match any registered tab");
                 return;
             };
+            // While the tab being left is still the active one.
+            crate::window::scrollsync::flush_scroll_sync(&w);
             winstate::set_active_tab(&w, tab_id);
             // THE Back/Forward recording site (TDD §23) — every way of changing
             // the active tab funnels through this callback, so recording here

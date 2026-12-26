@@ -1320,6 +1320,11 @@
 - **Then** they stay where they scrolled to, and the next mode switch keeps that place
 - **And** at the very end of a document the two still agree on the text at the top, so one pane may reach its end while the other stops short of its own: what shows last can be taller in one than in the other
 
+### 7.5g A scroll made just before leaving a tab reaches both panes
+- **Given** Side by Side, in one of several tabs
+- **When** the reader scrolls either pane and goes to another tab at once
+- **Then** on return both panes show the place the reader scrolled to
+
 ### 7.6 A tab dragged into another window moves there
 - **Given** two Scribobulate windows are open
 - **When** the user drags a tab from one window's tab strip and drops it onto the other window's tab strip
@@ -1428,6 +1433,11 @@
 - **When** the text is laid out anew by any change 7.15a names, the document reloads, or the user changes between Preview and Side by Side, in the tab in front or in one behind it
 - **Then** the page stands where it stood: that space is neither scrolled away nor brought back, and only grows and shrinks with the zoom
 - **And** in Side by Side, scrolling the editor back to its very top brings the page to its very top
+
+### 7.15f A key that pages straight after a new layout goes on from the reader's place
+- **Given** a long document in Preview or Side by Side, its preview focused, scrolled to some place
+- **When** the text is laid out anew by a zoom or a resize, and the reader presses Page Down, Page Up or a line key while the page is still being measured
+- **Then** the preview moves as far from the place it showed as the same key moves it once the page is measured, within a line
 
 ### 7.16 Dragging a tab onto the desktop opens a new window (macOS)
 - **Given** a macOS desktop
@@ -1825,6 +1835,11 @@
 - **And given** the preview-only view, and the edit being undone or redone lies outside the preview's viewport
 - **When** the user invokes Undo or Redo, from any surface
 - **Then** the preview scrolls to the reverted or re-applied text, so the user sees what changed; a change already on screen does not move the view
+
+### 9.16a Undo and Redo in Preview show the change, however soon
+- **Given** a long document with an edit far from its top
+- **When** the reader switches to Preview and invokes Undo or Redo at once, before the preview has appeared
+- **Then** the preview opens showing the change
 
 ### 9.18 Help > About opens the About dialog
 - **Given** a document window

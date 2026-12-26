@@ -103,6 +103,7 @@ pub(crate) fn wire_keys_during_restore(view: &impl IsA<TextView>) {
             return;
         }
         hold_followed_place(view);
+        hold_page_being_measured(view, step, count);
         match scroll::restore_stage(view) {
             // GTK keeps the caret's spot itself again.
             None => drop(LAST_CARET_AIM.steal(view)),
@@ -140,6 +141,31 @@ pub(crate) fn wire_keys_during_restore(view: &impl IsA<TextView>) {
             }
         ),
     );
+}
+
+/// A page key or an arrow that scrolls a preview GTK is still measuring, with no restore
+/// under way: hold the place it shows, so that the key is handled as one during a restore
+/// is. Left to GTK it stops where the measured heights end, and the lines measured above
+/// the page afterwards move it (TDD 7.15f).
+fn hold_page_being_measured(view: &TextView, step: MovementStep, count: i32) {
+    let scrolls = matches!(step, MovementStep::Pages | MovementStep::DisplayLines);
+    // A shown caret moves by itself, and takes the page only as far as it must.
+    if !scrolls || view.is_cursor_visible() || !view.is::<CodePreviewView>() {
+        return;
+    }
+    if scroll::restore_stage(view).is_some()
+        || !(crate::farscroll::is_rewrapping(view)
+            || scroll::is_unmeasured_within(view, reach(view, step, count)))
+    {
+        return;
+    }
+    let Some(sw) = view
+        .ancestor(ScrolledWindow::static_type())
+        .and_downcast::<ScrolledWindow>()
+    else {
+        return;
+    };
+    scroll::hold_shown_place(&sw, view, view.visible_rect().y());
 }
 
 /// GTK starts a page key from the height in the document it left the caret at with the last
