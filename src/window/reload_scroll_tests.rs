@@ -63,6 +63,12 @@ fn notch_on(widget: &gtk::Widget, target: bool) {
     }
 }
 
+/// How far one notch of the wheel takes `mode`'s pane.
+fn notch_step(st: &TabState, mode: &str) -> f64 {
+    let page = pane(st, mode).vadjustment().page_size();
+    crate::window::wheelcoalesce::wheel_step(page, false)
+}
+
 /// The document open in `mode` and scrolled to its middle, and where that is.
 fn open(id: &str, mode: &str) -> (ApplicationWindow, Rc<TabState>, f64) {
     open_tall(id, mode, 600)
@@ -188,10 +194,7 @@ fn a_scroll_under_way_when_a_reload_arrives_does_not_lose_the_place() {
             "precondition: {mode}: a notch before it was back"
         );
         settle_panes(&st);
-        let step = crate::window::wheelcoalesce::wheel_step(
-            pane(&st, mode).vadjustment().page_size(),
-            false,
-        );
+        let step = notch_step(&st, mode);
         let (now, due) = (value(&st, mode), place + f64::from(early) * step);
         assert!(
             (now - due).abs() < 3.0,
@@ -221,8 +224,7 @@ fn a_scroll_that_comes_before_the_restore_has_begun_is_added_to_the_place() {
         settle_panes(&st);
         // Not against `scrolled`: the text below the place may have had no height yet, and
         // the page then stopped where that began.
-        let page_size = pane(&st, mode).vadjustment().page_size();
-        let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
+        let step = notch_step(&st, mode);
         let (now, due) = (value(&st, mode), place + 3.0 * step);
         assert!(
             (now - due).abs() < 2.0,
@@ -251,8 +253,7 @@ fn a_scroll_the_unmeasured_page_has_no_room_for_is_added_to_the_place() {
             "precondition: {mode}: no room to scroll"
         );
         settle_panes(&st);
-        let page_size = pane(&st, mode).vadjustment().page_size();
-        let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
+        let step = notch_step(&st, mode);
         let (now, due) = (value(&st, mode), place + 3.0 * step);
         assert!(
             (now - due).abs() < 3.0,
@@ -669,8 +670,7 @@ fn a_wheel_that_outruns_the_measuring_counts_in_full() {
             notch(&st, mode);
         }
         settle_panes(&st);
-        let page_size = pane(&st, mode).vadjustment().page_size();
-        let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
+        let step = notch_step(&st, mode);
         let (now, due) = (value(&st, mode), place + f64::from(TURNS) * step);
         assert!(
             (now - due).abs() < 4.0,

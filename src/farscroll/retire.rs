@@ -176,6 +176,19 @@ mod gtk_integration_tests {
     /// has had every chance to carry the viewport off the caret.
     const AFTER_CLICK: Duration = Duration::from_millis(1_500);
 
+    /// Laid out: the range has stopped changing at a document many pages tall. Quiet for a
+    /// span of time, not a count of turns (`until_started_then_stable`).
+    fn until_laid_out(adjustment: &gtk::Adjustment) {
+        crate::testpump::until_started_then_stable(
+            Clock::Idle,
+            "the document to be laid out",
+            Duration::from_secs(30),
+            || adjustment.page_size() > 0.0 && adjustment.upper() > adjustment.page_size() * 20.0,
+            Duration::from_millis(250),
+            || adjustment.upper(),
+        );
+    }
+
     /// Pump real time until `adjustment` has moved off `start`, the travel's first
     /// visible step. Time, not turns: the animation is paced by the frame clock
     /// (GTK4Rs/AP-261).
@@ -231,23 +244,9 @@ mod gtk_integration_tests {
             .map(|i| format!("Line {i} — {}\n", "lorem ipsum dolor sit amet ".repeat(4)))
             .collect();
         let (_buffer, view) = crate::window::build_tab_editor(&body);
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&view));
-        let window = gtk::Window::new();
-        window.set_default_size(800, 600);
-        window.set_child(Some(&scroller));
-        window.present();
+        let (scroller, window) = super::super::windowed(&view);
         let adjustment = scroller.vadjustment();
-        // Laid out: the range has stopped changing at a document many pages tall. Quiet
-        // for a span of time, not a count of turns (`until_started_then_stable`).
-        crate::testpump::until_started_then_stable(
-            Clock::Idle,
-            "the document to be laid out",
-            Duration::from_secs(30),
-            || adjustment.page_size() > 0.0 && adjustment.upper() > adjustment.page_size() * 20.0,
-            Duration::from_millis(250),
-            || adjustment.upper(),
-        );
+        until_laid_out(&adjustment);
         let view: gtk::TextView = view.upcast();
         let start = adjustment.value();
 
@@ -288,21 +287,9 @@ mod gtk_integration_tests {
         let _motion = crate::testmotion::AnimatedScrolls::pin();
         let body: String = (0..2_000).map(|i| format!("Line {i}\n")).collect();
         let (_buffer, view) = crate::window::build_tab_editor(&body);
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&view));
-        let window = gtk::Window::new();
-        window.set_default_size(800, 600);
-        window.set_child(Some(&scroller));
-        window.present();
+        let (scroller, window) = super::super::windowed(&view);
         let adjustment = scroller.vadjustment();
-        crate::testpump::until_started_then_stable(
-            Clock::Idle,
-            "the document to be laid out",
-            Duration::from_secs(30),
-            || adjustment.page_size() > 0.0 && adjustment.upper() > adjustment.page_size() * 20.0,
-            Duration::from_millis(250),
-            || adjustment.upper(),
-        );
+        until_laid_out(&adjustment);
         let bottom = adjustment.upper() - adjustment.page_size();
         for (key, to_end, end, page) in [
             ("Ctrl+End", 1, bottom, -1),
@@ -343,24 +330,9 @@ mod gtk_integration_tests {
             let body: String = (0..2_000).map(|i| format!("Line {i}\n")).collect();
             let (_buffer, view) = crate::window::build_tab_editor(&body);
             view.set_cursor_visible(caret_shown);
-            let scroller = gtk::ScrolledWindow::new();
-            scroller.set_child(Some(&view));
-            let window = gtk::Window::new();
-            window.set_default_size(800, 600);
-            window.set_child(Some(&scroller));
-            window.present();
+            let (scroller, window) = super::super::windowed(&view);
             let adjustment = scroller.vadjustment();
-            crate::testpump::until_started_then_stable(
-                Clock::Idle,
-                "the document to be laid out",
-                Duration::from_secs(30),
-                || {
-                    adjustment.page_size() > 0.0
-                        && adjustment.upper() > adjustment.page_size() * 20.0
-                },
-                Duration::from_millis(250),
-                || adjustment.upper(),
-            );
+            until_laid_out(&adjustment);
             let bottom = adjustment.upper() - adjustment.page_size();
             // Away from the ends, and at the end the key asks for already.
             for (key, to_end, starts) in [
@@ -395,21 +367,9 @@ mod gtk_integration_tests {
         let body: String = (0..2_000).map(|i| format!("Line {i}\n")).collect();
         let (_buffer, view) = crate::window::build_tab_editor(&body);
         view.set_cursor_visible(false);
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&view));
-        let window = gtk::Window::new();
-        window.set_default_size(800, 600);
-        window.set_child(Some(&scroller));
-        window.present();
+        let (scroller, window) = super::super::windowed(&view);
         let adjustment = scroller.vadjustment();
-        crate::testpump::until_started_then_stable(
-            Clock::Idle,
-            "the document to be laid out",
-            Duration::from_secs(30),
-            || adjustment.page_size() > 0.0 && adjustment.upper() > adjustment.page_size() * 20.0,
-            Duration::from_millis(250),
-            || adjustment.upper(),
-        );
+        until_laid_out(&adjustment);
         let bottom = adjustment.upper() - adjustment.page_size();
         for (key, to_end, start, end) in
             [("Ctrl+End", 1, 0.0, bottom), ("Ctrl+Home", -1, bottom, 0.0)]

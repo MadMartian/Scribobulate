@@ -687,7 +687,8 @@ fn close_other_dirty_tabs(
         return;
     };
     // Make the tab this prompt is about the visible one, so it — and any Save As
-    // it triggers — is visibly about that tab. Mirrors `confirm_close_tabs`.
+    // it triggers — is visibly about that tab. Mirrors `confirm_next_tab`
+    // (`window/save.rs`).
     //
     // Not a navigation (TDD 23.9): the reader asked to close the other tabs, not
     // to visit each in turn, and recording the tour would make Back replay it.

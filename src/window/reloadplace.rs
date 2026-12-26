@@ -40,18 +40,12 @@ pub(super) fn note_following(st: &TabState) {
     let Some(view) = preview_view(st) else {
         return;
     };
-    let render = scrollsync::next_generation(st);
-    st.scroll.following_render.set(Some(render));
-    let tab = st.id;
-    // Cleared as well when the view goes away before it has settled.
-    let settled = OnSettled::new(move || {
-        if let Some(st) = crate::winstate::tab_by_id(tab) {
-            if st.scroll.following_render.get() == Some(render) {
-                st.scroll.following_render.set(None);
-            }
-        }
-    });
-    crate::farscroll::after_scroll_settles(view.upcast_ref(), move |_| drop(settled));
+    scrollsync::mark_until_settled(
+        st,
+        view.upcast_ref(),
+        |st| &st.scroll.following_render,
+        |_, _| {},
+    );
 }
 
 /// Where both panes are, before the text under them is replaced. `None` outside Split,

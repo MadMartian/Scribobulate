@@ -67,8 +67,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
-| [AH](#ah-some-comments-and-documents-no-longer-match-the-code) | Any | Project | A few comments and documents say something the code or the tree no longer does | Low |
-| [AI](#ai-some-code-is-repeated-oversized-or-inconsistent) | Any | Project | Code tidying: repeated blocks, two over-grown functions and two inconsistencies with no known visible effect | Low |
 
 ## Monitored issues
 
@@ -1116,23 +1114,3 @@ Not reproduced on Linux (2026-12-26, release build, driven wheel, Preview and Si
 appended mid-scroll): the run with a reload ended within 2 px of the run without one.
 
 Windows was short for a cause since fixed (turns counted short), and is exact now: 40 of 40 turns, 6 of 6.
-
-## AH. Some comments and documents no longer match the code
-
-- TECH.md's macOS entry does not mention `platform/mac/nativekeys.rs`, which replaces three methods of GTK's private menu classes.
-- The module table in `src/platform/linux/mod.rs` says the frozen-instance rule is settled for Linux only, though `src/app/handoff.rs` now shares it with Windows.
-- A test in `src/readingpos.rs` sits between another test and its doc comment.
-- The comment on `deep_nesting_is_carried` (`src/fold/carry.rs`) claims a cost bound the test does not check.
-- A comment in `src/window/tabs/lifecycle.rs` names `confirm_close_tabs`, which is now `confirm_next_tab`.
-- This register's header says a named platform means the others were checked, while some entries name one and say the rest were not.
-
-**Deferred from 1.3.4:** no effect on what a user runs.
-
-## AI. Some code is repeated, oversized or inconsistent
-
-- `firstrow` and `renderer/wrapchar.rs` turn a run's tags into a font by different rules for scale (last tag wins against multiplied), which differ for a superscript in a heading; the visible effect has not been checked.
-- `mark_driver_on_input` (`src/window/scrollsync.rs`) records an early scroll on the active tab rather than the pane's own; no input route that makes them differ is known.
-- `mark_driver_on_input` has doubled in length, and `build_opened_batch` (`src/app/openbatch.rs`) has six parameters, one a control flag.
-- Blocks are repeated between `window/caretcarry.rs` and `window/editorstay.rs`, `window/panestay.rs` and both `window/reloadplace.rs` and `window/typingview.rs`, within `window/editbar/insert.rs`, and among the tests of `farscroll`, `window/export.rs`, `window/export_pdf.rs` and `window/reload_scroll_tests.rs`.
-
-**Deferred from 1.3.4:** no known effect on what a user runs.
