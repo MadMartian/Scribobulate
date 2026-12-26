@@ -5,6 +5,49 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
+## v1.3.4 — 2026-12-26
+
+A patch release. On macOS, shortcuts pressed in a save or open panel no longer change the
+document behind it. Text you discard stays discarded, and a PDF export is no longer lost when
+you close another tab.
+
+### Changed
+
+- **Go To Line** shows you the line: a golden glow blooms and fades once around the whole of
+  it, as Focus Here does around a selection. It does not play when your desktop asks for no
+  animation.
+
+### Fixed
+
+- **Closing other tabs while a PDF is exporting** no longer drops the export without a word.
+  Those tabs close at once and the PDF is written.
+- **Changes you discarded** could still be saved if you closed the tab while a save was
+  checking the file or asking about overwriting it, or while a PDF was exporting.
+- **"Discard recovery" on a document whose file was deleted** closes the tab instead of
+  showing an error, and the message says that the file was deleted, not that it changed.
+- **Clicking or typing just after a zoom or after resizing the window** no longer moves the
+  page away from what you were reading.
+- **Going to the first heading**, from the outline, a link, Back or Find, shows the whole of
+  its coloured band. The space above it also stays when the theme changes while another tab is
+  in front.
+- **Page Down straight after Ctrl+Home**, or Page Up after Ctrl+End, is no longer undone.
+- **Switching tabs quickly in Side by Side** no longer stops the editor and the preview of the
+  tab you left from following each other.
+- **Documents made to freeze the app**: a task holding thousands of collapsible sections opens
+  sooner, and a very long code block that begins with right-to-left text exports in pieces of a
+  safe size.
+
+### macOS
+
+- **Shortcuts in a save, open or export panel** act on the name you are typing. Cmd+Z there
+  used to undo the last edit in your document, and Cmd+X and Cmd+V did nothing.
+- **The first reload after scrolling with a trackpad** no longer moves the page by half a point.
+
+### Windows
+
+- **Text you discard after a crash** is no longer kept, and so not offered again at the next
+  start, when its file was deleted and it was the window's only tab.
+
 ## v1.3.3 — 2026-12-25
 
 A patch release, and an important one: closing an unsaved tab with its × while another tab was
