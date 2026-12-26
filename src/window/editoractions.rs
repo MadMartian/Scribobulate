@@ -904,26 +904,27 @@ mod gtk_integration_tests {
             let a = adjustment();
             a.value() > 0.0 && a.value() + a.page_size() >= a.upper() - 1.0
         };
+        // A page size of 0 is a preview not laid out yet, and an undo then has nowhere to
+        // scroll: a new preview's adjustment reads 0 of 32 on macOS.
         pump_until(
-            || adjustment().upper() > adjustment().page_size() * 2.0,
+            || {
+                let a = adjustment();
+                a.page_size() > 0.0 && a.upper() > a.page_size() * 2.0
+            },
             "the preview to be laid out taller than two screens",
         );
 
         for command in ["undo", "redo"] {
+            // The preview is new, or the previous step rendered it again, and a scroll issued
+            // while its layout is still growing can be dropped (GTK4Rs/AP-260).
+            let settled = crate::testpump::until_stable(
+                crate::testpump::Clock::Frame,
+                std::time::Duration::from_secs(10),
+                std::time::Duration::from_millis(300),
+                || adjustment().upper() as i64,
+            );
+            assert!(settled.converged, "the preview's layout to settle");
             if !at_top() {
-                // The previous step re-rendered the preview, and a scroll issued while
-                // its layout is still growing can be dropped (GTK4Rs/AP-260). Wait for
-                // the layout to settle before positioning the fixture.
-                let settled = crate::testpump::until_stable(
-                    crate::testpump::Clock::Frame,
-                    std::time::Duration::from_secs(10),
-                    std::time::Duration::from_millis(300),
-                    || adjustment().upper() as i64,
-                );
-                assert!(
-                    settled.converged,
-                    "the re-rendered preview's layout to settle"
-                );
                 #[expect(
                     clippy::disallowed_methods,
                     reason = "a test fixture positioning the view as a precondition, not a navigation"

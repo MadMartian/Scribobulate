@@ -70,6 +70,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [C](#c-after-a-sheet-inside-a-macos-file-panel-closes-the-panel-takes-no-typing) | Mac | Production | After a sheet inside a macOS file panel closes (Go to Folder, Replace?), typing and Escape do nothing in the panel; only the mouse closes it | Low |
 | [S](#s-a-movement-key-straight-after-a-resize-can-drift-the-wrong-way) | Any | Production | An arrow key or Page Down in the preview straight after the window is resized can leave the page some lines from where it should be | Low |
 | [T](#t-a-right-to-left-code-block-sits-at-the-left-margin-in-a-pdf) | Any | Production | A code block that starts with a right-to-left word sits at the right in the preview and at the left margin in an exported PDF | Low |
+| [U](#u-undo-pressed-before-a-new-preview-is-laid-out-does-not-scroll-to-the-change) | Any | Production | Undo pressed in the instant after switching to Preview, before the page is laid out, undoes the edit but does not scroll to it | Low |
 | [H](#h-two-reload-scroll-tests-fail-on-the-macos-seats-machine) | Mac | Test | Two tests in `window::reload_scroll_tests` usually fail on the macOS seat's machine, on their preconditions | Low |
 | [D](#d-clicking-the-section-the-outline-already-marks-does-nothing) | Any | Production | Clicking the outline row that is already marked does nothing, also after the page was scrolled elsewhere within that section | Low |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
@@ -1188,3 +1189,14 @@ other lines are `1 + (23)`. The preview sets its lines from the right. The expor
 right to left too, but places them at the left margin.
 
 **Cause**: not looked into.
+
+## U. Undo pressed before a new preview is laid out does not scroll to the change
+
+**Severity**: Low (the undo itself happens; scrolling there by hand shows it).
+
+**Symptom** (macOS seat, 2026-12-26, GTK 4.24.1, in a test only): Undo sent while a preview just switched to
+had no height yet left the page at its top for good, 10 of 10. Not tried in the running app, where it needs
+the key within the moment the page takes to appear, longest in a large document.
+
+**Cause** (read in the code): `has_viewport` in `src/farscroll.rs` is false then, so the scroll is dropped,
+and nothing asks again once the page has a height.
