@@ -331,6 +331,19 @@ mod tests {
     const B: FoldKey = FoldKey(200);
 
     #[test]
+    fn keys_stay_declared_unmoved_until_the_outermost_edit_ends() {
+        assert!(!super::keys_unmoved());
+        super::with_keys_unmoved(|| {
+            super::with_keys_unmoved(|| assert!(super::keys_unmoved()));
+            assert!(
+                super::keys_unmoved(),
+                "an inner edit must not end the outer one"
+            );
+        });
+        assert!(!super::keys_unmoved());
+    }
+
+    #[test]
     fn a_plain_details_starts_collapsed() {
         // `<details>` renders collapsed unless marked open — the HTML default, and the
         // normal condition for every document this feature exists to serve.

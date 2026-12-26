@@ -786,7 +786,8 @@ mod export_destination_tests {
             .arg("-v")
             .output()
             .ok()
-            .filter(|out| out.status.success())
+            // Its own banner, not its exit status: xpdf's `-v` exits 99.
+            .filter(|out| String::from_utf8_lossy(&out.stderr).contains("pdftotext version"))
             .map(|_| "pdftotext")
     }
 

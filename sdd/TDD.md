@@ -5182,7 +5182,7 @@ up doing.
 - **Given** a document whose quotes, lists or disclosures nest far past anything a person would write
 - **When** it is exported to HTML or PDF
 - **Then** the export fails with a message saying the document is nested too deeply, the destination is left as it was, and the application stays alive
-- **And** the status bar still counts the document's words
+- **And** the status bar still counts the document's words, though words nested that far inside a single raw-HTML block may go uncounted
 
 ### 25.26 An export shows suggested edits as the page does
 - **Given** a document with suggested edits

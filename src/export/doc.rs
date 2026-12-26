@@ -1687,8 +1687,8 @@ mod nesting_tests {
     use super::{build_bounded, RenderOptions};
     use crate::winstate::statusbar::TextCount;
 
-    /// Run `f` on a stack the size of a pool thread's, where a document nested this far
-    /// overflows whatever recurses over it.
+    /// Run `f` on a stack the size of a Linux pool thread's (macOS gives less), where a
+    /// document nested this far overflows whatever recurses over it.
     fn on_a_thread(f: impl FnOnce() + Send + 'static) {
         std::thread::Builder::new()
             .stack_size(8 << 20)
