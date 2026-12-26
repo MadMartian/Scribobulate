@@ -72,6 +72,17 @@ fn go_to_line_glows_around_the_whole_line() {
         );
         let shown = (f64::from(rect.height()) / row).round() as i32;
         assert!(rows.contains(&shown), "line {line}: {shown} rows tall");
+        // And it is that line the box is around: just inside its padded top and bottom.
+        let spot = glow(&st).expect("still glowing");
+        for y in [rect.y() + 3.0, rect.y() + rect.height() - 3.0] {
+            let at = spot.translate_coordinates(&st.editor, f64::from(rect.x()), f64::from(y));
+            let (x, y) = at.expect("the glow is over the editor");
+            let (_, y) =
+                st.editor
+                    .window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+            let under = st.editor.line_at_y(y).0.line();
+            assert_eq!(under, line - 1, "line {line}: the box is at line {under}");
+        }
     }
     until(Clock::Frame, "the glow to end", || glow(&st).is_none());
 }

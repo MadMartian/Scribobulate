@@ -280,8 +280,6 @@ unsafe fn command_of_event(key_window: KeyWindow, event: Id) -> Command {
 /// # Safety
 /// Main thread only.
 unsafe fn send_to_field(action: &CStr) -> bool {
-    #[cfg(all(test, feature = "gtk-integration-tests"))]
-    gtk_integration_tests::SENT.with(|sent| sent.borrow_mut().push(action.to_owned()));
     // SAFETY: per the contract; the signature is that of
     // `-[NSApplication sendAction:to:from:]` (SEL, id, id → BOOL).
     unsafe {
@@ -421,6 +419,10 @@ unsafe fn owner_of(window: Id) -> KeyWindow {
 /// # Safety
 /// Main thread only; `sender` must be a live object.
 unsafe fn field_for(action: &CStr, sender: Id) -> Option<Id> {
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    if let Some(field) = gtk_integration_tests::stand_in_field() {
+        return Some(field);
+    }
     // SAFETY: `-[NSApplication targetForAction:to:from:]` (SEL, id, id → id).
     unsafe {
         let find: extern "C" fn(Id, Sel, Sel, Id, Id) -> Id = typed();
@@ -650,12 +652,61 @@ mod gtk_integration_tests {
     use std::rc::Rc;
 
     thread_local! {
-        /// Every action offered to the panel's text field, in order.
+        /// Every action the panel's text field was sent, in order.
         pub(super) static SENT: RefCell<Vec<std::ffi::CString>> =
             const { RefCell::new(Vec::new()) };
         /// Stands in for the key window and for whether a file panel is on screen, so the
         /// test neither shows a panel nor needs the keyboard focus.
         pub(super) static STAND_IN: Cell<Option<(Id, bool)>> = const { Cell::new(None) };
+        /// Stands in for the panel's text field: a panel never shown has none to find.
+        static FIELD: Cell<Option<Id>> = const { Cell::new(None) };
+    }
+
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra: usize) -> Id;
+        fn objc_registerClassPair(class: Id);
+        fn class_addMethod(class: Id, name: Sel, imp: *const c_void, types: *const c_char) -> bool;
+        fn sel_getName(name: Sel) -> *const c_char;
+    }
+
+    pub(super) fn stand_in_field() -> Option<Id> {
+        FIELD.with(Cell::get)
+    }
+
+    /// The field's method for each editing action: what arrives is what is recorded.
+    extern "C" fn take(_this: Id, cmd: Sel, _sender: Id) {
+        // SAFETY: the runtime's name of a registered selector is a C string that stays.
+        let action = unsafe { CStr::from_ptr(sel_getName(cmd)) };
+        SENT.with(|sent| sent.borrow_mut().push(action.to_owned()));
+    }
+
+    /// A new object that takes the editing actions, as a text field does.
+    fn new_field() -> Id {
+        const NAME: &CStr = c"ScribTestField";
+        // SAFETY: main thread (`gtktest`). The class is registered once; `v@:@` is the
+        // encoding of `-(void)action:(id)sender`, `take`'s signature; `+alloc`/`-init`.
+        unsafe {
+            let mut class = objc_getClass(NAME.as_ptr());
+            if class.is_null() {
+                let base = objc_getClass(c"NSObject".as_ptr());
+                class = objc_allocateClassPair(base, NAME.as_ptr(), 0);
+                for action in [
+                    c"undo:",
+                    c"redo:",
+                    c"cut:",
+                    c"copy:",
+                    c"paste:",
+                    c"selectAll:",
+                ] {
+                    let imp = take as extern "C" fn(Id, Sel, Id) as *const c_void;
+                    assert!(class_addMethod(class, sel(action), imp, c"v@:@".as_ptr()));
+                }
+                objc_registerClassPair(class);
+            }
+            let id: extern "C" fn(Id, Sel) -> Id = typed();
+            id(id(class, sel(c"alloc")), sel(c"init"))
+        }
     }
 
     #[repr(C)]
@@ -716,10 +767,11 @@ mod gtk_integration_tests {
     /// the real menu bar and AppKit's own key-equivalent search, and does again as soon as
     /// the panel is not key. No window is shown. The first and last counts are the control:
     /// they fail if the key never reaches the menu at all. The same holds with no window key
-    /// and a file panel on screen. The panel's text field is offered each editing key,
-    /// ⌘X and ⌘V included, which no menu item has. Mutation: without the call to `install`
+    /// and a file panel on screen. The panel's text field is sent each editing key, ⌘X
+    /// and ⌘V included, which no menu item has. Mutation: without the call to `install`
     /// in `menubar::track_active_window`, the panel's half fails; without `perform_key`'s
-    /// answer for a `Field`, the field is not offered ⌘X or ⌘V.
+    /// answer for a `Field`, the field is not sent ⌘X or ⌘V; without the `sendAction:to:from:`
+    /// in `send_to_field`, it is sent nothing.
     #[gtktest::test]
     fn a_shortcut_in_a_native_panel_leaves_the_window_behind_alone() {
         let previous = gtk::gio::Application::default();
@@ -754,6 +806,9 @@ mod gtk_integration_tests {
             )
         };
 
+        let field = new_field();
+        FIELD.with(|f| f.set(Some(field)));
+
         // A null stand-in is "no key window", whatever this process's real one is.
         let nothing = std::ptr::null_mut();
         STAND_IN.with(|s| s.set(Some((nothing, false))));
@@ -763,15 +818,16 @@ mod gtk_integration_tests {
         let during = press_both();
         press(c"x");
         press(c"v");
-        let mut offered = SENT.with(|sent| sent.borrow_mut().split_off(0));
-        // Nothing here takes them, so AppKit may go on to offer one key to each submenu.
-        offered.dedup();
+        let mut sent = SENT.with(|sent| sent.borrow_mut().split_off(0));
+        sent.dedup();
         STAND_IN.with(|s| s.set(Some((nothing, true))));
         let sheet_dismissed = press_both();
         STAND_IN.with(|s| s.set(Some((nothing, false))));
         let after = press_both();
 
         STAND_IN.with(|s| s.set(None));
+        FIELD.with(|f| f.set(None));
+        id(field, sel(c"release"));
         id(panel, sel(c"release"));
         window.destroy();
         if let Some(previous) = previous {
@@ -783,6 +839,6 @@ mod gtk_integration_tests {
             "undo and save must run before and after a native panel has the keyboard, not \
              while it is key nor while it is on screen and no window is"
         );
-        assert_eq!(offered, [c"undo:", c"cut:", c"paste:"].map(CStr::to_owned));
+        assert_eq!(sent, [c"undo:", c"cut:", c"paste:"].map(CStr::to_owned));
     }
 }

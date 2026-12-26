@@ -387,6 +387,47 @@ mod gtk_integration_tests {
         }
     }
 
+    /// A page key the same way, before the end is reached, is the reader still going
+    /// there: the view ends at the end, not a page from where it was.
+    #[gtktest::test]
+    fn a_page_key_onward_soon_after_a_buffer_ends_key_still_reaches_the_end() {
+        let _motion = crate::testmotion::AnimatedScrolls::pin();
+        let body: String = (0..2_000).map(|i| format!("Line {i}\n")).collect();
+        let (_buffer, view) = crate::window::build_tab_editor(&body);
+        view.set_cursor_visible(false);
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_child(Some(&view));
+        let window = gtk::Window::new();
+        window.set_default_size(800, 600);
+        window.set_child(Some(&scroller));
+        window.present();
+        let adjustment = scroller.vadjustment();
+        crate::testpump::until_started_then_stable(
+            Clock::Idle,
+            "the document to be laid out",
+            Duration::from_secs(30),
+            || adjustment.page_size() > 0.0 && adjustment.upper() > adjustment.page_size() * 20.0,
+            Duration::from_millis(250),
+            || adjustment.upper(),
+        );
+        let bottom = adjustment.upper() - adjustment.page_size();
+        for (key, to_end, start, end) in
+            [("Ctrl+End", 1, 0.0, bottom), ("Ctrl+Home", -1, bottom, 0.0)]
+        {
+            crate::saferizer::scrollpos::jump(&adjustment, start);
+            settled(&view);
+            view.emit_move_cursor(gtk::MovementStep::BufferEnds, to_end, false);
+            view.emit_move_cursor(gtk::MovementStep::Pages, to_end, false);
+            settled(&view);
+            let now = adjustment.value();
+            assert!(
+                (now - end).abs() < adjustment.page_increment() / 2.0,
+                "{key} from {start}, then a page onward: {now}, end {end}"
+            );
+        }
+        window.destroy();
+    }
+
     /// Wait until `view` is laid out and no longer scrolls.
     fn settled(view: &impl IsA<gtk::TextView>) {
         let rest = Rc::new(Cell::new(false));
