@@ -657,7 +657,7 @@ run since 50603901797):
 - run 51865086562 (`v1.3.3` release, macOS attempt 2): pass
 - run 51877253364 (`chore/bump-1.3.4`): pass (all three jobs failed on the documentation check only)
 
-**The message alone does not identify this**: GTK 4.22.4 and later can print the same one when several
+**The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists. That is another fault (seen in a test of ours,
 now fixed there); the thread stacks tell them apart.
 
