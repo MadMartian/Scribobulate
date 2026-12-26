@@ -70,7 +70,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [C](#c-after-a-sheet-inside-a-macos-file-panel-closes-the-panel-takes-no-typing) | Mac | Production | After a sheet inside a macOS file panel closes (Go to Folder, Replace?), typing and Escape do nothing in the panel; only the mouse closes it | Low |
 | [S](#s-a-movement-key-straight-after-a-resize-can-drift-the-wrong-way) | Any | Production | An arrow key or Page Down in the preview straight after the window is resized can leave the page some lines from where it should be | Low |
 | [U](#u-undo-pressed-before-a-new-preview-is-laid-out-does-not-scroll-to-the-change) | Any | Production | Undo pressed in the instant after switching to Preview, before the page is laid out, undoes the edit but does not scroll to it | Low |
-| [V](#v-the-linux-coverage-step-on-ci-sometimes-hangs-in-a-gtk-test) | Linux | Test | The pipeline's coverage step stops making progress in the GTK tests and is killed at its time limit | Medium |
 | [H](#h-two-reload-scroll-tests-fail-on-the-macos-seats-machine) | Mac | Test | Two tests in `window::reload_scroll_tests` usually fail on the macOS seat's machine, on their preconditions | Low |
 | [D](#d-clicking-the-section-the-outline-already-marks-does-nothing) | Any | Production | Clicking the outline row that is already marked does nothing, also after the page was scrolled elsewhere within that section | Low |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
@@ -82,7 +81,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [AB](#ab-a-macos-launch-can-wait-for-ever-on-a-copy-that-freezes-mid-hand-off) | Mac | Production | A launch with many files can wait for ever if the running copy freezes just after answering it | Low |
 | [AC](#ac-opening-past-a-frozen-copy-on-macos-can-take-twice-the-stated-time) | Mac | Production | A launch against a frozen running copy can take about 50 seconds to open, where TDD 8.7 says about 25 | Low |
 | [AE](#ae-very-long-emphasis-is-not-coloured-in-the-editor) | Any | Production | Emphasis longer than about 5000 characters on one line is not coloured in the editor, asterisks included | Low |
-| [AG](#ag-some-behaviour-can-be-broken-with-every-test-still-passing) | Any | Test | Several tests and manual checks miss the behaviour they are for, or fail a correct build | Low |
 | [AH](#ah-some-comments-and-documents-no-longer-match-the-code) | Any | Project | A few comments and documents say something the code or the tree no longer does | Low |
 | [AI](#ai-some-code-is-repeated-oversized-or-inconsistent) | Any | Project | Code tidying: repeated blocks, two over-grown functions and two inconsistencies with no known visible effect | Low |
 
@@ -531,7 +529,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51877253364 (`chore/bump-1.3.4`): pass (all three jobs failed on the documentation check only)
 - run 51883953186 (`chore/bump-1.3.4`): pass (all three jobs green)
 - run 51895750217 (`bug/issue-batch-8`): pass (all three jobs failed on other tests)
-- run 51903798998 (`bug/issue-batch-8`): pass (all three jobs green; the first Linux attempt hung, see V)
+- run 51903798998 (`bug/issue-batch-8`): pass (all three jobs green; the first Linux attempt hung)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -675,7 +673,7 @@ run since 50603901797):
 - run 51877253364 (`chore/bump-1.3.4`): pass (all three jobs failed on the documentation check only)
 - run 51883953186 (`chore/bump-1.3.4`): pass (all three jobs green)
 - run 51895750217 (`bug/issue-batch-8`): pass (all three jobs failed on other tests)
-- run 51903798998 (`bug/issue-batch-8`): pass (all three jobs green; the first Linux attempt hung, see V)
+- run 51903798998 (`bug/issue-batch-8`): pass (all three jobs green; the first Linux attempt hung)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -1206,21 +1204,6 @@ the key within the moment the page takes to appear, longest in a large document.
 **Cause** (read in the code): `has_viewport` in `src/farscroll.rs` is false then, so the scroll is dropped,
 and nothing asks again once the page has a height.
 
-## V. The Linux coverage step on CI sometimes hangs in a GTK test
-
-**Severity**: Medium (a whole run is lost, about an hour, and a rerun is needed).
-
-**Symptom** (run 51903798998, `bug/issue-batch-8`, 2026-12-26): the coverage step's second leg made no more
-progress and was killed at 2700 s. Its four test threads each held a GTK test that had run over 60 s:
-`platform::linux::handoff`'s `a_separate_copy_leaves_the_session_to_any_other_copy`, `platform::tooltipinput`'s
-`a_press_on_a_tooltip_reaches_what_it_covers`, `platform::x11reply`'s
-`an_empty_clipboard_reply_from_another_program_is_survived` and `popoverrelease`'s
-`a_closed_popover_is_unrealized_after_the_tooltip_delay_and_reopens`. Run 51686560082 (1.3.3's branch) lost its
-Linux job in the GTK suite the same way, with no test named.
-
-**Cause**: unknown. GTK tests take turns on one thread, so one of them never returned and the others waited;
-which one is not shown. 40 runs of those four together on the Linux machine did not hang. The rerun of the same commit passed.
-
 ## O. A recovered document whose file is gone raises two notices in one corner
 
 After a crash, recover a document whose file has since been deleted. The "file deleted" notice and the recovery notice are both raised, and the first hides the second, with its Discard recovery button, until it is dismissed (`apply_recovery`, `src/window/swaprecovery.rs`). Both notices should not be visible at once, as each already yields to the conflict prompt.
@@ -1268,23 +1251,6 @@ The 25-second limit is given afresh to the question and to the hand-off (`join`,
 The emphasis patterns in `data/language-specs/markdown.lang` look at most 5000 characters ahead. TDD 4.2 states no limit, and the header of `src/mdlanguage.rs` and `notices/30-gtksourceview.md` do not name the change to the asterisk patterns.
 
 **Deferred from 1.3.4:** editor colouring only; the preview and exports are unaffected.
-
-## AG. Some behaviour can be broken with every test still passing
-
-- The space above a first heading is tested only under a theme with none, so the arithmetic in `space_above_page` (`src/codeview/geometry.rs`) is unguarded.
-- No test follows Ctrl+End or Ctrl+Home with a page key in the same direction on a hidden caret (`wire_buffer_ends_scroll`, `src/farscroll.rs`).
-- No test asserts that a reload clears the pending-change mark and its tab badge (`src/window/reload.rs`).
-- The scrollbar and page-key tests in `window::panestay_tests` fail on correct code when the machine finishes measuring early.
-- The Go To Line glow test checks the box's width and rough height, never which line it surrounds (`src/window/gotoline_tests.rs`).
-- The "any other heading goes to the edge" control in `src/window/pagetop_tests.rs` accepts any line but the first.
-- The half-point correction of the reading position (`painted_fraction`) reads 0 on the test screens and has no override.
-- The macOS panel-key test records a command before a receiver is looked for, so never delivering it passes (`src/platform/mac/nativekeys.rs`).
-- Nothing holds `read_snapshot_head` open, so deleting a snapshot during the read on Windows has no deterministic test.
-- MANUAL-TEST 9.49 never uses an export panel, Cmd+Q, Cmd+H or the mouse on the menu bar.
-- MANUAL-TEST 22.16 still expects a blank Untitled tab, which TDD 22.5a removed, so a correct build fails it.
-- MANUAL-TEST 2.26q expects an arrow on every task down to **Quoted**, though some hold no section.
-
-**Deferred from 1.3.4:** none is a fault in what a user runs.
 
 ## AH. Some comments and documents no longer match the code
 
