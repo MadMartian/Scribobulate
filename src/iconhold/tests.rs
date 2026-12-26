@@ -111,6 +111,11 @@ fn an_icon_in_use_outlasts_a_sweep_and_the_thread_that_drops_it() {
 #[gtktest::test]
 fn an_unused_icon_goes_on_the_main_thread_and_goes() {
     install();
+    // GTK makes its default style with the first widget or SVG icon, without a lock. Every
+    // window has widgets before icons; without one here two loader threads make it at once,
+    // and one frees what the other uses (`gtk_css_static_style_get_default`,
+    // read in GTK 4.24.1).
+    let _widget = gtk::Label::new(None);
     let theme = theme();
     let finalized = Arc::new(Finalized::default());
     for n in 0..ICONS {
