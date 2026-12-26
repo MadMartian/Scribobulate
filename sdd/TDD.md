@@ -887,6 +887,7 @@
 - **Then** a floating prompt appears naming which loss happened and offering **Save** and **Dismiss**, alongside the persistent status line that states the condition — two surfaces with different jobs, the line naming the condition for as long as it holds and the prompt carrying the control
 - **And** its Save is the same `win.save` command every other surface uses, so it is enabled exactly when Save is (which, over a lost file, is true even with a clean buffer — 9.13)
 - **And** **Dismiss retires the prompt and nothing else**: the ⚠ badge, the close prompt and the crash-recovery snapshot all stay, because the buffer is still the only copy
+- **And** the loss prompt takes precedence over the recovery notice (22.8), which shares the same corner and returns once the prompt is dismissed or the loss is retired
 - **And** the dismissal retires when the loss does, so a *later* loss raises a fresh prompt rather than being swallowed by an answer given about an earlier one
 - **And** where a document is both lost and in conflict (3.6), the conflict prompt takes precedence while it is shown and the loss prompt returns once it is answered — they share one corner, and the conflict prompt asks the question whose wrong answer discards content
 - **And** the prompt is derived from the recorded loss alone, so a loss that was never concluded (3.4, 3.5) raises no prompt any more than it raises the status line
@@ -915,6 +916,7 @@
 - **Then** the source text is syntax-highlighted as Markdown
 - **And** a link or image is highlighted as exactly itself: text before it on the same line — a task checkbox and its caption, or another bracketed word — is never highlighted as part of the link's text or the image's description
 - **And** underscores inside a word, as in `my_long_name`, are plain text and never highlighted as emphasis, so a long paragraph of such names opens about as fast as the same paragraph without underscores
+- **And** emphasis is highlighted however long it is on its line, and a long line of delimiters that nothing closes does not add a search of the rest of the line for each one
 
 ### 4.3 Saving to disk
 - **Given** unsaved edits in the editor
@@ -2641,6 +2643,7 @@
 - **Given** the outline has focus or is clicked
 - **When** the user single-clicks an entry, or moves the selection with the arrow keys
 - **Then** navigation happens immediately (no double-click required)
+- **And** a single click on the entry the outline already marks navigates to it again, so the reader can get back to a section after scrolling away from it; a click on its disclosure chevron only folds it (12.6)
 
 ### 12.6 Subtrees collapse and expand via a visible chevron
 - **Given** an outline entry that has nested sub-headings
@@ -4658,11 +4661,13 @@ buffer holds the only copy.
 - **And** a Save made before the user has reloaded asks before overwriting the file, as 5.2 does — the recovered work was made against the file as it was before the crash, so the newer file is never overwritten unasked
 - **And** a recovered tab that is not the one in front is marked as changed on disk and shows the prompt when the user reaches it, as any background change does (15.13)
 - **And** a file deleted since the crash is reported as deleted (3.4), never as changed, and no reload of it is offered
+- **And** that holds for a file that was empty, while a document opened by a name that never had a file is not reported as deleted
 
 ### 22.8 Recovery is visible, and an empty recovery is silent
 - **Given** an unclean exit that left recoverable documents
 - **When** the application restarts
 - **Then** each recovered tab shows a dismissible notice naming when the recovered changes were captured, and the window's status bar reports how many of its documents were recovered
+- **And** a recovered document whose file was deleted shows one notice at a time: the deletion prompt first (3.7), then the recovery notice once that is dismissed
 - **And** a recovered tab that is not in front shows its unsaved marker in the tab strip at once, not only when it is selected
 - **And** a window that recovered nothing shows neither — never "Recovered 0 documents"
 

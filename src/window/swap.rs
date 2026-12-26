@@ -152,6 +152,7 @@ fn header_for(tab: &Rc<TabState>) -> SwapHeader {
         // silently becomes "you never had one" (`swapfile::SwapHeader::untitled`).
         path: path.as_ref().and_then(|p| p.to_str()).map(str::to_string),
         untitled: path.is_none(),
+        on_disk: path.is_some().then(|| !tab.never_on_disk.get()),
         baseline_digest: swapfile::content_digest(tab.saved_baseline().as_bytes()),
         written_at: glib::DateTime::now_utc().map(|d| d.to_unix()).unwrap_or(0),
         owner_pid: std::process::id(),

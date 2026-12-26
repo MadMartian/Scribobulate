@@ -20,6 +20,7 @@
 use crate::outline::expansion::HeadingPath;
 use crate::outline::filter::RowMark;
 use crate::outline::HeadingNode;
+use crate::saferizer::click_activation::{drag_threshold, ClickActivation};
 use gtk::prelude::*;
 use gtk::{gio, glib, pango};
 use std::collections::{BTreeMap, BTreeSet};
@@ -247,11 +248,21 @@ pub(crate) fn row_expansion_states(model: &gtk::TreeListModel) -> Vec<(usize, bo
     out
 }
 
+/// What a heading row does when the reader chooses it.
+pub(crate) struct RowHandlers {
+    /// A row became the selected one.
+    pub(crate) on_activate: Rc<dyn Fn(HeadingPath, usize)>,
+    /// The row already selected was clicked again (TDD 12.5).
+    pub(crate) on_reclick: Rc<dyn Fn(HeadingPath, usize)>,
+}
+
 /// Build the outline content widget for `roots`.
 ///
 /// Returns a `GtkListView` (collapsible heading tree) when there are headings,
 /// or a muted "No headings" placeholder otherwise — never an error. `on_activate`
-/// receives the activated heading's `(doc_index, src_offset)`.
+/// receives the activated heading's `(doc_index, src_offset)`; `on_reclick` receives the
+/// same for a mouse click on the row that is already selected, which changes no selection
+/// and so would otherwise do nothing (TDD 12.5).
 ///
 /// `initial_selected`, when `Some(doc_index)`, pre-selects the row for that heading
 /// *before* the selection-change navigation handler is connected — so restoring the
@@ -267,7 +278,7 @@ pub(crate) fn row_expansion_states(model: &gtk::TreeListModel) -> Vec<(usize, bo
 pub(crate) fn build_outline_content(
     roots: &[HeadingNode],
     paths: &[HeadingPath],
-    on_activate: Rc<dyn Fn(HeadingPath, usize)>,
+    handlers: RowHandlers,
     initial_selected: Option<usize>,
     keep_collapsed: &BTreeSet<usize>,
     marks: Option<&BTreeMap<usize, RowMark>>,
@@ -276,6 +287,10 @@ pub(crate) fn build_outline_content(
     if roots.is_empty() {
         return empty_placeholder(empty_label);
     }
+    let RowHandlers {
+        on_activate,
+        on_reclick,
+    } = handlers;
     let (tree_model, selection) = heading_tree(roots, paths, keep_collapsed, marks);
 
     // Re-select the previously activated heading BEFORE wiring the navigation
@@ -318,7 +333,64 @@ pub(crate) fn build_outline_content(
         }
     });
 
-    heading_list_view(selection).upcast()
+    heading_list_view(selection, Some(on_reclick)).upcast()
+}
+
+/// The controller name of [`wire_reclick`]'s gesture, so a test can reach it.
+pub(crate) const RECLICK_GESTURE: &str = "outline-reclick";
+
+/// Make a mouse click on the already-selected row call `on_reclick`.
+///
+/// The sidebar navigates on a selection change, and a click on the selected row makes
+/// none. Mouse only, and only for a row that was selected when the button went down:
+/// every other click changes the selection and navigates through it, and the keyboard is
+/// untouched. The gesture claims nothing, so the list's own handling runs as before.
+fn wire_reclick(
+    item: &gtk::ListItem,
+    expander: &gtk::TreeExpander,
+    on_reclick: Rc<dyn Fn(HeadingPath, usize)>,
+) {
+    let click = gtk::GestureClick::new();
+    click.set_name(Some(RECLICK_GESTURE));
+    let heading_of = |item: &gtk::ListItem| {
+        item.item()
+            .and_downcast::<gtk::TreeListRow>()
+            .and_then(|row| row.item())
+            .and_downcast::<HeadingObject>()
+    };
+    let hit = glib::clone!(
+        #[weak]
+        item,
+        #[weak]
+        expander,
+        #[upgrade_or]
+        None,
+        move |x: f64, y: f64| {
+            // The disclosure triangle opens and closes; it is not a click on the heading.
+            let on_triangle = expander
+                .pick(x, y, gtk::PickFlags::DEFAULT)
+                .is_some_and(|hit| hit.css_name() == "expander");
+            if !item.is_selected() || on_triangle || !expander.contains(x, y) {
+                return None;
+            }
+            heading_of(&item).map(|h| h.doc_index())
+        }
+    );
+    let activate = glib::clone!(
+        #[weak]
+        item,
+        move |_: &gtk::GestureClick, pressed: usize, _: f64, _: f64| {
+            if let Some(heading) = heading_of(&item) {
+                if heading.doc_index() == pressed {
+                    on_reclick(heading.path(), heading.doc_index());
+                }
+            }
+        }
+    );
+    ClickActivation::new()
+        .max_travel(drag_threshold())
+        .wire(&click, hit, activate);
+    expander.add_controller(click);
 }
 
 /// The muted placeholder an empty outline shows in place of the tree.
@@ -395,9 +467,12 @@ fn heading_tree(
 
 /// The list view over `selection`: one expander row per heading, styled by level and by
 /// a sidebar filter's verdict.
-fn heading_list_view(selection: gtk::SingleSelection) -> gtk::ListView {
+fn heading_list_view(
+    selection: gtk::SingleSelection,
+    on_reclick: Option<Rc<dyn Fn(HeadingPath, usize)>>,
+) -> gtk::ListView {
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, item| {
+    factory.connect_setup(move |_, item| {
         let item = item.downcast_ref::<gtk::ListItem>().unwrap();
         let expander = gtk::TreeExpander::new();
         let label = gtk::Label::builder()
@@ -406,6 +481,9 @@ fn heading_list_view(selection: gtk::SingleSelection) -> gtk::ListView {
             .build();
         expander.set_child(Some(&label));
         item.set_child(Some(&expander));
+        if let Some(on_reclick) = on_reclick.clone() {
+            wire_reclick(item, &expander, on_reclick);
+        }
     });
     factory.connect_bind(|_, item| {
         let item = item.downcast_ref::<gtk::ListItem>().unwrap();
@@ -462,7 +540,7 @@ pub(crate) fn build_heading_picker(
         return empty_placeholder(empty_label);
     }
     let (tree_model, selection) = heading_tree(roots, paths, &BTreeSet::new(), marks);
-    let list_view = heading_list_view(selection);
+    let list_view = heading_list_view(selection, None);
     list_view.set_single_click_activate(true);
     list_view.connect_activate(move |_, position| {
         let heading = tree_model
@@ -510,7 +588,10 @@ mod gtk_tests {
         let sidebar = build_outline_content(
             &roots,
             &paths,
-            Rc::new(|_, _| {}),
+            RowHandlers {
+                on_activate: Rc::new(|_, _| {}),
+                on_reclick: Rc::new(|_, _| {}),
+            },
             None,
             &BTreeSet::new(),
             None,
@@ -534,7 +615,10 @@ mod gtk_tests {
         let sidebar = build_outline_content(
             &roots,
             &paths,
-            Rc::new(|_, _| {}),
+            RowHandlers {
+                on_activate: Rc::new(|_, _| {}),
+                on_reclick: Rc::new(|_, _| {}),
+            },
             Some(2),
             &BTreeSet::new(),
             None,
