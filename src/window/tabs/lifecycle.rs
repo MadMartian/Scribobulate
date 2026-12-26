@@ -545,6 +545,19 @@ fn close_saved_tab(tab: &Rc<TabState>) {
     }
 }
 
+/// Close `tab` with its text and its recovery data, asking nothing: the reader has already
+/// said that the text is to go. Never the window with it: a window's only tab leaves a new
+/// blank one behind.
+pub(in crate::window) fn discard_tab(tab: &Rc<TabState>) {
+    let Some(window) = window_of_content_box(&tab.content_box) else {
+        return;
+    };
+    if winstate::tab_count(&window) <= 1 {
+        add_new_document_tab(&window);
+    }
+    close_tab_now(&window, tab);
+}
+
 /// Physically remove `tab` from `window`'s tab strip and registry (the shared
 /// tail of both the clean and the confirmed-dirty Close Tab paths).
 fn close_tab_now(window: &ApplicationWindow, tab: &Rc<TabState>) {

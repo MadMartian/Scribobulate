@@ -62,14 +62,12 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 |----|----------|-------|-------|----------|
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
 | [C](#c-on-macos-the-undo-shortcut-in-a-native-file-window-undoes-the-document-behind-it) | Mac | Production | In the Open and Save As windows on macOS, ⌘Z undoes the last edit in the document behind, ⌘A selects the document's text, and ⌘X and ⌘V do nothing | Medium |
-| [D](#d-discard-recovery-on-a-document-whose-file-has-been-deleted-keeps-the-recovered-text) | Any | Production | "Discard recovery" on a document whose file has since been deleted shows a read error and keeps the recovered text. Read in the code, not reproduced | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
 | [H](#h-the-icon-finalizing-test-crashed-once-on-macos-ci-with-refs-of-a-dead-object) | Mac | Test | `iconhold::tests::an_unused_icon_goes_on_the_main_thread_and_goes` died with signal 11 on macOS CI after more than 100 `g_object_ref: assertion 'G_IS_OBJECT (object)' failed`. Whether the app can hit it is unknown | Medium |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [O](#o-the-same-file-opened-twice-at-once-from-outside-can-get-two-tabs) | Any | Production | Two requests from outside to open the same file, arriving together, can each give it a tab | Low |
 | [P](#p-page-down-pressed-right-after-ctrlhome-sometimes-does-not-move-the-page) | Linux | Production | Page Down pressed about 60 ms after Ctrl+Home leaves the page at the top, about 1 time in 10 | Low |
 | [Q](#q-on-macos-the-first-reload-after-scrolling-moves-the-preview-by-half-a-point) | Mac | Production | In Preview, the first reload after a scroll moves the page down by one device pixel (half a point); later reloads do not | Low |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
@@ -522,6 +520,8 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51712845252 (`bug/issue-batch-7`): pass (all three jobs green)
 - run 51842716486 (`bug/issue-batch-7`): pass (all three jobs green)
 - run 51858080806 (`release/1.3.3`, packaging): pass (all three jobs green)
+- run 51865086562 (`v1.3.3` release, macOS attempt 1): pass (the macOS job failed on another test)
+- run 51865086562 (`v1.3.3` release, macOS attempt 2): pass
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -661,6 +661,7 @@ run since 50603901797):
 - run 51842716486 (`bug/issue-batch-7`): pass (all three jobs green)
 - run 51858080806 (`release/1.3.3`, packaging): pass (all three jobs green)
 - run 51865086562 (`v1.3.3` release, macOS attempt 1): undecided (a child died with signal 11 on a different message, in this fix's own test; see H)
+- run 51865086562 (`v1.3.3` release, macOS attempt 2): pass
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -1112,25 +1113,14 @@ same (Save As, one try of each key).
 the native menu's key equivalents still fire, and GTK's menu item acts on the last focused GTK
 window.
 
-**Candidate fix, not judged good**: `44e6e7a8`, local on the macOS seat's `mac/issue-batch-7`. When
+**Candidate fix, not judged good**: on the macOS seat's branch. When
 the key window is not GDK's, the editing items go to that window instead. Its first version
-(`36ca9b8b`) failed after a sheet inside the panel closed (Go to Folder then Escape, or "Replace?"
+failed after a sheet inside the panel closed (Go to Folder then Escape, or "Replace?"
 then Cancel): ⌘Z reached the document again, and ⌘X and ⌘V still did nothing. The second version
 passes its own test, the Save As name field and Open's two fields, 3 of 3 each. The
 sheet-inside-the-panel case has NOT been run on it.
 
 **Next step**: rebase it, then drive the sheet case first.
-
-## D. Discard recovery on a document whose file has been deleted keeps the recovered text
-
-**Severity**: Low (no text is lost; the reader cannot throw the recovered text away this way).
-
-**Not reproduced: read in the code only** (2026-12-25). `discard_recovery` in `src/window/reload.rs`
-re-reads the file of any document that has a path. When the file is gone the read fails, so an
-error is shown and the notice goes, but the recovered text stays.
-
-**Next step**: reproduce it (recover a titled document, delete its file, press the button), then
-decide what the tab should hold when there is no file to go back to.
 
 ## H. The icon-finalizing test crashed once on macOS CI with refs of a dead object
 
@@ -1138,7 +1128,8 @@ decide what the tab should hold when there is no file to go back to.
 
 **Symptom**: one sighting, run 51865086562 (`v1.3.3` release), macOS `execute`, attempt 1, GTK
 4.24.2: more than 100 `GLib-GObject-CRITICAL g_object_ref: assertion 'G_IS_OBJECT (object)' failed`,
-then `FAILED (killed by signal 11)`. The same commit passed the test on macOS in run 51858080806,
+then `FAILED (killed by signal 11)`. The same commit passed the test on macOS in run 51858080806 and in
+attempt 2 of the crashed run (1 crash in 3 macOS runs),
 and `src/iconhold.rs` and its tests are unchanged since 1.3.2.
 
 **Cause**: unknown. It resembles K, but the message differs (K's is
@@ -1148,17 +1139,6 @@ whether only the test's 2 000 rapid lookups can do this.
 
 **Next step**: loop the test on macOS for a crash report with both threads' stacks. If it shows
 K's mechanism, K's fix is falsified and this entry merges into K.
-
-## O. The same file opened twice at once from outside can get two tabs
-
-**Severity**: Low (a duplicate tab; no text is at risk by itself).
-
-**Known from the design, not reproduced by hand**: each request asks "already open?" before its
-reads, and neither has built a tab yet, so both miss. It is an open cell (1/A) in CAM.md's
-asynchronous document I/O matrix, which names two ways to close it: ask again inside the build
-pass, or reserve the path up front.
-
-**Next step**: a test that overlaps two opens deterministically, then one of those two fixes.
 
 ## P. Page Down pressed right after Ctrl+Home sometimes does not move the page
 
@@ -1224,9 +1204,9 @@ Back was not checked, nor Windows and macOS.
 **Severity**: Low (the last text row and the blank lines after it stay below the edge).
 
 **Symptom** (Windows seat, 2026-12-25): scroll the preview to its end in Side by Side, and the editor
-stops 54 px short of its own end. The other way round both reach the end. The same 54 px on
-`023db4f0`, so it is not from the theme-switch fix; 1.3.2 was not tried. Linux and macOS have not
-been checked.
+stops 54 px short of its own end. The other way round both reach the end. The same 54 px
+before 1.3.3's theme-switch fix, so that is not the cause; 1.3.2 was not tried. Linux and macOS
+have not been checked.
 
 ## V. A menu-focus test fails when it is run alone
 

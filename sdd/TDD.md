@@ -4646,6 +4646,7 @@ buffer holds the only copy.
 - **And** that prompt is on screen first: the recovery notice (22.8) waits behind it and returns once the conflict is answered, never covering it
 - **And** a Save made before the user has reloaded asks before overwriting the file, as 5.2 does — the recovered work was made against the file as it was before the crash, so the newer file is never overwritten unasked
 - **And** a recovered tab that is not the one in front is marked as changed on disk and shows the prompt when the user reaches it, as any background change does (15.13)
+- **And** a file deleted since the crash is reported as deleted (3.4), never as changed, and no reload of it is offered
 
 ### 22.8 Recovery is visible, and an empty recovery is silent
 - **Given** an unclean exit that left recoverable documents
@@ -4658,6 +4659,7 @@ buffer holds the only copy.
 - **Given** a recovered tab showing its notice — the content is already restored, the user was not asked first
 - **When** the user chooses to discard the recovery
 - **Then** the tab reloads from disk, becoming clean and showing the on-disk content, and no recovery data remains for it
+- **And** if its file no longer exists, the tab closes instead, without a question; a window's only tab leaves a blank one in its place
 
 ### 22.9a Discarding the recovery of a never-saved document discards its text
 - **Given** a recovered untitled document showing its notice
