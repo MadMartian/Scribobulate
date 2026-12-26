@@ -75,6 +75,21 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [H](#h-two-reload-scroll-tests-fail-on-the-macos-seats-machine) | Mac | Test | Two tests in `window::reload_scroll_tests` usually fail on the macOS seat's machine, on their preconditions | Low |
 | [D](#d-clicking-the-section-the-outline-already-marks-does-nothing) | Any | Production | Clicking the outline row that is already marked does nothing, also after the page was scrolled elsewhere within that section | Low |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
+| [O](#o-a-recovered-document-whose-file-is-gone-raises-two-notices-in-one-corner) | Any | Production | A recovered document whose file was deleted since the crash raises two notices in one corner, and the deletion notice covers the recovery notice and its Discard recovery button | Low |
+| [Q](#q-a-scroll-made-just-before-a-tab-switch-does-not-reach-the-other-pane) | Any | Production | In Side by Side, a scroll made in the last frame before switching tabs is not passed to the other pane of the tab left behind | Low |
+| [W](#w-a-tab-closed-during-a-pdf-export-can-leave-an-empty-window) | Any | Production | A tab close that waited for a PDF export to stop can leave a window with no tabs, or a tab with no state behind it, if the tabs changed while it waited | Low |
+| [X](#x-closing-a-tab-cancels-a-pdf-export-whose-document-has-moved-to-another-window) | Any | Production | After the tab being exported is moved to another window, closing any tab left behind cancels the export | Low |
+| [Y](#y-a-keymap-that-moves-quit-disables-it-in-a-macos-file-panel) | Mac | Production | With a user keymap that moves Quit off Cmd+Q, Quit does nothing while a file panel has the keyboard, and another command given Cmd+Q acts on the document behind it | Low |
+| [Z](#z-the-deletion-of-an-empty-file-since-a-crash-is-not-reported) | Any | Production | Recovering a document whose file existed, was empty and has since been deleted does not report the deletion | Low |
+| [AA](#aa-a-macos-launch-that-finds-no-socket-can-overwrite-the-running-copys-session) | Mac | Production | A launch that finds the instance lock held but no socket to reach runs on without leaving the saved session to the holder, so it can overwrite the running copy's session | Low |
+| [AB](#ab-a-macos-launch-can-wait-for-ever-on-a-copy-that-freezes-mid-hand-off) | Mac | Production | A launch with many files can wait for ever if the running copy freezes just after answering it | Low |
+| [AC](#ac-opening-past-a-frozen-copy-on-macos-can-take-twice-the-stated-time) | Mac | Production | A launch against a frozen running copy can take about 50 seconds to open, where TDD 8.7 says about 25 | Low |
+| [AD](#ad-emphasis-that-leaves-a-task-summary-cuts-the-section-short-on-export) | Any | Production | Emphasis that opens inside a task's section summary and closes after it makes an export end the section before its body | Low |
+| [AE](#ae-very-long-emphasis-is-not-coloured-in-the-editor) | Any | Production | Emphasis longer than about 5000 characters on one line is not coloured in the editor, asterisks included | Low |
+| [AF](#af-a-failed-pdf-export-can-be-blamed-on-a-line-that-is-too-long) | Any | Production | A PDF export that fails for another reason, on a document with an overlong line, is reported as a line too long, and GTK's own error text is never shown or logged | Low |
+| [AG](#ag-some-behaviour-can-be-broken-with-every-test-still-passing) | Any | Test | Several tests and manual checks miss the behaviour they are for, or fail a correct build | Low |
+| [AH](#ah-some-comments-and-documents-no-longer-match-the-code) | Any | Project | A few comments and documents say something the code or the tree no longer does | Low |
+| [AI](#ai-some-code-is-repeated-oversized-or-inconsistent) | Any | Project | Code tidying: repeated blocks, two over-grown functions and two inconsistencies with no known visible effect | Low |
 
 ## Monitored issues
 
@@ -1220,3 +1235,112 @@ Linux job in the GTK suite the same way, with no test named.
 
 **Cause**: unknown. GTK tests take turns on one thread, so one of them never returned and the others waited;
 which one is not shown. 40 runs of those four together on the Linux machine did not hang. The rerun of the same commit passed.
+
+## O. A recovered document whose file is gone raises two notices in one corner
+
+After a crash, recover a document whose file has since been deleted. The "file deleted" notice and the recovery notice are both raised, and the first hides the second, with its Discard recovery button, until it is dismissed (`apply_recovery`, `src/window/swaprecovery.rs`). Both notices should not be visible at once, as each already yields to the conflict prompt.
+
+**Deferred from 1.3.4:** both are reachable by dismissing the top one, and no text is lost.
+
+## Q. A scroll made just before a tab switch does not reach the other pane
+
+The queued scroll sync runs for whichever tab is in front when its frame comes (`queue_scroll_sync`, `src/window/scrollsync.rs`), so a tab left within that frame keeps its panes slightly out of step.
+
+**Deferred from 1.3.4:** a one-frame window, and the next scroll lines the panes up.
+
+## W. A tab closed during a PDF export can leave an empty window
+
+`close_tab_now` (`src/window/tabs/lifecycle.rs`) puts the close off until the export has stopped and then finishes against the window captured at the click. If the tab has meanwhile become the window's last one, or moved to another window, the last-tab case is not handled.
+
+**Deferred from 1.3.4:** it needs the tabs to be rearranged in the moment an export takes to stop; closing the window clears it.
+
+## X. Closing a tab cancels a PDF export whose document has moved to another window
+
+`export_draws_another_tab` (`src/window/statusbar.rs`) answers no once the exported tab is no longer in the window that runs the export, so the close cancels it and waits. No test covers that state.
+
+**Deferred from 1.3.4:** it needs a tab to be moved during an export, and exporting again works.
+
+## Y. A keymap that moves Quit disables it in a macOS file panel
+
+`command_for` (`src/platform/mac/nativekeys.rs`) excepts whatever carries Cmd+Q, not the Quit action, which is what TDD 9.49 excepts. Read from the code; not run on macOS.
+
+**Deferred from 1.3.4:** only a changed user keymap meets it.
+
+## Z. The deletion of an empty file since a crash is not reported
+
+`had_text_on_disk` (`src/swapfile/recovery.rs`) tells a file that never existed from a deleted one by the digest of empty content, so an empty file looks like one never written, against TDD 22.7.
+
+**Deferred from 1.3.4:** the recovered text still comes back, and only a file that was empty is affected.
+
+## AA. A macOS launch that finds no socket can overwrite the running copy's session
+
+`join` (`src/platform/mac/single_instance.rs`) returns `Independent` both when the lock cannot be tried and when it is held with nobody listening, and `elect_at` does not call `leave_to_running_instance` for either.
+
+**Deferred from 1.3.4:** it needs the running copy's socket to have failed.
+
+## AB. A macOS launch can wait for ever on a copy that freezes mid hand-off
+
+Only reads on the hand-off socket are bounded; `forward` (`src/platform/mac/single_instance.rs`) writes its message with no write timeout.
+
+**Deferred from 1.3.4:** it needs a freeze in a very short window and a message too large for the socket buffer; ending the launch recovers.
+
+## AC. Opening past a frozen copy on macOS can take twice the stated time
+
+The 25-second limit is given afresh to the question and to the hand-off (`join`, `src/platform/mac/single_instance.rs`) instead of one deadline for both.
+
+**Deferred from 1.3.4:** the launch still opens, and only a copy that freezes between the two steps reaches the full time.
+
+## AD. Emphasis that leaves a task summary cuts the section short on export
+
+`take_label` (`src/renderer/tasksection.rs`) moves the summary out with the start of the emphasis and leaves its end behind, unmatched.
+
+**Deferred from 1.3.4:** it needs malformed input, and no text is lost.
+
+## AE. Very long emphasis is not coloured in the editor
+
+The emphasis patterns in `data/language-specs/markdown.lang` look at most 5000 characters ahead. TDD 4.2 states no limit, and the header of `src/mdlanguage.rs` and `notices/30-gtksourceview.md` do not name the change to the asterisk patterns.
+
+**Deferred from 1.3.4:** editor colouring only; the preview and exports are unaffected.
+
+## AF. A failed PDF export can be blamed on a line that is too long
+
+`src/window/export_pdf.rs` infers the reason from one boolean, whether the pages hold all the text, when `finish` rejects an export.
+
+**Deferred from 1.3.4:** the export is still reported as failed and the destination is left untouched.
+
+## AG. Some behaviour can be broken with every test still passing
+
+- The space above a first heading is tested only under a theme with none, so the arithmetic in `space_above_page` (`src/codeview/geometry.rs`) is unguarded.
+- No test follows Ctrl+End or Ctrl+Home with a page key in the same direction on a hidden caret (`wire_buffer_ends_scroll`, `src/farscroll.rs`).
+- No test asserts that a reload clears the pending-change mark and its tab badge (`src/window/reload.rs`).
+- The scrollbar and page-key tests in `window::panestay_tests` fail on correct code when the machine finishes measuring early.
+- The Go To Line glow test checks the box's width and rough height, never which line it surrounds (`src/window/gotoline_tests.rs`).
+- The "any other heading goes to the edge" control in `src/window/pagetop_tests.rs` accepts any line but the first.
+- The half-point correction of the reading position (`painted_fraction`) reads 0 on the test screens and has no override.
+- The macOS panel-key test records a command before a receiver is looked for, so never delivering it passes (`src/platform/mac/nativekeys.rs`).
+- Nothing holds `read_snapshot_head` open, so deleting a snapshot during the read on Windows has no deterministic test.
+- MANUAL-TEST 9.49 never uses an export panel, Cmd+Q, Cmd+H or the mouse on the menu bar.
+- MANUAL-TEST 22.16 still expects a blank Untitled tab, which TDD 22.5a removed, so a correct build fails it.
+- MANUAL-TEST 2.26q expects an arrow on every task down to **Quoted**, though some hold no section.
+
+**Deferred from 1.3.4:** none is a fault in what a user runs.
+
+## AH. Some comments and documents no longer match the code
+
+- TECH.md's macOS entry does not mention `platform/mac/nativekeys.rs`, which replaces three methods of GTK's private menu classes.
+- The module table in `src/platform/linux/mod.rs` says the frozen-instance rule is settled for Linux only, though `src/app/handoff.rs` now shares it with Windows.
+- A test in `src/readingpos.rs` sits between another test and its doc comment.
+- The comment on `deep_nesting_is_carried` (`src/fold/carry.rs`) claims a cost bound the test does not check.
+- A comment in `src/window/tabs/lifecycle.rs` names `confirm_close_tabs`, which is now `confirm_next_tab`.
+- This register's header says a named platform means the others were checked, while some entries name one and say the rest were not.
+
+**Deferred from 1.3.4:** no effect on what a user runs.
+
+## AI. Some code is repeated, oversized or inconsistent
+
+- `firstrow` and `renderer/wrapchar.rs` turn a run's tags into a font by different rules for scale (last tag wins against multiplied), which differ for a superscript in a heading; the visible effect has not been checked.
+- `mark_driver_on_input` (`src/window/scrollsync.rs`) records an early scroll on the active tab rather than the pane's own; no input route that makes them differ is known.
+- `mark_driver_on_input` has doubled in length, and `build_opened_batch` (`src/app/openbatch.rs`) has six parameters, one a control flag.
+- Blocks are repeated between `window/caretcarry.rs` and `window/editorstay.rs`, `window/panestay.rs` and both `window/reloadplace.rs` and `window/typingview.rs`, within `window/editbar/insert.rs`, and among the tests of `farscroll`, `window/export.rs`, `window/export_pdf.rs` and `window/reload_scroll_tests.rs`.
+
+**Deferred from 1.3.4:** no known effect on what a user runs.
