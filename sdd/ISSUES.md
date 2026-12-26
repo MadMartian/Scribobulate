@@ -76,7 +76,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [U](#u-with-the-preview-at-its-end-the-editor-stops-short-of-its-own) | Windows | Production | In Side by Side, scrolling the preview to its end leaves the editor 54 px short of its own end | Low |
 | [V](#v-a-menu-focus-test-fails-when-it-is-run-alone) | Linux | Test | `window::menufocus::gtk_integration_tests::a_command_that_moves_the_focus_keeps_it` fails when run by itself and passes in the full suite | Low |
 | [W](#w-a-rename-test-leaves-its-error-dialog-open-for-the-tests-after-it) | Linux | Test | A `window::rename` test leaves its "Could not rename the document" dialog open for the tests that follow | Low |
-| [X](#x-the-short-window-split-test-never-runs-on-windows) | Windows | Test | `a_clamp_from_a_short_window_is_not_remembered_as_the_readers_split` is always skipped on Windows, after waiting 30 seconds | Low |
 | [Y](#y-a-save-as-test-spends-its-time-waiting-for-something-that-must-not-happen) | Any | Test | `save_as_into_another_folder_re_resolves_the_previews_images` takes about 20 seconds, because its precondition waits out the full limit | Low |
 | [Z](#z-the-coverage-step-runs-the-gtk-suite-a-second-time) | Linux | Test | The coverage step repeats the GTK suite that the integration step has already run, about 690 seconds of every Linux run | Low |
 
@@ -1225,14 +1224,6 @@ test looked only at its own window. Not isolated to one test; the ones that make
 the candidates.
 
 **Next step**: have that test close its dialog, and `testkit::Teardown` fail on one left behind.
-
-## X. The short-window split test never runs on Windows
-
-**Severity**: Low (test-only; TDD 20.21 is unverified on Windows).
-
-`set_default_size` does not resize a mapped window there, so the sidebar stays too tall, the test waits
-30 s for it and reports SKIPPED (most recently run 51858080806). `testkit::resize_mapped_window` would
-probably make it run (not tried).
 
 ## Y. A Save As test spends its time waiting for something that must not happen
 

@@ -1007,9 +1007,9 @@
 - **And** a write started for one tab always lands on that tab even if the user switches tabs mid-batch (4.11), and a cancelled Save As / overwrite for one tab does not prevent the rest of the batch from continuing
 - **And** when the batch finishes, the tab the user had focused when they invoked Save All is active again
 
-### 4.12a Save All does not write a document that was closed while it ran
-- **Given** Save All is waiting for a file chooser or a slow write
-- **When** the user closes another of its documents and discards the changes
+### 4.12a A save does not write a document that was closed while it ran
+- **Given** Save or Save All is waiting for a file chooser, a question, or a slow read or write
+- **When** the user closes a document that is not yet written and discards the changes
 - **Then** those changes are not written to the document's file
 
 ---

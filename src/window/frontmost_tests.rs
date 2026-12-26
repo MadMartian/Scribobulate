@@ -391,3 +391,86 @@ fn a_command_on_a_moved_tab_finishes_in_the_tabs_own_window() {
         }
     });
 }
+
+/// TDD 4.12a, for a plain Save: the tab is closed with its changes discarded while the check
+/// of the file before the write, or the overwrite prompt that check raised, is out. What was
+/// discarded is not written. Mutation: checking the path alone writes it, on both routes.
+#[gtktest::test]
+fn a_save_does_not_write_a_document_closed_while_it_waited() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        for prompted in [false, true] {
+            let pair = Pair::open(&format!("saveclosed{prompted}"), dir.path(), "saved\n");
+            pair.one.editor_buf.set_text("discarded\n");
+            let file = dir.path().join("one.md");
+            let on_disk = if prompted { "newer\n" } else { "saved\n" };
+            std::fs::write(&file, on_disk).unwrap();
+
+            let after_ran = Rc::new(std::cell::Cell::new(false));
+            let ran = Rc::clone(&after_ran);
+            let slow = slow_io(SLOW);
+            save::save_with_guard_tab(
+                &pair.window,
+                Rc::clone(&pair.one),
+                Some(Box::new(move |_| ran.set(true))),
+            );
+            let overwrite = prompted.then(|| {
+                let up = || dialog::<gtk::MessageDialog>(&pair.window, winstate::APP_NAME);
+                assert!(settle(|| up().is_some()), "the overwrite prompt is up");
+                up().expect("a prompt is up")
+            });
+            tabs::discard_tab(&pair.one);
+            assert!(winstate::tab_by_id(pair.one.id).is_none(), "precondition");
+            if let Some(prompt) = overwrite {
+                prompt.response(gtk::ResponseType::Accept);
+            }
+            assert!(settle(|| after_ran.get()), "a batch behind it goes on");
+            // A write, had one started, would be out for no longer than this read.
+            let read = Rc::new(std::cell::Cell::new(false));
+            let done = Rc::clone(&read);
+            let path = file.clone();
+            gtk::glib::MainContext::default().spawn_local(async move {
+                let _ = crate::docio::read_document_bytes(path).await;
+                done.set(true);
+            });
+            assert!(settle(|| read.get()));
+            drop(slow);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), on_disk);
+        }
+    });
+}
+
+/// TDD 7.4b: Discard in Close Other Tabs is the answer for that tab, also while a PDF export
+/// holds its close back. Mutation: keeping it on the list asks about it again, and Save then
+/// writes what was discarded.
+#[gtktest::test]
+fn close_other_tabs_asks_once_about_a_tab_an_export_keeps_open() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        let pair = Pair::open("othersexport", dir.path(), "saved\n");
+        pair.two.editor_buf.set_text("discarded\n");
+        let chrome = winstate::chrome(&pair.window).expect("chrome");
+        let export = statusbar::ExportProgress::arm(&chrome, &gtk::PrintOperation::new());
+
+        tabs::close_other_tabs(&pair.window, Rc::clone(&pair.one));
+        answer(&pair.window, gtk::ResponseType::Reject);
+        assert!(
+            winstate::tab_by_id(pair.two.id).is_some(),
+            "precondition: the export holds the close back"
+        );
+        assert!(
+            dialog::<gtk::MessageDialog>(&pair.window, winstate::APP_NAME).is_none(),
+            "the question was answered"
+        );
+
+        export.finish();
+        assert!(settle(|| winstate::tab_by_id(pair.two.id).is_none()));
+        assert!(pair.is_in_front(&pair.one));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("two.md")).unwrap(),
+            "saved\n"
+        );
+    });
+}

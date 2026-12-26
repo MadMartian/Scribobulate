@@ -281,7 +281,11 @@ const GUARD_READ_ATTEMPTS: u8 = 3;
 /// Content-gated save of a **named** tab (not necessarily the active one).
 /// `after` runs when this tab's save attempt finishes — write settled, overwrite
 /// cancelled, or abandoned (identity re-pointed) — so Save All can advance.
-fn save_with_guard_tab(window: &ApplicationWindow, st: Rc<TabState>, after: Option<SaveAfter>) {
+pub(super) fn save_with_guard_tab(
+    window: &ApplicationWindow,
+    st: Rc<TabState>,
+    after: Option<SaveAfter>,
+) {
     let Some(path) = st.path.borrow().clone() else {
         if let Some(after) = after {
             after(window);
@@ -375,6 +379,15 @@ fn save_with_guard_tab(window: &ApplicationWindow, st: Rc<TabState>, after: Opti
             }
             return;
         }
+        // Closed while the read was out, with its changes discarded: they are not written
+        // (TDD 4.12a).
+        if winstate::tab_by_id(st.id).is_none() {
+            log::info!("tab {}: closed while the save guard read; abandoning", st.id);
+            if let Some(f) = after_slot.borrow_mut().take() {
+                f(&window);
+            }
+            return;
+        }
         // Take the completion for this branch only — each arm hands it on once.
         let after = after_slot.borrow_mut().take();
         // QA round-2 N6: `.ok()` used to collapse EVERY read failure — a genuine
@@ -454,7 +467,9 @@ fn confirm_overwrite(
         ],
         gtk::ResponseType::Cancel,
         move |w, resp| {
-            if resp == gtk::ResponseType::Accept {
+            // The tab can have been closed under the prompt, as during the read above.
+            let is_open = winstate::tab_by_id(st.id).is_some();
+            if resp == gtk::ResponseType::Accept && is_open {
                 let after = after.borrow_mut().take();
                 do_save(w, &st, None, after);
             } else if let Some(f) = after.borrow_mut().take() {

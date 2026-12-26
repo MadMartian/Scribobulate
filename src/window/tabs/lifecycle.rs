@@ -641,7 +641,7 @@ pub(in crate::window) fn close_other_tabs(window: &ApplicationWindow, keep: Rc<T
 
 /// See [`close_other_tabs`]. Works through `dirty` one tab per prompt, recursing to
 /// the next only after this one is Saved or Discarded. A tab leaves the list by being
-/// closed, so one edited again while its save was out is asked about again (TDD 7.4b). Any
+/// discarded or closed, so one edited again while its save was out is asked about again (TDD 7.4b). Any
 /// terminal path (queue drained, Cancel, or backed-out Save As) restores focus to `keep` —
 /// the per-prompt page switches below leave it on the last dirty tab otherwise, and
 /// `keep` is the tab the user chose to preserve.
@@ -701,7 +701,11 @@ fn close_other_dirty_tabs(
             // Discard this tab, then move on to the next dirty one (if any).
             gtk::ResponseType::Reject => {
                 close_tab_now(w, &tab);
-                close_other_dirty_tabs(w, keep.clone(), dirty.clone());
+                // Off the list by name: a running export holds the close back, and a tab
+                // still there was asked about again.
+                let mut remaining = dirty.clone();
+                remaining.retain(|t| t.id != tab.id);
+                close_other_dirty_tabs(w, keep.clone(), remaining);
             }
             // Cancel / dismissed: abort the batch — remaining tabs stay open.
             // Recurse with an empty queue to run the shared focus-restore tail.
