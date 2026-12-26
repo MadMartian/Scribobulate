@@ -315,7 +315,11 @@ fn a_second_reload_before_the_first_has_landed_keeps_the_place() {
     for mode in ["edit", "preview"] {
         let (window, st, place) = open("twice", mode);
         let mut short = 0;
-        for n in 0..4 {
+        for n in 0..20 {
+            // Some reloads have the page back at once ([`reload_until`]).
+            if n >= 4 && (short > 0 || mode == "preview") {
+                break;
+            }
             let text = format!("{}Line {n}.\n", document());
             super::reload::apply_external_reload(&window, &text);
             // Until the page stands somewhere short of it. In Preview it may never do so.
