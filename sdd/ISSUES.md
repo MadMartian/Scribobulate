@@ -520,6 +520,8 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51865086562 (`v1.3.3` release, macOS attempt 2): pass
 - run 51877253364 (`chore/bump-1.3.4`): pass (all three jobs failed on the documentation check only)
 - run 51883953186 (`chore/bump-1.3.4`): pass (all three jobs green)
+- run 51895750217 (`bug/issue-batch-8`): pass (all three jobs failed on other tests)
+- run 51903798998 (`bug/issue-batch-8`): pass (all three jobs green; the first Linux attempt hung, see V)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -662,6 +664,8 @@ run since 50603901797):
 - run 51865086562 (`v1.3.3` release, macOS attempt 2): pass
 - run 51877253364 (`chore/bump-1.3.4`): pass (all three jobs failed on the documentation check only)
 - run 51883953186 (`chore/bump-1.3.4`): pass (all three jobs green)
+- run 51895750217 (`bug/issue-batch-8`): pass (all three jobs failed on other tests)
+- run 51903798998 (`bug/issue-batch-8`): pass (all three jobs green; the first Linux attempt hung, see V)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -1215,4 +1219,4 @@ progress and was killed at 2700 s. Its four test threads each held a GTK test th
 Linux job in the GTK suite the same way, with no test named.
 
 **Cause**: unknown. GTK tests take turns on one thread, so one of them never returned and the others waited;
-which one is not shown. 40 runs of those four together on the Linux machine did not hang.
+which one is not shown. 40 runs of those four together on the Linux machine did not hang. The rerun of the same commit passed.
