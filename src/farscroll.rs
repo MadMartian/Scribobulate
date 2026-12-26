@@ -23,6 +23,9 @@
 /// its module docs — and because this one is already past the file-size soft limit.
 mod settle;
 
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod place_tests;
+
 /// A caret the reader moves mid-travel retires a buffer-ends key's scroll (TDD 9.33).
 /// Its own file for the same reason as `settle`.
 mod retire;
@@ -705,6 +708,10 @@ pub(crate) fn scroll_to_mark_when_ready(
 ///    screens, however long the document is.
 /// 3. `place`.
 ///
+/// The measuring scrolls both ways, and `place` writes only the vertical position, so the
+/// horizontal one is put back first. That also ends the glide towards the measured text's x,
+/// which would otherwise shift a wrapped page sideways for good (GTK4Rs/AP-354).
+///
 /// The frame clock repeats its layout phase for as long as a layout asks for another (up to
 /// four times), so all of it happens in the one frame. Lines above the place are measured
 /// afterwards, and the caller has to hold the position while they are.
@@ -719,6 +726,7 @@ pub(crate) fn place_before_paint(
     view.queue_resize();
     let view = view.downgrade();
     let measuring = Cell::new(false);
+    let across = Cell::new(None);
     let place = Cell::new(Some(place));
     let handler = Rc::new(Cell::new(None));
     let this = Rc::clone(&handler);
@@ -726,6 +734,7 @@ pub(crate) fn place_before_paint(
         if !measuring.replace(true) {
             if let Some(view) = view.upgrade() {
                 if let Some(offset) = target(&view) {
+                    across.set(view.hadjustment().map(|adj| (adj.value(), adj)));
                     measure_around(&view, offset);
                     view.queue_resize();
                     return;
@@ -734,6 +743,9 @@ pub(crate) fn place_before_paint(
         }
         if let Some(id) = this.take() {
             clock.disconnect(id);
+        }
+        if let Some((value, adj)) = across.take() {
+            crate::saferizer::scrollpos::jump(&adj, value);
         }
         if let Some(place) = place.take() {
             place();
@@ -756,7 +768,7 @@ const MEASURE_AROUND: &str = "scrib-measure-around";
 /// on one character and taken off again.
 ///
 /// The scroll GTK goes on to animate is not wanted: the caller must follow with a plain
-/// write of the position, which ends it (GTK4Rs/AP-260).
+/// write of each position, which ends it (GTK4Rs/AP-260).
 fn measure_around(view: &gtk::TextView, offset: i32) {
     let buffer = view.buffer();
     let mut start = buffer.iter_at_offset(offset);
