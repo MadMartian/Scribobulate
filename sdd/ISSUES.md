@@ -73,10 +73,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
 | [S](#s-a-background-tab-scrolled-a-few-pixels-goes-to-the-top-on-a-theme-change) | Linux | Production | A tab in the background whose preview is a few pixels down goes to the very top when the theme changes | Low |
 | [T](#t-clicking-the-first-heading-in-the-outline-cuts-the-top-of-its-band) | Linux | Production | Clicking the document's first heading in the outline puts its text flush with the top edge and cuts its band by 16 px | Low |
-| [V](#v-a-menu-focus-test-fails-when-it-is-run-alone) | Linux | Test | `window::menufocus::gtk_integration_tests::a_command_that_moves_the_focus_keeps_it` fails when run by itself and passes in the full suite | Low |
-| [W](#w-a-rename-test-leaves-its-error-dialog-open-for-the-tests-after-it) | Linux | Test | A `window::rename` test leaves its "Could not rename the document" dialog open for the tests that follow | Low |
-| [Y](#y-a-save-as-test-spends-its-time-waiting-for-something-that-must-not-happen) | Any | Test | `save_as_into_another_folder_re_resolves_the_previews_images` takes about 20 seconds, because its precondition waits out the full limit | Low |
-| [Z](#z-the-coverage-step-runs-the-gtk-suite-a-second-time) | Linux | Test | The coverage step repeats the GTK suite that the integration step has already run, about 690 seconds of every Linux run | Low |
 
 ## Monitored issues
 
@@ -1198,44 +1194,3 @@ whose first line is flush.
 with the pane's edge, so the 16 px above it, part of the heading's band, are cut off. Older than
 1.3.3's fix for the same cut on theme, zoom and view changes, which does not cover this route.
 Back was not checked, nor Windows and macOS.
-
-## V. A menu-focus test fails when it is run alone
-
-**Severity**: Low (test-only; it misleads whoever runs one test).
-
-6 of 6 failures alone on Linux, on `bug/issue-batch-7` and on a branch from it; it passes in the full
-suite, so it depends on what ran before it (2026-12-25). Skipped on macOS, whose menu bar is the
-system's. Cause unknown.
-
-## W. A rename test leaves its error dialog open for the tests after it
-
-**Severity**: Low (test-only; a later test that looks at every dialog in the process meets it).
-
-Measured on Linux, 2026-12-25: it made an unrelated new test fail in the full library run, until that
-test looked only at its own window. Not isolated to one test; the ones that make a rename fail are
-the candidates.
-
-**Next step**: have that test close its dialog, and `testkit::Teardown` fail on one left behind.
-
-## Y. A Save As test spends its time waiting for something that must not happen
-
-**Severity**: Low (test-only; about 20 s of every run of the suite).
-
-Its precondition is `!docio::settle(|| !placeholders().is_empty())`: it proves that no placeholder
-appears by letting `settle` run to its limit.
-
-**Next step**: wait for the picture itself to be loaded instead, then check that there is no
-placeholder.
-
-## Z. The coverage step runs the GTK suite a second time
-
-**Severity**: Low (pipeline time; it has run into the step's limit twice, runs 51542529381 and
-51686560082, with no test failing).
-
-`cargo llvm-cov` in `scripts/coverage.sh`'s leg B runs the GTK cases both in the library's test binary
-and in `gtk_suite`. Three slow modules are already left out of the second pass
-(`SCRIB_GTK_SUITE_SKIP`). Leaving all of it out would save about 690 s more (estimated from one local
-run). The Windows integration step already avoids the same repeat.
-
-**Next step**: measure the coverage figures without the second pass. If they hold, drop it and with
-it the skip list; the integration step still runs `gtk_suite`.

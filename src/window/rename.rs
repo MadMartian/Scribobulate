@@ -619,8 +619,7 @@ mod gtk_integration_tests {
     /// and the dialog opens over the wrong document).
     #[gtktest::test]
     fn rename_for_tab_focuses_the_clicked_tab() {
-        // Not on the teardown barrier (`xtask`'s `BARRIER_EXEMPT` says why): the rename form
-        // keeps the tab it was opened for.
+        let _teardown = crate::window::testkit::Teardown::new();
         let (window, tab_a, dir) = window_over_file(
             "com.extollit.scribobulate.integrationtest.rename.clickedtab",
             "# A\n",
@@ -651,8 +650,6 @@ mod gtk_integration_tests {
         };
         assert_eq!(form.title().as_deref(), Some("Rename Document"));
         form.close();
-
-        window.destroy();
     }
 
     /// **TDD 24.6** — the per-tab predicate the context-menu button reads, exercised

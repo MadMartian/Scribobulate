@@ -500,7 +500,6 @@ pub(crate) const BARRIER_EXEMPT: &[(&str, &str)] = &[
     ("src/window/focushere.rs", "typing_ahead_of_the_preview_still_maps_to_the_same_words: the tab's state and widgets survive"),
     ("src/window/outline_reload_tests.rs", "a_mode_switch_from_edit_keeps_a_heading_at_the_top_of_the_preview: the tab's state and widgets survive"),
     ("src/window/reload.rs", "external_reload_closes_an_open_marker_popover_before_swapping_the_preview: the window, its shortcuts window and the tab survive"),
-    ("src/window/rename.rs", "rename_for_tab_focuses_the_clicked_tab only: the rename form keeps its tab for good, because input_form's validated field and its confirm button hold each other, and the button holds the tab"),
     ("src/window/sidebarfilter.rs", "two filter cases: the window, its shortcuts window and the tab survive"),
     ("src/window/statusbar.rs", "the_path_shows_and_a_click_copies_it_whole: both tabs' widgets survive their state"),
     ("src/window/swaprecovery/conflict_tests.rs", "saving_recovered_work_over_a_file_changed_since_the_crash_asks_first: a GtkShortcutsWindow survives"),

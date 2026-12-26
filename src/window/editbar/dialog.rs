@@ -247,17 +247,19 @@ pub(in crate::window) fn input_form(
     // validated on change would open offering a confirm that cannot succeed.
     if let Some(LiveValidate { field, check }) = validate {
         if let Some(entry) = entries.get(field).cloned() {
-            let ok_btn = ok.clone();
-            let reason_lbl = reason.clone();
-            let apply = move |text: &str| match check(text) {
-                Ok(()) => {
-                    ok_btn.set_sensitive(true);
-                    reason_lbl.set_visible(false);
-                }
-                Err(why) => {
-                    ok_btn.set_sensitive(false);
+            // Weak: the button's own handler holds the entries and whatever the caller
+            // acts on, a tab for Rename, so a strong button here kept them all for good.
+            let (ok_btn, reason_lbl) = (ok.downgrade(), reason.downgrade());
+            let apply = move |text: &str| {
+                let (Some(ok_btn), Some(reason_lbl)) = (ok_btn.upgrade(), reason_lbl.upgrade())
+                else {
+                    return;
+                };
+                let refusal = check(text).err();
+                ok_btn.set_sensitive(refusal.is_none());
+                reason_lbl.set_visible(refusal.is_some());
+                if let Some(why) = refusal {
                     reason_lbl.set_text(&why);
-                    reason_lbl.set_visible(true);
                 }
             };
             apply(&entry.text());
