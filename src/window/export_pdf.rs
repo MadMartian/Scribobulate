@@ -168,22 +168,17 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
                 super::export::report(&chrome, Some(window), &path, Err(e));
             }
         },
-        Outcome::Discard { report_error } => {
+        Outcome::Discard { failure } => {
             // The temp goes with the guard; the destination is byte-identical to what
             // it was, because GTK never had it (TDD 25.21).
             publish.abandon();
-            if report_error {
-                let why = if holds_all_text {
-                    "the export did not complete"
-                } else {
-                    "a line of the document is too long to fit on a page"
-                };
-                log::warn!("export to {} abandoned: {why}", path.display());
+            if let Some(failure) = failure {
+                log::warn!("export to {} abandoned: {failure}", path.display());
                 super::export::report(
                     &chrome,
                     Some(window),
                     &path,
-                    Err(std::io::Error::other(why)),
+                    Err(std::io::Error::other(failure.to_string())),
                 );
             } else {
                 log::info!("export to {} cancelled", path.display());
@@ -317,7 +312,9 @@ mod export_destination_tests {
         );
         assert_eq!(
             finish(result, drawn.count(), expected, true),
-            Outcome::Discard { report_error: true },
+            Outcome::Discard {
+                failure: Some(crate::export::pdf::Failure::Incomplete)
+            },
             "a run that drew no pages must never promote over the reader's file"
         );
     }
@@ -900,9 +897,7 @@ mod export_destination_tests {
         if cancel_after.is_some() {
             assert_eq!(
                 outcome,
-                Outcome::Discard {
-                    report_error: false
-                },
+                Outcome::Discard { failure: None },
                 "a cancel must reach the gate as a clean discard"
             );
         } else {

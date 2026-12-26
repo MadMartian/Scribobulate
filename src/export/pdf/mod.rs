@@ -254,6 +254,10 @@ enum LineKind {
         #[allow(dead_code, reason = "held to keep the lines' text alive")]
         layout: pango::Layout,
         line: pango::LayoutLine,
+        /// Where the line starts from the left edge of its column, in points: a line that
+        /// reads from the right stands at the right, and `show_layout_line` does not
+        /// apply that itself.
+        x: f64,
     },
     /// A horizontal rule.
     Rule,
@@ -425,7 +429,7 @@ impl Line {
     #[cfg(all(test, feature = "gtk-integration-tests"))]
     pub(crate) fn runs_for_test(&self) -> Vec<(String, String, usize)> {
         use gtk::pango::prelude::FontExt;
-        let LineKind::Text { layout, line } = &self.kind else {
+        let LineKind::Text { layout, line, .. } = &self.kind else {
             return Vec::new();
         };
         let text = layout.text();
@@ -496,7 +500,7 @@ impl Line {
         }
 
         let kind = match &self.kind {
-            LineKind::Text { layout, line } => format!(
+            LineKind::Text { layout, line, .. } => format!(
                 "T:{:?}:{}:{:?}",
                 layout.text(),
                 line.start_index(),
@@ -729,7 +733,33 @@ pub(crate) fn metrics_for(height_pt: f64) -> PageMetrics {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Promote,
-    Discard { report_error: bool },
+    /// `failure` is what to tell the reader, and `None` where they cancelled.
+    Discard {
+        failure: Option<Failure>,
+    },
+}
+
+/// Why an export that was not cancelled is not delivered.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// GTK refused the run, in its own words.
+    Refused(String),
+    Incomplete,
+    /// Said only of a run that did everything else: a long line found in the layout is
+    /// no reason for a run that failed some other way.
+    LineTooLong,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Refused(why) => write!(f, "the export failed: {why}"),
+            Failure::Incomplete => f.write_str("the export did not complete"),
+            Failure::LineTooLong => {
+                f.write_str("a line of the document is too long to fit on a page")
+            }
+        }
+    }
 }
 
 /// The promote gate, as a pure function so it is settled by unit test rather than by
@@ -747,24 +777,32 @@ pub(crate) fn finish(
     expected: usize,
     holds_all_text: bool,
 ) -> Outcome {
-    match result {
-        Ok(PrintOperationResult::Apply) if drawn == expected && expected > 0 && holds_all_text => {
-            Outcome::Promote
+    let failure = match result {
+        Ok(PrintOperationResult::Apply) if drawn == expected && expected > 0 => {
+            if holds_all_text {
+                return Outcome::Promote;
+            }
+            Some(Failure::LineTooLong)
         }
-        // Applied but short: a silently-incomplete run. Discarded and reported,
-        // because a partial PDF is structurally valid and a reader cannot tell.
-        Ok(PrintOperationResult::Apply) => Outcome::Discard { report_error: true },
-        Ok(PrintOperationResult::Cancel) => Outcome::Discard {
-            report_error: false,
-        },
-        _ => Outcome::Discard { report_error: true },
-    }
+        Ok(PrintOperationResult::Cancel) => None,
+        Err(e) => Some(Failure::Refused(e.message().to_owned())),
+        // Applied but short: a silently-incomplete run, discarded and reported because a
+        // partial PDF is structurally valid and a reader cannot tell.
+        Ok(_) => Some(Failure::Incomplete),
+    };
+    Outcome::Discard { failure }
 }
 
 #[cfg(test)]
 mod promote_gate_tests {
-    use super::{finish, Outcome};
+    use super::{finish, Failure, Outcome};
     use gtk::PrintOperationResult;
+
+    fn discarded(failure: Failure) -> Outcome {
+        Outcome::Discard {
+            failure: Some(failure),
+        }
+    }
 
     #[test]
     fn a_complete_run_promotes() {
@@ -781,7 +819,7 @@ mod promote_gate_tests {
         // cleanly-extracting PDF, so nothing downstream could tell.
         assert_eq!(
             finish(Ok(PrintOperationResult::Apply), 2, 5, true),
-            Outcome::Discard { report_error: true }
+            discarded(Failure::Incomplete)
         );
     }
 
@@ -790,7 +828,7 @@ mod promote_gate_tests {
     fn a_layout_with_text_off_the_page_is_discarded_and_reported() {
         assert_eq!(
             finish(Ok(PrintOperationResult::Apply), 5, 5, false),
-            Outcome::Discard { report_error: true }
+            discarded(Failure::LineTooLong)
         );
     }
 
@@ -800,9 +838,7 @@ mod promote_gate_tests {
         // still left byte-identical, which is the point of staging (TDD 25.21).
         assert_eq!(
             finish(Ok(PrintOperationResult::Cancel), 2, 5, true),
-            Outcome::Discard {
-                report_error: false
-            }
+            Outcome::Discard { failure: None }
         );
     }
 
@@ -811,7 +847,24 @@ mod promote_gate_tests {
         let err = gtk::glib::Error::new(gtk::glib::FileError::Io, "no");
         assert_eq!(
             finish(Err(err), 5, 5, true),
-            Outcome::Discard { report_error: true }
+            discarded(Failure::Refused("no".into()))
+        );
+    }
+
+    /// A long line in the layout explains only a run that otherwise finished; one GTK
+    /// refused, or that stopped short, keeps its own reason.
+    #[test]
+    fn a_run_that_failed_another_way_is_not_blamed_on_a_long_line() {
+        let err = gtk::glib::Error::new(gtk::glib::FileError::Nospc, "No space left");
+        let failure = discarded(Failure::Refused("No space left".into()));
+        assert_eq!(finish(Err(err), 0, 5, false), failure);
+        assert_eq!(
+            finish(Ok(PrintOperationResult::Apply), 2, 5, false),
+            discarded(Failure::Incomplete)
+        );
+        assert_eq!(
+            Failure::Refused("No space left".into()).to_string(),
+            "the export failed: No space left"
         );
     }
 
@@ -821,7 +874,7 @@ mod promote_gate_tests {
         // file is not a successful export.
         assert_eq!(
             finish(Ok(PrintOperationResult::Apply), 0, 0, true),
-            Outcome::Discard { report_error: true }
+            discarded(Failure::Incomplete)
         );
     }
 }
