@@ -372,8 +372,11 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     // new layout, and after a click or a letter its moves were taken for the reader's (TDD
     // 7.15a).
     //
-    // Input on a pane that a reload has not brought back to the reader's place yet moves it
-    // from nowhere they know: that must not end the hold which brings it back.
+    // Input on a pane that a reload or a new layout has not brought back to the reader's
+    // place yet moves it from nowhere they know: that must not end the hold which brings it
+    // back. A scroll then is made up for when the hold ends; other input is owed nothing. A
+    // movement key held back until the place is on screen (`preview::wire_keys_during_restore`)
+    // is heard as a scroll when it is pressed again.
     let on_input = glib::clone!(
         #[weak(rename_to = sw)]
         pane,
@@ -383,7 +386,7 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
             set_driver();
             let view = sw.child().and_downcast::<gtk::TextView>();
             if view.is_some_and(|v| crate::preview::place_still_to_come(&v).is_some()) {
-                if let Some(st) = host_window(&sw).and_then(|w| state(&w)) {
+                if let Some(st) = host_window(&sw).and_then(|w| state(&w)).filter(|_| scrolls) {
                     st.scroll.scrolled_early.set(true);
                 }
             } else if let Some(st) = tab_of_pane(&sw) {
