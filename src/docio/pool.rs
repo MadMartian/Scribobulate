@@ -251,6 +251,24 @@ pub(super) async fn off_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + '
     }
 }
 
+/// The first bytes of the crash-recovery snapshot at `path`, enough for its header; `None`
+/// if it is missing or cannot be read.
+///
+/// Read through std's handle, not GIO's: on Windows GIO opens without delete sharing, so a
+/// Discard landing during the read could not remove the snapshot (error 32).
+pub(crate) async fn read_snapshot_head(path: std::path::PathBuf) -> Option<Vec<u8>> {
+    off_main(move || {
+        use std::io::Read;
+        let mut head = Vec::new();
+        std::fs::File::open(&path)?
+            .take(crate::swapfile::HEADER_PEEK_BYTES as u64)
+            .read_to_end(&mut head)?;
+        std::io::Result::Ok(head)
+    })
+    .await
+    .ok()
+}
+
 // Test-only: how long each dispatched operation should pretend the filesystem took.
 //
 // The behaviours that only exist while I/O is slow — a second Save being dropped

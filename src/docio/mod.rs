@@ -86,6 +86,7 @@ pub(crate) use pool::slow_io;
 use crate::limits;
 use content::Refusal;
 use pool::off_main;
+pub(crate) use pool::read_snapshot_head;
 use std::path::{Path, PathBuf};
 
 /// A document as it came off disk: what to title it, what text to show, and
@@ -708,6 +709,22 @@ mod tests {
     /// rather than only in the GTK suite.
     fn drive<F: std::future::Future>(fut: F) -> F::Output {
         gtk::glib::MainContext::new().block_on(fut)
+    }
+
+    /// Missing, unreadable, short and long snapshots: the first two say nothing, a short one
+    /// comes back whole, and a long one is cut at the header's bound.
+    #[test]
+    fn a_snapshot_head_is_what_there_is_up_to_the_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let read = |name: &str| drive(read_snapshot_head(dir.path().join(name)));
+        assert_eq!(read("missing.swap"), None);
+        std::fs::create_dir(dir.path().join("folder.swap")).unwrap();
+        assert_eq!(read("folder.swap"), None, "unreadable as a file");
+        std::fs::write(dir.path().join("short.swap"), b"short").unwrap();
+        assert_eq!(read("short.swap").as_deref(), Some(&b"short"[..]));
+        let bound = crate::swapfile::HEADER_PEEK_BYTES;
+        std::fs::write(dir.path().join("long.swap"), vec![b'x'; bound + 1]).unwrap();
+        assert_eq!(read("long.swap").map(|head| head.len()), Some(bound));
     }
 
     /// A document stranded by a crash mid-rename comes back through the module's own

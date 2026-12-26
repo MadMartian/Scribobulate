@@ -276,26 +276,14 @@ fn claim_doc_id_then_write(tab: &Rc<TabState>, destination: std::path::PathBuf) 
     tab.swap.in_flight.set(true);
     let tab_id = tab.id;
     let generation = tab.swap.generation.get();
-    gio::File::for_path(&destination).read_async(
-        glib::Priority::DEFAULT,
-        gio::Cancellable::NONE,
-        move |opened| {
-            let Ok(stream) = opened else {
-                settle_claim(tab_id, generation, None);
-                return;
-            };
-            stream.read_bytes_async(
-                swapfile::HEADER_PEEK_BYTES,
-                glib::Priority::DEFAULT,
-                gio::Cancellable::NONE,
-                move |bytes| settle_claim(tab_id, generation, bytes.ok()),
-            );
-        },
-    );
+    glib::MainContext::default().spawn_local(async move {
+        let head = crate::docio::read_snapshot_head(destination).await;
+        settle_claim(tab_id, generation, head);
+    });
 }
 
 /// Apply [`claim_doc_id_then_write`]'s answer, then resume the write it deferred.
-fn settle_claim(tab_id: winstate::TabId, generation: u64, peeked: Option<glib::Bytes>) {
+fn settle_claim(tab_id: winstate::TabId, generation: u64, peeked: Option<Vec<u8>>) {
     let Some(tab) = winstate::tab_by_id(tab_id) else {
         return;
     };
