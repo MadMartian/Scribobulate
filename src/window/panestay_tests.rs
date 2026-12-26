@@ -706,11 +706,15 @@ fn the_scrollbar_or_a_page_key_ends_the_hold_on_a_new_layout() {
                 view.emit_by_name::<()>("move-cursor", &[&step, &count, &false]);
             }
             let what = format!("{pane:?}, by the bar {by_bar}");
-            assert!(st.scroll.input_since_hold.get(), "{what}: taken as input");
-            // Not always at once: on the pipeline's newer GTKs the pane moves only later.
+            // Not always at once: a page key waits for the lines around it to be measured
+            // (`readerinput`).
             until(Clock::Frame, "the reader to have the pane", || {
                 st.scroll.held.get().is_none()
             });
+            assert!(
+                st.scroll.input_since_hold.get(),
+                "{what}: the hold ended for the reader, not because the measuring was over"
+            );
             settle_panes(&st);
         }
     }

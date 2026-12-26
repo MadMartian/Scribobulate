@@ -256,17 +256,27 @@ pub(super) async fn off_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + '
 ///
 /// Read through std's handle, not GIO's: on Windows GIO opens without delete sharing, so a
 /// Discard landing during the read could not remove the snapshot (error 32).
+///
+/// Past the gate, on the threads [`super::budget::RESERVED_FOR_SNAPSHOT`] keeps free: this is
+/// the snapshot writer's own read, one per tab at most, and behind the gate a tab's first
+/// snapshot would wait for documents stuck on a dead share.
 pub(crate) async fn read_snapshot_head(path: std::path::PathBuf) -> Option<Vec<u8>> {
-    off_main(move || {
+    let read = move || {
         use std::io::Read;
         let mut head = Vec::new();
         std::fs::File::open(&path)?
             .take(crate::swapfile::HEADER_PEEK_BYTES as u64)
             .read_to_end(&mut head)?;
         std::io::Result::Ok(head)
-    })
-    .await
-    .ok()
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the snapshot writer's own read, counted in docio::budget::RESERVED_FOR_SNAPSHOT"
+    )]
+    match gtk::gio::spawn_blocking(read).await {
+        Ok(head) => head.ok(),
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
 }
 
 // Test-only: how long each dispatched operation should pretend the filesystem took.
