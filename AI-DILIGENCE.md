@@ -2,7 +2,7 @@
 
 Scribobulate is built with AI, and I am not going to be coy about it: the
 overwhelming majority of the code, tests, and documentation in this repository was
-written by AI agents working under my direction, and 982 of its 1,105 commits carry a
+written by AI agents working under my direction, and 1,187 of its 1,319 commits carry a
 `Co-Authored-By: Claude` trailer to say so. If you are reading this, you probably
 work the same way. Here is the process I use, and the evidence that it holds up.
 
@@ -68,8 +68,8 @@ writing to somebody else's server would undo all three at once.
   If you want to know why the code is shaped the way it is, the reasoning is
   sitting in the repository for you to read.
 - **The hard-won findings are public too.**
-  [`sdd/ANTI-PATTERNS.md`](sdd/ANTI-PATTERNS.md) holds 97 entries, numbered up
-  to 386 because numbers are never reused and the general lessons have moved out. Each one is
+  [`sdd/ANTI-PATTERNS.md`](sdd/ANTI-PATTERNS.md) holds 99 entries, numbered up
+  to 388 because numbers are never reused and the general lessons have moved out. Each one is
   earned the same way: reproduce the failure, trace the root cause (often into the
   GTK C source), and land the fix with a test that pins it. Every entry in there
   has been measured. The transferable half of that knowledge feeds a GTK4/gtk-rs
@@ -79,7 +79,7 @@ writing to somebody else's server would undo all three at once.
   no publication plans either way.
 - **Two registers, two jobs.** [`sdd/ISSUES.md`](sdd/ISSUES.md) is a working
   register: ephemeral, tightly scoped, and meant for tracking within and across
-  developer sessions. It is supposed to *shrink*, and it holds 15 open items as I
+  developer sessions. It is supposed to *shrink*, and it holds 35 open items as I
   write this. GitHub issues do the other job, the permanent public record, and
   each register serves its own purpose.
 - **Attribution is maintained.** Apache-2.0, with every dependency's licence
@@ -91,11 +91,11 @@ This is the part I care about most, because a green test run is where the work
 starts. The gates below are mandatory, and the ones an agent would most like to
 skip are the ones written down hardest.
 
-- **Behaviour is pinned before it is built.** [`sdd/TDD.md`](sdd/TDD.md) holds 747
+- **Behaviour is pinned before it is built.** [`sdd/TDD.md`](sdd/TDD.md) holds 804
   Given/When/Then rubrics, and a change that introduces behaviour with no rubric
   is incomplete by policy.
 - **Roughly 3,000 automated tests** run under `cargo test` plus a GTK integration
-  suite of about 1,100 more. A test may never be `#[cfg]`'d out per platform, because a compiled-out
+  suite of about 1,400 more. A test may never be `#[cfg]`'d out per platform, because a compiled-out
   test is a deleted test that still reports green.
 - **Every regression is locked down in two independent areas** (POLICY § Testing):
   an automated test *and* a `tests/MANUAL-TEST.md` check that drives the exact
@@ -148,7 +148,7 @@ I am one person with a fleet of agents, so here is where my confidence runs out.
 - The gates above did not descend from heaven. I built them by reading AI output
   myself, finding what broke, and turning each lesson into a rubric, a
   deterministic evaluation harness, or a policy rule. The agents are productive
-  because that scaffolding exists, and the 386 lessons numbered in the anti-pattern
+  because that scaffolding exists, and the 388 lessons numbered in the anti-pattern
   register are what it cost to put up.
 
 ## The short version
