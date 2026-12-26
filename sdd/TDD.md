@@ -1856,6 +1856,7 @@
 - **Given** edit or split mode, with the editor pane focused
 - **When** the user invokes View ▸ Go To Line… (menu, toolbar, or its shortcut where the platform's keymap gives it one) and enters a line number
 - **Then** a small dialog prompts for a line number, pre-filled with the caret's current line; confirming moves the caret to the start of that line and scrolls it into view, clamping an out-of-range number to the first/last line
+- **And** the glow of 9.41 plays once around that whole line: every row it wraps to, across the full width of the text, also when the line is short or empty
 - **And given** pure-preview mode (no editor pane), or edit/split mode with focus outside the editor (e.g. the preview pane or the find bar, or a menu or popover opened from there)
 - **Then** the command is disabled (menu item, toolbar button, and accelerator all inert) — there is no editor caret to place in preview mode, and no unambiguous "the editor" target without editor focus in split mode
 - **And** a menu opened from the editor (the View menu itself) is not leaving the editor, so it still offers the command

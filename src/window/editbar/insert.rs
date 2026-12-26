@@ -136,8 +136,8 @@ pub(crate) fn insert_table(window: &ApplicationWindow) {
     );
 }
 
-/// Go To Line #: prompt for a 1-based line number, place the caret there, and
-/// scroll it into view. Editor-only — `win.go-to-line` is disabled
+/// Go To Line #: prompt for a 1-based line number, place the caret there,
+/// scroll it into view, and play the glow over the whole line. Editor-only — `win.go-to-line` is disabled
 /// in preview mode (`apply_mode_action_state`) and off editor focus
 /// (`setup_editor_focus_gate`), the same two-part gate `win.format` uses,
 /// since placing a caret needs an actual editor to place it in.
@@ -182,6 +182,11 @@ pub(crate) fn go_to_line(window: &ApplicationWindow) {
                 crate::window::panescroll::Placement::MIDDLE,
             );
             st.editor.grab_focus();
+            crate::widgets::spotlight::play_line(
+                &st.split.editor_overlay(),
+                st.editor.upcast_ref(),
+                &iter,
+            );
         },
     );
 }

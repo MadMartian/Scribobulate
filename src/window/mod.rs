@@ -45,6 +45,8 @@ mod foldsplice;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod frontmost_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
+mod gotoline_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 mod htmlclip_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod longpara_reload_tests;

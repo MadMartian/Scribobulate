@@ -57,7 +57,7 @@ impl Pair {
 }
 
 /// The open dialog over `window` that `T` and `title` name.
-fn dialog<T: IsA<gtk::Window>>(window: &ApplicationWindow, title: &str) -> Option<T> {
+pub(super) fn dialog<T: IsA<gtk::Window>>(window: &ApplicationWindow, title: &str) -> Option<T> {
     toplevels_for_test()
         .into_iter()
         .filter(|w| w.is_visible() && w.transient_for().as_ref() == Some(window.upcast_ref()))
@@ -72,7 +72,7 @@ fn answer(window: &ApplicationWindow, response: gtk::ResponseType) {
 }
 
 /// Fill `form`'s fields in order and confirm it.
-fn confirm_form(form: &gtk::Window, values: &[&str]) {
+pub(super) fn confirm_form(form: &gtk::Window, values: &[&str]) {
     fn entries(root: &gtk::Widget, out: &mut Vec<gtk::Entry>) {
         out.extend(root.downcast_ref::<gtk::Entry>().cloned());
         let mut child = root.first_child();
