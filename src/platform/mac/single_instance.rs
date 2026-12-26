@@ -142,7 +142,12 @@ impl Drop for Guard {
 /// The file returned tells the next separate copy that this one runs; the caller keeps it.
 pub(crate) fn start_separate_copy() -> Option<File> {
     let (lock_path, _) = paths()?;
-    let joinable = is_locked(&lock_path);
+    start_separate_copy_beside(&lock_path)
+}
+
+/// [`start_separate_copy`], where an instance later launches join would hold `lock_path`.
+fn start_separate_copy_beside(lock_path: &Path) -> Option<File> {
+    let joinable = is_locked(lock_path);
     let (beside_separate, held) = hold_separate(&lock_path.with_extension("separate"));
     if joinable || beside_separate {
         log::info!("single-instance: another instance is running: the saved session is left to it");
@@ -186,12 +191,29 @@ pub(crate) fn elect(app: &Application, args: &[String]) -> Launch {
     let Some((lock_path, sock_path)) = paths() else {
         return Launch::Primary(Guard::default());
     };
+    elect_at(
+        &lock_path,
+        sock_path,
+        args,
+        ANSWER_TIMEOUT,
+        |lock, sock_path| become_primary(app, lock, sock_path),
+    )
+}
 
+/// [`elect`] at this lock and socket, giving a primary `patience` to answer. `lead` makes
+/// this process the primary, once the lock is its own.
+fn elect_at(
+    lock_path: &Path,
+    sock_path: PathBuf,
+    args: &[String],
+    patience: Duration,
+    lead: impl FnOnce(File, PathBuf) -> Launch,
+) -> Launch {
     let lock = match File::options()
         .write(true)
         .create(true)
         .truncate(false)
-        .open(&lock_path)
+        .open(lock_path)
     {
         Ok(f) => f,
         Err(e) => {
@@ -200,8 +222,8 @@ pub(crate) fn elect(app: &Application, args: &[String]) -> Launch {
         }
     };
 
-    match join(&lock, &sock_path, args, ANSWER_TIMEOUT) {
-        Joined::Elected => become_primary(app, lock, sock_path),
+    match join(&lock, &sock_path, args, patience) {
+        Joined::Elected => lead(lock, sock_path),
         Joined::HandedOver => {
             log::info!(
                 "single-instance: handed {} argument(s) to the running instance",
@@ -828,6 +850,133 @@ mod tests {
         let joined = join(&asking, &path, &[], Duration::from_secs(20));
         assert_eq!(joined, Joined::Independent);
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// What a launch in `dir` came to.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Outcome {
+        /// It was made the primary, holding the lock.
+        leads: bool,
+        /// It runs, rather than ending because another copy has its arguments.
+        runs: bool,
+        /// It leaves the saved session to another copy.
+        leaves_session: bool,
+    }
+
+    /// [`elect_at`] in `dir`, with the session's flag as a new process has it. The flag is
+    /// the test thread's own.
+    fn launched(dir: &Path, patience: Duration) -> Outcome {
+        let _undo = crate::session::HeldElsewhereGuard;
+        assert!(!crate::session::is_held_elsewhere(), "precondition");
+        let lock_path = dir.join("handoff.lock");
+        let mut leads = false;
+        let launch = elect_at(
+            &lock_path,
+            dir.join("handoff.sock"),
+            &["a.md".into()],
+            patience,
+            |lock, _| {
+                leads = is_locked(&lock_path);
+                Launch::Primary(Guard {
+                    lock: Some(lock),
+                    reception: None,
+                    socket: None,
+                })
+            },
+        );
+        Outcome {
+            leads,
+            runs: matches!(launch, Launch::Primary(_)),
+            leaves_session: crate::session::is_held_elsewhere(),
+        }
+    }
+
+    /// TDD 8.7: a launch beside a primary that does not answer runs, and leaves the saved
+    /// session to it: closing this one's window would replace every window of the other's.
+    /// Mutation: without `leave_to_running_instance` in `elect_at` this fails.
+    #[test]
+    fn a_launch_beside_a_frozen_primary_leaves_it_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_held, _) = held_and_asking(dir.path());
+        let _silent = UnixListener::bind(dir.path().join("handoff.sock")).unwrap();
+        let expected = Outcome {
+            leads: false,
+            runs: true,
+            leaves_session: true,
+        };
+        assert_eq!(launched(dir.path(), Duration::from_millis(400)), expected);
+    }
+
+    /// TDD 8.1: the first launch leads, and the saved session is its own.
+    #[test]
+    fn the_first_launch_leads_and_keeps_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let expected = Outcome {
+            leads: true,
+            runs: true,
+            leaves_session: false,
+        };
+        assert_eq!(launched(dir.path(), Duration::from_secs(20)), expected);
+    }
+
+    /// TDD 8.1: a launch the primary took ends.
+    #[test]
+    fn a_launch_handed_over_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_held, _) = held_and_asking(dir.path());
+        let listener = UnixListener::bind(dir.path().join("handoff.sock")).unwrap();
+        let primary = std::thread::spawn(move || {
+            heard(&listener).0.write_all(READY).unwrap();
+            let (mut message, said) = heard(&listener);
+            message.write_all(TAKEN).unwrap();
+            said
+        });
+        let expected = Outcome {
+            leads: false,
+            runs: false,
+            leaves_session: false,
+        };
+        assert_eq!(launched(dir.path(), Duration::from_secs(20)), expected);
+        assert!(primary.join().unwrap().contains("a.md"));
+    }
+
+    /// A launch that can join nobody runs on its own and keeps the session, since nothing
+    /// says another copy has it: the lock's holder never listened, or there is no lock.
+    #[test]
+    fn a_launch_that_can_join_nobody_runs_and_keeps_the_session() {
+        let expected = Outcome {
+            leads: false,
+            runs: true,
+            leaves_session: false,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (_held, _) = held_and_asking(dir.path());
+        assert_eq!(launched(dir.path(), Duration::from_secs(20)), expected);
+        let missing = dir.path().join("missing");
+        assert_eq!(launched(&missing, Duration::from_secs(20)), expected);
+    }
+
+    /// TDD 8.5: a separate copy leaves the saved session to whichever copy runs already, of
+    /// either kind, and keeps it when it is alone. Mutation: without
+    /// `leave_to_running_instance` in `start_separate_copy_beside` this fails.
+    #[test]
+    fn a_separate_copy_leaves_the_session_to_any_other() {
+        let leaves = |lock_path: &Path| {
+            let _undo = crate::session::HeldElsewhereGuard;
+            assert!(!crate::session::is_held_elsewhere(), "precondition");
+            let hold = start_separate_copy_beside(lock_path);
+            assert!(hold.is_some(), "the next separate copy finds this one");
+            (crate::session::is_held_elsewhere(), hold)
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("handoff.lock");
+        let (left, first) = leaves(&lock_path);
+        assert!(!left, "alone");
+        let (left, second) = leaves(&lock_path);
+        assert!(left, "beside another separate copy");
+        drop((first, second));
+        let (_held, _) = held_and_asking(dir.path());
+        assert!(leaves(&lock_path).0, "beside the instance launches join");
     }
 
     /// The race fix must not relax the check: an existing directory that others can

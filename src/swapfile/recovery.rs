@@ -182,6 +182,12 @@ pub(crate) fn baseline_is_current(header: &SwapHeader, on_disk: Option<&[u8]>) -
     }
 }
 
+/// Whether the document had text on disk when this snapshot was taken. A document opened by
+/// a name that did not exist yet had none, so its missing file was never deleted.
+pub(crate) fn had_text_on_disk(header: &SwapHeader) -> bool {
+    header.baseline_digest != super::content_digest(b"")
+}
+
 /// Whether a snapshot holds nothing the file on disk does not already hold (TDD 22.19).
 ///
 /// Such a snapshot is removed rather than recovered. Applying it would leave the tab

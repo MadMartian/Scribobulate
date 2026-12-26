@@ -163,6 +163,9 @@ fn follow(window: &gtk::ApplicationWindow) {
 /// last one closed), leaves the current content in place rather than blanking the bar.
 pub(crate) fn track_active_window(app: &gtk::Application) {
     with_exported(|ex| app.set_menubar(Some(&ex.root)));
+    // The items just built carry the application's shortcuts, which AppKit also offers them
+    // while a save or open panel has the keyboard.
+    super::nativekeys::install();
     app.connect_active_window_notify(|app| {
         let Some(window) = app.active_window() else {
             return;

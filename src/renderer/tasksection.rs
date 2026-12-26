@@ -67,9 +67,9 @@ fn read_section<'a, I: Iterator<Item = Placed<'a>>>(
     in_paragraph: bool,
     ready: &mut VecDeque<Placed<'a>>,
 ) {
-    let mut run = Vec::new();
+    let mut rest = VecDeque::new();
     while let Some(event) = events.next_if(|(ev, _)| is_inline(ev)) {
-        run.push(event);
+        rest.push_back(event);
     }
     if in_paragraph {
         events.next_if(|(ev, _)| matches!(ev, Event::End(TagEnd::Paragraph)));
@@ -77,8 +77,7 @@ fn read_section<'a, I: Iterator<Item = Placed<'a>>>(
 
     let mut text: Vec<Placed<'a>> = Vec::new();
     let mut depth = 0usize;
-    let mut rest = run.into_iter().peekable();
-    while let Some(event) = rest.next() {
+    while let Some(event) = rest.pop_front() {
         match &event.0 {
             Event::Start(_) => depth += 1,
             Event::End(_) => depth = depth.saturating_sub(1),
@@ -97,7 +96,7 @@ fn read_section<'a, I: Iterator<Item = Placed<'a>>>(
             take_label(&mut rest, &mut html);
             // A `<summary>` on a line of its own is a block to the parser, and a label is
             // only looked for in the block that opened the section.
-            if html.len() == 1 && rest.peek().is_none() {
+            if html.len() == 1 && rest.is_empty() {
                 take_next_block(events, &mut html);
             }
         }
@@ -107,25 +106,26 @@ fn read_section<'a, I: Iterator<Item = Placed<'a>>>(
 }
 
 /// Move the `<summary>…</summary>` directly ahead, if one is, from `rest` into `html`.
-fn take_label<'a>(rest: &mut Peekable<std::vec::IntoIter<Placed<'a>>>, html: &mut Vec<Placed<'a>>) {
-    let ahead = rest.clone();
-    let mut label: Vec<Placed<'a>> = Vec::new();
+///
+/// It looks ahead in place and stops at the next section's tag, so a paragraph of many
+/// sections is read once; a copy of the rest for each of them froze the window.
+fn take_label<'a>(rest: &mut VecDeque<Placed<'a>>, html: &mut Vec<Placed<'a>>) {
     let mut is_open = false;
-    for (taken, event) in ahead.enumerate() {
-        match element(&event) {
+    let mut close = None;
+    for (at, event) in rest.iter().enumerate() {
+        match element(event) {
             Some(RawHtmlElement::SummaryOpen) => is_open = true,
             Some(RawHtmlElement::SummaryClose) if is_open => {
-                label.push(as_html(event));
-                html.append(&mut label);
-                // `nth` counts from nought, so this drops exactly what was read.
-                rest.nth(taken);
-                return;
+                close = Some(at);
+                break;
             }
             Some(RawHtmlElement::DetailsOpen | RawHtmlElement::DetailsClose) => return,
-            Some(_) | None if is_open || is_blank(&event) => {}
+            Some(_) | None if is_open || is_blank(event) => {}
             Some(_) | None => return,
         }
-        label.push(as_html(event));
+    }
+    if let Some(close) = close {
+        html.extend(rest.drain(..=close).map(as_html));
     }
 }
 
@@ -354,6 +354,30 @@ mod tests {
             if let Event::Text(t) = event {
                 assert_eq!(&md[src], &*t);
             }
+        }
+    }
+
+    /// The document is the reader's file and may be made to be slow: looking ahead for each
+    /// section's label must not cost what is left of the paragraph.
+    /// Mutation: copying the rest of the paragraph for each `<details>` is quadratic.
+    #[test]
+    fn many_sections_in_one_task_are_read_in_linear_time() {
+        const SMALL: usize = 1_500;
+        const SPAN: u32 = 8;
+        const CEILING: std::time::Duration = std::time::Duration::from_secs(5);
+        for piece in ["<details>x</details>", "<details><summary>x", "<details> "] {
+            let doc = |n: usize| format!("- [ ] {}\n", piece.repeat(n));
+            let (small, large) = (doc(SMALL), doc(SMALL * SPAN as usize));
+            let run = |md: &str| {
+                std::hint::black_box(NormalizedMd::new(md).parse_with_ranges().count());
+            };
+            let growth =
+                crate::testtiming::matched_growth(SPAN, || run(&small), || run(&large), CEILING);
+            assert!(
+                growth.is_linear(),
+                "{piece}: {growth:?}: {:.1}",
+                growth.ratio()
+            );
         }
     }
 }

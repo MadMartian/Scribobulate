@@ -103,13 +103,16 @@ pub(super) fn queue_scroll_sync(window: &ApplicationWindow) {
     if st.scroll.tick.borrow().is_some() {
         return; // already scheduled for the next frame
     }
+    let queued_for = st.id;
     let id = window.add_tick_callback(glib::clone!(
         #[weak(rename_to = window)]
         window,
         #[upgrade_or]
         glib::ControlFlow::Break,
         move |_w, _clock| {
-            if let Some(st) = state(&window) {
+            // The tab it was queued for: another can be in front by now, and the mark left
+            // on the first would refuse every later sync there.
+            if let Some(st) = winstate::tab_by_id(queued_for) {
                 st.scroll.tick.replace(None);
             }
             project_scroll(&window);
@@ -363,74 +366,109 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
         }
     );
 
-    // The same for input that can scroll the pane, which focus arriving alone cannot.
+    // The same for input in the pane, which focus arriving alone is not. `scrolls` says
+    // whether it moves the pane, and only that ends a hold on the reader's place
+    // (`reloadplace::yield_to_reader`): GTK moves the pane too, for as long as it measures a
+    // new layout, and after a click or a letter its moves were taken for the reader's (TDD
+    // 7.15a).
+    //
+    // Input on a pane that a reload or a new layout has not brought back to the reader's
+    // place yet moves it from nowhere they know: that must not end the hold which brings it
+    // back. A scroll then is made up for when the hold ends; other input is owed nothing. A
+    // movement key held back until the place is on screen (`preview::wire_keys_during_restore`)
+    // is heard as a scroll when it is pressed again.
     let on_input = glib::clone!(
         #[weak(rename_to = sw)]
         pane,
         #[strong]
         set_driver,
-        move || {
+        move |scrolls: bool| {
             set_driver();
-            if let Some(st) = tab_of_pane(&sw) {
-                st.scroll.input_since_hold.set(true);
-            }
-        }
-    );
-
-    // A wheel turn, a key, or a press that may start a drag of the scrollbar, on a pane that a
-    // reload has not brought back to the reader's place yet moves it from nowhere they
-    // know: that must not end the hold which brings it back.
-    let on_scroll_input = glib::clone!(
-        #[weak(rename_to = sw)]
-        pane,
-        #[strong]
-        set_driver,
-        #[strong]
-        on_input,
-        move || {
             let view = sw.child().and_downcast::<gtk::TextView>();
             if view.is_some_and(|v| crate::preview::place_still_to_come(&v).is_some()) {
-                set_driver();
-                if let Some(st) = host_window(&sw).and_then(|w| state(&w)) {
+                if let Some(st) = host_window(&sw).and_then(|w| state(&w)).filter(|_| scrolls) {
                     st.scroll.scrolled_early.set(true);
                 }
-            } else {
-                on_input();
-                // Wherever a command was taking a pane, the reader is going elsewhere.
-                if let Some(st) = tab_of_pane(&sw) {
-                    st.scroll.navigating.set(None);
+            } else if let Some(st) = tab_of_pane(&sw) {
+                if scrolls {
+                    st.scroll.input_since_hold.set(true);
                 }
+                // Wherever a command was taking a pane, the reader is going elsewhere.
+                st.scroll.navigating.set(None);
             }
         }
     );
 
     let scroll_ctrl = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
-    let f = on_scroll_input.clone();
+    let f = on_input.clone();
     scroll_ctrl.connect_scroll(move |_, _, _| {
-        f();
+        f(true);
         glib::Propagation::Proceed
     });
     pane.add_controller(scroll_ctrl);
 
-    // Capture-phase click sees the press before children consume it (covers a
-    // scrollbar-drag start); it never claims the event, so normal handling proceeds.
+    // Capture-phase click sees the press before children consume it; it never claims the
+    // event, so normal handling proceeds. A finger drags the page itself.
     let click = gtk::GestureClick::new();
     click.set_button(0); // any button
     click.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let f = on_scroll_input.clone();
-    click.connect_pressed(move |_, _, _, _| f());
+    let f = on_input.clone();
+    click.connect_pressed(move |click, _, _, _| {
+        let device = click.current_event_device();
+        f(device.is_some_and(|d| d.source() == gdk::InputSource::Touchscreen));
+    });
     pane.add_controller(click);
+
+    // A selection dragged past the edge scrolls the pane.
+    let drag = gtk::EventControllerMotion::new();
+    drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let f = on_input.clone();
+    drag.connect_motion(glib::clone!(
+        #[weak(rename_to = sw)]
+        pane,
+        move |motion, _, y| {
+            let pressed = motion
+                .current_event_state()
+                .contains(gdk::ModifierType::BUTTON1_MASK);
+            if pressed && !(0.0..f64::from(sw.height())).contains(&y) {
+                f(true);
+            }
+        }
+    ));
+    pane.add_controller(drag);
+
+    // The scrollbar's `GtkRange` says so for a drag, a click in the trough and the wheel over
+    // it, and never for a write by the app (GTK4Rs/AP-424).
+    match pane.vscrollbar().first_child().and_downcast::<gtk::Range>() {
+        Some(range) => {
+            let f = on_input.clone();
+            range.connect_change_value(move |_, _, _| {
+                f(true);
+                glib::Propagation::Proceed
+            });
+        }
+        None => log::warn!(
+            "split sync: the scrollbar holds no GtkRange; a drag will not end a hold on the \
+             reader's place"
+        ),
+    }
+
+    // Every key that scrolls a text pane does it through this signal (GTK4Rs/AP-411).
+    if let Some(view) = pane.child().and_downcast::<gtk::TextView>() {
+        let f = on_input.clone();
+        view.connect_move_cursor(move |_, _, _, _| f(true));
+    }
 
     // A key pressed in the pane, as well as the focus arriving: a re-render hands the
     // lead to the editor while the focus stays in the preview, and Page Down there was
     // then pulled straight back (TDD 3.2b).
     let key = gtk::EventControllerKey::new();
     key.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let f = on_scroll_input;
+    let f = on_input;
     let modifier = set_driver.clone();
     key.connect_key_pressed(move |key, _, _, _| {
-        // Ctrl alone scrolls nothing, and is held down through a burst of zooms, each of
-        // which the panes' own movement is still settling from.
+        // Ctrl alone is held down through a burst of zooms, each of which the panes' own
+        // movement is still settling from.
         let alone = key
             .current_event()
             .and_then(|event| event.downcast::<gdk::KeyEvent>().ok())
@@ -438,7 +476,7 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
         if alone {
             modifier();
         } else {
-            f();
+            f(false);
         }
         glib::Propagation::Proceed
     });

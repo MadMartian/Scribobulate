@@ -22,7 +22,8 @@
 //! - [`motionpref`] — whether the desktop lets anything animate; a leaf, so a
 //!   standalone test target can read it against a real `GtkSettings`.
 //! - [`spotlight`] — `Spotlight`, the one-shot golden glow Focus Here plays over the
-//!   span it moved to (TDD 9.41), floated over a pane's overlay.
+//!   span it moved to (TDD 9.41) and Go To Line over the whole line (TDD 9.20), floated over a
+//!   pane's overlay.
 //! - [`sprite_icon`] — `SpriteIcon`, a theme sprite drawn at a fixed square size (the
 //!   disclosure indicator's sprite shape), so an animated one plays (TDD 27.9).
 //! - [`spriteroute`] — which of two spellings paints a tiled sprite more cheaply, decided

@@ -650,39 +650,39 @@ fn a_live_reload_in_preview_paints_no_other_place_while_the_page_is_measured() {
     let pane = o.st.split.preview_scroller().expect("a preview");
     wheel_to(&o.st, ScrollDriver::Preview, furthest(&pane) / 2.0);
     settle_panes(&o.st);
-    let before = pane.vadjustment().value();
+    let before = drawn_at_top(preview(&o.st).upcast_ref());
+    assert!(before.0 > 400, "precondition: well down the page");
 
-    super::reload::apply_external_reload(&o.window, &format!("{text}Changed.\n"));
-    let done = measured(&o.st);
-    let painted: Rc<std::cell::RefCell<Vec<i64>>> = Rc::default();
+    // Each frame's place, and whether GTK was still measuring the page.
+    let painted = Rc::new(std::cell::RefCell::new(Vec::new()));
     let clock = o.window.frame_clock().expect("a frame clock");
-    let handler = clock.connect_after_paint(glib::clone!(
+    // After GTK's own handler, so it reads what that has just painted.
+    let watch = clock.connect_paint(glib::clone!(
         #[strong(rename_to = st)]
         o.st,
         #[strong]
         painted,
         move |_| {
-            if preview(&st).is_mapped() {
-                let at = st
-                    .split
-                    .preview_scroller()
-                    .expect("a preview")
-                    .vadjustment();
-                painted.borrow_mut().push(at.value() as i64);
-            }
+            let page = preview(&st);
+            let measuring = crate::preview::is_place_being_measured(&page);
+            let at = drawn_at_top(page.upcast_ref());
+            painted.borrow_mut().push((at, measuring));
         }
     ));
-    until(Clock::Frame, "the page to be measured again", || done.get());
+    super::reload::apply_external_reload(&o.window, &format!("{text}Changed.\n"));
     settle_panes(&o.st);
-    clock.disconnect(handler);
+    clock.disconnect(watch);
     let painted = painted.borrow();
-    let elsewhere = painted
-        .iter()
-        .filter(|v| (**v as f64 - before).abs() >= 2.0);
-    // A first frame or two can come before GTK has measured down to the place.
     assert!(
-        painted.len() > 10 && elsewhere.count() <= 3,
-        "the place is {before}, painted {painted:?}"
+        painted.iter().any(|(_, measuring)| *measuring),
+        "precondition: a frame was painted while the page was measured, of {painted:?}"
+    );
+    let astray: Vec<_> = painted.iter().filter(|(at, _)| *at != before).collect();
+    assert!(
+        astray.is_empty(),
+        "the place is {before:?}, {} of {} frames elsewhere: {astray:?}",
+        astray.len(),
+        painted.len()
     );
 }
 
@@ -897,5 +897,59 @@ fn a_page_left_at_its_top_comes_back_at_its_top() {
         settle_panes(&o.st);
         assert_eq!(stand(&o.st).1, 0.0, "{mode}: zoomed in the background");
         o.window.close();
+    }
+}
+
+/// **File ▸ Reload of a file that has been deleted says so and keeps the tab (TDD 5.3)**,
+/// with its text: only "Discard recovery" closes a tab whose file is gone (TDD 22.9).
+///
+/// Mutation: without the `IfGone::CloseTab` condition in `land_reload`, the tab closes and
+/// the text goes with it.
+#[gtktest::test]
+fn reloading_a_deleted_file_keeps_the_tab_and_its_text() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    for (case, typed) in [("edited", Some("typed, not saved\n")), ("clean", None)] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("gone.md");
+        std::fs::write(&path, "on disk\n").expect("a document");
+        let app = crate::window::testkit::test_app_suffixed(&format!("reloadgone{case}"));
+        let window = crate::window::new_window(&app, "IT", "on disk\n", Some(&path));
+        let st = state(&window).expect("the window has a tab");
+        if let Some(text) = typed {
+            st.editor_buf.set_text(text);
+        }
+        let text = typed.unwrap_or("on disk\n");
+        std::fs::remove_file(&path).expect("removed");
+        let prompt = || {
+            gtk::Window::list_toplevels()
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::MessageDialog>().ok())
+                .find(|d| d.is_visible() && d.transient_for().as_ref() == Some(window.upcast_ref()))
+        };
+
+        // The File ▸ Reload command's own handler.
+        super::reload::reload_command(&window);
+        if typed.is_some() {
+            prompt()
+                .expect("Reload asks over unsaved changes")
+                .response(gtk::ResponseType::Accept);
+        }
+        assert!(
+            crate::docio::settle(|| { winstate::tab_by_id(st.id).is_none() || prompt().is_some() }),
+            "{case}: the reload lands"
+        );
+
+        assert!(
+            winstate::tab_by_id(st.id).is_some(),
+            "{case}: the tab stays"
+        );
+        assert_eq!(st.editor_text(), text, "{case}: with its text");
+        let error = prompt().expect("an error is shown");
+        assert_eq!(
+            error.text().as_deref(),
+            Some("Could not reload the file"),
+            "{case}"
+        );
+        error.response(gtk::ResponseType::Close);
     }
 }

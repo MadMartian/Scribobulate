@@ -139,6 +139,86 @@ impl FoldKey {
     }
 }
 
+/// The folds enclosing one position, as a list shared with every other position under
+/// the same ones: each link names its innermost fold and the chain outside it.
+///
+/// Linked rather than a `Vec` per holder, because a document chooses both the nesting
+/// depth and the number of positions inside it, and a copy each costs their product.
+#[derive(Clone, Default)]
+pub(crate) struct FoldChain(Option<std::rc::Rc<FoldLink>>);
+
+struct FoldLink {
+    key: FoldKey,
+    outer: FoldChain,
+}
+
+impl FoldChain {
+    /// This chain with `key` inside it.
+    pub(crate) fn within(&self, key: FoldKey) -> Self {
+        Self(Some(std::rc::Rc::new(FoldLink {
+            key,
+            outer: self.clone(),
+        })))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// The chain outside the innermost fold.
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    pub(crate) fn outer(&self) -> Self {
+        self.0.as_ref().map(|l| l.outer.clone()).unwrap_or_default()
+    }
+
+    /// Whether the two are one list in memory, not two that read alike.
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    pub(crate) fn shares_links_with(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => std::rc::Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    /// The keys, innermost first.
+    fn inward_out(&self) -> impl Iterator<Item = FoldKey> + '_ {
+        std::iter::successors(self.0.as_deref(), |link| link.outer.0.as_deref()).map(|l| l.key)
+    }
+
+    /// The keys, outermost first.
+    pub(crate) fn to_vec(&self) -> Vec<FoldKey> {
+        let mut keys: Vec<FoldKey> = self.inward_out().collect();
+        keys.reverse();
+        keys
+    }
+}
+
+/// By hand: the derived drop, comparison and `Debug` would recurse once per level, and
+/// the document chooses the depth.
+impl Drop for FoldLink {
+    fn drop(&mut self) {
+        let mut outer = self.outer.0.take();
+        while let Some(mut link) = outer.and_then(std::rc::Rc::into_inner) {
+            outer = link.outer.0.take();
+        }
+    }
+}
+
+impl PartialEq for FoldChain {
+    fn eq(&self, other: &Self) -> bool {
+        self.inward_out().eq(other.inward_out())
+    }
+}
+
+impl Eq for FoldChain {}
+
+impl std::fmt::Debug for FoldChain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.to_vec()).finish()
+    }
+}
+
 /// The set of disclosures the reader has collapsed, plus the ones the document asked
 /// to be collapsed.
 ///
@@ -249,6 +329,19 @@ mod tests {
 
     const A: FoldKey = FoldKey(80);
     const B: FoldKey = FoldKey(200);
+
+    #[test]
+    fn keys_stay_declared_unmoved_until_the_outermost_edit_ends() {
+        assert!(!super::keys_unmoved());
+        super::with_keys_unmoved(|| {
+            super::with_keys_unmoved(|| assert!(super::keys_unmoved()));
+            assert!(
+                super::keys_unmoved(),
+                "an inner edit must not end the outer one"
+            );
+        });
+        assert!(!super::keys_unmoved());
+    }
 
     #[test]
     fn a_plain_details_starts_collapsed() {
@@ -427,5 +520,33 @@ mod tests {
             "and nothing is written for it — the document holds no such block, so \
              there is no state to put one into"
         );
+    }
+
+    #[test]
+    fn a_fold_chain_reads_outermost_first_and_shares_its_outer_links() {
+        let key = FoldKey::from_source_offset;
+        let outer = FoldChain::default().within(key(1));
+        let inner = outer.within(key(2));
+        assert_eq!(inner.to_vec(), [key(1), key(2)]);
+        assert_eq!(outer.to_vec(), [key(1)]);
+        assert!(FoldChain::default().is_empty() && !outer.is_empty());
+        let link = inner.0.as_ref().expect("a link");
+        assert!(std::rc::Rc::ptr_eq(
+            link.outer.0.as_ref().expect("the outer link"),
+            outer.0.as_ref().expect("a link"),
+        ));
+    }
+
+    /// The document chooses the depth, so nothing about the chain may recurse.
+    #[test]
+    fn a_very_deep_fold_chain_drops_compares_and_prints() {
+        let deep = |n: usize| {
+            (0..n).fold(FoldChain::default(), |c, i| {
+                c.within(FoldKey::from_source_offset(i))
+            })
+        };
+        let (a, b) = (deep(200_000), deep(200_000));
+        assert_eq!(a, b);
+        assert!(!format!("{a:?}").is_empty());
     }
 }

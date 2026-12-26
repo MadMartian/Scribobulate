@@ -10,7 +10,7 @@
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
 | 8 | Single-instance lifecycle | 8.1 – 8.20a |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.48 |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.49 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
 | 11 | Find & replace | 11.1 – 11.25 |
 | 12 | Document outline | 12.1 – 12.29 |
@@ -26,7 +26,7 @@
 | 22 | Crash recovery (swap files) | 22.1 – 22.20 |
 | 23 | Back / Forward navigation history | 23.1 – 23.16 |
 | 24 | Renaming an open document | 24.1 – 24.14 |
-| 25 | Exporting a document | 25.1 – 25.26 |
+| 25 | Exporting a document | 25.1 – 25.28 |
 | 26 | Self-contained macOS bundle | 26.1 – 26.11 |
 | 27 | Animated images | 27.1 – 27.9 |
 | 28 | Keymaps | 28.1 – 28.6 |
@@ -1007,9 +1007,9 @@
 - **And** a write started for one tab always lands on that tab even if the user switches tabs mid-batch (4.11), and a cancelled Save As / overwrite for one tab does not prevent the rest of the batch from continuing
 - **And** when the batch finishes, the tab the user had focused when they invoked Save All is active again
 
-### 4.12a Save All does not write a document that was closed while it ran
-- **Given** Save All is waiting for a file chooser or a slow write
-- **When** the user closes another of its documents and discards the changes
+### 4.12a A save does not write a document that was closed while it ran
+- **Given** Save or Save All is waiting for a file chooser, a question, or a slow read or write
+- **When** the user closes a document that is not yet written and discards the changes
 - **Then** those changes are not written to the document's file
 
 ---
@@ -1318,6 +1318,7 @@
 - **And given** a long document whose editor is still being laid out after a mode switch
 - **When** the user scrolls the editor by any means
 - **Then** they stay where they scrolled to, and the next mode switch keeps that place
+- **And** at the very end of a document the two still agree on the text at the top, so one pane may reach its end while the other stops short of its own: what shows last can be taller in one than in the other
 
 ### 7.6 A tab dragged into another window moves there
 - **Given** two Scribobulate windows are open
@@ -1408,6 +1409,7 @@
 - **Then** each pane shows at its top the text it showed there before, within a line, or is scrolled as far as it goes when the document now ends sooner
 - **And** undoing the change, however often the two are repeated, brings back the same text
 - **And** the reader's next scroll, or a command that goes somewhere, is not undone by it, and in Side by Side brings the other pane along
+- **And** a click, a letter or a modifier key while the page is still being measured moves neither pane; only input that scrolls a pane is taken for the reader moving it
 
 ### 7.15b The preview scrolls no further than its text
 - **Given** a document in Preview that is longer than the pane
@@ -1419,11 +1421,11 @@
 - **When** the text is laid out anew, by any change 7.15a names or a change of view that leaves the editor shown, and the user types at once
 - **Then** the editor scrolls so that the caret is in view, as it does when they type later, without another key being needed
 - **And** if the user scrolls away after typing, the editor stays where they scrolled it
-- **And** Page Down and Page Up in a layout at rest move the page by a whole page, wherever on it the caret is, and so does the first press after Ctrl+Home or Ctrl+End
+- **And** Page Down and Page Up in a layout at rest move the page by a whole page, wherever on it the caret is, and so does the first press after Ctrl+Home or Ctrl+End: the page is not taken back to the end the first key went to
 
 ### 7.15d A page at its top keeps the space above its first line
 - **Given** a document in Preview or Side by Side, with its page at the very top or so little scrolled that part of the empty space above the first line still shows
-- **When** the text is laid out anew by any change 7.15a names, the document reloads, or the user changes between Preview and Side by Side
+- **When** the text is laid out anew by any change 7.15a names, the document reloads, or the user changes between Preview and Side by Side, in the tab in front or in one behind it
 - **Then** the page stands where it stood: that space is neither scrolled away nor brought back, and only grows and shrinks with the zoom
 - **And** in Side by Side, scrolling the editor back to its very top brings the page to its very top
 
@@ -1855,6 +1857,7 @@
 - **Given** edit or split mode, with the editor pane focused
 - **When** the user invokes View ▸ Go To Line… (menu, toolbar, or its shortcut where the platform's keymap gives it one) and enters a line number
 - **Then** a small dialog prompts for a line number, pre-filled with the caret's current line; confirming moves the caret to the start of that line and scrolls it into view, clamping an out-of-range number to the first/last line
+- **And** the glow of 9.41 plays once around that whole line: every row it wraps to, across the full width of the text, also when the line is short or empty
 - **And given** pure-preview mode (no editor pane), or edit/split mode with focus outside the editor (e.g. the preview pane or the find bar, or a menu or popover opened from there)
 - **Then** the command is disabled (menu item, toolbar button, and accelerator all inert) — there is no editor caret to place in preview mode, and no unambiguous "the editor" target without editor focus in split mode
 - **And** a menu opened from the editor (the View menu itself) is not leaving the editor, so it still offers the command
@@ -2145,6 +2148,13 @@
 > Bulleted List, Numbered List, Task List, Increase Indent, Decrease Indent, and Horizontal Bar.
 > Lists and blockquotes additionally auto-continue on Enter, a lone code fence auto-closes
 > (10.13–10.14), and Tab / Shift+Tab nest and un-nest list items (10.21).
+
+### 9.49 A shortcut pressed in a macOS file panel stays out of the document
+- **Given** a document with an edit and a selection on macOS, and a save, open or export panel on screen
+- **When** the user presses an editing shortcut while the panel has the keyboard, also after a sheet of the panel's own was dismissed
+- **Then** the document's text and undo history do not change
+- **And** ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V and ⌘A act on the panel's text field, and every other command of the application does nothing, except Quit and Hide
+- **And** once the panel closes, the shortcuts are the document's again
 
 ### 10.1 An inline command wraps the selection
 - **Given** edit or split mode with text selected in the editor
@@ -2622,6 +2632,7 @@
 - **Given** the outline is shown in preview or split mode
 - **When** the user activates an outline entry
 - **Then** the preview scrolls so that heading is at the top of the view
+- **And** for a heading on the page's first line the page goes to its very top, so that the space above it, part of its band, shows; the same for a link to it, Back to it, and a match in its first row
 - **And given** pure-edit mode
 - **When** the user activates an entry
 - **Then** the editor caret moves to that heading in the source
@@ -4646,6 +4657,7 @@ buffer holds the only copy.
 - **And** that prompt is on screen first: the recovery notice (22.8) waits behind it and returns once the conflict is answered, never covering it
 - **And** a Save made before the user has reloaded asks before overwriting the file, as 5.2 does — the recovered work was made against the file as it was before the crash, so the newer file is never overwritten unasked
 - **And** a recovered tab that is not the one in front is marked as changed on disk and shows the prompt when the user reaches it, as any background change does (15.13)
+- **And** a file deleted since the crash is reported as deleted (3.4), never as changed, and no reload of it is offered
 
 ### 22.8 Recovery is visible, and an empty recovery is silent
 - **Given** an unclean exit that left recoverable documents
@@ -4658,6 +4670,7 @@ buffer holds the only copy.
 - **Given** a recovered tab showing its notice — the content is already restored, the user was not asked first
 - **When** the user chooses to discard the recovery
 - **Then** the tab reloads from disk, becoming clean and showing the on-disk content, and no recovery data remains for it
+- **And** if its file no longer exists, the tab closes instead, without a question; a window's only tab leaves a blank one in its place
 
 ### 22.9a Discarding the recovery of a never-saved document discards its text
 - **Given** a recovered untitled document showing its notice
@@ -5141,7 +5154,8 @@ up doing.
 - **Given** a document long enough that the export crosses the responsiveness threshold
 - **Then** an indicator appears in the **status bar** — not a dialog — reading "Exporting page P of N…" with a progress bar in the message area, driven by pages completed and triggered by **elapsed time**, never by a page count
 - **And** the window stays responsive enough to repaint the indicator
-- **And** while it runs Export is unavailable, and closing the tab or the window cancels the export first, which stops after the current page and leaves the destination as 25.21 requires
+- **And** while it runs Export is unavailable, and closing the exported document's tab or the window cancels the export first, which stops after the current page and leaves the destination as 25.21 requires
+- **And** closing any other tab closes it at once, and the export goes on to the end
 
 > **There is deliberately no way for the reader to cancel an export directly.** A status-bar
 > Cancel button was built, tested on all three platforms and then withdrawn: flat and
@@ -5163,6 +5177,12 @@ up doing.
 - **When** the document is exported to PDF
 - **Then** every word of it is in the file, once and in order, wrapped to the page's width and carried over as many pages as it needs, with nothing to show where it was divided for measuring
 - **And** if a line still cannot be fitted to the page, the export fails with a message saying so and leaves the destination as it was, rather than delivering a file with text missing
+
+### 25.28 A document nested too deeply is refused by name
+- **Given** a document whose quotes, lists or disclosures nest far past anything a person would write
+- **When** it is exported to HTML or PDF
+- **Then** the export fails with a message saying the document is nested too deeply, the destination is left as it was, and the application stays alive
+- **And** the status bar still counts the document's words, though words nested that far inside a single raw-HTML block may go uncounted
 
 ### 25.26 An export shows suggested edits as the page does
 - **Given** a document with suggested edits

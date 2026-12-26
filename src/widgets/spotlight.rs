@@ -1,6 +1,6 @@
 //! `Spotlight` — the one-shot golden glow played around a span the reader has just been
-//! taken to, so the eye finds it: by Focus Here (TDD 9.41) and by the find bar's
-//! *Show me* (TDD 11.23).
+//! taken to, so the eye finds it: by Focus Here (TDD 9.41), by the find bar's
+//! *Show me* (TDD 11.23), and by Go To Line, around the whole line (TDD 9.20).
 //!
 //! # The pattern
 //!
@@ -179,6 +179,8 @@ mod imp {
         pub(super) after_paint: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
         /// The span's two ends, as marks so typing above them moves them too.
         pub(super) marks: RefCell<Option<(gtk::TextMark, gtk::TextMark)>>,
+        /// Box the span's rows from edge to edge, however little text they hold.
+        pub(super) whole_rows: Cell<bool>,
         /// Or a widget anchored in the view — a table cell, whose text is not in the
         /// buffer — boxed whole instead of a span.
         pub(super) widget: RefCell<Option<glib::WeakRef<gtk::Widget>>>,
@@ -225,6 +227,20 @@ glib::wrapper! {
 }
 
 impl Spotlight {
+    /// Aim at `[start, end)` of `view`'s buffer.
+    fn hold(&self, view: &gtk::TextView, start: i32, end: i32) {
+        let buf = view.buffer();
+        let ma = buf.create_mark(None, &buf.iter_at_offset(start.min(end)), true);
+        let mb = buf.create_mark(None, &buf.iter_at_offset(start.max(end)), false);
+        self.imp().marks.replace(Some((ma, mb)));
+    }
+
+    /// The box drawn now, in this widget's coordinates.
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    pub(crate) fn boxed(&self) -> Option<graphene::Rect> {
+        self.imp().rect.get()
+    }
+
     /// Disconnect from the view and drop the marks. Idempotent.
     fn release(&self) {
         let imp = self.imp();
@@ -308,7 +324,11 @@ impl Spotlight {
         };
         let left = viewport.x + f64::from(view.left_margin());
         let right = viewport.right() - f64::from(view.right_margin());
-        let Some(b) = span_box(r(&s), r(&e), left, right, viewport) else {
+        let (mut first, mut last) = (r(&s), r(&e));
+        if imp.whole_rows.get() {
+            (first.x, last.x) = (left, right);
+        }
+        let Some(b) = span_box(first, last, left, right, viewport) else {
             imp.rect.set(None);
             return;
         };
@@ -353,11 +373,20 @@ impl Spotlight {
 /// `overlay` — the `GtkOverlay` the view's scroller sits in. Replaces a glow already
 /// playing there. Does nothing when the desktop asks for no motion.
 pub(crate) fn play(overlay: &gtk::Overlay, view: &gtk::TextView, start: i32, end: i32) {
+    begin(overlay, view, |spot| spot.hold(view, start, end));
+}
+
+/// [`play`] around the whole of the line `at` is on: every row it wraps to, the full width
+/// of the text column, so a short or an empty line glows as wide as a long one.
+pub(crate) fn play_line(overlay: &gtk::Overlay, view: &gtk::TextView, at: &gtk::TextIter) {
+    let (mut start, mut end) = (*at, *at);
+    start.set_line_offset(0);
+    if !end.ends_line() {
+        end.forward_to_line_end();
+    }
     begin(overlay, view, |spot| {
-        let buf = view.buffer();
-        let ma = buf.create_mark(None, &buf.iter_at_offset(start.min(end)), true);
-        let mb = buf.create_mark(None, &buf.iter_at_offset(start.max(end)), false);
-        spot.imp().marks.replace(Some((ma, mb)));
+        spot.imp().whole_rows.set(true);
+        spot.hold(view, start.offset(), end.offset());
     });
 }
 

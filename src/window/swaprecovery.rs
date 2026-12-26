@@ -34,7 +34,7 @@
 
 use super::*;
 use crate::swapfile::recovery::{
-    baseline_is_current, disposition, holds_nothing_new, identity_matches_first,
+    baseline_is_current, disposition, had_text_on_disk, holds_nothing_new, identity_matches_first,
 };
 use crate::swapfile::{self, SwapDecodeError, SwapDisposition, SwapHeader};
 
@@ -379,10 +379,14 @@ async fn apply_recovered_content(
     // in a `spawn_local` future.
     let path = tab.path.borrow().clone();
     let on_disk = match path.clone() {
-        Some(p) => crate::docio::read_document_bytes(p).await.ok(),
+        Some(p) => Some(crate::docio::read_document_bytes(p).await),
         None => None,
     };
-    let stale = path.is_some() && !baseline_is_current(&swap.header, on_disk.as_deref());
+    // A file that is not there has not "changed": there is nothing to reload, so it is told
+    // as the deletion it is, or not at all when the document never had a file (TDD 22.7).
+    let gone = matches!(&on_disk, Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound);
+    let stale = matches!(&on_disk, Some(read)
+        if !gone && !baseline_is_current(&swap.header, read.as_deref().ok()));
 
     // `loading` suppresses the edit-driven machinery (live preview, and the snapshot
     // debounce itself) for a programmatic buffer replacement; the settled dirtiness is
@@ -497,6 +501,10 @@ async fn apply_recovered_content(
         } else {
             crate::window::badge_tab_label(tab);
         }
+    }
+    if gone && had_text_on_disk(&swap.header) {
+        log::info!("crash recovery: the file was deleted since the snapshot was taken");
+        super::mark_backing_lost(tab, winstate::BackingLoss::Deleted);
     }
     show_recovery_toast(window, tab, swap.header.written_at);
     true

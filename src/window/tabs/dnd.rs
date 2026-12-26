@@ -204,6 +204,11 @@ pub(crate) fn wire_tab_arrival(window: &ApplicationWindow, tab_view: &TabView) {
             // the strip widget itself is deferred (see the big comment on the idle).
             tab.set_chrome(dest_chrome.clone());
             winstate::rehome_tab(&dest, tab.id);
+            // Out of a window whose close had Discard for an answer: it is open and
+            // unsaved where it lands, so it is saved and backed up as any other.
+            if tab.revoke_discard() {
+                crate::window::sync_tab_swap(&tab);
+            }
 
             // Defer every tab-strip mutation out of THIS dispatch anyway: the
             // arrival callback still fires synchronously inside `append_page`/

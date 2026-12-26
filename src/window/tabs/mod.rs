@@ -69,6 +69,7 @@ pub(crate) use lifecycle::build_tab_editor;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(in crate::window) use lifecycle::close_other_tabs;
 pub(in crate::window) use lifecycle::close_specific_tab;
+pub(in crate::window) use lifecycle::discard_tab;
 pub(crate) use lifecycle::{
     add_new_document_tab, assemble_tab_core, create_tab_in_window, editor_face_css, host_window,
     resolve_tab_window, window_of_content_box,
