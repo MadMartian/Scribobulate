@@ -61,16 +61,15 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
-| [C](#c-on-macos-the-undo-shortcut-in-a-native-file-window-undoes-the-document-behind-it) | Mac | Production | In the Open and Save As windows on macOS, ⌘Z undoes the last edit in the document behind, ⌘A selects the document's text, and ⌘X and ⌘V do nothing | Medium |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
-| [H](#h-the-icon-finalizing-test-crashed-once-on-macos-ci-with-refs-of-a-dead-object) | Mac | Test | `iconhold::tests::an_unused_icon_goes_on_the_main_thread_and_goes` died with signal 11 on macOS CI after more than 100 `g_object_ref: assertion 'G_IS_OBJECT (object)' failed`. Whether the app can hit it is unknown | Medium |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [P](#p-page-down-pressed-right-after-ctrlhome-and-a-zoom-can-fall-short) | Linux | Production | Page Down pressed right after Ctrl+Home, within about half a second of a zoom in a large document, can leave the page at the top | Low |
+| [C](#c-after-a-sheet-inside-a-macos-file-panel-closes-the-panel-takes-no-typing) | Mac | Production | After a sheet inside a macOS file panel closes (Go to Folder, Replace?), typing and Escape do nothing in the panel; only the mouse closes it | Low |
+| [H](#h-two-reload-scroll-tests-fail-on-the-macos-seats-machine) | Mac | Test | Two tests in `window::reload_scroll_tests` usually fail on the macOS seat's machine, on their preconditions | Low |
 | [D](#d-clicking-the-section-the-outline-already-marks-does-nothing) | Any | Production | Clicking the outline row that is already marked does nothing, also after the page was scrolled elsewhere within that section | Low |
-| [Q](#q-on-macos-the-first-reload-after-scrolling-moves-the-preview-by-half-a-point) | Mac | Production | In Preview, the first reload after a scroll moves the page down by one device pixel (half a point); later reloads do not | Low |
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
 
 ## Monitored issues
@@ -658,6 +657,10 @@ run since 50603901797):
 - run 51865086562 (`v1.3.3` release, macOS attempt 2): pass
 - run 51877253364 (`chore/bump-1.3.4`): pass (all three jobs failed on the documentation check only)
 
+**The message alone does not identify this**: GTK 4.22.4 and later can print the same one when several
+threads load SVG icons before the first widget exists. That is another fault (seen in a test of ours,
+now fixed there); the thread stacks tell them apart.
+
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
 **Severity**: High (the whole process stops taking clicks and keys until it is killed;
@@ -1094,47 +1097,6 @@ off real images.
 **Upstream ticket**: none searched for or filed (2026-12-24). The limit is deliberate, so a ticket would ask for a
 faster highlighter.
 
-## C. On macOS, the Undo shortcut in a native file window undoes the document behind it
-
-**Severity**: Medium (an edit is undone out of sight; Redo brings it back).
-
-**Symptom** (macOS seat, 2026-12-25): with the name field of Save As focused, ⌘Z undoes the last
-edit in the document behind, 3 of 3; the same in Open, 3 of 3. ⌘A selects all of the document,
-Save As 6 of 6, Open 2 of 2. ⌘X and ⌘V do nothing to either. ⌘C in Save As copies the document's
-selection. Backspace edits the field only. Insert Link and Rename are not affected. 1.3.2 does the
-same (Save As, one try of each key).
-
-**Cause** (read in GTK 4.24.1's source): GDK ignores events of windows that are not its own, but
-the native menu's key equivalents still fire, and GTK's menu item acts on the last focused GTK
-window.
-
-**Candidate fix, not judged good**: on the macOS seat's branch. When
-the key window is not GDK's, the editing items go to that window instead. Its first version
-failed after a sheet inside the panel closed (Go to Folder then Escape, or "Replace?"
-then Cancel): ⌘Z reached the document again, and ⌘X and ⌘V still did nothing. The second version
-passes its own test, the Save As name field and Open's two fields, 3 of 3 each. The
-sheet-inside-the-panel case has NOT been run on it.
-
-**Next step**: rebase it, then drive the sheet case first.
-
-## H. The icon-finalizing test crashed once on macOS CI with refs of a dead object
-
-**Severity**: Medium (seen in a test only, but the code under test runs in the app).
-
-**Symptom**: one sighting, run 51865086562 (`v1.3.3` release), macOS `execute`, attempt 1, GTK
-4.24.2: more than 100 `GLib-GObject-CRITICAL g_object_ref: assertion 'G_IS_OBJECT (object)' failed`,
-then `FAILED (killed by signal 11)`. The same commit passed the test on macOS in run 51858080806 and in
-attempt 2 of the crashed run (1 crash in 4 macOS runs, with run 51877253364),
-and `src/iconhold.rs` and its tests are unchanged since 1.3.2.
-
-**Cause**: unknown. It resembles K, but the message differs (K's is
-`'!object_already_finalized'`), and it hit the test of K's own candidate fix. Not settled: whether
-an icon is still finalized off the main thread, whether `iconhold` itself drops one too early, or
-whether only the test's 2 000 rapid lookups can do this.
-
-**Next step**: loop the test on macOS for a crash report with both threads' stacks. If it shows
-K's mechanism, K's fix is falsified and this entry merges into K.
-
 ## P. Page Down pressed right after Ctrl+Home and a zoom can fall short
 
 **Severity**: Low (a second press moves the page).
@@ -1162,18 +1124,6 @@ selected row changes nothing. `make_outline_activate` in `src/window/outline_nav
 **Why it waits**: navigating on activation instead changes what the mouse and the arrow keys do in
 the list, in every mode, and needs a decision on that first.
 
-## Q. On macOS the first reload after scrolling moves the preview by half a point
-
-**Severity**: Low (one device pixel, once).
-
-**Symptom** (macOS seat, 2026-12-25, TDD 3.2g and 3.2h): in Preview the first reload after a scroll
-moves the page down one device pixel; later ones 0. After a pixel-precise scroll 5 of 5 fresh
-starts; after a line-by-line wheel 0 of 3 on that file and 1 of 3 on a big one; at the document's
-end 0 of 4. Side by Side is not affected. Not checked: 1.3.2, and other platforms at a scale of 2.
-
-**Cause**: unknown. That a pixel-precise scroll shows it best suggests a fractional scroll value
-rounded by the restore (inference).
-
 ## R. Scrolling without a stop while a large file reloads ends short
 
 **Severity**: Low (the page never jumps back; a further turn gets there).
@@ -1189,3 +1139,25 @@ Linux has not been checked.
 
 **Cause**: unproven. On macOS, stopping the process for 0.8 s with no reload costs more, so it looks
 like wheel input lost while the app is busy (inference).
+
+## C. After a sheet inside a macOS file panel closes, the panel takes no typing
+
+**Severity**: Low (the mouse still works the panel).
+
+**Symptom** (macOS seat, 2026-12-25, GTK 4.24.1): in Save As or Open, open Go to Folder and press Escape,
+or answer Cancel to "Replace?". Typing and Escape then do nothing in the panel, and only the mouse
+closes it. The same with and without 1.3.4's fix for shortcuts in file panels. Clicking the document,
+or ⌘Q, puts the panel out of sight though it stays open.
+
+**Cause**: unknown. Whether it is GTK's or AppKit's has not been checked.
+
+## H. Two reload-scroll tests fail on the macOS seat's machine
+
+**Severity**: Low (test-only; they pass on GitHub's macOS runner).
+
+**Symptom** (macOS seat, 2026-12-25, GTK 4.24.1), with and without 1.3.4's change to the restore:
+`a_scroll_the_unmeasured_page_has_no_room_for_is_added_to_the_place`, run alone, fails 9 of 10, and
+`a_scroll_under_way_when_a_reload_arrives_does_not_lose_the_place`, in its module, 2 or 3 of 3. Each fails on a
+precondition.
+
+**Cause**: unproven. The page is probably measured too fast there for the state they wait for.

@@ -10,7 +10,7 @@
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
 | 8 | Single-instance lifecycle | 8.1 – 8.20a |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.48 |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.49 |
 | 10 | Markdown formatting commands | 10.1 – 10.28 |
 | 11 | Find & replace | 11.1 – 11.25 |
 | 12 | Document outline | 12.1 – 12.29 |
@@ -2146,6 +2146,13 @@
 > Bulleted List, Numbered List, Task List, Increase Indent, Decrease Indent, and Horizontal Bar.
 > Lists and blockquotes additionally auto-continue on Enter, a lone code fence auto-closes
 > (10.13–10.14), and Tab / Shift+Tab nest and un-nest list items (10.21).
+
+### 9.49 A shortcut pressed in a macOS file panel stays out of the document
+- **Given** a document with an edit and a selection on macOS, and a save, open or export panel on screen
+- **When** the user presses an editing shortcut while the panel has the keyboard, also after a sheet of the panel's own was dismissed
+- **Then** the document's text and undo history do not change
+- **And** ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V and ⌘A act on the panel's text field, and every other command of the application does nothing, except Quit and Hide
+- **And** once the panel closes, the shortcuts are the document's again
 
 ### 10.1 An inline command wraps the selection
 - **Given** edit or split mode with text selected in the editor
