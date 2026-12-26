@@ -333,6 +333,60 @@ mod gtk_integration_tests {
         window.destroy();
     }
 
+    /// A key that scrolls back, pressed before the buffer-ends key's scroll is issued again,
+    /// is not undone by it (TDD 7.15c): in the Preview, whose hidden caret stays where it is,
+    /// and in the editor.
+    #[gtktest::test]
+    fn a_key_back_soon_after_a_buffer_ends_key_is_not_undone() {
+        let _motion = crate::testmotion::AnimatedScrolls::pin();
+        for caret_shown in [false, true] {
+            let body: String = (0..2_000).map(|i| format!("Line {i}\n")).collect();
+            let (_buffer, view) = crate::window::build_tab_editor(&body);
+            view.set_cursor_visible(caret_shown);
+            let scroller = gtk::ScrolledWindow::new();
+            scroller.set_child(Some(&view));
+            let window = gtk::Window::new();
+            window.set_default_size(800, 600);
+            window.set_child(Some(&scroller));
+            window.present();
+            let adjustment = scroller.vadjustment();
+            crate::testpump::until_started_then_stable(
+                Clock::Idle,
+                "the document to be laid out",
+                Duration::from_secs(30),
+                || {
+                    adjustment.page_size() > 0.0
+                        && adjustment.upper() > adjustment.page_size() * 20.0
+                },
+                Duration::from_millis(250),
+                || adjustment.upper(),
+            );
+            let bottom = adjustment.upper() - adjustment.page_size();
+            // Away from the ends, and at the end the key asks for already.
+            for (key, to_end, starts) in [
+                ("Ctrl+Home", -1, [bottom / 2.0, 0.0]),
+                ("Ctrl+End", 1, [bottom / 2.0, bottom]),
+            ] {
+                for start in starts {
+                    crate::saferizer::scrollpos::jump(&adjustment, start);
+                    settled(&view);
+                    let end = if to_end > 0 { bottom } else { 0.0 };
+                    view.emit_move_cursor(gtk::MovementStep::BufferEnds, to_end, false);
+                    // In the same turn, so ahead of what the first key left for later.
+                    view.emit_move_cursor(gtk::MovementStep::Pages, -to_end, false);
+                    settled(&view);
+                    let now = adjustment.value();
+                    assert!(
+                        (now - end).abs() >= adjustment.page_increment() - 2.0,
+                        "caret shown: {caret_shown}, {key} from {start}, then a page back: \
+                         {now}, end {end}"
+                    );
+                }
+            }
+            window.destroy();
+        }
+    }
+
     /// Wait until `view` is laid out and no longer scrolls.
     fn settled(view: &impl IsA<gtk::TextView>) {
         let rest = Rc::new(Cell::new(false));

@@ -55,6 +55,8 @@ mod outline_nav;
 mod outline_reload_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod outline_rerender_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod pagetop_tests;
 mod panefocus;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod panefocus_tests;
