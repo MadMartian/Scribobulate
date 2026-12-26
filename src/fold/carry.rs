@@ -393,8 +393,8 @@ mod tests {
         assert_eq!(open_after(before, &[0], before), [false]);
     }
 
-    /// Reloading is bounded by the text, not by its nesting: the digests are built from
-    /// each other and the paths are interned.
+    /// Every section of a deeply nested document keeps its state. The cost bound (digests
+    /// built from each other, paths interned) is not measured here.
     #[test]
     fn deep_nesting_is_carried() {
         const DEPTH: usize = 200;

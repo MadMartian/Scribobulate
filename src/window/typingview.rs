@@ -73,10 +73,7 @@ pub(super) fn wire(split: &SplitView) {
 }
 
 fn follow(split: &SplitView) {
-    let Some(st) = host_window(split)
-        .map(|window| crate::winstate::tabs_for_window(&window))
-        .and_then(|tabs| tabs.into_iter().find(|tab| tab.split == *split))
-    else {
+    let Some(st) = super::scrollsync::tab_of_split(split) else {
         return;
     };
     let view: gtk::TextView = st.editor.clone().upcast();

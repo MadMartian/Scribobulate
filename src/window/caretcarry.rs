@@ -24,6 +24,46 @@ use gtk::glib;
 /// the expected wait (GTK4Rs/AP-122).
 const AWAIT_LAYOUT_US: i64 = 10_000_000;
 
+/// Run `then` once the editor has been laid out, or `give_up` says to wait no longer, or
+/// the wait has failed. It is told whether the editor was laid out. The handle is kept in
+/// `slot`, so that the wait can be cancelled.
+pub(super) fn when_laid_out(
+    st: &Rc<TabState>,
+    slot: fn(&TabState) -> &RefCell<Option<gtk::TickCallbackId>>,
+    give_up: impl Fn(&TabState, &gtk::TextView) -> bool + 'static,
+    then: impl Fn(&Rc<TabState>, &gtk::TextView, bool) + 'static,
+) {
+    let deadline = glib::monotonic_time() + AWAIT_LAYOUT_US;
+    let is_laid_out = laid_out();
+    let weak = Rc::downgrade(st);
+    let tick = st.editor.add_tick_callback(move |view, _| {
+        let Some(st) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        let view: &gtk::TextView = view.upcast_ref();
+        let ready = is_laid_out(view);
+        if !ready && !give_up(&st, view) && glib::monotonic_time() < deadline {
+            return glib::ControlFlow::Continue;
+        }
+        // Ends by returning `Break`; only the handle is dropped here.
+        let _ = slot(&st).borrow_mut().take();
+        then(&st, view, ready);
+        glib::ControlFlow::Break
+    });
+    *slot(st).borrow_mut() = Some(tick);
+}
+
+/// Stop the wait `slot` holds. Whether there was one.
+pub(super) fn cancel_wait(slot: &RefCell<Option<gtk::TickCallbackId>>) -> bool {
+    match slot.borrow_mut().take() {
+        Some(tick) => {
+            tick.remove();
+            true
+        }
+        None => false,
+    }
+}
+
 fn caret_offset(buf: &impl IsA<gtk::TextBuffer>) -> i32 {
     let buf = buf.as_ref();
     buf.iter_at_mark(&buf.get_insert()).offset()
@@ -33,27 +73,16 @@ fn caret_offset(buf: &impl IsA<gtk::TextBuffer>) -> i32 {
 /// coming straight back leaves the caret where it is, on screen or not.
 pub(super) fn note_editor_left(st: &TabState, pos: DocPosition) {
     // A caret whose measurement had not run yet was never settled: judge it next time.
-    let unmeasured = cancel_measurement(st);
+    let unmeasured = cancel_wait(&st.scroll.caret_check);
     st.scroll
         .editor_left
         .set((!unmeasured).then(|| (pos, caret_offset(&st.editor_buf))));
 }
 
-/// Stop a measurement still waiting for a layout. Whether there was one.
-fn cancel_measurement(st: &TabState) -> bool {
-    match st.scroll.caret_check.borrow_mut().take() {
-        Some(tick) => {
-            tick.remove();
-            true
-        }
-        None => false,
-    }
-}
-
 /// The editor is being shown with `pos` at its top. Call BEFORE the scroll restore is
 /// issued: a deferred restore stands down when the caret moves after it.
 pub(super) fn carry_caret(st: &Rc<TabState>, pos: DocPosition) {
-    cancel_measurement(st);
+    cancel_wait(&st.scroll.caret_check);
     let buf = &st.editor_buf;
     let caret = caret_offset(buf);
     if buf.has_selection() || st.scroll.editor_left.get() == Some((pos, caret)) {
@@ -103,7 +132,7 @@ fn off_screen_however_wrapped(caret: i32, top: i32, lines: i32, rows: Option<i32
 
 /// Whether a view a switch has just resized or shown has been laid out, asked once a frame:
 /// it has a height, and the size it had on the frame before.
-pub(super) fn laid_out() -> impl Fn(&gtk::TextView) -> bool {
+fn laid_out() -> impl Fn(&gtk::TextView) -> bool {
     let last = Cell::new((0, 0));
     move |view| {
         let shown = view.visible_rect();
@@ -115,35 +144,33 @@ pub(super) fn laid_out() -> impl Fn(&gtk::TextView) -> bool {
 /// Decide a caret that may be on screen once the editor has been laid out at its new size.
 fn measure_when_laid_out(st: &Rc<TabState>, top: i32) {
     let place = ReaderPlace::of(st.editor.upcast_ref());
-    let deadline = glib::monotonic_time() + AWAIT_LAYOUT_US;
-    let is_laid_out = laid_out();
-    let weak = Rc::downgrade(st);
-    let tick = st.editor.add_tick_callback(move |view, _| {
-        let Some(st) = weak.upgrade() else {
-            return glib::ControlFlow::Break;
-        };
-        let laid_out = is_laid_out(view.upcast_ref());
-        // The reader has put the caret somewhere, or edited: it is theirs.
-        let moved_on = !place.still_holds(view.upcast_ref()) || st.editor_buf.has_selection();
-        if !laid_out && !moved_on && glib::monotonic_time() < deadline {
-            return glib::ControlFlow::Continue;
-        }
-        // Ends by returning `Break`; only the handle is dropped here.
-        let _ = st.scroll.caret_check.borrow_mut().take();
-        if laid_out && !moved_on && !caret_is_shown(view.upcast_ref(), top, view.visible_rect().height()) {
-            place_at_line(&st, top);
+    // The reader has put the caret somewhere, or edited: it is theirs.
+    let moved_on = move |st: &TabState, view: &gtk::TextView| {
+        !place.still_holds(view) || st.editor_buf.has_selection()
+    };
+    let gives_up = moved_on;
+    when_laid_out(
+        st,
+        |st| &st.scroll.caret_check,
+        gives_up,
+        move |st, view, laid_out| {
+            if !laid_out
+                || moved_on(st, view)
+                || caret_is_shown(view, top, view.visible_rect().height())
+            {
+                return;
+            }
+            place_at_line(st, top);
             // The restore stands down for a caret that moves, so it is issued again.
-            if crate::preview::editor_restore_in_flight(view.upcast_ref()).is_some() {
+            if crate::preview::editor_restore_in_flight(view).is_some() {
                 #[expect(
                     clippy::disallowed_methods,
                     reason = "a reading-position restore: the same one the mode switch issued, for the caret this has just moved (Reading-Position Preservation CAM)"
                 )]
                 crate::preview::restore_preview_scroll_to_line(&st.split.editor_scroller(), top);
             }
-        }
-        glib::ControlFlow::Break
-    });
-    *st.scroll.caret_check.borrow_mut() = Some(tick);
+        },
+    );
 }
 
 /// Whether the caret's row is on screen when line `top` is put at the top of a viewport

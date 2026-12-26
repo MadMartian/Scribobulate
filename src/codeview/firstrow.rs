@@ -65,7 +65,7 @@ const PER_ROW_HEIGHT: i32 = 8;
 
 fn lay_out(view: &gtk::TextView, first: &gtk::TextIter, column: i32, ascent: f32) -> f32 {
     // A tag's property holds where it has the highest priority of those that set it, and
-    // `tags()` lists them by priority.
+    // `tags()` lists them by priority. Scale is the exception: see `style`.
     let (mut above, mut wrap) = (view.pixels_above_lines(), view.wrap_mode());
     let (mut left, mut right) = (0, 0);
     for tag in first.tags() {
@@ -142,15 +142,21 @@ fn style(attrs: &pango::AttrList, at: &gtk::TextIter, range: std::ops::Range<usi
         attrs.change(attr);
     };
     let mut face = pango::FontDescription::new();
-    // In order of priority: `merge` and `change` replace what a lower one set.
+    // In order of priority: `merge` and `change` replace what a lower one set. GTK
+    // multiplies the scales, as `renderer::wrapchar` does: a superscript in a heading is
+    // both.
+    let mut scale = None;
     for tag in at.tags() {
         face.merge(tag.font_desc().as_ref(), true);
         if tag.is_scale_set() {
-            put(pango::AttrFloat::new_scale(tag.scale()).upcast());
+            scale = Some(scale.unwrap_or(1.0) * tag.scale());
         }
         if tag.is_rise_set() {
             put(pango::AttrInt::new_rise(tag.rise()).upcast());
         }
+    }
+    if let Some(scale) = scale {
+        put(pango::AttrFloat::new_scale(scale).upcast());
     }
     if !face.set_fields().is_empty() {
         put(pango::AttrFontDesc::new(&face).upcast());
@@ -178,4 +184,41 @@ fn shape(attrs: &pango::AttrList, at: &gtk::TextIter, index: usize) {
     attr.set_start_index(index as u32);
     attr.set_end_index((index + ANCHOR.len_utf8()) as u32);
     attrs.change(attr);
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod gtk_integration_tests {
+    use super::*;
+
+    /// The row laid out here is as tall as GTK's where two tags scale one run, as a
+    /// superscript in a heading does: the scales multiply.
+    ///
+    /// Mutation: taking the last tag's scale alone puts the baseline about half as far down.
+    #[gtktest::test]
+    fn two_scales_on_a_run_multiply_as_gtk_draws_them() {
+        let view = gtk::TextView::new();
+        let buffer = view.buffer();
+        buffer.set_text("Heading\n");
+        let baseline = |view: &gtk::TextView| {
+            let first = view.buffer().start_iter();
+            FirstRows::default().baseline(view, &first, 0, 600, 0.0)
+        };
+        let plain = baseline(&view);
+        let plain_height = view.iter_location(&buffer.start_iter()).height();
+        for scale in [2.0, 0.5] {
+            let tag = gtk::TextTag::builder().scale(scale).build();
+            buffer.tag_table().add(&tag);
+            buffer.apply_tag(&tag, &buffer.start_iter(), &buffer.end_iter());
+        }
+        let height = view.iter_location(&buffer.start_iter()).height();
+        assert!(
+            (height - plain_height).abs() <= 1,
+            "precondition: GTK multiplies 2.0 by 0.5: {plain_height} then {height}"
+        );
+        let scaled = baseline(&view);
+        assert!(
+            (scaled - plain).abs() <= 1.0,
+            "the baseline was {plain} unscaled and is {scaled}"
+        );
+    }
 }

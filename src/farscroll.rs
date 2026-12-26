@@ -1083,6 +1083,18 @@ mod decision_tests {
     }
 }
 
+/// `view` in a scroller, in a window of the tests' usual size, presented.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+fn windowed(view: &impl IsA<gtk::Widget>) -> (gtk::ScrolledWindow, gtk::Window) {
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_child(Some(view));
+    let window = gtk::Window::new();
+    window.set_default_size(800, 600);
+    window.set_child(Some(&scroller));
+    window.present();
+    (scroller, window)
+}
+
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
     use super::*;
@@ -1123,19 +1135,8 @@ mod gtk_integration_tests {
             .map(|i| format!("Line {i} — {}\n", "lorem ipsum dolor sit amet ".repeat(4)))
             .collect();
         let (buffer, view) = build_tab_editor(&body);
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&view));
-        let window = gtk::Window::new();
-        window.set_default_size(800, 600);
-        window.set_child(Some(&scroller));
-        window.present();
-        let ctx = glib::MainContext::default();
-        for _ in 0..200 {
-            ctx.iteration(false);
-            if scroller.vadjustment().page_size() > 0.0 {
-                break;
-            }
-        }
+        let (scroller, window) = windowed(&view);
+        pump_until_sized(&scroller);
         (buffer, view, scroller, window)
     }
 
@@ -1191,6 +1192,17 @@ mod gtk_integration_tests {
             SETTLED_QUIET,
             || adjustment.upper(),
         );
+    }
+
+    /// A few turns of the loop, until the scroller has a viewport.
+    fn pump_until_sized(scroller: &gtk::ScrolledWindow) {
+        let ctx = glib::MainContext::default();
+        for _ in 0..200 {
+            ctx.iteration(false);
+            if scroller.vadjustment().page_size() > 0.0 {
+                break;
+            }
+        }
     }
 
     /// Pump until `done()`, or panic naming `what`. `crate::testpump::until_for`
@@ -1331,19 +1343,8 @@ mod gtk_integration_tests {
             .map(|i| format!("Line {i} — {}\n", "lorem ipsum dolor sit amet ".repeat(4)))
             .collect();
         view.buffer().set_text(&body);
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&view));
-        let window = gtk::Window::new();
-        window.set_default_size(800, 600);
-        window.set_child(Some(&scroller));
-        window.present();
-        let ctx = glib::MainContext::default();
-        for _ in 0..200 {
-            ctx.iteration(false);
-            if scroller.vadjustment().page_size() > 0.0 {
-                break;
-            }
-        }
+        let (scroller, window) = windowed(&view);
+        pump_until_sized(&scroller);
         let adjustment = scroller.vadjustment();
 
         view.emit_move_cursor(gtk::MovementStep::BufferEnds, 1, false);
@@ -1388,19 +1389,8 @@ mod gtk_integration_tests {
             .collect();
         view.buffer().set_text(&body);
         view.buffer().place_cursor(&view.buffer().start_iter());
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&view));
-        let window = gtk::Window::new();
-        window.set_default_size(800, 600);
-        window.set_child(Some(&scroller));
-        window.present();
-        let ctx = glib::MainContext::default();
-        for _ in 0..200 {
-            ctx.iteration(false);
-            if scroller.vadjustment().page_size() > 0.0 {
-                break;
-            }
-        }
+        let (scroller, window) = windowed(&view);
+        pump_until_sized(&scroller);
         let adjustment = scroller.vadjustment();
         assert!(
             adjustment.upper() < 20_000.0,
@@ -1515,12 +1505,7 @@ mod gtk_integration_tests {
                 .map(|i| format!("Line {i} — {}\n", "lorem ipsum dolor sit amet ".repeat(4)))
                 .collect();
             view.buffer().set_text(&body);
-            let scroller = gtk::ScrolledWindow::new();
-            scroller.set_child(Some(&view));
-            let window = gtk::Window::new();
-            window.set_default_size(800, 600);
-            window.set_child(Some(&scroller));
-            window.present();
+            let (scroller, window) = windowed(&view);
             // Pump until layout validation has FINISHED — the same starved-idle
             // signal this module is built on, used here to establish the fixture.
             let done = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -1694,12 +1679,7 @@ mod gtk_integration_tests {
         let _motion = crate::testmotion::AnimatedScrolls::pin();
         let body: String = (0..2_000).map(|i| format!("Line {i}\n")).collect();
         let (buffer, view) = build_tab_editor(&body);
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&view));
-        let window = gtk::Window::new();
-        window.set_default_size(800, 600);
-        window.set_child(Some(&scroller));
-        window.present();
+        let (scroller, window) = windowed(&view);
         let vadj = scroller.vadjustment();
         {
             let vadj = vadj.clone();

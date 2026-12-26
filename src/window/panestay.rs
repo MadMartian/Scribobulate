@@ -136,25 +136,16 @@ pub(super) fn note_navigation_then(
     let Some(shown) = shown else {
         return;
     };
-    let command = scrollsync::next_generation(st);
-    st.scroll.navigating.set(Some(command));
-    let tab = st.id;
-    // Cleared as well when the view goes away before it has settled.
-    let arrived = crate::preview::OnSettled::new(move || {
-        if let Some(st) = crate::winstate::tab_by_id(tab) {
-            if st.scroll.navigating.get() == Some(command) {
-                st.scroll.navigating.set(None);
+    scrollsync::mark_until_settled(
+        st,
+        &shown.view,
+        |st| &st.scroll.navigating,
+        move |view, current| {
+            if current {
+                at_rest(view);
             }
-        }
-    });
-    crate::farscroll::after_scroll_settles(&shown.view, move |view| {
-        let current = crate::winstate::tab_by_id(tab)
-            .is_some_and(|st| st.scroll.navigating.get() == Some(command));
-        drop(arrived);
-        if current {
-            at_rest(view);
-        }
-    });
+        },
+    );
 }
 
 /// Where the panes of a split are, before the preview is rendered again from the same
@@ -203,10 +194,7 @@ pub(super) fn keep_over_render(st: &TabState, tops: PaneTops, leader: ScrollDriv
 /// `split` is about to give its panes other sizes: keep their text where it is. Called
 /// from `size_allocate`, so it looks nothing up and scrolls nothing yet.
 pub(super) fn panes_resize(split: &SplitView) {
-    let Some(st) = host_window(split)
-        .map(|window| crate::winstate::tabs_for_window(&window))
-        .and_then(|tabs| tabs.into_iter().find(|tab| tab.split == *split))
-    else {
+    let Some(st) = scrollsync::tab_of_split(split) else {
         return;
     };
     let tops = match reloadplace::current_hold(&st).map(|hold| hold.place) {

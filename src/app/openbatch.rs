@@ -144,7 +144,13 @@ pub(super) fn on_open(app: &Application, files: &[gtk::gio::File], hint: &str) {
             docs.push(crate::docio::read_document(f.path().as_deref()).await);
         }
         drop(busy);
-        build_opened_batch(&app, docs, &hint, cold_start, owes_windows, allow_unsafe).await;
+        let batch = Batch {
+            hint: &hint,
+            cold_start,
+            owes_windows,
+            allow_unsafe,
+        };
+        build_opened_batch(&app, docs, batch).await;
         report_unmatched(&app, &unmatched);
         #[cfg(test)]
         BATCHES_BUILT.with(|n| n.set(n.get() + 1));
@@ -210,17 +216,26 @@ thread_local! {
     pub(crate) static BATCHES_BUILT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// What an `open` was, as decided when it arrived.
+struct Batch<'a> {
+    hint: &'a str,
+    cold_start: bool,
+    /// The saved windows are still to be brought back, beside these files (TDD 8.5).
+    owes_windows: bool,
+    /// The consent to unsafe images that a file opened from File ▸ Open carries on.
+    allow_unsafe: bool,
+}
+
 /// Turn already-read documents into windows and tabs. Runs to completion without
 /// yielding to the main loop — see this module's doc comment for why that is the
 /// load-bearing property rather than an implementation detail.
-async fn build_opened_batch(
-    app: &Application,
-    docs: Vec<LoadedDoc>,
-    hint: &str,
-    cold_start: bool,
-    owes_windows: bool,
-    allow_unsafe: bool,
-) {
+async fn build_opened_batch(app: &Application, docs: Vec<LoadedDoc>, batch: Batch<'_>) {
+    let Batch {
+        hint,
+        cold_start,
+        owes_windows,
+        allow_unsafe,
+    } = batch;
     // Interactive File ▸ Open (the dialog's response handler passes the
     // "interactive" hint) always targets whichever window is currently
     // active — the user explicitly invoked Open FROM that window, so the
