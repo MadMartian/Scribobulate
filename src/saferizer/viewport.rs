@@ -133,6 +133,31 @@ fn fraction_beyond(shown_y: i32, value: f64, margin: i32, scale: f64) -> f64 {
     }
 }
 
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+thread_local! {
+    static SCALE_FOR_TEST: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+/// [`painted_fraction`] answers as on a surface of this scale until this is dropped: a
+/// test screen paints whole pixels, so it would answer 0 whatever the caller did with it.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) struct ScaleForTest;
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl ScaleForTest {
+    pub(crate) fn set(scale: f64) -> Self {
+        SCALE_FOR_TEST.set(Some(scale));
+        Self
+    }
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl Drop for ScaleForTest {
+    fn drop(&mut self) {
+        SCALE_FOR_TEST.set(None);
+    }
+}
+
 /// The part of a pixel `view.visible_rect().y()` leaves out. 0 before GTK 4.18, which paints
 /// whole pixels (read in 4.16.0 and 4.18.0), and for a view not on a surface.
 ///
@@ -140,6 +165,11 @@ fn fraction_beyond(shown_y: i32, value: f64, margin: i32, scale: f64) -> f64 {
 /// built for, and `scale_factor` rounds 1.5 up.
 pub(crate) fn painted_fraction(view: &impl IsA<gtk::TextView>) -> f64 {
     let view: &gtk::TextView = view.as_ref();
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    if let (Some(scale), Some(adj)) = (SCALE_FOR_TEST.get(), view.vadjustment()) {
+        let y = view.visible_rect().y();
+        return fraction_beyond(y, adj.value(), view.top_margin(), scale);
+    }
     let surface = view.native().and_then(|native| native.surface());
     let (Some(surface), Some(adj)) = (surface, view.vadjustment()) else {
         return 0.0;

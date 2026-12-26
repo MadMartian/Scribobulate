@@ -765,15 +765,22 @@ fn the_scrollbar_or_a_page_key_ends_the_hold_on_a_new_layout() {
             wheel_to(&st, pane, 0.0);
             wheel_to(&st, pane, furthest(&st, pane) * 0.5);
             let view = view(&st, pane);
-            let (middle, _) = view.line_at_y(view.visible_rect().y() + HEIGHT / 3);
-            view.buffer().place_cursor(&middle);
             super::zoom::apply_zoom(&window, 1.25);
             until(Clock::Frame, "the place to be on screen", || {
                 crate::preview::place_still_to_come(&view).is_none()
             });
+            // On screen, for a page key counts from the caret: one above the page, as the
+            // start of its paragraph can be, leaves the key only the way to the caret.
+            let shown = view.visible_rect();
+            let third = shown.y() + shown.height() / 3;
+            let (mut row, _) = view.line_at_y(third);
+            while view.iter_location(&row).y() < third && view.forward_display_line(&mut row) {}
+            view.buffer().place_cursor(&row);
             let place = super::panestay::capture(&st).expect("two panes");
             super::reloadplace::hold(&st, place);
-            let before = view.vadjustment().expect("a scroller").value();
+            // The text at the top, for the position in pixels also moves as the lines above
+            // are measured.
+            let top = crate::saferizer::viewport::ViewportTopIter::of(&view).offset();
             let what = format!("{pane:?}, by the bar {by_bar}");
             if by_bar {
                 let scroller: gtk::ScrolledWindow =
@@ -800,10 +807,14 @@ fn the_scrollbar_or_a_page_key_ends_the_hold_on_a_new_layout() {
                     "{what}: the pane was taken from the top to {now}"
                 );
             } else {
-                // A page less what GTK keeps of the last one in view.
+                // A page less what GTK keeps of the last one in view, and no more.
+                let top = view.buffer().iter_at_offset(top);
+                let gone = f64::from(view.visible_rect().y() - view.iter_location(&top).y());
+                let page = view.vadjustment().expect("a scroller").page_size();
                 assert!(
-                    now - before > f64::from(HEIGHT) / 2.0,
-                    "{what}: the pane went from {before} only to {now}"
+                    gone > page / 2.0 && gone < page * 1.5,
+                    "{what}: the text that was at the top is {gone} px above it, a page being \
+                     {page}"
                 );
             }
         }
