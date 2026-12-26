@@ -30,6 +30,10 @@ mod place_tests;
 /// Its own file for the same reason as `settle`.
 mod retire;
 
+/// Whether a new width is still being measured.
+mod measuring;
+pub(crate) use measuring::{is_rewrapping, note_rewrap};
+
 pub(crate) use settle::after_scroll_settles;
 
 use gtk::glib;

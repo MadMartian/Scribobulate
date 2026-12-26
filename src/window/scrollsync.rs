@@ -121,6 +121,17 @@ pub(super) fn queue_scroll_sync(window: &ApplicationWindow) {
     ));
     st.scroll.tick.replace(Some(id));
 }
+/// Run a sync still waiting for its frame now. For the tab about to be left: by that frame
+/// another is in front, and the next view of this one leads from the editor, which would
+/// take a scroll of the preview back (TDD 7.5g).
+pub(super) fn flush_scroll_sync(window: &ApplicationWindow) {
+    let pending = state(window).and_then(|st| st.scroll.tick.take());
+    if let Some(tick) = pending {
+        tick.remove();
+        project_scroll(window);
+    }
+}
+
 /// Whether a follower's scroll range is real enough to write a position into.
 ///
 /// Two things must hold: a scrollable span (`upper > page_size`), and an allocated
@@ -1555,6 +1566,60 @@ mod gtk_integration_tests {
             0,
             "{away} of {} frames were painted away from {before:?}: {painted:?}",
             painted.len()
+        );
+    }
+
+    /// TDD 7.5g — a scroll of one pane whose frame only comes after the reader has gone to
+    /// another tab still reaches the other pane of the tab it was made in.
+    #[gtktest::test]
+    fn a_scroll_made_just_before_a_tab_switch_reaches_the_other_pane() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (window, st) = windowed("com.extollit.scribobulate.integrationtest.splitleft");
+        crate::window::change_action_state(&window, "view-mode", &"split".to_variant());
+        crate::window::testkit::settle_panes(&st);
+        let other = crate::window::create_tab_in_window(&window, "# Other\n", None, false, true)
+            .expect("a second tab");
+        let chrome = crate::winstate::chrome(&window).expect("chrome");
+        let preview = st
+            .split
+            .preview_scroller()
+            .expect("a preview")
+            .vadjustment();
+        let editor = st.split.editor_scroller().vadjustment();
+        let scroll = |to: f64| {
+            st.scroll.driver.set(ScrollDriver::Preview);
+            crate::saferizer::scrollpos::jump(&preview, to);
+        };
+        let target = (preview.upper() - preview.page_size()) / 2.0;
+        scroll(target);
+        crate::window::testkit::settle_panes(&st);
+        let followed = editor.value();
+        scroll(0.0);
+        crate::window::testkit::settle_panes(&st);
+        assert!(
+            (editor.value() - followed).abs() > 100.0,
+            "precondition: the preview follows the editor, {followed} and {}",
+            preview.value()
+        );
+
+        scroll(target);
+        assert!(
+            st.scroll.tick.borrow().is_some(),
+            "precondition: the sync has yet to run"
+        );
+        let other_page = crate::winstate::tab_by_id(other).expect("the second tab");
+        chrome.tabs.focus_page(&other_page.content_box);
+        crate::testpump::until(
+            crate::testpump::Clock::Frame,
+            "the queued sync to have had its frame",
+            || st.scroll.tick.borrow().is_none(),
+        );
+        chrome.tabs.focus_page(&st.content_box);
+        crate::window::testkit::settle_panes(&st);
+        assert!(
+            (editor.value() - followed).abs() < 2.0,
+            "the editor is at {}, the preview's place is at {followed}",
+            editor.value()
         );
     }
 
