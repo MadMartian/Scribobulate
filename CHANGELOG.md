@@ -22,7 +22,9 @@ you close another tab.
 - **Closing other tabs while a PDF is exporting** no longer drops the export without a word.
   Those tabs close at once and the PDF is written.
 - **Changes you discarded** could still be saved if you closed the tab while a save was
-  checking the file or asking about overwriting it, or while a PDF was exporting.
+  checking the file or asking about overwriting it, or while a PDF was exporting. The same
+  held when closing a window, where the discarded text could also be offered as recovered at
+  the next start.
 - **"Discard recovery" on a document whose file was deleted** closes the tab instead of
   showing an error, and the message says that the file was deleted, not that it changed.
 - **Clicking or typing just after a zoom or after resizing the window** no longer moves the
@@ -33,9 +35,13 @@ you close another tab.
 - **Page Down straight after Ctrl+Home**, or Page Up after Ctrl+End, is no longer undone.
 - **Switching tabs quickly in Side by Side** no longer stops the editor and the preview of the
   tab you left from following each other.
+- **A small document made to exhaust memory**, with thousands of collapsible sections inside
+  one another, now opens in a normal amount of it.
+- **HTML and PDF export of a document nested more than 64 levels deep** is refused with a
+  message. Very deep nesting used to close the app.
 - **Documents made to freeze the app**: a task holding thousands of collapsible sections opens
   sooner, and a very long code block that begins with right-to-left text exports in pieces of a
-  safe size.
+  safe size, as does a paragraph of many thousands of lines.
 
 ### macOS
 
