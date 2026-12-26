@@ -66,7 +66,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
 
 ## Monitored issues
 
@@ -99,6 +98,7 @@ reused, and run in a series of their own apart from the IDs above.
 | [CLSD-09](#clsd-09-a-long-paragraph-whose-lines-each-carry-their-own-formatting-takes-seconds-to-draw) | Any | Upstream | One paragraph of many differently formatted pieces draws in time that grows with the square of its length: 2 000 lines, each with bold and code, take 4 s; 5 000 take 17.5 s |
 | [CLSD-10](#clsd-10-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it |
 | [CLSD-11](#clsd-11-one-very-long-line-of-links-turns-the-editors-colours-off) | Any | Upstream | GtkSourceView stops highlighting a document when one line takes it over two seconds, for example 200 KB of links on one line; the text is unaffected |
+| [CLSD-12](#clsd-12-wheel-turns-made-while-the-app-is-busy-are-partly-lost-on-macos) | Mac | Upstream | macOS merges waiting wheel events into one, and GTK counts it as one turn |
 
 ## CLSD-01. Tables are selection islands
 
@@ -1099,18 +1099,15 @@ off real images.
 **Upstream ticket**: none searched for or filed (2026-12-24). The limit is deliberate, so a ticket would ask for a
 faster highlighter.
 
-## R. Scrolling without a stop while a large file reloads ends short
+## CLSD-12. Wheel turns made while the app is busy are partly lost on macOS
 
-**Severity**: Low (the page never jumps back; a further turn gets there).
+**Symptom**: turning a mouse wheel without a stop while a large file (2.7 MB) reloads ends short of the same turns
+without a reload. The page never jumps back, and a further turn gets there.
 
-**Symptom**, against the same wheel turns with no reload:
-- macOS (2026-12-25, 2.7 MB): Preview 2 to 3 notches short, 5 of 5; Edit 1 notch, 2 of 2; Side by Side
-  about 6 sections, 6 of 6.
+**Measured** (2026-12-26, macOS, GTK 4.24.1): macOS merges waiting wheel events into one carrying their summed
+delta. GTK counts any such event as one notch (`fill_scroll_event`). Giving the merged turns back removes the
+shortfall. Any stall loses turns, reload or not.
 
-**Cause**: unproven. On macOS, stopping the process for 0.8 s with no reload costs more, so it looks
-like wheel input lost while the app is busy (inference).
+**Why closed**: the event does not say how many turns it holds, so the app cannot tell it from one fast turn.
 
-Not reproduced on Linux (2026-12-26, release build, driven wheel, Preview and Side by Side, a small file
-appended mid-scroll): the run with a reload ended within 2 px of the run without one.
-
-Windows was short for a cause since fixed (turns counted short), and is exact now: 40 of 40 turns, 6 of 6.
+**Upstream ticket**: none searched for or filed (2026-12-26).
