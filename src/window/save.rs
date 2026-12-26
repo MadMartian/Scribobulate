@@ -381,7 +381,7 @@ pub(super) fn save_with_guard_tab(
         }
         // Closed while the read was out, with its changes discarded: they are not written
         // (TDD 4.12a).
-        if winstate::tab_by_id(st.id).is_none() {
+        if !st.may_still_be_saved() {
             log::info!("tab {}: closed while the save guard read; abandoning", st.id);
             if let Some(f) = after_slot.borrow_mut().take() {
                 f(&window);
@@ -468,7 +468,7 @@ fn confirm_overwrite(
         gtk::ResponseType::Cancel,
         move |w, resp| {
             // The tab can have been closed under the prompt, as during the read above.
-            let is_open = winstate::tab_by_id(st.id).is_some();
+            let is_open = st.may_still_be_saved();
             if resp == gtk::ResponseType::Accept && is_open {
                 let after = after.borrow_mut().take();
                 do_save(w, &st, None, after);
@@ -708,7 +708,7 @@ fn save_all_next(
     // Asked again for each: the window works on while a Save As chooser is up, so by its turn
     // a tab can be saved already, or closed — and changes the user chose to discard must not
     // then be written (TDD 4.12a).
-    if winstate::tab_by_id(tab.id).is_none() || !tab.needs_close_prompt() {
+    if !tab.may_still_be_saved() || !tab.needs_close_prompt() {
         save_all_next(window, remaining, original_active);
         return;
     }

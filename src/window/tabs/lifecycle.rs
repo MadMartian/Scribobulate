@@ -570,6 +570,7 @@ fn close_tab_now(window: &ApplicationWindow, tab: &Rc<TabState>) {
             close_tab_now(&window, &tab);
         }
     }) {
+        tab.is_closing.set(true);
         return;
     }
     log::info!(

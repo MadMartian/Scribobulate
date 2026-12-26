@@ -52,6 +52,9 @@ pub(crate) struct TabState {
     /// tab is now active — the same shape the external-change conflict prompt already
     /// uses for exactly the same reason.
     pub(crate) recovered_at: Cell<Option<i64>>,
+    /// The tab's close is settled, but a PDF export holds it back: still on screen, and its
+    /// text, which may have been discarded, is no longer to be written (TDD 4.12a).
+    pub(crate) is_closing: Cell<bool>,
     /// Backing file path, or `None` for an untitled WELCOME window.
     pub(crate) path: RefCell<Option<PathBuf>>,
     /// Current source text (drives re-render on theme change / reload).
@@ -779,6 +782,7 @@ impl TabState {
             spelling: Default::default(),
             swap_fail_status: Cell::new(None),
             recovered_at: Cell::new(None),
+            is_closing: Cell::new(false),
             path: RefCell::new(path),
             baseline: super::baseline::Baseline::of(text.clone(), &editor_buf),
             recovered_basis: RefCell::new(None),
@@ -998,6 +1002,12 @@ impl TabState {
     /// The crash-recovery snapshot keys off the same answer (TDD 22.18).
     pub(crate) fn needs_close_prompt(&self) -> bool {
         self.is_dirty() || self.backing_loss.get().is_some()
+    }
+
+    /// Whether a save that waited may still write this tab: it is open, and no close of it
+    /// is under way (TDD 4.12a).
+    pub(crate) fn may_still_be_saved(&self) -> bool {
+        !self.is_closing.get() && super::tab_by_id(self.id).is_some()
     }
 
     pub(crate) fn has_path(&self) -> bool {

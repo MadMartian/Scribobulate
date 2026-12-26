@@ -441,6 +441,53 @@ fn a_save_does_not_write_a_document_closed_while_it_waited() {
     });
 }
 
+/// TDD 4.12a, while a PDF export holds the discarded tab's close back: the tab is still there
+/// when the check of its file ends, and its text is still not to be written, by a Save or by
+/// Save All. Mutation: asking only whether the tab is still open writes it.
+#[gtktest::test]
+fn a_save_does_not_write_a_discarded_document_an_export_keeps_open() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        for all in [false, true] {
+            let pair = Pair::open(&format!("saveexport{all}"), dir.path(), "saved\n");
+            pair.one.editor_buf.set_text("one\n");
+            pair.two.editor_buf.set_text("discarded\n");
+            let chrome = winstate::chrome(&pair.window).expect("chrome");
+            let export = statusbar::ExportProgress::arm(&chrome, &gtk::PrintOperation::new());
+            let over = Rc::new(std::cell::Cell::new(false));
+
+            let slow = slow_io(SLOW);
+            if all {
+                save::save_all(&pair.window);
+            } else {
+                let ran = Rc::clone(&over);
+                let after = Box::new(move |_: &ApplicationWindow| ran.set(true));
+                save::save_with_guard_tab(&pair.window, Rc::clone(&pair.two), Some(after));
+            }
+            tabs::close_specific_tab(&pair.window, Rc::clone(&pair.two));
+            answer(&pair.window, gtk::ResponseType::Reject);
+            assert!(winstate::tab_by_id(pair.two.id).is_some(), "precondition");
+            assert!(settle(|| if all {
+                !pair.one.is_dirty()
+            } else {
+                over.get()
+            }));
+            // Longer than a read and a write that were still to come would take.
+            let until = std::time::Instant::now() + 4 * SLOW;
+            assert!(settle(|| std::time::Instant::now() > until));
+            drop(slow);
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("two.md")).unwrap(),
+                "saved\n",
+                "Save All: {all}"
+            );
+            export.finish();
+            assert!(settle(|| winstate::tab_by_id(pair.two.id).is_none()));
+        }
+    });
+}
+
 /// TDD 7.4b: Discard in Close Other Tabs is the answer for that tab, also while a PDF export
 /// holds its close back. Mutation: keeping it on the list asks about it again, and Save then
 /// writes what was discarded.

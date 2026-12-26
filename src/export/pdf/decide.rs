@@ -213,39 +213,53 @@ pub(crate) fn list_marker_ink(
     )
 }
 
-/// The source lines of a code block laid out together, more only where [`code_pieces`]
-/// finds no place to cut.
+/// The most source lines of a code block laid out together.
 pub(crate) const CODE_PIECE_LINES: usize = 500;
 
-/// A code block's text in pieces of [`CODE_PIECE_LINES`] lines, without the line break
-/// between two pieces.
+/// A line that is right to left and shows nothing.
+pub(crate) const RTL_LEAD_IN: &str = "\u{200f}\n";
+
+/// Some lines of a code block, to be laid out by themselves.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CodePiece<'a> {
+    pub(crate) text: &'a str,
+    /// Its first line has no direction of its own and follows a right-to-left one, whose
+    /// direction it takes: it is to be laid out after [`RTL_LEAD_IN`], which is not drawn.
+    pub(crate) follows_rtl: bool,
+}
+
+/// A code block's text in pieces of at most [`CODE_PIECE_LINES`] lines, without the line
+/// break between two pieces.
 ///
 /// Pango's time over one layout grows with the square of the number of its paragraphs,
 /// and each line of code is one. Measured on Pango 1.57.1: exporting a block of 30 000
-/// lines as one layout took 18 s, with the window frozen.
+/// lines as one layout took 18 s, with the window frozen. So the limit has no exception: a
+/// document may be made to need one.
 ///
 /// Pango gives a line with no direction of its own (`1 + (23)`) that of the lines before
-/// it, which it sees only within one layout. So such a line never begins a piece where
-/// the direction it takes is right to left; left to right is what it gets anyway.
-pub(crate) fn code_pieces(text: &str) -> impl Iterator<Item = &str> {
+/// it, which it sees only within one layout. A piece that begins with such a line is told
+/// when that is right to left; left to right is what it gets anyway.
+pub(crate) fn code_pieces(text: &str) -> impl Iterator<Item = CodePiece<'_>> {
     let mut rest = Some(text);
     let mut after_rtl = false;
     std::iter::from_fn(move || {
         let text = rest.take()?;
+        let was_after_rtl = after_rtl;
+        let mut follows_rtl = false;
         let mut start = 0;
         for (n, line) in text.split('\n').enumerate() {
-            let own = gtk::pango::find_base_dir(line);
-            let has_own = own != gtk::pango::Direction::Neutral;
-            if n >= CODE_PIECE_LINES && (has_own || !after_rtl) {
+            if n == CODE_PIECE_LINES {
                 rest = Some(&text[start..]);
-                return Some(&text[..start - 1]);
+                let text = &text[..start - 1];
+                return Some(CodePiece { text, follows_rtl });
             }
-            if has_own {
-                after_rtl = own == gtk::pango::Direction::Rtl;
+            match gtk::pango::find_base_dir(line) {
+                gtk::pango::Direction::Neutral => follows_rtl |= n == 0 && was_after_rtl,
+                own => after_rtl = own == gtk::pango::Direction::Rtl,
             }
             start += line.len() + 1;
         }
-        Some(text)
+        Some(CodePiece { text, follows_rtl })
     })
 }
 
@@ -280,7 +294,7 @@ mod tests {
                     .map(|n| if n % blank == 0 { "" } else { "x" })
                     .collect::<Vec<_>>()
                     .join("\n");
-                let pieces: Vec<&str> = code_pieces(&text).collect();
+                let pieces: Vec<&str> = code_pieces(&text).map(|p| p.text).collect();
                 assert_eq!(pieces.join("\n"), text, "{lines} lines");
                 assert_eq!(pieces.len(), lines.div_ceil(CODE_PIECE_LINES));
                 assert!(pieces
@@ -290,17 +304,32 @@ mod tests {
         }
     }
 
+    /// Mutation: an exception to the limit lets one right-to-left line, then lines of digits,
+    /// make one layout of any length.
     #[test]
-    fn a_code_block_is_not_cut_where_a_line_would_lose_its_right_to_left_direction() {
-        let sizes = |rows: &[&str]| -> Vec<usize> {
+    fn a_code_piece_that_begins_after_right_to_left_text_says_so() {
+        let pieces = |rows: &[&str]| -> Vec<(usize, bool)> {
             let text = rows.join("\n");
-            code_pieces(&text).map(|p| p.split('\n').count()).collect()
+            code_pieces(&text)
+                .map(|p| (p.text.split('\n').count(), p.follows_rtl))
+                .collect()
         };
-        let mut rows = vec!["x"; CODE_PIECE_LINES - 1];
-        rows.extend(["\u{5d0}", "1", "", "(2)", "y", "3"]);
-        assert_eq!(sizes(&rows), [CODE_PIECE_LINES + 3, 2]);
-        rows[CODE_PIECE_LINES - 1] = "x";
-        assert_eq!(sizes(&rows), [CODE_PIECE_LINES, 5]);
+        const N: usize = CODE_PIECE_LINES;
+        let mut rows = vec!["\u{5d0}"];
+        rows.extend(vec!["1"; 3 * N]);
+        assert_eq!(pieces(&rows), [(N, false), (N, true), (N, true), (1, true)]);
+        // A direction of its own, first in its piece or before it, ends what it took over.
+        rows[N] = "y";
+        assert_eq!(
+            pieces(&rows),
+            [(N, false), (N, false), (N, false), (1, false)]
+        );
+        rows[N] = "1";
+        rows[N + 1] = "y";
+        assert_eq!(
+            pieces(&rows),
+            [(N, false), (N, true), (N, false), (1, false)]
+        );
     }
 
     /// TDD 18.24 — a themed glyph stands in for each of the four markers, and the task

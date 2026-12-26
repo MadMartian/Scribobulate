@@ -1318,6 +1318,7 @@
 - **And given** a long document whose editor is still being laid out after a mode switch
 - **When** the user scrolls the editor by any means
 - **Then** they stay where they scrolled to, and the next mode switch keeps that place
+- **And** at the very end of a document the two still agree on the text at the top, so one pane may reach its end while the other stops short of its own: what shows last can be taller in one than in the other
 
 ### 7.6 A tab dragged into another window moves there
 - **Given** two Scribobulate windows are open

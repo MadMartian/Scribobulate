@@ -3443,3 +3443,40 @@ fn a_code_line_without_a_direction_keeps_its_neighbours_where_the_block_is_cut()
         }
     }
 }
+
+/// One right-to-left line and then thousands with no direction of their own: every layout
+/// stays within the limit, the lines read as they do in a short block, and the line that
+/// tells a piece its direction is not among them.
+#[cfg(feature = "gtk-integration-tests")]
+#[gtktest::test]
+fn code_after_right_to_left_text_is_cut_too_and_keeps_its_direction() {
+    use crate::export::pdf::{decide::CODE_PIECE_LINES, LineKind};
+    let laid_out = |digits: usize| {
+        let doc = doc::build(
+            &format!("```\n\u{5d0}\n{}```\n", "1 + (23)\n".repeat(digits)),
+            &RenderOptions::default(),
+        );
+        lay_out(&doc, &ctx(), 468.0, 700.0, &theme())
+    };
+    let shape = |line: &crate::export::pdf::Line| {
+        let LineKind::Text { layout, line } = &line.kind else {
+            panic!("a code block is lines of text");
+        };
+        let from = line.start_index();
+        let xs: Vec<i32> = (0..line.length())
+            .map(|i| line.index_to_x(from + i, false))
+            .collect();
+        let text = layout.text()[from as usize..(from + line.length()) as usize].to_string();
+        assert!(layout.line_count() as usize <= CODE_PIECE_LINES + 1);
+        (text, line.resolved_direction(), xs)
+    };
+    let expected = shape(&laid_out(1).lines[1]);
+    assert_eq!(expected.1, gtk::pango::Direction::Rtl, "precondition");
+    let long = laid_out(CODE_PIECE_LINES * 2 + 10);
+    assert_eq!(long.lines.len(), CODE_PIECE_LINES * 2 + 11);
+    for line in &long.lines[1..] {
+        assert_eq!(shape(line), expected);
+    }
+    let gaps = long.fragments.iter().filter(|f| f.space_before > 0.0);
+    assert_eq!(gaps.count(), 1, "the gap above the block, once");
+}

@@ -19,7 +19,7 @@ use super::super::paginate::Fragment;
 use super::super::{Block, ExportDoc, ImageRef, ImageSource, Inline, ListItem};
 use super::decide::{
     code_pieces, heading_scale_index, list_marker_ink, list_marker_markup, list_marker_sprite,
-    split_on_images, task_box, Seg,
+    split_on_images, task_box, Seg, RTL_LEAD_IN,
 };
 use super::geometry::{
     indent_on_page, pango_to_pt, printable_width, pt_to_pango, px_to_pt, MIN_PRINTABLE_PT,
@@ -533,12 +533,14 @@ impl Layouter<'_> {
                 // square of its line count (see `code_pieces`). Only the first carries
                 // the gap above the block, so nothing shows where it was cut.
                 for (n, piece) in code_pieces(text.trim_end_matches('\n')).enumerate() {
+                    let lead_in = if piece.follows_rtl { RTL_LEAD_IN } else { "" };
                     let markup = format!(
-                        "<span font_family=\"{}\">{}</span>",
+                        "<span font_family=\"{}\">{lead_in}{}</span>",
                         escape_pango(&family),
-                        escape_pango(piece)
+                        escape_pango(piece.text)
                     );
-                    self.paragraph(
+                    self.paragraph_without(
+                        lead_in.lines().count(),
                         &markup,
                         ParagraphSpec {
                             family: None,
@@ -772,6 +774,12 @@ impl Layouter<'_> {
     /// fragments — which is what makes "a page break never splits a line" structural
     /// rather than a rule someone has to remember (TDD 25.16).
     fn paragraph(&mut self, markup: &str, spec: ParagraphSpec) {
+        self.paragraph_without(0, markup, spec);
+    }
+
+    /// [`Self::paragraph`], leaving out its first `hidden` lines: they are laid out for what
+    /// the lines after them take from them, and are not on the page.
+    fn paragraph_without(&mut self, hidden: usize, markup: &str, spec: ParagraphSpec) {
         let ParagraphSpec {
             size_pt,
             weight,
@@ -802,7 +810,7 @@ impl Layouter<'_> {
 
         let lines = layout.lines_readonly();
         let count = lines.len();
-        for (index, line) in lines.into_iter().enumerate() {
+        for (index, line) in lines.into_iter().enumerate().skip(hidden) {
             self.text_overflows |= line_overflows(&line);
             let (_ink, logical) = line.extents();
             let height = pango_to_pt(logical.height());
@@ -815,7 +823,7 @@ impl Layouter<'_> {
                     height,
                     // Only the first line of a block carries the inter-block gap, and
                     // only its last line carries the gap below it.
-                    space_before: if index == 0 { space_above } else { 0.0 },
+                    space_before: if index == hidden { space_above } else { 0.0 },
                     space_after: if index == count - 1 { space_below } else { 0.0 },
                     // A keep-with-next block keeps only its LAST line with what follows.
                     keep_with_next: keep_with_next && index == count - 1,

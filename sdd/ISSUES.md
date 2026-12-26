@@ -73,7 +73,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [R](#r-scrolling-without-a-stop-while-a-large-file-reloads-ends-short) | Mac, Windows | Production | Turning the wheel without a stop while a file of about 2.5 MB reloads ends short of the same turns without a reload | Low |
 | [S](#s-a-background-tab-scrolled-a-few-pixels-goes-to-the-top-on-a-theme-change) | Linux | Production | A tab in the background whose preview is a few pixels down goes to the very top when the theme changes | Low |
 | [T](#t-clicking-the-first-heading-in-the-outline-cuts-the-top-of-its-band) | Linux | Production | Clicking the document's first heading in the outline puts its text flush with the top edge and cuts its band by 16 px | Low |
-| [U](#u-with-the-preview-at-its-end-the-editor-stops-short-of-its-own) | Windows | Production | In Side by Side, scrolling the preview to its end leaves the editor 54 px short of its own end | Low |
 | [V](#v-a-menu-focus-test-fails-when-it-is-run-alone) | Linux | Test | `window::menufocus::gtk_integration_tests::a_command_that_moves_the_focus_keeps_it` fails when run by itself and passes in the full suite | Low |
 | [W](#w-a-rename-test-leaves-its-error-dialog-open-for-the-tests-after-it) | Linux | Test | A `window::rename` test leaves its "Could not rename the document" dialog open for the tests that follow | Low |
 | [Y](#y-a-save-as-test-spends-its-time-waiting-for-something-that-must-not-happen) | Any | Test | `save_as_into_another_folder_re_resolves_the_previews_images` takes about 20 seconds, because its precondition waits out the full limit | Low |
@@ -521,6 +520,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51858080806 (`release/1.3.3`, packaging): pass (all three jobs green)
 - run 51865086562 (`v1.3.3` release, macOS attempt 1): pass (the macOS job failed on another test)
 - run 51865086562 (`v1.3.3` release, macOS attempt 2): pass
+- run 51877253364 (`chore/bump-1.3.4`): pass (all three jobs failed on the documentation check only)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -661,6 +661,7 @@ run since 50603901797):
 - run 51858080806 (`release/1.3.3`, packaging): pass (all three jobs green)
 - run 51865086562 (`v1.3.3` release, macOS attempt 1): undecided (a child died with signal 11 on a different message, in this fix's own test; see H)
 - run 51865086562 (`v1.3.3` release, macOS attempt 2): pass
+- run 51877253364 (`chore/bump-1.3.4`): pass (all three jobs failed on the documentation check only)
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -1128,7 +1129,7 @@ sheet-inside-the-panel case has NOT been run on it.
 **Symptom**: one sighting, run 51865086562 (`v1.3.3` release), macOS `execute`, attempt 1, GTK
 4.24.2: more than 100 `GLib-GObject-CRITICAL g_object_ref: assertion 'G_IS_OBJECT (object)' failed`,
 then `FAILED (killed by signal 11)`. The same commit passed the test on macOS in run 51858080806 and in
-attempt 2 of the crashed run (1 crash in 3 macOS runs),
+attempt 2 of the crashed run (1 crash in 4 macOS runs, with run 51877253364),
 and `src/iconhold.rs` and its tests are unchanged since 1.3.2.
 
 **Cause**: unknown. It resembles K, but the message differs (K's is
@@ -1197,15 +1198,6 @@ whose first line is flush.
 with the pane's edge, so the 16 px above it, part of the heading's band, are cut off. Older than
 1.3.3's fix for the same cut on theme, zoom and view changes, which does not cover this route.
 Back was not checked, nor Windows and macOS.
-
-## U. With the preview at its end the editor stops short of its own
-
-**Severity**: Low (the last text row and the blank lines after it stay below the edge).
-
-**Symptom** (Windows seat, 2026-12-25): scroll the preview to its end in Side by Side, and the editor
-stops 54 px short of its own end. The other way round both reach the end. The same 54 px
-before 1.3.3's theme-switch fix, so that is not the cause; 1.3.2 was not tried. Linux and macOS
-have not been checked.
 
 ## V. A menu-focus test fails when it is run alone
 
