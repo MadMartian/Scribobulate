@@ -53,7 +53,19 @@ mod gtk_integration_tests {
                 context
                     .with_thread_default(|| {
                         let _connection = hold(&name);
-                        ready.send(()).unwrap();
+                        // Sent from inside the running loop: a `quit` that arrives before
+                        // `run` has started is lost (`run` marks the loop running again),
+                        // and the join in `drop` then waits for ever on the thread GTK
+                        // tests take turns on.
+                        let announce = glib::source::idle_source_new(
+                            None,
+                            glib::Priority::DEFAULT,
+                            move || {
+                                ready.send(()).unwrap();
+                                glib::ControlFlow::Break
+                            },
+                        );
+                        announce.attach(Some(&context));
                         running.run();
                     })
                     .unwrap();

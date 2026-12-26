@@ -664,6 +664,7 @@ fn recovered_text_is_checked() {
             path: None,
             untitled: true,
             baseline_digest: crate::swapfile::content_digest(b"helo\n"),
+            on_disk: None,
             written_at: 1_754_000_000,
             owner_pid: 999_999,
             app_version: "0.1.0".to_string(),

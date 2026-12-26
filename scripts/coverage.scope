@@ -115,6 +115,7 @@ src/export/pdf/mod.rs
 src/export/pdftable.rs
 src/export/walk.rs
 src/farscroll.rs
+src/farscroll/measuring.rs
 src/farscroll/retire.rs
 src/farscroll/settle.rs
 src/focusrelease.rs

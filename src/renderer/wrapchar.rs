@@ -169,7 +169,8 @@ impl Renderer {
             {
                 return;
             }
-            // Ascending priority, so the last tag to set a property wins, as in layout.
+            // Ascending priority, so the last tag to set a margin wins, and scales multiply,
+            // as in layout.
             if tag.is_left_margin_set() {
                 left = f64::from(tag.left_margin());
             }
@@ -177,7 +178,7 @@ impl Renderer {
                 right = f64::from(tag.right_margin());
             }
             if tag.is_scale_set() {
-                scale = tag.scale();
+                scale *= tag.scale();
             }
         }
         // An anchored child is one U+FFFC; it breaks like a space for this purpose.

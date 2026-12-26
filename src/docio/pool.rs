@@ -265,8 +265,10 @@ pub(crate) async fn read_snapshot_head(path: std::path::PathBuf) -> Option<Vec<u
     let read = move || {
         use std::io::Read;
         let mut head = Vec::new();
-        std::fs::File::open(&path)?
-            .take(crate::swapfile::HEADER_PEEK_BYTES as u64)
+        let file = std::fs::File::open(&path)?;
+        #[cfg(test)]
+        wait_with_head_open(&path);
+        file.take(crate::swapfile::HEADER_PEEK_BYTES as u64)
             .read_to_end(&mut head)?;
         std::io::Result::Ok(head)
     };
@@ -277,6 +279,47 @@ pub(crate) async fn read_snapshot_head(path: std::path::PathBuf) -> Option<Vec<u
     match gtk::gio::spawn_blocking(read).await {
         Ok(head) => head.ok(),
         Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+/// One read of a snapshot's head to stop with its file open: it reports that it has the
+/// file and waits to be told to go on.
+#[cfg(test)]
+struct HeadHold {
+    path: std::path::PathBuf,
+    opened: std::sync::mpsc::Sender<()>,
+    go_on: std::sync::mpsc::Receiver<()>,
+}
+
+#[cfg(test)]
+static HEAD_HOLD: std::sync::Mutex<Option<HeadHold>> = std::sync::Mutex::new(None);
+
+/// Stop the next [`read_snapshot_head`] of `path` once it has the file open. The first
+/// channel hears that it has; a message into the second lets it read on.
+#[cfg(test)]
+pub(crate) fn hold_snapshot_head(
+    path: &std::path::Path,
+) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    let (opened, is_open) = std::sync::mpsc::channel();
+    let (resume, go_on) = std::sync::mpsc::channel();
+    *HEAD_HOLD.lock().expect("the hold") = Some(HeadHold {
+        path: path.to_owned(),
+        opened,
+        go_on,
+    });
+    (is_open, resume)
+}
+
+#[cfg(test)]
+fn wait_with_head_open(path: &std::path::Path) {
+    let hold = HEAD_HOLD
+        .lock()
+        .expect("the hold")
+        .take_if(|hold| hold.path == path);
+    if let Some(hold) = hold {
+        let _ = hold.opened.send(());
+        // Bounded, for a test that fails before it says to go on.
+        let _ = hold.go_on.recv_timeout(std::time::Duration::from_secs(30));
     }
 }
 

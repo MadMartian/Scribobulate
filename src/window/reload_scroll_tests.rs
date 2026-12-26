@@ -63,6 +63,12 @@ fn notch_on(widget: &gtk::Widget, target: bool) {
     }
 }
 
+/// How far one notch of the wheel takes `mode`'s pane.
+fn notch_step(st: &TabState, mode: &str) -> f64 {
+    let page = pane(st, mode).vadjustment().page_size();
+    crate::window::wheelcoalesce::wheel_step(page, false)
+}
+
 /// The document open in `mode` and scrolled to its middle, and where that is.
 fn open(id: &str, mode: &str) -> (ApplicationWindow, Rc<TabState>, f64) {
     open_tall(id, mode, 600)
@@ -89,6 +95,33 @@ fn open_tall(id: &str, mode: &str, height: i32) -> (ApplicationWindow, Rc<TabSta
 
 fn reload(window: &ApplicationWindow) {
     super::reload::apply_external_reload(window, &format!("{}A last line.\n", document()));
+}
+
+/// Reload, and turn the loop until the page stands as `stands` has it on its way back.
+///
+/// It may never do so: at times the page is measured and back in place within one turn, so
+/// no input can come early, and another reload is made. MEASURED (macOS, GTK 4.24.1): that
+/// is so for the first reload with the pointer resting on the text, and for one during
+/// which the window loses the focus.
+fn reload_until(
+    window: &ApplicationWindow,
+    st: &TabState,
+    mode: &str,
+    what: &str,
+    stands: impl Fn(&gtk::Adjustment) -> bool,
+) {
+    const RELOADS: usize = 20;
+    for _ in 0..RELOADS {
+        reload(window);
+        while crate::preview::is_place_being_measured(&view(st, mode)) {
+            if stands(&pane(st, mode).vadjustment()) {
+                return;
+            }
+            glib::MainContext::default().iteration(true);
+        }
+        settle_panes(st);
+    }
+    panic!("precondition: {mode}: in {RELOADS} reloads the page never stood {what}");
 }
 
 /// Turn the loop until the restore has put the pane back at its place.
@@ -140,7 +173,9 @@ fn a_scroll_under_way_when_a_reload_arrives_does_not_lose_the_place() {
     // Not in Preview: it paints its new page at the place from the first frame.
     for mode in ["edit", "split"] {
         let (window, st, place) = open("during", mode);
-        reload(&window);
+        reload_until(&window, &st, mode, "short of the place", |adj| {
+            adj.value() < place - 60.0
+        });
         // Turning for as long as the page stands short of the place. One that lost its
         // place would not come back, hence the limit.
         let (mut early, mut low) = (0, place);
@@ -159,10 +194,7 @@ fn a_scroll_under_way_when_a_reload_arrives_does_not_lose_the_place() {
             "precondition: {mode}: a notch before it was back"
         );
         settle_panes(&st);
-        let step = crate::window::wheelcoalesce::wheel_step(
-            pane(&st, mode).vadjustment().page_size(),
-            false,
-        );
+        let step = notch_step(&st, mode);
         let (now, due) = (value(&st, mode), place + f64::from(early) * step);
         assert!(
             (now - due).abs() < 3.0,
@@ -192,8 +224,7 @@ fn a_scroll_that_comes_before_the_restore_has_begun_is_added_to_the_place() {
         settle_panes(&st);
         // Not against `scrolled`: the text below the place may have had no height yet, and
         // the page then stopped where that began.
-        let page_size = pane(&st, mode).vadjustment().page_size();
-        let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
+        let step = notch_step(&st, mode);
         let (now, due) = (value(&st, mode), place + 3.0 * step);
         assert!(
             (now - due).abs() < 2.0,
@@ -209,11 +240,10 @@ fn a_scroll_the_unmeasured_page_has_no_room_for_is_added_to_the_place() {
     let _teardown = crate::window::testkit::Teardown::new();
     for mode in ["edit", "split", "preview"] {
         let (window, st, place) = open("cut", mode);
-        reload(&window);
-        let adj = pane(&st, mode).vadjustment();
-        until(Clock::Frame, "the page to stand at a false end", || {
+        reload_until(&window, &st, mode, "at a false end", |adj| {
             adj.value() < place - 60.0 && adj.value() >= adj.upper() - adj.page_size() - 1.0
         });
+        let adj = pane(&st, mode).vadjustment();
         let stood = adj.value();
         for _ in 0..3 {
             notch(&st, mode);
@@ -223,8 +253,7 @@ fn a_scroll_the_unmeasured_page_has_no_room_for_is_added_to_the_place() {
             "precondition: {mode}: no room to scroll"
         );
         settle_panes(&st);
-        let page_size = pane(&st, mode).vadjustment().page_size();
-        let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
+        let step = notch_step(&st, mode);
         let (now, due) = (value(&st, mode), place + 3.0 * step);
         assert!(
             (now - due).abs() < 3.0,
@@ -287,7 +316,11 @@ fn a_second_reload_before_the_first_has_landed_keeps_the_place() {
     for mode in ["edit", "preview"] {
         let (window, st, place) = open("twice", mode);
         let mut short = 0;
-        for n in 0..4 {
+        for n in 0..20 {
+            // Some reloads have the page back at once ([`reload_until`]).
+            if n >= 4 && (short > 0 || mode == "preview") {
+                break;
+            }
             let text = format!("{}Line {n}.\n", document());
             super::reload::apply_external_reload(&window, &text);
             // Until the page stands somewhere short of it. In Preview it may never do so.
@@ -637,8 +670,7 @@ fn a_wheel_that_outruns_the_measuring_counts_in_full() {
             notch(&st, mode);
         }
         settle_panes(&st);
-        let page_size = pane(&st, mode).vadjustment().page_size();
-        let step = crate::window::wheelcoalesce::wheel_step(page_size, false);
+        let step = notch_step(&st, mode);
         let (now, due) = (value(&st, mode), place + f64::from(TURNS) * step);
         assert!(
             (now - due).abs() < 4.0,

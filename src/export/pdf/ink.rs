@@ -28,7 +28,7 @@ use super::geometry::{pango_to_pt, MIN_PRINTABLE_PT, PT_PER_PX};
 use super::{Laid, LineKind, PageDrawn, TableCell};
 use crate::palette::Palette;
 use crate::theme::Theme;
-use gtk::cairo;
+use gtk::{cairo, pango};
 
 /// Set cairo's source to an RGBA's colour.
 ///
@@ -492,7 +492,7 @@ pub(crate) fn draw_page(
                 cr.restore().ok();
                 set_ink(cr, fg);
             }
-            LineKind::Text { line: pl, .. } => {
+            LineKind::Text { line: pl, x, .. } => {
                 // Quoted body text takes the panel's ink where the theme states one
                 // (TDD 18.29). Set on the CONTEXT, not into the markup, so a `<span
                 // foreground=…>` the markup already carries — a link, a heading colour, a
@@ -504,7 +504,7 @@ pub(crate) fn draw_page(
                 }
                 let (_ink, logical) = pl.extents();
                 let baseline = y - pango_to_pt(logical.y());
-                cr.move_to(margin_pt + line.indent, baseline);
+                cr.move_to(margin_pt + line.indent + x, baseline);
                 // `show_layout_line`, never a per-run glyph loop — the text layer is
                 // the difference between a searchable PDF and a picture of one.
                 pangocairo::functions::show_layout_line(cr, pl);
@@ -526,11 +526,15 @@ pub(crate) fn draw_page(
                     // stands in for the single space the preview inserts.
                     let gap = mk.height / 4.0;
                     let w = mk.height * nat_w / nat_h;
+                    // After the text, which in a line that reads from the right is
+                    // to its left.
+                    let at = if pl.resolved_direction() == pango::Direction::Rtl {
+                        x - gap - w
+                    } else {
+                        x + pango_to_pt(logical.width()) + gap
+                    };
                     cr.save().ok();
-                    cr.translate(
-                        margin_pt + line.indent + pango_to_pt(logical.width()) + gap,
-                        baseline - mk.height,
-                    );
+                    cr.translate(margin_pt + line.indent + at, baseline - mk.height);
                     cr.scale(w / nat_w, mk.height / nat_h);
                     if cr.set_source_surface(&mk.surface, 0.0, 0.0).is_ok() {
                         cr.paint().ok();

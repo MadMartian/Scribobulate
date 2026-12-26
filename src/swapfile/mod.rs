@@ -135,6 +135,11 @@ pub(crate) struct SwapHeader {
     /// [`content_digest`] of the twin's content as of the last load or save. Lets
     /// recovery detect that the file changed on disk since the crash.
     pub baseline_digest: String,
+    /// Whether this process ever saw a file at `path`. The digest alone cannot say: an
+    /// empty file and a name never written both digest empty. Absent from snapshots of
+    /// earlier builds (see [`recovery::had_file_on_disk`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_disk: Option<bool>,
     /// Unix epoch seconds. Drives the recovery notice's wording and stale-swap pruning.
     pub written_at: i64,
     /// The pid that wrote this snapshot — the liveness guard's input (see

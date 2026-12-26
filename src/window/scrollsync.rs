@@ -121,6 +121,17 @@ pub(super) fn queue_scroll_sync(window: &ApplicationWindow) {
     ));
     st.scroll.tick.replace(Some(id));
 }
+/// Run a sync still waiting for its frame now. For the tab about to be left: by that frame
+/// another is in front, and the next view of this one leads from the editor, which would
+/// take a scroll of the preview back (TDD 7.5g).
+pub(super) fn flush_scroll_sync(window: &ApplicationWindow) {
+    let pending = state(window).and_then(|st| st.scroll.tick.take());
+    if let Some(tick) = pending {
+        tick.remove();
+        project_scroll(window);
+    }
+}
+
 /// Whether a follower's scroll range is real enough to write a position into.
 ///
 /// Two things must hold: a scrollable span (`upper > page_size`), and an allocated
@@ -348,55 +359,96 @@ fn tab_of_pane(pane: &gtk::ScrolledWindow) -> Option<Rc<TabState>> {
         .find(|tab| pane.is_ancestor(&tab.split))
 }
 
+/// The tab whose panes `split` holds, in the window that hosts it now.
+pub(super) fn tab_of_split(split: &crate::window::SplitView) -> Option<Rc<TabState>> {
+    crate::winstate::tabs_for_window(&host_window(split)?)
+        .into_iter()
+        .find(|tab| tab.split == *split)
+}
+
+/// Mark in `flag` a move `view` is about to make, and clear the mark once the view has come
+/// to rest, unless a later move has been marked there meanwhile. `at_rest` is told whether
+/// this move is still the marked one.
+pub(super) fn mark_until_settled(
+    st: &TabState,
+    view: &gtk::TextView,
+    flag: fn(&TabState) -> &std::cell::Cell<Option<u64>>,
+    at_rest: impl FnOnce(&gtk::TextView, bool) + 'static,
+) {
+    let mark = next_generation(st);
+    flag(st).set(Some(mark));
+    let tab = st.id;
+    // Cleared as well when the view goes away before it has settled.
+    let cleared = crate::preview::OnSettled::new(move || {
+        if let Some(st) = crate::winstate::tab_by_id(tab) {
+            if flag(&st).get() == Some(mark) {
+                flag(&st).set(None);
+            }
+        }
+    });
+    crate::farscroll::after_scroll_settles(view, move |view| {
+        let current =
+            crate::winstate::tab_by_id(tab).is_some_and(|st| flag(&st).get() == Some(mark));
+        drop(cleared);
+        at_rest(view, current);
+    });
+}
+
+/// Make the tab `pane` is in follow `driver`. Resolved from the pane at input time, not
+/// captured, so that it is found in the window it has since been moved to, as
+/// `wire_adj_sync` does.
+fn set_driver(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
+    if let Some(st) = tab_of_pane(pane) {
+        st.scroll.driver.set(driver);
+    }
+}
+
+/// [`set_driver`] for input in the pane, which focus arriving alone is not. `scrolls` says
+/// whether it moves the pane, and only that ends a hold on the reader's place
+/// (`reloadplace::yield_to_reader`): GTK moves the pane too, for as long as it measures a
+/// new layout, and after a click or a letter its moves were taken for the reader's (TDD
+/// 7.15a).
+///
+/// Input on a pane that a reload or a new layout has not brought back to the reader's
+/// place yet moves it from nowhere they know: that must not end the hold which brings it
+/// back. A scroll then is made up for when the hold ends; other input is owed nothing. A
+/// movement key held back until the place is on screen (`preview::wire_keys_during_restore`)
+/// is heard as a scroll when it is pressed again.
+fn note_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver, scrolls: bool) {
+    set_driver(pane, driver);
+    let view = pane.child().and_downcast::<gtk::TextView>();
+    let early = view.is_some_and(|v| crate::preview::place_still_to_come(&v).is_some());
+    let Some(st) = tab_of_pane(pane) else {
+        return;
+    };
+    if early {
+        if scrolls {
+            st.scroll.scrolled_early.set(true);
+        }
+    } else {
+        if scrolls {
+            st.scroll.input_since_hold.set(true);
+        }
+        // Wherever a command was taking a pane, the reader is going elsewhere.
+        st.scroll.navigating.set(None);
+    }
+}
+
 /// Mark `pane` as the active sync driver whenever the user genuinely interacts with
 /// it — wheel/touchpad (`EventControllerScroll`), a press anywhere in the pane incl.
 /// the scrollbar (`GestureClick`, capture phase), a key (`EventControllerKey`), or keyboard
 /// focus (`EventControllerFocus`). This is how the bidirectional loop is broken by input
 /// source rather than by guessing which `value-changed` was user-driven (GTK4Rs/AP-16).
 fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
-    // Resolve the tab from the pane at input time, not captured, so that it is found in
-    // the window it has since been moved to — as `wire_adj_sync` does.
-    let set_driver = glib::clone!(
-        #[weak(rename_to = sw)]
-        pane,
-        move || {
-            if let Some(st) = tab_of_pane(&sw) {
-                st.scroll.driver.set(driver);
-            }
-        }
-    );
-
-    // The same for input in the pane, which focus arriving alone is not. `scrolls` says
-    // whether it moves the pane, and only that ends a hold on the reader's place
-    // (`reloadplace::yield_to_reader`): GTK moves the pane too, for as long as it measures a
-    // new layout, and after a click or a letter its moves were taken for the reader's (TDD
-    // 7.15a).
-    //
-    // Input on a pane that a reload or a new layout has not brought back to the reader's
-    // place yet moves it from nowhere they know: that must not end the hold which brings it
-    // back. A scroll then is made up for when the hold ends; other input is owed nothing. A
-    // movement key held back until the place is on screen (`preview::wire_keys_during_restore`)
-    // is heard as a scroll when it is pressed again.
     let on_input = glib::clone!(
         #[weak(rename_to = sw)]
         pane,
-        #[strong]
-        set_driver,
-        move |scrolls: bool| {
-            set_driver();
-            let view = sw.child().and_downcast::<gtk::TextView>();
-            if view.is_some_and(|v| crate::preview::place_still_to_come(&v).is_some()) {
-                if let Some(st) = host_window(&sw).and_then(|w| state(&w)).filter(|_| scrolls) {
-                    st.scroll.scrolled_early.set(true);
-                }
-            } else if let Some(st) = tab_of_pane(&sw) {
-                if scrolls {
-                    st.scroll.input_since_hold.set(true);
-                }
-                // Wherever a command was taking a pane, the reader is going elsewhere.
-                st.scroll.navigating.set(None);
-            }
-        }
+        move |scrolls: bool| note_input(&sw, driver, scrolls)
+    );
+    let on_focus = glib::clone!(
+        #[weak(rename_to = sw)]
+        pane,
+        move || set_driver(&sw, driver)
     );
 
     let scroll_ctrl = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
@@ -465,7 +517,7 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     let key = gtk::EventControllerKey::new();
     key.set_propagation_phase(gtk::PropagationPhase::Capture);
     let f = on_input;
-    let modifier = set_driver.clone();
+    let modifier = on_focus.clone();
     key.connect_key_pressed(move |key, _, _, _| {
         // Ctrl alone is held down through a burst of zooms, each of which the panes' own
         // movement is still settling from.
@@ -483,8 +535,7 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     pane.add_controller(key);
 
     let focus = gtk::EventControllerFocus::new();
-    let f = set_driver.clone();
-    focus.connect_enter(move |_| f());
+    focus.connect_enter(move |_| on_focus());
     pane.add_controller(focus);
 }
 /// Wire the coalesced editor↔preview scroll sync for a freshly entered split, and
@@ -1555,6 +1606,60 @@ mod gtk_integration_tests {
             0,
             "{away} of {} frames were painted away from {before:?}: {painted:?}",
             painted.len()
+        );
+    }
+
+    /// TDD 7.5g — a scroll of one pane whose frame only comes after the reader has gone to
+    /// another tab still reaches the other pane of the tab it was made in.
+    #[gtktest::test]
+    fn a_scroll_made_just_before_a_tab_switch_reaches_the_other_pane() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (window, st) = windowed("com.extollit.scribobulate.integrationtest.splitleft");
+        crate::window::change_action_state(&window, "view-mode", &"split".to_variant());
+        crate::window::testkit::settle_panes(&st);
+        let other = crate::window::create_tab_in_window(&window, "# Other\n", None, false, true)
+            .expect("a second tab");
+        let chrome = crate::winstate::chrome(&window).expect("chrome");
+        let preview = st
+            .split
+            .preview_scroller()
+            .expect("a preview")
+            .vadjustment();
+        let editor = st.split.editor_scroller().vadjustment();
+        let scroll = |to: f64| {
+            st.scroll.driver.set(ScrollDriver::Preview);
+            crate::saferizer::scrollpos::jump(&preview, to);
+        };
+        let target = (preview.upper() - preview.page_size()) / 2.0;
+        scroll(target);
+        crate::window::testkit::settle_panes(&st);
+        let followed = editor.value();
+        scroll(0.0);
+        crate::window::testkit::settle_panes(&st);
+        assert!(
+            (editor.value() - followed).abs() > 100.0,
+            "precondition: the preview follows the editor, {followed} and {}",
+            preview.value()
+        );
+
+        scroll(target);
+        assert!(
+            st.scroll.tick.borrow().is_some(),
+            "precondition: the sync has yet to run"
+        );
+        let other_page = crate::winstate::tab_by_id(other).expect("the second tab");
+        chrome.tabs.focus_page(&other_page.content_box);
+        crate::testpump::until(
+            crate::testpump::Clock::Frame,
+            "the queued sync to have had its frame",
+            || st.scroll.tick.borrow().is_none(),
+        );
+        chrome.tabs.focus_page(&st.content_box);
+        crate::window::testkit::settle_panes(&st);
+        assert!(
+            (editor.value() - followed).abs() < 2.0,
+            "the editor is at {}, the preview's place is at {followed}",
+            editor.value()
         );
     }
 

@@ -953,3 +953,42 @@ fn reloading_a_deleted_file_keeps_the_tab_and_its_text() {
         error.response(gtk::ResponseType::Close);
     }
 }
+
+/// The change a tab is badged for is answered by the reload the reader asks for.
+#[gtktest::test]
+fn an_explicit_reload_clears_the_waiting_change_and_its_badge() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("badge", "edit", 8);
+    let label = || {
+        let tabs = o.st.chrome().tabs.clone();
+        tabs.tab_label_text(&o.st.content_box).expect("a label")
+    };
+    o.st.pending_external.set(true);
+    crate::window::tabs::badge_tab_label(&o.st);
+    assert!(label().starts_with('⟳'), "precondition: {}", label());
+    reload(&o);
+    assert!(!o.st.pending_external.get(), "a change is still waiting");
+    assert!(!label().contains('⟳'), "the tab still says {}", label());
+    o.window.close();
+}
+
+/// On a screen of scale 2 a page can stand on a half point, and a reload puts it back
+/// there. Test screens paint whole pixels, so the scale is stood in for.
+#[gtktest::test]
+fn a_reload_puts_a_page_back_on_its_half_point() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let _scale = crate::saferizer::viewport::ScaleForTest::set(2.0);
+    let o = open("halfpoint", "preview", 8);
+    let value = || {
+        let sw = o.st.split.preview_scroller().expect("a preview");
+        sw.vadjustment().value()
+    };
+    let half = value().trunc() + 0.5;
+    let sw = o.st.split.preview_scroller().expect("a preview");
+    crate::saferizer::scrollpos::jump(&sw.vadjustment(), half);
+    settle_panes(&o.st);
+    assert_eq!(value(), half, "precondition: the page is on a half point");
+    reload(&o);
+    assert_eq!(value(), half);
+    o.window.close();
+}

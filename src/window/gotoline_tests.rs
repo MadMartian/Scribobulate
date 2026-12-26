@@ -72,6 +72,25 @@ fn go_to_line_glows_around_the_whole_line() {
         );
         let shown = (f64::from(rect.height()) / row).round() as i32;
         assert!(rows.contains(&shown), "line {line}: {shown} rows tall");
+        // And it is that line the box is around: each edge is the line's own, and the box's
+        // padding. GTK rounds where a wrapped line's last row ends, so that edge can be a
+        // pixel off (MEASURED on Windows, GTK 4.24.1: 1 to 3 px past the line, by the font).
+        let spot = glow(&st).expect("still glowing");
+        let edge = |y: f32| {
+            let at = spot.translate_coordinates(&st.editor, f64::from(rect.x()), f64::from(y));
+            let (x, y) = at.expect("the glow is over the editor");
+            st.editor
+                .window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32)
+                .1
+        };
+        let (top, bottom) = (edge(rect.y()), edge(rect.y() + rect.height()));
+        let start = st.editor_buf.iter_at_line(line - 1).expect("the line");
+        let (line_top, height) = st.editor.line_yrange(&start);
+        let line_bottom = line_top + height;
+        assert!(
+            (0..=3).contains(&(line_top - top)) && (0..=3).contains(&(bottom - line_bottom)),
+            "line {line}, at {line_top} to {line_bottom}: the box is at {top} to {bottom}"
+        );
     }
     until(Clock::Frame, "the glow to end", || glow(&st).is_none());
 }

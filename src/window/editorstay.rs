@@ -16,18 +16,11 @@ use super::*;
 use crate::farscroll::ReaderPlace;
 use crate::preview::lineanchor::{is_on_top_row, viewport_anchor};
 use crate::readingpos::DocPosition;
-use gtk::glib;
-
-/// How long the check waits for a layout: a FAILURE bound, never the expected wait
-/// (GTK4Rs/AP-122).
-const AWAIT_LAYOUT_US: i64 = 10_000_000;
 
 /// Whether the editor, asked to show `pos` on `line`, is there already because `pos` was
 /// read from it. The caller then issues no scroll.
 pub(super) fn already_shows(st: &Rc<TabState>, pos: DocPosition, line: i32) -> bool {
-    if let Some(tick) = st.scroll.stay_check.borrow_mut().take() {
-        tick.remove();
-    }
+    super::caretcarry::cancel_wait(&st.scroll.stay_check);
     let view: &gtk::TextView = st.editor.upcast_ref();
     if st.scroll.editor_shows.get() != Some(pos)
         || !crate::saferizer::viewport::has_viewport(view)
@@ -51,28 +44,18 @@ fn check_when_laid_out(st: &Rc<TabState>) {
         .unwrap_or_else(|| viewport_anchor(&st.editor));
     st.scroll.kept_char.set(Some(at));
     let place = ReaderPlace::of(st.editor.upcast_ref());
-    let deadline = glib::monotonic_time() + AWAIT_LAYOUT_US;
-    let laid_out = super::caretcarry::laid_out();
-    let weak = Rc::downgrade(st);
-    let tick = st.editor.add_tick_callback(move |view, _| {
-        let Some(st) = weak.upgrade() else {
-            return glib::ControlFlow::Break;
-        };
-        let ready = laid_out(view.upcast_ref());
-        if !ready && glib::monotonic_time() < deadline {
-            return glib::ControlFlow::Continue;
-        }
-        // Ends by returning `Break`; only the handle is dropped here.
-        let _ = st.scroll.stay_check.borrow_mut().take();
-        if ready && place.still_holds(view.upcast_ref()) && !is_on_top_row(view.upcast_ref(), at)
-        {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "a reading-position restore: a hand-off re-applies the reader's place and must not lead (Reading-Position Preservation CAM)"
-            )]
-            crate::preview::restore_preview_scroll_to_line(&st.split.editor_scroller(), at);
-        }
-        glib::ControlFlow::Break
-    });
-    *st.scroll.stay_check.borrow_mut() = Some(tick);
+    super::caretcarry::when_laid_out(
+        st,
+        |st| &st.scroll.stay_check,
+        |_, _| false,
+        move |st, view, ready| {
+            if ready && place.still_holds(view) && !is_on_top_row(view, at) {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "a reading-position restore: a hand-off re-applies the reader's place and must not lead (Reading-Position Preservation CAM)"
+                )]
+                crate::preview::restore_preview_scroll_to_line(&st.split.editor_scroller(), at);
+            }
+        },
+    );
 }

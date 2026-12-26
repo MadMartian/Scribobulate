@@ -11,14 +11,22 @@ use super::super::*;
 use super::section::SectionSpec;
 use super::*;
 
+/// The tab in front, its editor's selection, and the place that selection holds.
+fn held_selection(window: &ApplicationWindow) -> Option<(Rc<TabState>, HeldPlace, String)> {
+    let st = state(window)?;
+    let (start, end, sel) = selection_range_and_text(&st.editor_buf);
+    let place = HeldPlace::new(&st.editor_buf, start, end);
+    Some((st, place, sel))
+}
+
 /// Insert/Edit Link — `[caption](url)`. If the selection is exactly one existing link
 /// the dialog edits it (all fields pre-filled); otherwise the selection seeds the
 /// caption. The URL field can Browse to a local file (rooted at the document's folder),
 /// or pick a Section — a heading of this document — as a `#slug` link.
 pub(crate) fn insert_link(window: &ApplicationWindow) {
-    let Some(st) = state(window) else { return };
-    let (start, end, sel) = selection_range_and_text(&st.editor_buf);
-    let place = HeldPlace::new(&st.editor_buf, start, end);
+    let Some((st, place, sel)) = held_selection(window) else {
+        return;
+    };
     let start_dir = st.doc_dir();
     // The sections of the text the link is going INTO — the editor's, unsaved edits
     // included — read once, when the dialog opens.
@@ -65,9 +73,9 @@ pub(crate) fn insert_link(window: &ApplicationWindow) {
 /// image the dialog edits it (all fields pre-filled); otherwise the selection seeds the
 /// alt text.
 pub(crate) fn insert_image(window: &ApplicationWindow) {
-    let Some(st) = state(window) else { return };
-    let (start, end, sel) = selection_range_and_text(&st.editor_buf);
-    let place = HeldPlace::new(&st.editor_buf, start, end);
+    let Some((st, place, sel)) = held_selection(window) else {
+        return;
+    };
     // Root the Browse chooser at the loaded document's directory, if any.
     let start_dir = st.doc_dir();
     // If the selection is exactly one existing image, EDIT it (pre-fill all fields).
@@ -105,9 +113,9 @@ pub(crate) fn insert_image(window: &ApplicationWindow) {
 
 /// Insert Table — a GFM skeleton; the selection pre-fills the first header cell.
 pub(crate) fn insert_table(window: &ApplicationWindow) {
-    let Some(st) = state(window) else { return };
-    let (start, end, sel) = selection_range_and_text(&st.editor_buf);
-    let place = HeldPlace::new(&st.editor_buf, start, end);
+    let Some((st, place, sel)) = held_selection(window) else {
+        return;
+    };
     input_form(
         window,
         "Insert Table",

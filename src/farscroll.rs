@@ -23,9 +23,16 @@
 /// its module docs — and because this one is already past the file-size soft limit.
 mod settle;
 
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod place_tests;
+
 /// A caret the reader moves mid-travel retires a buffer-ends key's scroll (TDD 9.33).
 /// Its own file for the same reason as `settle`.
 mod retire;
+
+/// Whether a new width is still being measured.
+mod measuring;
+pub(crate) use measuring::{is_rewrapping, note_rewrap};
 
 pub(crate) use settle::after_scroll_settles;
 
@@ -705,6 +712,10 @@ pub(crate) fn scroll_to_mark_when_ready(
 ///    screens, however long the document is.
 /// 3. `place`.
 ///
+/// The measuring scrolls both ways, and `place` writes only the vertical position, so the
+/// horizontal one is put back first. That also ends the glide towards the measured text's x,
+/// which would otherwise shift a wrapped page sideways for good (GTK4Rs/AP-354).
+///
 /// The frame clock repeats its layout phase for as long as a layout asks for another (up to
 /// four times), so all of it happens in the one frame. Lines above the place are measured
 /// afterwards, and the caller has to hold the position while they are.
@@ -719,6 +730,7 @@ pub(crate) fn place_before_paint(
     view.queue_resize();
     let view = view.downgrade();
     let measuring = Cell::new(false);
+    let across = Cell::new(None);
     let place = Cell::new(Some(place));
     let handler = Rc::new(Cell::new(None));
     let this = Rc::clone(&handler);
@@ -726,6 +738,7 @@ pub(crate) fn place_before_paint(
         if !measuring.replace(true) {
             if let Some(view) = view.upgrade() {
                 if let Some(offset) = target(&view) {
+                    across.set(view.hadjustment().map(|adj| (adj.value(), adj)));
                     measure_around(&view, offset);
                     view.queue_resize();
                     return;
@@ -734,6 +747,9 @@ pub(crate) fn place_before_paint(
         }
         if let Some(id) = this.take() {
             clock.disconnect(id);
+        }
+        if let Some((value, adj)) = across.take() {
+            crate::saferizer::scrollpos::jump(&adj, value);
         }
         if let Some(place) = place.take() {
             place();
@@ -756,7 +772,7 @@ const MEASURE_AROUND: &str = "scrib-measure-around";
 /// on one character and taken off again.
 ///
 /// The scroll GTK goes on to animate is not wanted: the caller must follow with a plain
-/// write of the position, which ends it (GTK4Rs/AP-260).
+/// write of each position, which ends it (GTK4Rs/AP-260).
 fn measure_around(view: &gtk::TextView, offset: i32) {
     let buffer = view.buffer();
     let mut start = buffer.iter_at_offset(offset);
@@ -1067,6 +1083,18 @@ mod decision_tests {
     }
 }
 
+/// `view` in a scroller, in a window of the tests' usual size, presented.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+fn windowed(view: &impl IsA<gtk::Widget>) -> (gtk::ScrolledWindow, gtk::Window) {
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_child(Some(view));
+    let window = gtk::Window::new();
+    window.set_default_size(800, 600);
+    window.set_child(Some(&scroller));
+    window.present();
+    (scroller, window)
+}
+
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
     use super::*;
@@ -1107,19 +1135,8 @@ mod gtk_integration_tests {
             .map(|i| format!("Line {i} — {}\n", "lorem ipsum dolor sit amet ".repeat(4)))
             .collect();
         let (buffer, view) = build_tab_editor(&body);
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&view));
-        let window = gtk::Window::new();
-        window.set_default_size(800, 600);
-        window.set_child(Some(&scroller));
-        window.present();
-        let ctx = glib::MainContext::default();
-        for _ in 0..200 {
-            ctx.iteration(false);
-            if scroller.vadjustment().page_size() > 0.0 {
-                break;
-            }
-        }
+        let (scroller, window) = windowed(&view);
+        pump_until_sized(&scroller);
         (buffer, view, scroller, window)
     }
 
@@ -1175,6 +1192,17 @@ mod gtk_integration_tests {
             SETTLED_QUIET,
             || adjustment.upper(),
         );
+    }
+
+    /// A few turns of the loop, until the scroller has a viewport.
+    fn pump_until_sized(scroller: &gtk::ScrolledWindow) {
+        let ctx = glib::MainContext::default();
+        for _ in 0..200 {
+            ctx.iteration(false);
+            if scroller.vadjustment().page_size() > 0.0 {
+                break;
+            }
+        }
     }
 
     /// Pump until `done()`, or panic naming `what`. `crate::testpump::until_for`
@@ -1315,19 +1343,8 @@ mod gtk_integration_tests {
             .map(|i| format!("Line {i} — {}\n", "lorem ipsum dolor sit amet ".repeat(4)))
             .collect();
         view.buffer().set_text(&body);
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&view));
-        let window = gtk::Window::new();
-        window.set_default_size(800, 600);
-        window.set_child(Some(&scroller));
-        window.present();
-        let ctx = glib::MainContext::default();
-        for _ in 0..200 {
-            ctx.iteration(false);
-            if scroller.vadjustment().page_size() > 0.0 {
-                break;
-            }
-        }
+        let (scroller, window) = windowed(&view);
+        pump_until_sized(&scroller);
         let adjustment = scroller.vadjustment();
 
         view.emit_move_cursor(gtk::MovementStep::BufferEnds, 1, false);
@@ -1372,19 +1389,8 @@ mod gtk_integration_tests {
             .collect();
         view.buffer().set_text(&body);
         view.buffer().place_cursor(&view.buffer().start_iter());
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&view));
-        let window = gtk::Window::new();
-        window.set_default_size(800, 600);
-        window.set_child(Some(&scroller));
-        window.present();
-        let ctx = glib::MainContext::default();
-        for _ in 0..200 {
-            ctx.iteration(false);
-            if scroller.vadjustment().page_size() > 0.0 {
-                break;
-            }
-        }
+        let (scroller, window) = windowed(&view);
+        pump_until_sized(&scroller);
         let adjustment = scroller.vadjustment();
         assert!(
             adjustment.upper() < 20_000.0,
@@ -1499,12 +1505,7 @@ mod gtk_integration_tests {
                 .map(|i| format!("Line {i} — {}\n", "lorem ipsum dolor sit amet ".repeat(4)))
                 .collect();
             view.buffer().set_text(&body);
-            let scroller = gtk::ScrolledWindow::new();
-            scroller.set_child(Some(&view));
-            let window = gtk::Window::new();
-            window.set_default_size(800, 600);
-            window.set_child(Some(&scroller));
-            window.present();
+            let (scroller, window) = windowed(&view);
             // Pump until layout validation has FINISHED — the same starved-idle
             // signal this module is built on, used here to establish the fixture.
             let done = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -1678,12 +1679,7 @@ mod gtk_integration_tests {
         let _motion = crate::testmotion::AnimatedScrolls::pin();
         let body: String = (0..2_000).map(|i| format!("Line {i}\n")).collect();
         let (buffer, view) = build_tab_editor(&body);
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_child(Some(&view));
-        let window = gtk::Window::new();
-        window.set_default_size(800, 600);
-        window.set_child(Some(&scroller));
-        window.present();
+        let (scroller, window) = windowed(&view);
         let vadj = scroller.vadjustment();
         {
             let vadj = vadj.clone();

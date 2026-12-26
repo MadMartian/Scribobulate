@@ -947,6 +947,51 @@ mod gtk_integration_tests {
         }
     }
 
+    /// TDD 9.16a — a preview just switched to has no height yet, and reads the buffer's last line as
+    /// what is on screen (GTK4Rs/AP-263): a change at the end then passed for one already
+    /// in view, and nothing scrolled to it. Mutation: dropping the `has_viewport` gate from
+    /// `panescroll::preview_lines_on_screen` leaves the preview at the top.
+    #[gtktest::test]
+    fn an_undo_before_a_new_preview_is_laid_out_scrolls_to_the_change() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = gtk::Application::new(
+            Some("com.extollit.scribobulate.integrationtest.editoractions.undoreveal.early"),
+            gtk::gio::ApplicationFlags::NON_UNIQUE,
+        );
+        app.register(gtk::gio::Cancellable::NONE)
+            .expect("register (emits startup) before building any window");
+        let doc: String = (1..=400).map(|n| format!("line {n}\n\n")).collect();
+        let window = crate::window::new_window(&app, "IT", &doc, None);
+        window.set_default_size(700, 400);
+        window.present();
+        pump_until(|| window.is_mapped(), "toplevel to map");
+        let st = state(&window).expect("state registered after new_window");
+        st.editor_buf
+            .insert(&mut st.editor_buf.end_iter(), "appended\n");
+        change_action_state(&window, "view-mode", &"preview".to_variant());
+        let preview = st.split.preview_scroller().expect("a preview pane");
+        assert_eq!(
+            preview.vadjustment().page_size(),
+            0.0,
+            "precondition: the preview is not laid out yet"
+        );
+        simple_action(&window, "undo")
+            .expect("the window action")
+            .activate(None);
+        crate::window::testkit::settle_panes(&st);
+        let adj = st
+            .split
+            .preview_scroller()
+            .expect("a preview pane")
+            .vadjustment();
+        assert!(
+            adj.value() > 0.0 && adj.value() + adj.page_size() >= adj.upper() - 1.0,
+            "at {} of {}",
+            adj.value(),
+            adj.upper()
+        );
+    }
+
     /// Preview-only mode, the other half of TDD 9.16: an undo whose change is already on
     /// screen leaves the preview where it is.
     ///

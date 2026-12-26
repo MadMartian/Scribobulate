@@ -381,7 +381,7 @@ mod gtk_integration_tests {
     use crate::docio::settle;
     use std::io::{ErrorKind, Read, Write};
     use std::os::unix::net::UnixStream;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const FLAGS: gio::ApplicationFlags =
         gio::ApplicationFlags::HANDLES_OPEN.union(gio::ApplicationFlags::NON_UNIQUE);
@@ -468,7 +468,7 @@ mod gtk_integration_tests {
             );
         }
         assert_eq!(
-            ask(&path, Duration::from_secs(10)),
+            ask(&path, Instant::now() + Duration::from_secs(10)),
             Err(Unserved::Leaving),
             "nobody listens, and the socket still says who did"
         );

@@ -838,7 +838,15 @@ impl Layouter<'_> {
         for (piece, (layout, hidden)) in layouts.into_iter().enumerate() {
             let lines = layout.lines_readonly();
             let count = lines.len();
-            for (index, line) in lines.into_iter().enumerate().skip(hidden) {
+            // Walked beside the lines: only the iterator knows where the alignment put
+            // each one.
+            let mut at = layout.iter();
+            for (index, line) in lines.into_iter().enumerate() {
+                let x = pango_to_pt(at.line_extents().1.x());
+                at.next_line();
+                if index < hidden {
+                    continue;
+                }
                 self.text_overflows |= line_overflows(&line);
                 let (_ink, logical) = line.extents();
                 let height = pango_to_pt(logical.height());
@@ -848,6 +856,7 @@ impl Layouter<'_> {
                     LineKind::Text {
                         layout: layout.clone(),
                         line,
+                        x,
                     },
                     Fragment {
                         height,

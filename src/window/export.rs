@@ -274,12 +274,46 @@ pub(crate) fn describe_export_error(e: &std::io::Error) -> String {
     }
 }
 
+/// What the export tests share: a window to export from, and the wait for its outcome.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod testkit {
+    use crate::winstate::{state, TabState};
+    use gtk::prelude::*;
+    use std::rc::Rc;
+
+    pub(super) fn pump(what: &str, done: &mut dyn FnMut() -> bool) {
+        crate::testpump::until_for(
+            crate::testpump::Clock::Idle,
+            std::time::Duration::from_secs(20),
+            what,
+            done,
+        )
+    }
+
+    /// A mapped window showing `source`, in an application of its own named for `id`.
+    pub(super) fn exporting_window(
+        id: &str,
+        source: &str,
+    ) -> (gtk::ApplicationWindow, Rc<TabState>) {
+        let app = gtk::Application::new(
+            Some(&format!("com.extollit.scribobulate.integrationtest.{id}")),
+            gtk::gio::ApplicationFlags::NON_UNIQUE,
+        );
+        app.register(gtk::gio::Cancellable::NONE)
+            .expect("register before building a window");
+        let window = crate::window::new_window(&app, "IT", source, None);
+        window.present();
+        pump("toplevel to map", &mut || window.is_mapped());
+        let st = state(&window).expect("state after new_window");
+        (window, st)
+    }
+}
+
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod device_name_tests {
     use super::run_export;
+    use super::testkit::{exporting_window, pump};
     use crate::export::ExportTarget;
-    use crate::winstate::state;
-    use gtk::prelude::*;
 
     /// **An export to a Windows device name fails by name, through the export's own
     /// entry point and notice (TDD 1.4a, 25.7, 25.14).** Driven from `run_export` —
@@ -296,24 +330,7 @@ mod device_name_tests {
     #[gtktest::test]
     fn an_export_to_a_windows_device_name_fails_by_name_and_leaves_nothing() {
         let _teardown = crate::window::testkit::Teardown::new();
-        let app = gtk::Application::new(
-            Some("com.extollit.scribobulate.integrationtest.exportdevicename"),
-            gtk::gio::ApplicationFlags::NON_UNIQUE,
-        );
-        app.register(gtk::gio::Cancellable::NONE)
-            .expect("register before building a window");
-        let window = crate::window::new_window(&app, "IT", "# Device\n\ntext\n", None);
-        window.present();
-        let pump = |what: &str, done: &mut dyn FnMut() -> bool| {
-            crate::testpump::until_for(
-                crate::testpump::Clock::Idle,
-                std::time::Duration::from_secs(20),
-                what,
-                done,
-            )
-        };
-        pump("toplevel to map", &mut || window.is_mapped());
-        let st = state(&window).expect("state after new_window");
+        let (window, st) = exporting_window("exportdevicename", "# Device\n\ntext\n");
         let shown = || st.chrome().status.borrow().label_text();
 
         for target in [ExportTarget::Html, ExportTarget::Pdf] {
@@ -357,9 +374,8 @@ mod device_name_tests {
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod pdf_start_tests {
     use super::run_export;
+    use super::testkit::{exporting_window, pump};
     use crate::export::ExportTarget;
-    use crate::winstate::state;
-    use gtk::prelude::*;
 
     /// **The PDF render never runs inside the chooser's response**, which on macOS is
     /// inside GDK's poll (see [`super::start_pdf_export`]). `run_export` is what the
@@ -369,24 +385,7 @@ mod pdf_start_tests {
     #[gtktest::test]
     fn a_pdf_export_starts_after_the_choosers_response_has_returned() {
         let _teardown = crate::window::testkit::Teardown::new();
-        let app = gtk::Application::new(
-            Some("com.extollit.scribobulate.integrationtest.pdfstart"),
-            gtk::gio::ApplicationFlags::NON_UNIQUE,
-        );
-        app.register(gtk::gio::Cancellable::NONE)
-            .expect("register before building a window");
-        let window = crate::window::new_window(&app, "IT", "# Start\n\ntext\n", None);
-        window.present();
-        let pump = |what: &str, done: &mut dyn FnMut() -> bool| {
-            crate::testpump::until_for(
-                crate::testpump::Clock::Idle,
-                std::time::Duration::from_secs(20),
-                what,
-                done,
-            )
-        };
-        pump("toplevel to map", &mut || window.is_mapped());
-        let st = state(&window).expect("state after new_window");
+        let (window, st) = exporting_window("pdfstart", "# Start\n\ntext\n");
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("start.pdf");
 
@@ -448,34 +447,16 @@ mod export_error_tests {
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod nesting_tests {
     use super::run_export;
+    use super::testkit::{exporting_window, pump};
     use crate::export::ExportTarget;
-    use crate::winstate::state;
-    use gtk::prelude::*;
 
     /// TDD 25.28: both sinks refuse through the export's own notice, and the file at the
     /// destination stays as it was. Mutation: either sink builds without a limit.
     #[gtktest::test]
     fn an_export_of_a_document_nested_too_deeply_says_so_and_writes_nothing() {
         let _teardown = crate::window::testkit::Teardown::new();
-        let app = gtk::Application::new(
-            Some("com.extollit.scribobulate.integrationtest.exportnesting"),
-            gtk::gio::ApplicationFlags::NON_UNIQUE,
-        );
-        app.register(gtk::gio::Cancellable::NONE)
-            .expect("register before building a window");
         let source = "> ".repeat(crate::limits::MAX_NEST_DEPTH + 1) + "deep\n";
-        let window = crate::window::new_window(&app, "IT", &source, None);
-        window.present();
-        let pump = |what: &str, done: &mut dyn FnMut() -> bool| {
-            crate::testpump::until_for(
-                crate::testpump::Clock::Idle,
-                std::time::Duration::from_secs(20),
-                what,
-                done,
-            )
-        };
-        pump("toplevel to map", &mut || window.is_mapped());
-        let st = state(&window).expect("state after new_window");
+        let (window, st) = exporting_window("exportnesting", &source);
         let shown = || st.chrome().status.borrow().label_text();
         let dir = tempfile::tempdir().expect("temp dir");
 

@@ -303,6 +303,10 @@ pub(crate) struct TabState {
     /// `backing_loss`, which this never touches — and is itself retired when the loss
     /// is, so a later loss raises a fresh prompt.
     pub(crate) suppress_backing_toast: Cell<bool>,
+    /// The tab's path was opened by a name with no file behind it, and none has been seen
+    /// there since. Recorded in the crash snapshot, so that a missing file is told apart
+    /// from a deleted empty one (TDD 22.7).
+    pub(crate) never_on_disk: Cell<bool>,
     /// The pending re-read that decides whether a file seen blank or seen gone really
     /// lost its backing, or was only caught mid-replacement (TDD 3.4, 3.5).
     pub(crate) backing_settle: Cell<Option<gtk::glib::SourceId>>,
@@ -819,6 +823,7 @@ impl TabState {
             // A freshly loaded/created tab's file is present (or it is untitled).
             backing_loss: Cell::new(None),
             suppress_backing_toast: Cell::new(false),
+            never_on_disk: Cell::new(false),
             backing_settle: Cell::new(None),
             live_reload_off: Cell::new(false),
             text_generation: Cell::new(0),
@@ -986,6 +991,7 @@ impl TabState {
     pub(crate) fn adopt_baseline(&self, text: String) {
         self.baseline.adopt(text);
         self.recovered_basis.replace(None);
+        self.never_on_disk.set(false);
     }
 
     /// The text this tab was last loaded or saved with.

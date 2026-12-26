@@ -95,7 +95,8 @@ const ELECTION_WAIT: Duration = Duration::from_millis(100);
 /// than act on what it was sent.
 const ENDING_CHECKS: u32 = 3;
 
-/// How long a running instance may take to answer, as GLib has it on the other platforms
+/// How long a running instance may take to answer, over the whole of a launch's dealings
+/// with it, as GLib has it on the other platforms
 /// (`app::handoff` says why it is not shortened: one still starting up answers late too).
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(25);
 
@@ -237,12 +238,12 @@ fn elect_at(
             Launch::Primary(Guard::default())
         }
         // Launching independently is the honest fallback: refusing to start would turn a
-        // transient race into a user-visible failure to open a document.
+        // failing lock into a failure to open a document. The session stays this launch's:
+        // nothing says that another copy runs, and no launch here could ever say otherwise.
         Joined::Independent => {
             log::warn!(
-                "single-instance: cannot join the holder of {} through {}; launching independently",
-                lock_path.display(),
-                sock_path.display()
+                "single-instance: cannot tell whether an instance holds {}; launching independently",
+                lock_path.display()
             );
             Launch::Primary(Guard::default())
         }
@@ -256,15 +257,16 @@ enum Joined {
     Elected,
     /// The running primary has the arguments.
     HandedOver,
-    /// A primary is there and did not take them in the time allowed. The session is its own.
+    /// A primary is there and did not take them in the time allowed, or it has no socket to
+    /// be reached by. The session is its own.
     GuestOfUnanswering,
-    /// Neither the lock nor a primary could be had.
+    /// The lock cannot be tried, so nobody can be found by it.
     Independent,
 }
 
 /// Take `lock`, or hand `args` to the process that holds it.
 fn join(lock: &File, sock_path: &Path, args: &[String], patience: Duration) -> Joined {
-    let started = Instant::now();
+    let deadline = Instant::now() + patience;
     let mut nobody = 0;
     loop {
         match lock.try_lock() {
@@ -275,8 +277,8 @@ fn join(lock: &File, sock_path: &Path, args: &[String], patience: Duration) -> J
                 return Joined::Independent;
             }
         }
-        let handed = ask(sock_path, patience)
-            .and_then(|confirms| forward(sock_path, args, confirms, patience));
+        let handed = ask(sock_path, deadline)
+            .and_then(|confirms| forward(sock_path, args, confirms, deadline));
         match handed {
             Ok(Receipt::Confirmed) => return Joined::HandedOver,
             Ok(Receipt::Unconfirmed) if ends_shortly(lock) => return Joined::Elected,
@@ -284,7 +286,7 @@ fn join(lock: &File, sock_path: &Path, args: &[String], patience: Duration) -> J
             Err(Unserved::Withheld | Unserved::TooLong) => return Joined::GuestOfUnanswering,
             // It ends when it ends: its last writes must not be raced, and it is not what
             // `ELECTION_ATTEMPTS` is short for. One that never gets there is a frozen one.
-            Err(Unserved::Leaving) if started.elapsed() < patience => {}
+            Err(Unserved::Leaving) if Instant::now() < deadline => {}
             Err(Unserved::Leaving) => return Joined::GuestOfUnanswering,
             // The lock is held and there is no socket: the holder is about to bind it, or
             // could not, or is a `--new-instance` launch asking whether the lock is held
@@ -292,7 +294,7 @@ fn join(lock: &File, sock_path: &Path, args: &[String], patience: Duration) -> J
             Err(Unserved::NobodyThere) => {
                 nobody += 1;
                 if nobody == ELECTION_ATTEMPTS {
-                    return Joined::Independent;
+                    return Joined::GuestOfUnanswering;
                 }
             }
         }
@@ -514,12 +516,55 @@ enum Receipt {
     Unconfirmed,
 }
 
-fn connect(sock_path: &Path, timeout: Duration) -> Result<UnixStream, Unserved> {
+/// A connection to the primary on which nothing outlasts `deadline`.
+///
+/// A socket's own timeouts are for one read or write each, and one that moved a few bytes
+/// before it timed out counts as a success, so each is given only the time that is left.
+struct Primary {
+    stream: UnixStream,
+    deadline: Instant,
+}
+
+impl Primary {
+    fn time_left(&self) -> std::io::Result<Duration> {
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+            .ok_or_else(|| ErrorKind::TimedOut.into())
+    }
+}
+
+impl Read for Primary {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.set_read_timeout(Some(self.time_left()?))?;
+        self.stream.read(buf)
+    }
+}
+
+impl Write for Primary {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.stream.set_write_timeout(Some(self.time_left()?))?;
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+/// Why a read from the primary, or a write to it, failed.
+fn unserved(e: &std::io::Error) -> Unserved {
+    if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) {
+        Unserved::Withheld
+    } else {
+        log::debug!("single-instance: the primary went away: {e}");
+        Unserved::Leaving
+    }
+}
+
+fn connect(sock_path: &Path, deadline: Instant) -> Result<Primary, Unserved> {
     UnixStream::connect(sock_path)
-        .and_then(|primary| {
-            primary.set_read_timeout(Some(timeout))?;
-            Ok(primary)
-        })
+        .map(|stream| Primary { stream, deadline })
         .map_err(|e| {
             log::debug!("single-instance: no primary to reach: {e}");
             match e.kind() {
@@ -530,18 +575,12 @@ fn connect(sock_path: &Path, timeout: Duration) -> Result<UnixStream, Unserved> 
 }
 
 /// What `primary` says next: one line, or nothing when it hangs up.
-fn hear_reply(primary: &UnixStream) -> Result<Vec<u8>, Unserved> {
+fn hear_reply(primary: impl Read) -> Result<Vec<u8>, Unserved> {
     let mut said = Vec::new();
-    match BufReader::new(primary.take(MAX_REPLY_BYTES)).read_until(b'\n', &mut said) {
-        Ok(_) => Ok(said),
-        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-            Err(Unserved::Withheld)
-        }
-        Err(e) => {
-            log::debug!("single-instance: the primary went away: {e}");
-            Err(Unserved::Leaving)
-        }
-    }
+    BufReader::new(primary.take(MAX_REPLY_BYTES))
+        .read_until(b'\n', &mut said)
+        .map(|_| said)
+        .map_err(|e| unserved(&e))
 }
 
 /// Ask the primary behind `sock_path` to answer, sending nothing it could act on later.
@@ -549,12 +588,13 @@ fn hear_reply(primary: &UnixStream) -> Result<Vec<u8>, Unserved> {
 ///
 /// The question is a connection that ends without a message. Every version of the app
 /// answers one from its main loop, the older ones by hanging up.
-fn ask(sock_path: &Path, timeout: Duration) -> Result<bool, Unserved> {
-    let primary = connect(sock_path, timeout)?;
+fn ask(sock_path: &Path, deadline: Instant) -> Result<bool, Unserved> {
+    let primary = connect(sock_path, deadline)?;
     primary
+        .stream
         .shutdown(std::net::Shutdown::Write)
         .map_err(|_| Unserved::Leaving)?;
-    Ok(hear_reply(&primary)? == READY)
+    Ok(hear_reply(primary)? == READY)
 }
 
 /// Hand `args` to the running primary, which `confirms` what it takes or does not.
@@ -562,7 +602,7 @@ fn forward(
     sock_path: &Path,
     args: &[String],
     confirms: bool,
-    timeout: Duration,
+    deadline: Instant,
 ) -> Result<Receipt, Unserved> {
     let mut line = String::from(if confirms {
         CONFIRMED_TAG
@@ -586,12 +626,12 @@ fn forward(
     }
     line.push('\n');
 
-    let mut primary = connect(sock_path, timeout)?;
+    let mut primary = connect(sock_path, deadline)?;
     // Without its newline a message is not acted on.
     primary
         .write_all(line.as_bytes())
-        .map_err(|_| Unserved::Leaving)?;
-    let said = hear_reply(&primary);
+        .map_err(|e| unserved(&e))?;
+    let said = hear_reply(primary);
     if !confirms {
         // The message is out of our hands whatever came of it.
         return Ok(Receipt::Unconfirmed);
@@ -670,6 +710,10 @@ mod tests {
         assert!(!is_locked(&path));
     }
 
+    fn within(time: Duration) -> Instant {
+        Instant::now() + time
+    }
+
     /// TDD 8.7: a frozen primary withholds its answer; one that ends, or has ended leaving
     /// its socket behind, does not, so the next launch is not taken for its guest.
     #[test]
@@ -678,11 +722,15 @@ mod tests {
         let path = dir.path().join("handoff.sock");
         let short = Duration::from_millis(200);
         let long = Duration::from_secs(20);
-        assert_eq!(ask(&path, long), Err(Unserved::NobodyThere), "no socket");
+        assert_eq!(
+            ask(&path, within(long)),
+            Err(Unserved::NobodyThere),
+            "no socket"
+        );
 
         let listener = UnixListener::bind(&path).unwrap();
         assert_eq!(
-            ask(&path, short),
+            ask(&path, within(short)),
             Err(Unserved::Withheld),
             "never accepts, as a stopped process does not"
         );
@@ -695,7 +743,11 @@ mod tests {
             }
             listener
         });
-        assert_eq!(ask(&path, long), Ok(false), "an older build hangs up");
+        assert_eq!(
+            ask(&path, within(long)),
+            Ok(false),
+            "an older build hangs up"
+        );
         let listener = primary.join().unwrap();
 
         let ends = std::thread::spawn(move || {
@@ -703,13 +755,13 @@ mod tests {
             drop(listener);
         });
         assert_ne!(
-            ask(&path, long),
+            ask(&path, within(long)),
             Err(Unserved::Withheld),
             "ends while asked"
         );
         ends.join().unwrap();
         assert_eq!(
-            ask(&path, long),
+            ask(&path, within(long)),
             Err(Unserved::Leaving),
             "a leftover socket"
         );
@@ -813,6 +865,58 @@ mod tests {
         assert!(started.elapsed() >= patience, "it was given its time");
     }
 
+    /// TDD 8.7: a primary that freezes once it has answered the question reads nothing of a
+    /// message too long for the socket to hold, and is given up all the same. Mutation: a
+    /// write without a timeout never returns.
+    #[test]
+    fn a_primary_that_freezes_before_a_long_message_is_given_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("handoff.sock");
+        let (_held, asking) = held_and_asking(dir.path());
+        let listener = UnixListener::bind(&path).unwrap();
+        let primary = std::thread::spawn(move || {
+            heard(&listener).0.write_all(READY).unwrap();
+            listener
+        });
+        let args: Vec<String> = (0..500).map(|n| format!("/{n:0>100}.md")).collect();
+        let (told, outcome) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let joined = join(&asking, &path, &args, Duration::from_millis(400));
+            let _ = told.send(joined);
+        });
+        assert_eq!(
+            outcome.recv_timeout(Duration::from_secs(20)),
+            Ok(Joined::GuestOfUnanswering)
+        );
+        drop(primary.join().unwrap());
+    }
+
+    /// TDD 8.7: the time allowed is for the question and the hand-over together. Mutation:
+    /// giving the hand-over the full time again fails this.
+    #[test]
+    fn a_primary_that_answers_late_and_then_freezes_gets_no_second_wait() {
+        let patience = Duration::from_secs(4);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("handoff.sock");
+        let (_held, asking) = held_and_asking(dir.path());
+        let listener = UnixListener::bind(&path).unwrap();
+        let primary = std::thread::spawn(move || {
+            let mut question = heard(&listener).0;
+            std::thread::sleep(patience / 2);
+            question.write_all(READY).unwrap();
+            listener
+        });
+        let started = Instant::now();
+        let joined = join(&asking, &path, &[], patience);
+        let took = started.elapsed();
+        assert_eq!(joined, Joined::GuestOfUnanswering);
+        assert!(
+            took >= patience && took < patience * 5 / 4,
+            "it took {took:?} of {patience:?}"
+        );
+        drop(primary.join().unwrap());
+    }
+
     /// An older build confirms nothing. One that goes on has the launch, as ever; one that
     /// ends right after the message was ending already, and the launch takes its place.
     #[test]
@@ -848,7 +952,7 @@ mod tests {
         let path = dir.path().join("handoff.sock");
         let started = Instant::now();
         let joined = join(&asking, &path, &[], Duration::from_secs(20));
-        assert_eq!(joined, Joined::Independent);
+        assert_eq!(joined, Joined::GuestOfUnanswering);
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
@@ -940,18 +1044,29 @@ mod tests {
         assert!(primary.join().unwrap().contains("a.md"));
     }
 
-    /// A launch that can join nobody runs on its own and keeps the session, since nothing
-    /// says another copy has it: the lock's holder never listened, or there is no lock.
+    /// TDD 8.7: a launch beside a copy that has no socket to be reached by runs, and leaves
+    /// that copy the session. Mutation: taking the held lock for no copy at all fails this.
     #[test]
-    fn a_launch_that_can_join_nobody_runs_and_keeps_the_session() {
+    fn a_launch_beside_a_primary_that_never_listened_leaves_it_the_session() {
+        let expected = Outcome {
+            leads: false,
+            runs: true,
+            leaves_session: true,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (_held, _) = held_and_asking(dir.path());
+        assert_eq!(launched(dir.path(), Duration::from_secs(20)), expected);
+    }
+
+    /// With no lock to be had nothing says that another copy runs, so the session is kept.
+    #[test]
+    fn a_launch_without_a_lock_runs_and_keeps_the_session() {
         let expected = Outcome {
             leads: false,
             runs: true,
             leaves_session: false,
         };
         let dir = tempfile::tempdir().unwrap();
-        let (_held, _) = held_and_asking(dir.path());
-        assert_eq!(launched(dir.path(), Duration::from_secs(20)), expected);
         let missing = dir.path().join("missing");
         assert_eq!(launched(&missing, Duration::from_secs(20)), expected);
     }

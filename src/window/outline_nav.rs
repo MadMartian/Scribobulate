@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::outline::expansion::HeadingPath;
-use crate::outline_view::HeadingObject;
+use crate::outline_view::{HeadingObject, RowHandlers};
 use crate::preview::scrib_render_data;
 use crate::span::OriginalByteOffset;
 
@@ -102,7 +102,10 @@ pub(crate) fn rebuild_outline_list(window: &ApplicationWindow) {
         Some(f) => build_outline_content(
             &f.roots,
             &paths,
-            make_outline_activate(window),
+            RowHandlers {
+                on_activate: make_outline_activate(window),
+                on_reclick: make_outline_reclick(window),
+            },
             selected,
             &std::collections::BTreeSet::new(),
             Some(&f.marks),
@@ -116,7 +119,10 @@ pub(crate) fn rebuild_outline_list(window: &ApplicationWindow) {
             build_outline_content(
                 &build_tree(&headings),
                 &paths,
-                make_outline_activate(window),
+                RowHandlers {
+                    on_activate: make_outline_activate(window),
+                    on_reclick: make_outline_reclick(window),
+                },
                 selected,
                 &keep_collapsed,
                 None,
@@ -259,6 +265,17 @@ fn capture_outline_expansion(window: &ApplicationWindow) {
             collapsed.note(path, expanded);
         }
     }
+}
+
+/// The callback for a mouse click on the row already selected (TDD 12.5). No scroll-spy
+/// guard: the row it names is usually the one the spy owns, and a click is the reader's.
+fn make_outline_reclick(window: &ApplicationWindow) -> Rc<dyn Fn(HeadingPath, usize)> {
+    let win = window.downgrade();
+    Rc::new(move |path, row_index| {
+        if let Some(window) = win.upgrade() {
+            activate_heading(&window, &path, row_index);
+        }
+    })
 }
 
 /// Build the row-activated callback for the outline: it scrolls the relevant pane
@@ -1134,6 +1151,110 @@ mod collapse_all_tests {
             vec!["Title".to_string()],
             "the ListView must show exactly the root row after collapse \
              (GTK4Rs/AP-143); saw: {shown:?}"
+        );
+    }
+
+    /// The expander of the materialised outline row titled `title`, with the gesture that
+    /// answers a click on the selected row.
+    fn reclick_of(list_view: &gtk::ListView, title: &str) -> (gtk::Widget, gtk::GestureClick) {
+        fn expanders(w: &gtk::Widget, out: &mut Vec<gtk::TreeExpander>) {
+            match w.downcast_ref::<gtk::TreeExpander>() {
+                Some(e) => out.push(e.clone()),
+                None => {
+                    let mut child = w.first_child();
+                    while let Some(c) = child {
+                        expanders(&c, out);
+                        child = c.next_sibling();
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        expanders(list_view.upcast_ref(), &mut found);
+        let row = found
+            .into_iter()
+            .find(|e| {
+                e.child()
+                    .and_downcast::<gtk::Label>()
+                    .is_some_and(|l| l.text() == title)
+            })
+            .expect("a materialised row with that title");
+        let controllers = row.observe_controllers();
+        let gesture = (0..controllers.n_items())
+            .filter_map(|i| controllers.item(i).and_downcast::<gtk::GestureClick>())
+            .find(|g| g.name().as_deref() == Some(crate::outline_view::RECLICK_GESTURE))
+            .expect("the row carries the reclick gesture");
+        (row.upcast(), gesture)
+    }
+
+    /// TDD 12.5: a click on the row the outline already marks goes to its heading again;
+    /// selecting by keyboard or a click elsewhere is left to the selection.
+    #[gtktest::test]
+    fn clicking_the_marked_row_navigates_to_its_heading() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = test_app("com.extollit.scribobulate.integrationtest.outlinereclick");
+        let mut doc = String::from("# Top\n\n");
+        for i in 0..60 {
+            doc.push_str(&format!("body {i}\n\n"));
+        }
+        doc.push_str("# Bottom\n\n");
+        for i in 0..60 {
+            doc.push_str(&format!("tail {i}\n\n"));
+        }
+        let window = crate::window::new_window(&app, "IT", &doc, None);
+        window.set_default_size(900, 500);
+        window.present();
+        // Side by Side: the outline marks the section the caret is in, so scrolling the
+        // panes leaves the mark where it was.
+        change_action_state(&window, "view-mode", &"split".to_variant());
+        change_action_state(&window, "outline", &true.to_variant());
+        settle("the outline to lay out its rows", || {
+            window.is_mapped()
+                && outline_tree_model(&window).is_some_and(|m| m.n_items() == 2)
+                && outline_list_view(&window)
+                    .first_child()
+                    .is_some_and(|c| c.height() > 0)
+        });
+        let list_view = outline_list_view(&window);
+        let sel = list_view
+            .model()
+            .and_then(|m| m.downcast::<gtk::SingleSelection>().ok())
+            .expect("SingleSelection");
+        let st = state(&window).expect("state");
+        let adj = gtk::prelude::ScrollableExt::vadjustment(&st.editor).expect("editor scroll");
+        // The caret goes to Bottom's heading without the outline being touched: the spy
+        // marks that row.
+        let at = doc.find("# Bottom").expect("the heading");
+        let caret = st
+            .editor_buf
+            .iter_at_offset(doc[..at].chars().count() as i32);
+        st.editor_buf.place_cursor(&caret);
+        settle("the spy to mark Bottom", || sel.selected() == 1);
+        settle("the editor to have a scrollable extent", || {
+            adj.upper() > adj.page_size()
+        });
+        crate::saferizer::scrollpos::jump(&adj, 0.0);
+        assert_eq!(sel.selected(), 1, "precondition: the row is still marked");
+
+        let (row, gesture) = reclick_of(&list_view, "Bottom");
+        let (x, y) = (f64::from(row.width()) - 2.0, f64::from(row.height()) / 2.0);
+        gesture.emit_by_name::<()>("pressed", &[&1i32, &x, &y]);
+        gesture.emit_by_name::<()>("released", &[&1i32, &x, &y]);
+        settle("the click on the marked row to go to its heading", || {
+            adj.value() > 0.0
+        });
+
+        // A click on a row that is not marked is the selection's business: the gesture
+        // alone moves nothing.
+        crate::saferizer::scrollpos::jump(&adj, 0.0);
+        let (row, gesture) = reclick_of(&list_view, "Top");
+        let (x, y) = (f64::from(row.width()) - 2.0, f64::from(row.height()) / 2.0);
+        st.outline_selected.borrow_mut().take();
+        gesture.emit_by_name::<()>("pressed", &[&1i32, &x, &y]);
+        gesture.emit_by_name::<()>("released", &[&1i32, &x, &y]);
+        assert!(
+            st.outline_selected.borrow().is_none(),
+            "a click on an unmarked row must navigate only through the selection"
         );
     }
 
