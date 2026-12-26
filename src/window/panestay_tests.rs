@@ -674,12 +674,89 @@ fn a_click_or_a_letter_while_a_new_layout_is_measured_moves_neither_pane() {
     }
 }
 
+/// A click or a letter can also come before the new page has been laid out with the place on
+/// it, and the end of the hold then lined the other pane up with that one.
+#[gtktest::test]
+fn a_click_or_a_letter_before_the_new_layout_is_on_screen_scrolls_nothing() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open_with("early", "split", 400);
+    let pane = ScrollDriver::Preview;
+    for click in [true, false] {
+        super::zoom::apply_zoom(&window, 1.0);
+        settle_panes(&st);
+        wheel_to(&st, pane, 0.0);
+        wheel_to(&st, pane, furthest(&st, pane) * 0.5);
+        // The panes at different places, so that lining one up with the other would show.
+        let other = furthest(&st, ScrollDriver::Editor) * 0.2;
+        st.scroll.guard.set(true);
+        crate::saferizer::scrollpos::jump(&st.split.editor_scroller().vadjustment(), other);
+        st.scroll.guard.set(false);
+        settle_panes(&st);
+        let before = tops(&st);
+        super::zoom::apply_zoom(&window, 1.25);
+        assert!(
+            crate::preview::place_still_to_come(&view(&st, pane)).is_some(),
+            "precondition, click {click}: the place is not on screen yet"
+        );
+        click_or_letter(&st, pane, click);
+        assert!(
+            !st.scroll.scrolled_early.get(),
+            "click {click}: taken for a scroll"
+        );
+        settle_panes(&st);
+        assert_shown(&st, &before, false, &format!("early, click {click}"));
+    }
+}
+
+/// A page key pressed that early is held back until the place is on screen, and still
+/// brings the other pane along.
+#[gtktest::test]
+fn a_page_key_before_the_new_layout_is_on_screen_brings_the_other_pane_along() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open_with("earlykey", "split", 400);
+    let pane = ScrollDriver::Preview;
+    wheel_to(&st, pane, furthest(&st, pane) * 0.5);
+    super::zoom::apply_zoom(&window, 1.25);
+    let preview = view(&st, pane);
+    assert!(
+        crate::preview::place_still_to_come(&preview).is_some(),
+        "precondition: the place is not on screen yet"
+    );
+    let place = |pane| {
+        let shown = tops(&st).into_iter().find(|(of, _)| *of == pane);
+        shown.expect("a pane").1.line()
+    };
+    let (step, count) = (gtk::MovementStep::Pages, 1i32);
+    preview.emit_by_name::<()>("move-cursor", &[&step, &count, &false]);
+    // A hold that only the reader can end, so that the key has to be heard when it is
+    // pressed again.
+    let held = super::panestay::capture(&st).expect("two panes");
+    super::reloadplace::hold(&st, held);
+    until(Clock::Frame, "the held key to take the pane", || {
+        st.scroll.held.get().is_none()
+    });
+    settle_panes(&st);
+    let (led, followed) = (place(pane), place(ScrollDriver::Editor));
+    // Where the editor goes when the wheel is turned to the same place.
+    wheel_to(
+        &st,
+        pane,
+        preview.vadjustment().expect("a scroller").value(),
+    );
+    let lined_up = place(ScrollDriver::Editor);
+    assert!(
+        (followed - lined_up).abs() <= 1,
+        "the preview went to line {led}, the editor to {followed} and not {lined_up}"
+    );
+}
+
 /// The other side of it: the scrollbar and the page keys scroll a pane as the wheel does.
+///
+/// The hold under test is one that does not end with the measuring, so that only the reader
+/// can end it, however fast or slow the machine is.
 #[gtktest::test]
 fn the_scrollbar_or_a_page_key_ends_the_hold_on_a_new_layout() {
     let _teardown = crate::window::testkit::Teardown::new();
-    // Long enough that a fast machine is still measuring once the place is on screen: at 150
-    // sections CI's macOS runner had finished (run 51895750217).
     let (window, st) = open_with("bar", "split", 400);
     for pane in [ScrollDriver::Preview, ScrollDriver::Editor] {
         for by_bar in [true, false] {
@@ -694,7 +771,10 @@ fn the_scrollbar_or_a_page_key_ends_the_hold_on_a_new_layout() {
             until(Clock::Frame, "the place to be on screen", || {
                 crate::preview::place_still_to_come(&view).is_none()
             });
-            assert!(st.scroll.held.get().is_some(), "precondition: held");
+            let place = super::panestay::capture(&st).expect("two panes");
+            super::reloadplace::hold(&st, place);
+            let before = view.vadjustment().expect("a scroller").value();
+            let what = format!("{pane:?}, by the bar {by_bar}");
             if by_bar {
                 let scroller: gtk::ScrolledWindow =
                     view.parent().and_downcast().expect("a scroller");
@@ -705,17 +785,27 @@ fn the_scrollbar_or_a_page_key_ends_the_hold_on_a_new_layout() {
                 let (step, count) = (gtk::MovementStep::Pages, 1i32);
                 view.emit_by_name::<()>("move-cursor", &[&step, &count, &false]);
             }
-            let what = format!("{pane:?}, by the bar {by_bar}");
             // Not always at once: a page key waits for the lines around it to be measured
             // (`readerinput`).
-            until(Clock::Frame, "the reader to have the pane", || {
-                st.scroll.held.get().is_none()
-            });
-            assert!(
-                st.scroll.input_since_hold.get(),
-                "{what}: the hold ended for the reader, not because the measuring was over"
+            until(
+                Clock::Frame,
+                &format!("{what}: the reader to have the pane"),
+                || st.scroll.held.get().is_none(),
             );
             settle_panes(&st);
+            let now = view.vadjustment().expect("a scroller").value();
+            if by_bar {
+                assert!(
+                    now < 1.0,
+                    "{what}: the pane was taken from the top to {now}"
+                );
+            } else {
+                // A page less what GTK keeps of the last one in view.
+                assert!(
+                    now - before > f64::from(HEIGHT) / 2.0,
+                    "{what}: the pane went from {before} only to {now}"
+                );
+            }
         }
     }
 }
