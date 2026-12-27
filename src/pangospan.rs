@@ -747,3 +747,100 @@ pub(crate) fn host_has_a_face_for(c: char) -> bool {
         })
     })
 }
+
+#[cfg(test)]
+mod claim_span_tests {
+    use super::*;
+    use crate::annotate::ClaimStyle;
+
+    fn inks() -> crate::palette::SuggestionInks {
+        let rgba = |s: &str| gtk::gdk::RGBA::parse(s).expect("a colour");
+        crate::palette::SuggestionInks {
+            addition: crate::palette::SuggestionStyle {
+                fg: rgba("#008800"),
+                bg: Some(rgba("rgba(0,255,0,0.5)")),
+            },
+            deletion: crate::palette::SuggestionStyle {
+                fg: rgba("#880000"),
+                bg: None,
+            },
+        }
+    }
+
+    fn themed(strike: &str) -> Theme {
+        let mut themes = crate::theme::Themes::builtin();
+        themes.merge_over_for_test(&format!("[themes.t]\n{strike}"));
+        themes.resolve("t")
+    }
+
+    fn parses(span: &Span) {
+        let markup = span.wrap("x");
+        assert!(
+            gtk::pango::parse_markup(&markup, '\u{0}').is_ok(),
+            "{markup:?}"
+        );
+    }
+
+    /// TDD 17.71: an addition takes its ink and fill, a deletion is struck in the
+    /// theme's strike colour, and a plain highlight is neither.
+    #[test]
+    fn each_claim_style_has_its_own_span() {
+        let t = themed("strikethrough_color = \"#aa0000\"\n");
+        let added = claim(ClaimStyle::Addition, &t, inks());
+        let removed = claim(ClaimStyle::Deletion, &t, inks());
+        parses(&added);
+        parses(&removed);
+        assert_eq!(
+            added.open,
+            "<span foreground=\"#008800\" background=\"#00ff00\" bgalpha=\"50%\">"
+        );
+        assert_eq!(
+            removed.open,
+            "<span foreground=\"#880000\" strikethrough=\"true\" \
+             strikethrough_color=\"#aa0000\">"
+        );
+        assert_eq!(
+            claim(ClaimStyle::Highlight, &t, inks()),
+            annotation_claim(&t)
+        );
+    }
+
+    #[test]
+    fn a_deletion_on_a_theme_with_no_strike_colour_is_struck_in_its_own_ink() {
+        let t = crate::theme::Themes::builtin().resolve(crate::theme::SYSTEM_ID);
+        let removed = suggestion(inks().deletion, true, &t);
+        parses(&removed);
+        assert_eq!(
+            removed.open,
+            "<span foreground=\"#880000\" strikethrough=\"true\">"
+        );
+    }
+
+    /// The face probes need a font map and no display.
+    #[test]
+    fn a_laid_out_run_names_the_face_that_covers_its_text() {
+        let ctx = widget_font_context();
+        let face = lead_face(&ctx, "Sans").expect("a host with a Sans face");
+        assert!(face_covers(&face, "abc"));
+        assert!(
+            !face_covers(&face, "a\u{10FFFD}"),
+            "a private-use codepoint"
+        );
+
+        let layout = gtk::pango::Layout::new(&ctx);
+        layout.set_text("abc אבג");
+        let runs = laid_runs(&layout);
+        let mut ranges: Vec<_> = runs.into_iter().map(|(range, _)| range).collect();
+        ranges.sort_by_key(|r| r.start);
+        assert_eq!(ranges.first().map(|r| r.start), Some(0));
+        assert_eq!(ranges.last().map(|r| r.end), Some(layout.text().len()));
+        assert!(ranges.windows(2).all(|w| w[0].end == w[1].start));
+    }
+
+    #[test]
+    fn the_page_family_is_the_themes_stack_where_it_states_one() {
+        let t = themed("font_family = \"Georgia, serif\"\n");
+        let stack = t.font_family.as_ref().expect("stated").pango_family();
+        assert_eq!(page_family(&t), Some(stack));
+    }
+}

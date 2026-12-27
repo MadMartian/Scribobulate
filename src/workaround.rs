@@ -460,3 +460,23 @@ mod xdg_redirect_tests {
     // that only scanned a fixed file list). Use `config::user_config_dir`, which
     // snapshots `std::env` before the `XDG_CONFIG_HOME` redirect.
 }
+
+#[cfg(all(test, unix))]
+mod secure_dir_tests {
+    use super::create_unique_secure_dir;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// The redirected config directory is new on every call and private to its owner, so
+    /// nothing can be planted in it beforehand.
+    #[test]
+    fn each_call_makes_a_new_directory_only_its_owner_can_enter() {
+        let first = create_unique_secure_dir().expect("made");
+        let second = create_unique_secure_dir().expect("made");
+        assert_ne!(first, second);
+        for dir in [first, second] {
+            let mode = std::fs::metadata(&dir).expect("there").permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{dir:?}");
+            std::fs::remove_dir(&dir).expect("empty, and ours to remove");
+        }
+    }
+}

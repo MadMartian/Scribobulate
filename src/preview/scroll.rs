@@ -983,8 +983,14 @@ pub(super) fn measure_for_key(view: &TextView, distance: f64) -> bool {
     let Some(place) = PLACE_BEING_MEASURED.get(view).flatten() else {
         return false;
     };
-    // The same text a second time: it has no height even when measured.
-    let from = unmeasured_within(view, distance).filter(|at| place.measured_from != Some(*at));
+    // Nothing about a line says that its height is of another width, so while a new one is
+    // being measured the text around the page is measured whatever its lines say.
+    let stale = crate::farscroll::is_rewrapping(view)
+        .then(|| view.line_at_y(view.visible_rect().y()).0.offset());
+    let from = stale
+        .or_else(|| unmeasured_within(view, distance))
+        // The same text a second time: it has no height even when measured.
+        .filter(|at| place.measured_from != Some(*at));
     let Some(from) = from else {
         return false;
     };
@@ -1147,6 +1153,8 @@ pub(crate) enum HandScroll {
 /// reader's place it does end the restore.
 pub(crate) fn take_over_by_scroll(view: &impl IsA<TextView>, by: HandScroll) -> bool {
     let view = view.upcast_ref::<TextView>();
+    super::readerinput::forget_key_travel(view);
+    crate::farscroll::forget_ends_key(view);
     count_early_scroll(view);
     let Some(place) = PLACE_BEING_MEASURED.get(view).flatten() else {
         return true;

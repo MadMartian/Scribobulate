@@ -727,3 +727,19 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod rerender_tests {
+    use super::rasterize_vector_bytes;
+    use gtk::prelude::TextureExt;
+
+    /// A zoomed vector image is rendered again at the width asked for, keeping its
+    /// shape; bytes that are no image are left to the natural-size fallback.
+    #[test]
+    fn a_vector_image_is_rendered_at_the_target_width() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="5"/>"#;
+        let texture = rasterize_vector_bytes(svg, 40, "test:box.svg").expect("rendered");
+        assert_eq!((texture.width(), texture.height()), (40, 20));
+        assert!(rasterize_vector_bytes(b"not an image", 40, "test:junk").is_none());
+    }
+}

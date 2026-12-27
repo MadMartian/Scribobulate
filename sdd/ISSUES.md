@@ -75,6 +75,7 @@ and record each qualifying observation in its tally.
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
 | [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Any | Production | After a live reload in preview mode the preview could show only the document's last line, the rest blank, until a resize or mode switch; the cause is found and fixed | Medium |
+| [C](#c-a-page-key-pressed-straight-after-ctrlhome-or-ctrlend-could-land-in-the-wrong-place) | Any | Production | Page Down pressed within a moment of Ctrl+Home (or Page Up after Ctrl+End) could land in the wrong place; fixed | Low |
 | [G](#g-split-mode-live-reload-tests-sometimes-find-the-editor-short-of-where-they-parked-it-on-windows-ci) | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286) | Medium |
 | [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back could return to a different section on a busy machine; a cause that fits is fixed | Low |
@@ -716,6 +717,33 @@ effects still work. Read the grab holder with a debugger before killing the proc
   4.6.9) since 2026-12-18. On 2026-12-20 the operator tried several times to bring the freeze on
   and could not; nothing logged. Not recorded which running copy was tried: a 1.1.1 without the
   fix was open beside it.
+
+## C. A page key pressed straight after Ctrl+Home or Ctrl+End could land in the wrong place
+
+**Severity**: Low (a second press moves the page).
+
+**Symptom** (Preview, Linux and Windows, 2026-12-26, also in 1.3.3): Page Down 0 to 100 ms after Ctrl+Home landed at
+the top or in another section each time, not one page below the top.
+
+**Cause** (measured on GTK 4.6.9): the key was counted from where the first key's scroll had got to, and a page
+still being measured cut the scroll short.
+
+**Fix**: "Count a page key pressed straight after another from where that one leads" (2026-12-26). One earlier fix,
+a hold while the page is measured again, passed its test and not the running app.
+
+**Trigger**: a hand-test pass that runs MANUAL-TEST 7.15f, or the operator's daily use.
+
+**Counts**: one line per pass or sighting, with the platform.
+
+**Fixed when**: the pass succeeds on Linux, Windows and macOS. **Review by**: 2027-03-31.
+
+**Falsified when**: the two keys land anywhere but a page from the edge.
+
+**Tally**:
+- Linux, 2026-12-26: pass (driven synthetic keys, every gap).
+- Windows, 2026-12-26: pass (driven synthetic keys, every gap).
+- Linux, 2026-12-26: **one failure** in the automated test, during a full run under coverage instrumentation: a zoom
+  and then no gap left the page at the top. It passed 3 of 3 alone and in the next full run.
 
 ## L. Going from Preview to Edit and back can return to another place
 

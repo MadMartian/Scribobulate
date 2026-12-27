@@ -1982,3 +1982,41 @@ mod anchor_coverage_guard_tests {
         debug_verify(&tree, md, &['a', 'b', 'c'], None);
     }
 }
+
+#[cfg(test)]
+mod omit_tests {
+    use super::*;
+
+    fn map_of(md: &str) -> SourceMap {
+        let evs = vec![RawEv {
+            buf: BufSpan::new(0, md.len() as i32),
+            src: 0..md.len(),
+            kind: RawKind::Text(md.into()),
+        }];
+        build(
+            md,
+            &evs,
+            md.len() as i32,
+            &std::rc::Rc::new(BlockScripts::default()),
+        )
+    }
+
+    /// TDD 17.77: a copy leaves out the omitted source, whatever order the ranges were
+    /// given in, and an empty range omits nothing.
+    #[test]
+    fn a_copy_leaves_out_every_omitted_range() {
+        let md = "keep drop keep gone!";
+        let mut map = map_of(md);
+        assert_eq!(resolve(&map, md, 0, md.len() as i32), md);
+        map.omit(vec![15..19, 3..3, 5..10]);
+        assert_eq!(resolve(&map, md, 0, md.len() as i32), "keep keep !");
+        assert_eq!(resolve(&map, md, 0, 4), "keep");
+    }
+
+    #[test]
+    fn the_empty_documents_map_has_no_characters() {
+        let map = SourceMap::default();
+        assert_eq!(map.char_count(), 0);
+        assert_eq!(resolve(&map, "", 0, 0), "");
+    }
+}

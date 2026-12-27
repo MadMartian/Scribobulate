@@ -22,10 +22,202 @@ use gtk::prelude::*;
 use gtk::{glib, MovementStep, ScrolledWindow, TextView};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// The movement keys pressed before the restored place was first on screen, or before the
 /// text they move over was measured.
 const WAITING: QdataKey<Vec<(MovementStep, i32, bool)>> = QdataKey::new("scrib-keys-waiting");
+
+/// Where the scroll that a key started leads, while it may still be on its way there.
+#[derive(Clone)]
+struct Travel {
+    from: f64,
+    to: f64,
+    /// It was Ctrl+End, whose end is not known until the whole page is measured.
+    to_the_end: bool,
+    /// It was Ctrl+Home. GTK moves the page under that scroll as it measures, so where
+    /// the page is says nothing about whether the scroll is over.
+    to_the_start: bool,
+    /// Whether GTK has measured the page since a Ctrl+Home or Ctrl+End; true for any
+    /// other key.
+    measured: Rc<Cell<bool>>,
+    /// The frame and the moment the key was pressed.
+    frame: i64,
+    at: Instant,
+    reader: crate::farscroll::ReaderPlace,
+}
+
+const TRAVEL: QdataKey<Travel> = QdataKey::new("scrib-key-travel");
+
+/// Longer than GTK's scroll animation (200 ms), with room for a late frame.
+const TRAVEL_TIME: Duration = Duration::from_millis(500);
+
+impl Travel {
+    /// Whether the scroll may still be running, or not have started. One asked for on a
+    /// page GTK is still measuring is neither timed nor overtaken by the clock.
+    fn fresh(&self, view: &TextView) -> bool {
+        !self.measured.get() || frame(view) == self.frame || self.at.elapsed() < TRAVEL_TIME
+    }
+}
+
+/// Keys pressed on the heels of Ctrl+Home or Ctrl+End, kept until GTK has measured the
+/// page, and where the reader was.
+type KeysForTheEnd = (
+    crate::farscroll::ReaderPlace,
+    Vec<(MovementStep, i32, bool)>,
+);
+
+const FOR_THE_END: QdataKey<KeysForTheEnd> = QdataKey::new("scrib-keys-for-the-end");
+
+fn is_vertical(step: MovementStep) -> bool {
+    matches!(
+        step,
+        MovementStep::Pages | MovementStep::DisplayLines | MovementStep::Paragraphs
+    )
+}
+
+/// Whether a key has to wait for Ctrl+Home or Ctrl+End before it. A page measured for
+/// another layout puts the end too high (a fifth too high just after a zoom), and a scroll
+/// started while GTK measures is cut short where the page then stands (MEASURED on GTK
+/// 4.6.9: a Page Down 100 ms after Ctrl+Home ended 7 px below the top). The key is pressed
+/// again, from the end it counts from, once GTK has measured.
+fn wait_for_the_end_key(view: &TextView, step: MovementStep, count: i32, extend: bool) -> bool {
+    if !is_vertical(step) || view.is_cursor_visible() {
+        return false;
+    }
+    if let Some((reader, mut keys)) = FOR_THE_END.steal(view) {
+        if reader.still_holds(view) {
+            keys.push((step, count, extend));
+            FOR_THE_END.set(view, (reader, keys));
+            return true;
+        }
+    }
+    let Some(travel) = TRAVEL.get(view) else {
+        return false;
+    };
+    // The top is known without measuring, so a later key needs no wait for it.
+    let waits = if travel.to_the_end {
+        travel.fresh(view)
+    } else {
+        travel.to_the_start && !travel.measured.get()
+    };
+    if !waits || !travel.reader.still_holds(view) {
+        return false;
+    }
+    FOR_THE_END.set(view, (travel.reader, vec![(step, count, extend)]));
+    let to_the_end = travel.to_the_end;
+    crate::farscroll::after_line_heights_validated(view, move |view| {
+        let Some((reader, keys)) = FOR_THE_END.steal(view) else {
+            return;
+        };
+        let Some(adj) = view.vadjustment().filter(|_| reader.still_holds(view)) else {
+            return;
+        };
+        TRAVEL.steal(view);
+        let end = (adj.upper() - adj.page_size()).max(adj.lower());
+        let to = if to_the_end { end } else { adj.lower() };
+        crate::saferizer::scrollpos::jump(&adj, to);
+        for (step, count, extend) in keys {
+            view.emit_by_name::<()>("move-cursor", &[&step, &count, &extend]);
+        }
+    });
+    true
+}
+
+/// Whether a scroll from `from` to `to` is still under way with the page at `value`. One
+/// that no frame has been drawn for has not started, however long ago it was asked for.
+fn still_travelling(from: f64, to: f64, value: f64, no_frame_since: bool, age: Duration) -> bool {
+    let between = (from.min(to)..=from.max(to)).contains(&value);
+    between && value != to && (no_frame_since || age < TRAVEL_TIME)
+}
+
+/// GTK scrolls a page that shows no caret from where it is at the moment of the key, and
+/// gets there over several frames. So a key pressed on the way would count from somewhere
+/// in between: Page Down right after Ctrl+Home ended a page below the place the reader had
+/// left (TDD 7.15f). Put the page where the last key leads first.
+fn arrive_before_key(view: &TextView, step: MovementStep) {
+    if !is_vertical(step) || view.is_cursor_visible() {
+        return;
+    }
+    let (Some(travel), Some(adj)) = (TRAVEL.steal(view), view.vadjustment()) else {
+        return;
+    };
+    let no_frame_since = frame(view) == travel.frame;
+    let age = travel.at.elapsed();
+    let under_way = if travel.to_the_start {
+        travel.fresh(view) && adj.value() != travel.to
+    } else {
+        still_travelling(travel.from, travel.to, adj.value(), no_frame_since, age)
+    };
+    if under_way && travel.reader.still_holds(view) {
+        crate::saferizer::scrollpos::jump(&adj, travel.to);
+    }
+}
+
+fn frame(view: &TextView) -> i64 {
+    view.frame_clock().map_or(0, |clock| clock.frame_counter())
+}
+
+/// Remember where `step` is about to scroll a page that shows no caret.
+fn note_travel(view: &TextView, step: MovementStep, count: i32) {
+    let Some(adj) = view.vadjustment().filter(|_| !view.is_cursor_visible()) else {
+        return;
+    };
+    let from = adj.value();
+    let end = (adj.upper() - adj.page_size()).max(adj.lower());
+    let to = match step {
+        MovementStep::BufferEnds if count > 0 => end,
+        MovementStep::BufferEnds => adj.lower(),
+        _ => {
+            let by = distance(view, step, count);
+            if by == 0.0 {
+                return;
+            }
+            (from + by).clamp(adj.lower(), end)
+        }
+    };
+    let measured = Rc::new(Cell::new(step != MovementStep::BufferEnds));
+    if !measured.get() {
+        let measured = Rc::clone(&measured);
+        crate::farscroll::after_line_heights_validated(view, move |_| measured.set(true));
+    }
+    let travel = Travel {
+        from,
+        to,
+        to_the_end: step == MovementStep::BufferEnds && count > 0,
+        to_the_start: step == MovementStep::BufferEnds && count < 0,
+        measured,
+        frame: frame(view),
+        at: Instant::now(),
+        reader: crate::farscroll::ReaderPlace::of(view),
+    };
+    TRAVEL.set(view, travel);
+}
+
+/// The reader has scrolled by hand: no key's scroll leads anywhere now.
+pub(super) fn forget_key_travel(view: &TextView) {
+    TRAVEL.steal(view);
+    FOR_THE_END.steal(view);
+}
+
+/// Ctrl+Home or Ctrl+End on a page that shows no caret: the reader has named another
+/// place, so no restore of the old one, and no key waiting on it, has a say any more. With
+/// a caret its own move says so.
+fn leave_the_place(view: &TextView) {
+    // The same key pressed again once the page is measured is not the reader's.
+    if crate::farscroll::is_reissuing_buffer_ends() {
+        return;
+    }
+    forget_key_travel(view);
+    if view.is_cursor_visible() {
+        return;
+    }
+    FOLLOWED.steal(view);
+    WAITING.steal(view);
+    if scroll::restore_stage(view).is_some() {
+        scroll::abandon_far_restore(view);
+    }
+}
 
 /// A page that another pane put where it is, for as long as GTK measures it.
 #[derive(Clone, Copy)]
@@ -100,8 +292,15 @@ pub(crate) fn wire_keys_during_restore(view: &impl IsA<TextView>) {
         caret_aim_before.set(None);
         // Those go to a place of their own (`farscroll::wire_buffer_ends_scroll`).
         if step == MovementStep::BufferEnds {
+            leave_the_place(view);
+            note_travel(view, step, count);
             return;
         }
+        if wait_for_the_end_key(view, step, count, extend) {
+            view.stop_signal_emission_by_name("move-cursor");
+            return;
+        }
+        arrive_before_key(view, step);
         hold_followed_place(view);
         hold_page_being_measured(view, step, count);
         match scroll::restore_stage(view) {
@@ -125,6 +324,10 @@ pub(crate) fn wire_keys_during_restore(view: &impl IsA<TextView>) {
                 let edge = f64::from(view.visible_rect().y());
                 aim_before.set(Some(edge + distance(view, step, count)));
             }
+        }
+        // A key held back above has not scrolled; it is noted when it is pressed again.
+        if scroll::restore_stage(view).is_none() {
+            note_travel(view, step, count);
         }
     });
     view.connect_closure(
@@ -360,4 +563,25 @@ pub(crate) fn wire_wheel_beside_page(
         glib::Propagation::Stop
     });
     holder.add_controller(wheel);
+}
+
+#[cfg(test)]
+mod travel_tests {
+    use super::{still_travelling, TRAVEL_TIME};
+    use std::time::Duration;
+
+    #[test]
+    fn a_scroll_is_under_way_only_between_its_two_ends() {
+        let soon = Duration::from_millis(10);
+        assert!(still_travelling(900.0, 0.0, 900.0, true, soon));
+        assert!(still_travelling(900.0, 0.0, 400.0, false, soon));
+        assert!(!still_travelling(900.0, 0.0, 0.0, false, soon));
+        assert!(!still_travelling(900.0, 0.0, 901.0, false, soon));
+    }
+
+    #[test]
+    fn an_old_scroll_is_over_unless_no_frame_has_been_drawn_for_it() {
+        assert!(!still_travelling(900.0, 0.0, 400.0, false, TRAVEL_TIME));
+        assert!(still_travelling(900.0, 0.0, 900.0, true, TRAVEL_TIME));
+    }
 }
