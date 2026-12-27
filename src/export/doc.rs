@@ -1724,3 +1724,150 @@ mod nesting_tests {
         });
     }
 }
+
+#[cfg(test)]
+mod annotation_placement_tests {
+    use super::*;
+
+    /// A line as text, with each annotation claim written `[idx:inner]`, or `[idx.inner]`
+    /// for a fragment that is not the claim's last.
+    fn line(inlines: &[Inline]) -> String {
+        inlines
+            .iter()
+            .map(|i| match i {
+                Inline::Text { text, .. } | Inline::Code { text, .. } => text.clone(),
+                Inline::Claim {
+                    idx, tail, inner, ..
+                } => format!("[{idx}{}{}]", if *tail { ':' } else { '.' }, line(inner)),
+                Inline::Emphasis(v)
+                | Inline::Strong(v)
+                | Inline::Strikethrough(v)
+                | Inline::Superscript(v)
+                | Inline::Subscript(v)
+                | Inline::Highlight(v)
+                | Inline::Link { inner: v, .. } => line(v),
+                _ => String::new(),
+            })
+            .collect()
+    }
+
+    fn lines(blocks: &[Block]) -> Vec<String> {
+        let mut out = Vec::new();
+        for block in blocks {
+            match block {
+                Block::Heading { inlines, .. } | Block::Paragraph(inlines) => {
+                    out.push(line(inlines))
+                }
+                Block::BlockQuote(inner) => out.extend(lines(inner)),
+                Block::Disclosure { body, .. } => out.extend(lines(body)),
+                Block::List { items, .. } => {
+                    for item in items {
+                        out.extend(lines(&item.blocks));
+                    }
+                }
+                Block::Table { head, rows, .. } => {
+                    out.extend(head.iter().map(|c| line(c)));
+                    out.extend(rows.iter().flatten().map(|c| line(c)));
+                }
+                Block::CodeBlock { text, .. } => out.push(text.clone()),
+                Block::Rule => {}
+            }
+        }
+        out
+    }
+
+    fn marked(md: &str) -> Vec<String> {
+        lines(&build(md, &RenderOptions::default()).blocks)
+    }
+
+    /// TDD 20.2: a comment with no claim is placed where it was written, in whichever
+    /// kind of block holds that place.
+    #[test]
+    fn a_point_comment_is_placed_inside_every_kind_of_block() {
+        for (md, expected) in [
+            ("# Title{>>n<<}\n", vec!["Title[0:]"]),
+            ("one{>>n<<} two\n", vec!["one[0:] two"]),
+            ("> quoted{>>n<<} text\n", vec!["quoted[0:] text"]),
+            ("- first\n- second{>>n<<}\n", vec!["first", "second[0:]"]),
+            (
+                "| h{>>n<<} | i |\n|---|---|\n| c | d |\n",
+                vec!["h[0:]", "i", "c", "d"],
+            ),
+            (
+                "| h | i |\n|---|---|\n| c | d{>>n<<} |\n",
+                vec!["h", "i", "c", "d[0:]"],
+            ),
+            (
+                "<details>\n<summary>S</summary>\n\nbody{>>n<<}\n\n</details>\n",
+                vec!["body[0:]"],
+            ),
+            ("**bold{>>n<<}** rest\n", vec!["bold[0:] rest"]),
+        ] {
+            assert_eq!(marked(md), expected, "{md:?}");
+        }
+    }
+
+    /// A comment with no inline text near it stays listed and marks nothing.
+    #[test]
+    fn a_point_comment_with_nowhere_to_go_is_still_listed() {
+        let doc = build("```\ncode\n```\n\n{>>n<<}\n", &RenderOptions::default());
+        assert_eq!(doc.annotations.len(), 1);
+        assert_eq!(lines(&doc.blocks), ["code\n"]);
+    }
+
+    /// A claim split by formatting is several fragments, of which only the last carries
+    /// the comment (the flag a sink hangs the aside on), wherever the claim sits.
+    #[test]
+    fn only_a_claims_last_fragment_is_its_tail_in_every_kind_of_block() {
+        const CLAIM: &str = "{==a **b**==}{>>n<<}";
+        for md in [
+            format!("# {CLAIM}\n"),
+            format!("> {CLAIM}\n"),
+            format!("- {CLAIM}\n"),
+            format!("| {CLAIM} |\n|---|\n| c |\n"),
+            format!("| h |\n|---|\n| {CLAIM} |\n"),
+            format!("<details>\n<summary>S</summary>\n\n{CLAIM}\n\n</details>\n"),
+        ] {
+            let all = marked(&md).join("");
+            assert_eq!(all.matches("[0.").count(), 1, "{md:?}: {all:?}");
+            assert_eq!(all.matches("[0:").count(), 1, "{md:?}: {all:?}");
+            assert!(all.find("[0.") < all.find("[0:"), "{md:?}: {all:?}");
+        }
+    }
+
+    /// TDD 17.77: a copied selection shows what a suggested edit would remove, wherever
+    /// it is, and nothing of the rest of the review.
+    #[test]
+    fn a_copy_marks_suggested_deletions_in_every_kind_of_block() {
+        let md = "# {--a--}\n\n> {--b--}\n\n- {--c--}\n\n| {--d--} |\n|---|\n| {--e--} |\n\n\
+                  {==kept==}{>>n<<}\n";
+        let doc = build_for_clipboard(md).expect("cheap to mark");
+        assert_eq!(
+            lines(&doc.blocks),
+            ["[0.a]", "[1.b]", "[2.c]", "[3.d]", "[4.e]", "kept"]
+        );
+    }
+
+    #[test]
+    fn a_copy_of_a_document_nested_past_the_limit_is_refused() {
+        let md = format!("{}x\n", "> ".repeat(crate::limits::MAX_NEST_DEPTH + 1));
+        assert_eq!(build_for_clipboard(&md), None);
+    }
+
+    /// An image is embedded by what its bytes are, never by what it is called.
+    #[test]
+    fn an_images_type_is_read_from_its_bytes() {
+        for (bytes, mime) in [
+            (&b"\x89PNG\r\n\x1a\nrest"[..], Some("image/png")),
+            (&[0xFF, 0xD8, 0xFF, 0xE0], Some("image/jpeg")),
+            (b"GIF87a..", Some("image/gif")),
+            (b"GIF89a..", Some("image/gif")),
+            (b"BM....", Some("image/bmp")),
+            (b"<?xml version=\"1.0\"?><svg/>", Some("image/svg+xml")),
+            (b"\xEF\xBB\xBF \n<svg/>", Some("image/svg+xml")),
+            (b"plain text", None),
+        ] {
+            assert_eq!(sniff_image_mime(bytes), mime, "{bytes:?}");
+        }
+    }
+}
