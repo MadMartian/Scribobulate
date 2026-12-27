@@ -61,6 +61,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
+| [D](#d-in-side-by-side-an-arrow-key-in-the-outline-can-jump-back) | Any | Production | In Side by Side, pressing Down or Up in the outline moves only every other time: the mark snaps back to the section holding the caret | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
@@ -274,6 +275,16 @@ here because this entry exists in order to be deleted when the defect is fixed, 
 evidence must outlive it. Do not restate its figures here; several carry caveats that do not
 survive summarising, and the transferable lessons already have permanent homes in
 `sdd/ANTI-PATTERNS.md`.
+
+## D. In Side by Side, an arrow key in the outline can jump back
+
+**Severity**: Low (a click on the heading works).
+
+**Observed** (2026-12-27, macOS, 1.3.3 and 1.3.4 alike, 3 fresh starts each): with the caret under the first
+heading, Down in the outline takes both panes to the second heading, then the mark snaps back to the caret's
+section, so only every other press moves on. Up is off the same way.
+
+**Not checked**: Linux and Windows.
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -742,6 +753,7 @@ a hold while the page is measured again, passed its test and not the running app
 **Tally**:
 - Linux, 2026-12-26: pass (driven synthetic keys, every gap).
 - Windows, 2026-12-26: pass (driven synthetic keys, every gap).
+- macOS, 2026-12-27: pass (MANUAL-TEST 7.15f, 24 of 24 without a zoom; the Ctrl+End mirror not run).
 - Linux, 2026-12-26: **one failure** in the automated test, during a full run under coverage instrumentation: a zoom
   and then no gap left the page at the top. It passed 3 of 3 alone and in the next full run.
 
