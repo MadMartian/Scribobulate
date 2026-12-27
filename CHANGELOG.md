@@ -32,7 +32,8 @@ you close another tab.
 - **Going to the first heading**, from the outline, a link, Back or Find, shows the whole of
   its coloured band. The space above it also stays when the theme changes while another tab is
   in front.
-- **Page Down straight after Ctrl+Home**, or Page Up after Ctrl+End, is no longer undone.
+- **Page Down straight after Ctrl+Home**, or Page Up after Ctrl+End, moves one page from there
+  instead of landing somewhere else.
 - **Switching tabs quickly in Side by Side** no longer stops the editor and the preview of the
   tab you left from following each other.
 - **Clicking the section the outline already marks** goes to it again.
