@@ -1439,7 +1439,8 @@
 ### 7.15f A key that pages straight after a new layout goes on from the reader's place
 - **Given** a long document in Preview or Side by Side, its preview focused, scrolled to some place
 - **When** the text is laid out anew by a zoom or a resize, and the reader presses Page Down, Page Up or a line key while the page is still being measured
-- **Then** the preview moves as far from the place it showed as the same key moves it once the page is measured, within a line
+- **Then** the preview moves as far from the place it showed as the same key moves it once the page is measured, within two lines of text
+- **And** Ctrl+Home or Ctrl+End ends at its end of the document though the page is still being measured, and a page or line key pressed at any moment after it counts from that end
 
 ### 7.16 Dragging a tab onto the desktop opens a new window (macOS)
 - **Given** a macOS desktop
