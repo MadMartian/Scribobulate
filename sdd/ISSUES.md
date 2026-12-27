@@ -61,8 +61,10 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
+| [D](#d-in-side-by-side-an-arrow-key-in-the-outline-can-jump-back) | Any | Production | In Side by Side, pressing Down or Up in the outline moves only every other time: the mark snaps back to the section holding the caret | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
+| [H](#h-a-line-of-thousands-of-collapsible-sections-keeps-the-app-busy-for-minutes) | Any | Production | A single line holding 20,000 collapsible sections keeps the app busy for about three minutes | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
@@ -274,6 +276,16 @@ here because this entry exists in order to be deleted when the defect is fixed, 
 evidence must outlive it. Do not restate its figures here; several carry caveats that do not
 survive summarising, and the transferable lessons already have permanent homes in
 `sdd/ANTI-PATTERNS.md`.
+
+## D. In Side by Side, an arrow key in the outline can jump back
+
+**Severity**: Low (a click on the heading works).
+
+**Observed** (2026-12-27, macOS, 1.3.3 and 1.3.4 alike, 3 fresh starts each): with the caret under the first
+heading, Down in the outline takes both panes to the second heading, then the mark snaps back to the caret's
+section, so only every other press moves on. Up is off the same way.
+
+**Not checked**: Linux and Windows.
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -516,6 +528,13 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51895750217 (`bug/issue-batch-8`): pass (all three jobs failed on other tests)
 - run 51903798998 (`bug/issue-batch-8`): pass (all three jobs green; the first Linux attempt hung)
 
+## H. A line of thousands of collapsible sections keeps the app busy for minutes
+
+**Severity**: Low (no document written by a person looks like this).
+
+**Observed** (2026-12-27, macOS on an M4, one run each): one line of 20,000 `<details>x</details>` keeps the app
+busy about 193 s of CPU in 1.3.3 and 191 s in 1.3.4.
+
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
 **Severity**: Low (one critical per window closed; nothing visible, the session saves
@@ -742,6 +761,7 @@ a hold while the page is measured again, passed its test and not the running app
 **Tally**:
 - Linux, 2026-12-26: pass (driven synthetic keys, every gap).
 - Windows, 2026-12-26: pass (driven synthetic keys, every gap).
+- macOS, 2026-12-27: pass (MANUAL-TEST 7.15f, 24 of 24 without a zoom; the Ctrl+End mirror not run).
 - Linux, 2026-12-26: **one failure** in the automated test, during a full run under coverage instrumentation: a zoom
   and then no gap left the page at the top. It passed 3 of 3 alone and in the next full run.
 
