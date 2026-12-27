@@ -741,6 +741,9 @@ a hold while the page is measured again, passed its test and not the running app
 
 **Tally**:
 - Linux, 2026-12-26: pass (driven synthetic keys, every gap).
+- Windows, 2026-12-26: pass (driven synthetic keys, every gap).
+- Linux, 2026-12-26: **one failure** in the automated test, during a full run under coverage instrumentation: a zoom
+  and then no gap left the page at the top. It passed 3 of 3 alone and in the next full run.
 
 ## L. Going from Preview to Edit and back can return to another place
 
