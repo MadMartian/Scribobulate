@@ -534,16 +534,26 @@ impl Primary {
     }
 }
 
+/// What came of limiting how long the next read or write may wait. macOS refuses with
+/// `EINVAL` once the peer has hung up, even with its answer still to be read; nothing waits
+/// for a peer that is gone, so that is no failure.
+fn limited(set: std::io::Result<()>) -> std::io::Result<()> {
+    set.or_else(|e| match e.kind() {
+        ErrorKind::InvalidInput => Ok(()),
+        _ => Err(e),
+    })
+}
+
 impl Read for Primary {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.stream.set_read_timeout(Some(self.time_left()?))?;
+        limited(self.stream.set_read_timeout(Some(self.time_left()?)))?;
         self.stream.read(buf)
     }
 }
 
 impl Write for Primary {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.stream.set_write_timeout(Some(self.time_left()?))?;
+        limited(self.stream.set_write_timeout(Some(self.time_left()?)))?;
         self.stream.write(buf)
     }
 
@@ -765,6 +775,29 @@ mod tests {
             Err(Unserved::Leaving),
             "a leftover socket"
         );
+    }
+
+    /// TDD 8.7: an answer counts however soon the primary hangs up after it. Mutation:
+    /// passing on the refusal to set a timeout then loses the answer, and the launch is
+    /// handed over a second time.
+    #[test]
+    fn an_answer_is_heard_from_a_primary_that_has_hung_up() {
+        for asking in [false, true] {
+            let (stream, mut primary) = UnixStream::pair().unwrap();
+            if asking {
+                stream.shutdown(std::net::Shutdown::Write).unwrap();
+            }
+            primary.write_all(TAKEN).unwrap();
+            drop(primary);
+            let deadline = within(Duration::from_secs(20));
+            let mut launch = Primary { stream, deadline };
+            assert_eq!(hear_reply(&mut launch), Ok(TAKEN.to_vec()));
+            // Nor is a message to it, which never arrives, anything but an ending.
+            assert_eq!(
+                launch.write_all(TAKEN).map_err(|e| unserved(&e)),
+                Err(Unserved::Leaving)
+            );
+        }
     }
 
     /// A lock as another process holds it: an open file description of its own.
