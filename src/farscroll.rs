@@ -318,6 +318,8 @@ struct ReissueInputs {
     caret_offset_at_key: i32,
     value: f64,
     value_at_key: f64,
+    /// How much longer the page has become since the key.
+    grown: f64,
     /// The furthest down the viewport has been since a Ctrl+End (its high-water value).
     furthest_since_key: f64,
 }
@@ -336,7 +338,10 @@ struct ReissueInputs {
 /// re-anchor keeps the top paragraph in place), while GTK's own travel can be cut
 /// short anywhere, even at the top — so "short of where GTK's travel was aimed"
 /// would misread a cancelled travel as the reader. For Ctrl+Home, a value below
-/// where the key was pressed means the reader scrolled down. With the setting on, GTK moves the hidden caret like a shown one,
+/// where the key was pressed means the reader scrolled down, unless the page has grown by
+/// as much since: GTK moves the page down by what the lines above it gain, which cuts its
+/// own travel short (MEASURED on GTK 4.6.9 just after a zoom: 61 px below the key's place,
+/// and the view stayed there). A scroll by hand retires the key itself ([`forget_ends_key`]). With the setting on, GTK moves the hidden caret like a shown one,
 /// and the caret branch applies. Both hold on every GTK from 4.6 (the setting dates
 /// from 2016). The 1 px slack is the adjustment's rounding, not a tolerance for movement.
 ///
@@ -350,16 +355,19 @@ fn decide_reissue(i: &ReissueInputs) -> Reissue {
     if i.superseded && !i.caret_visible {
         return Reissue::StandDown;
     }
-    if i.caret_at_requested_end {
+    // A hidden caret that was at that end already has not been moved by the key: a page
+    // rebuilt in place leaves it at the very end. A scroll to it stops a margin short.
+    let caret_moved = i.caret_offset != i.caret_offset_at_key;
+    if i.caret_at_requested_end && (i.caret_visible || caret_moved) {
         return Reissue::Caret;
     }
-    if i.caret_visible || i.caret_offset != i.caret_offset_at_key {
+    if i.caret_visible || caret_moved {
         return Reissue::StandDown;
     }
     let not_scrolled_back = if i.to_end {
         i.value >= i.furthest_since_key - 1.0
     } else {
-        i.value <= i.value_at_key + 1.0
+        i.value <= i.value_at_key + i.grown.max(0.0) + 1.0
     };
     if not_scrolled_back {
         Reissue::BufferEnd
@@ -510,6 +518,12 @@ fn scrolls_a_hidden_caret_page(step: gtk::MovementStep) -> bool {
 
 /// Make Ctrl+Home / Ctrl+End reach the real ends of a large document in `view`.
 ///
+/// Whether the `move-cursor` being emitted is a buffer-ends key pressed again on GTK's
+/// behalf ([`wire_buffer_ends_scroll`]), not one of the reader's.
+pub(crate) fn is_reissuing_buffer_ends() -> bool {
+    REISSUING.with(Cell::get)
+}
+
 /// Wire this once per text view, at the view's construction site. It observes
 /// `move-cursor` and, for the buffer-ends step only, re-issues the scroll from
 /// [`after_line_heights_validated`], so the request is honoured against the
@@ -562,6 +576,7 @@ pub(crate) fn wire_buffer_ends_scroll(view: &gtk::TextView) {
         };
         let adjustment = view.vadjustment();
         let value_at_key = adjustment.as_ref().map_or(0.0, |a| a.value());
+        let upper_at_key = adjustment.as_ref().map_or(0.0, |a| a.upper());
         // The high-water value since a Ctrl+End on a hidden caret ([`decide_reissue`]).
         // One compare per emission (Hot-path CAM row 1); disconnected by the re-issue.
         let furthest = Rc::new(Cell::new(value_at_key));
@@ -603,6 +618,7 @@ pub(crate) fn wire_buffer_ends_scroll(view: &gtk::TextView) {
                 caret_offset_at_key,
                 value: view.vadjustment().map_or(0.0, |a| a.value()),
                 value_at_key,
+                grown: view.vadjustment().map_or(0.0, |a| a.upper() - upper_at_key),
                 furthest_since_key: furthest.get(),
             });
             // `scroll_to_mark`, never `scroll_to_iter`: it schedules rather than
@@ -633,6 +649,12 @@ pub(crate) fn wire_buffer_ends_scroll(view: &gtk::TextView) {
             }
         });
     });
+}
+
+/// The reader has scrolled `view` by hand: a Ctrl+Home or Ctrl+End still waiting for the
+/// page to be measured is over.
+pub(crate) fn forget_ends_key(view: &gtk::TextView) {
+    ENDS_KEY.steal(view);
 }
 
 /// Scroll `view` so that `mark` is on screen — now, and again once GTK is able to
@@ -933,6 +955,7 @@ mod decision_tests {
             caret_offset_at_key: 40,
             value: 9_000.0,
             value_at_key: 0.0,
+            grown: 0.0,
             furthest_since_key: 9_000.0,
         }
     }
@@ -943,10 +966,20 @@ mod decision_tests {
             let i = ReissueInputs {
                 caret_visible,
                 caret_at_requested_end: true,
+                caret_offset: 41,
                 ..hidden_end()
             };
             assert_eq!(decide_reissue(&i), Reissue::Caret);
         }
+    }
+
+    #[test]
+    fn a_hidden_caret_already_at_the_end_is_left_and_the_end_key_pressed_again() {
+        let i = ReissueInputs {
+            caret_at_requested_end: true,
+            ..hidden_end()
+        };
+        assert_eq!(decide_reissue(&i), Reissue::BufferEnd);
     }
 
     #[test]
@@ -1019,6 +1052,19 @@ mod decision_tests {
             ..hidden_end()
         };
         assert_eq!(decide_reissue(&i), Reissue::BufferEnd);
+    }
+
+    #[test]
+    fn ctrl_home_cut_short_by_the_page_growing_is_pressed_again() {
+        let grown = ReissueInputs {
+            to_end: false,
+            caret_visible: false,
+            value_at_key: 1_739.0,
+            value: 1_799.0,
+            grown: 10_819.0,
+            ..hidden_end()
+        };
+        assert!(matches!(decide_reissue(&grown), Reissue::BufferEnd));
     }
 
     #[test]
