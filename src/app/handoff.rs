@@ -240,3 +240,42 @@ mod tests {
         assert_eq!(app.flags(), ApplicationFlags::HANDLES_OPEN);
     }
 }
+
+#[cfg(test)]
+mod register_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn app(flags: ApplicationFlags) -> gio::Application {
+        gio::Application::new(None, flags)
+    }
+
+    /// A failed registration is retried with `before_retry` ahead of each attempt, and a
+    /// process that still cannot register goes on by itself.
+    #[test]
+    fn an_unreachable_bus_leaves_the_application_non_unique() {
+        let app = app(ApplicationFlags::FLAGS_NONE);
+        let (attempts, retries) = (Cell::new(0u32), Cell::new(0u32));
+        let why = register(
+            &app,
+            |_| {
+                attempts.set(attempts.get() + 1);
+                Err(glib::Error::new(gio::IOErrorEnum::Failed, "no bus"))
+            },
+            || retries.set(retries.get() + 1),
+        );
+        assert!(why == Some(Alone::Unreachable));
+        assert_eq!(attempts.get(), retries.get() + 1);
+        assert_eq!(retries.get(), RETRIES);
+        assert!(app.flags().contains(ApplicationFlags::NON_UNIQUE));
+    }
+
+    #[test]
+    fn nothing_is_attempted_twice_or_for_an_application_that_wants_no_instance() {
+        let app = app(ApplicationFlags::NON_UNIQUE);
+        assert!(register(&app, |_| panic!("attempted"), || ()).is_none());
+        let app = self::app(ApplicationFlags::FLAGS_NONE);
+        assert!(register(&app, |_| Ok(()), || panic!("retried")).is_none());
+        assert!(!app.flags().contains(ApplicationFlags::NON_UNIQUE));
+    }
+}
