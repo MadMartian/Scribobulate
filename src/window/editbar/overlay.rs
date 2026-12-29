@@ -371,7 +371,7 @@ mod gtk_integration_tests {
             }
 
             chrome.format_overlay.popdown();
-            drain_for(Clock::Frame, Duration::from_millis(600));
+            crate::testpump::drain_past_tooltip();
             win.destroy();
         }
     }
@@ -508,7 +508,7 @@ mod gtk_integration_tests {
             word_y()
         );
         chrome.format_overlay.popdown();
-        drain_for(Clock::Frame, Duration::from_millis(600));
+        crate::testpump::drain_past_tooltip();
         win.destroy();
     }
 }

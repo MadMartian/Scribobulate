@@ -530,6 +530,8 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 52425694691 (`land/1.4.0-b`, packaging, macOS attempt 2): pass (the macOS job failed on another test)
 - run 52490310659 (`bug/issue-batch-9`, macOS attempt 3): pass (all three platforms green)
 - run 52587549248 (`feature/sessions-stage1`): pass (all three platforms green)
+- run 52613305783 (`bug/issue-batch-9b`): pass (Linux and Windows green; macOS red on another test)
+- run 52627328051 (`bug/issue-batch-9b`): pass (all three platforms green)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -687,6 +689,8 @@ run since 50603901797):
 - run 52425694691 (`land/1.4.0-b`, packaging, macOS attempt 2): pass (the macOS job failed on another test)
 - run 52490310659 (`bug/issue-batch-9`, macOS attempt 3): pass (all three platforms green)
 - run 52587549248 (`feature/sessions-stage1`): pass (all three platforms green)
+- run 52613305783 (`bug/issue-batch-9b`): pass (Linux and Windows green; macOS red on another test)
+- run 52627328051 (`bug/issue-batch-9b`): pass (all three platforms green)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -797,7 +801,7 @@ turn and the menu's release, and its failure says "never up", "up without the ke
 
 **Falsified when**: it fails with the fix in place. "Up and gone" means that a reader can meet it: fix the application.
 
-**Tally**: 1 clean whole run.
+**Tally**: 4 clean whole runs.
 
 ## D. An update that fails half way can leave a Windows copy that does not start
 

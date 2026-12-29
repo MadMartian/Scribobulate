@@ -129,10 +129,7 @@ fn each_suggestion_is_written_from_the_preview() {
         drain_for(Clock::Frame, SETTLE);
         assert_eq!(source(&win), before);
         // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
-        crate::testpump::drain_for(
-            crate::testpump::Clock::Frame,
-            crate::testpump::TOOLTIP_HOVER_DRAIN,
-        );
+        crate::testpump::drain_past_tooltip();
     });
 }
 
@@ -159,10 +156,7 @@ fn a_suggestion_is_written_from_the_editor() {
             source(&win).starts_with("The {~~cat~>dog~~} sat.")
         });
         // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
-        crate::testpump::drain_for(
-            crate::testpump::Clock::Frame,
-            crate::testpump::TOOLTIP_HOVER_DRAIN,
-        );
+        crate::testpump::drain_past_tooltip();
     });
 }
 
@@ -258,10 +252,7 @@ fn the_toolbar_annotate_section_drives_the_same_commands() {
             source(&win).contains("{--cat--}")
         });
         // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
-        crate::testpump::drain_for(
-            crate::testpump::Clock::Frame,
-            crate::testpump::TOOLTIP_HOVER_DRAIN,
-        );
+        crate::testpump::drain_past_tooltip();
     });
 }
 
@@ -303,10 +294,7 @@ fn successive_replacements_in_one_table_each_land_on_their_cell() {
             });
         }
         // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
-        crate::testpump::drain_for(
-            crate::testpump::Clock::Frame,
-            crate::testpump::TOOLTIP_HOVER_DRAIN,
-        );
+        crate::testpump::drain_past_tooltip();
     });
 }
 
@@ -445,9 +433,6 @@ fn a_new_suggestion_holding_its_closer_is_refused_and_the_text_kept() {
         };
         assert_refused(&win, &refused, "editor addition");
         // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
-        crate::testpump::drain_for(
-            crate::testpump::Clock::Frame,
-            crate::testpump::TOOLTIP_HOVER_DRAIN,
-        );
+        crate::testpump::drain_past_tooltip();
     });
 }

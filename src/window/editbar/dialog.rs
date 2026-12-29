@@ -512,9 +512,6 @@ mod tests {
             || clicked.get(),
         );
         // GTK4Rs/AP-117: the popover's tooltip timeout fires before the barrier destroys.
-        crate::testpump::drain_for(
-            crate::testpump::Clock::Frame,
-            crate::testpump::TOOLTIP_HOVER_DRAIN,
-        );
+        crate::testpump::drain_past_tooltip();
     }
 }

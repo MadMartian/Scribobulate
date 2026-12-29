@@ -256,10 +256,7 @@ mod tests {
         popover.popup();
         assert!(!popover.is_visible(), "precondition: closed while opening");
         // Past the tooltip timeout a popover under the pointer arms (GTK4Rs/AP-117).
-        drain_for(
-            Clock::Frame,
-            crate::widgets::TOOLTIP_HOVER_DRAIN + Duration::from_millis(200),
-        );
+        crate::testpump::drain_past_tooltip();
         popover.unparent();
         (popover.downgrade(), closed.get())
     }
@@ -324,10 +321,7 @@ mod tests {
             .expect("the File item's menu");
         menu.popup();
         until(Clock::Frame, "the menu to map", || menu.is_mapped());
-        drain_for(
-            Clock::Frame,
-            crate::widgets::TOOLTIP_HOVER_DRAIN + Duration::from_millis(200),
-        );
+        crate::testpump::drain_past_tooltip();
         window.destroy();
         (menu.downgrade(), item)
     }
@@ -389,10 +383,7 @@ mod tests {
         drain_for(Clock::Frame, Duration::from_millis(100));
         assert!(popover.is_visible(), "an open popover stays open");
         popover.popdown();
-        drain_for(
-            Clock::Frame,
-            crate::widgets::TOOLTIP_HOVER_DRAIN + Duration::from_millis(200),
-        );
+        crate::testpump::drain_past_tooltip();
         assert_eq!(closed.get(), 1);
         popover.unparent();
         window.destroy();

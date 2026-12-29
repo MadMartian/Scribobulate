@@ -7,7 +7,7 @@
 //! `widgets::menuveil`; these check that the real pop-ups and the real menus meet it.
 
 use super::*;
-use crate::testpump::{drain_for, until, Clock, TOOLTIP_HOVER_DRAIN};
+use crate::testpump::{until, Clock};
 use crate::widgets::floating_card::FloatingCard;
 use crate::widgets::menuveil::is_concealed;
 
@@ -118,7 +118,7 @@ fn assert_menu_veils(
     if kept {
         // Past every idle the close queues (focus restore, release), so a card some
         // later handler took down would show here.
-        drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+        crate::testpump::drain_past_tooltip();
         assert!(
             card.is_mapped() && !is_concealed(card),
             "the {what} pop-up must still be up after the menu closed over a selection \
@@ -271,7 +271,7 @@ fn a_comment_card_being_written_is_not_drawn_under_a_menu() {
             "the comment card must not be drawn while the menu is open"
         );
         menu.popdown();
-        drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+        crate::testpump::drain_past_tooltip();
         assert!(
             card.is_mapped() && !is_concealed(&card),
             "the comment card is drawn again, still open, when the menu closes"
@@ -334,7 +334,7 @@ fn a_menu_bar_item_taking_the_focus_as_the_menu_closes_gives_it_back() {
             "precondition: a menu-bar item takes the focus"
         );
         menu.popdown();
-        drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+        crate::testpump::drain_past_tooltip();
         assert!(
             editor.has_focus(),
             "the focus must come back to the editor, not stay on the menu bar"
@@ -387,7 +387,7 @@ fn escape_on_the_menu_keeps_a_partial_selection_in_a_table_cell() {
         });
         // What Escape does: GTK's popover binding pops it down.
         menu.popdown();
-        drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+        crate::testpump::drain_past_tooltip();
 
         assert!(cell.has_focus(), "the focus must come back to the cell");
         assert_eq!(

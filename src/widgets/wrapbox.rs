@@ -703,10 +703,7 @@ mod gtk_integration_tests {
             "the popover between `a` and `b` must not shift `b`"
         );
         popover.popdown();
-        crate::testpump::drain_for(
-            crate::testpump::Clock::Frame,
-            std::time::Duration::from_millis(600),
-        );
+        crate::testpump::drain_past_tooltip();
         popover.unparent();
     }
 

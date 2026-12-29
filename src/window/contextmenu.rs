@@ -281,12 +281,13 @@ fn picked_at(widget: &gtk::Widget, event: &gdk::Event) -> Option<String> {
 /// host held its only reference — in the middle of both. Closing the window while the menu
 /// is open is the same chain under `gtk_widget_unrealize`, which emits `unrealize` after
 /// the unmap without checking again, so the popover is unrealized twice. Unparenting
-/// after the emission has unwound avoids both (GTK4Rs/AP-30). The delay is the tooltip
-/// drain, because unrealizing a popover the pointer has just been over is its own fault
-/// (GTK4Rs/AP-117). Weak: a popover already gone with its window has nothing to release.
+/// after the emission has unwound avoids both (GTK4Rs/AP-30). The wait is
+/// [`after_hover_drain`](crate::widgets::hoverdrain::after_hover_drain), because unrealizing a
+/// popover the pointer has just been over is its own fault (GTK4Rs/AP-117). Weak: a
+/// popover already gone with its window has nothing to release.
 fn release_after_close(popover: &gtk::Popover) {
     let weak = popover.downgrade();
-    glib::timeout_add_local_once(crate::widgets::TOOLTIP_HOVER_DRAIN, move || {
+    crate::widgets::hoverdrain::after_hover_drain(&popover.display(), move || {
         if let Some(popover) = weak.upgrade() {
             if !popover.is_visible() && popover.parent().is_some() {
                 popover.unparent();
@@ -898,8 +899,7 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
 /// other strong reference to the window or the menu's host: one would keep the host
 /// alive past the close and fail this for the wrong reason.
 ///
-/// After the assertions it drains past the deferred release (`release_after_close`
-/// runs `TOOLTIP_HOVER_DRAIN` after `closed`), so a critical raised by a release that
+/// After the assertions it drains past the deferred release (`release_after_close`), so a critical raised by a release that
 /// fires against the gone window is raised inside the test that provoked it, not in
 /// whichever test runs next.
 ///
@@ -912,7 +912,8 @@ pub(crate) fn assert_closing_the_window_releases(
     menu: gtk::Popover,
     what: &str,
 ) {
-    use crate::testpump::{drain_for, until, until_or_for, Clock, TOOLTIP_HOVER_DRAIN};
+    use crate::testpump::{until, until_or_for, Clock};
+    use crate::widgets::hoverdrain::TOOLTIP_HOVER_DRAIN;
     use std::{cell::Cell, rc::Rc, time::Duration};
     let unparented = Rc::new(Cell::new(false));
     let (menu, host) = {
@@ -933,7 +934,7 @@ pub(crate) fn assert_closing_the_window_releases(
     };
     // Let the tooltip timeout the menu's map-time enter armed fire while its surface
     // exists (GTK4Rs/AP-117): this guard is about the unparent, not that.
-    drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+    crate::testpump::drain_past_tooltip();
     win.as_ref().destroy();
     drop(win);
     // Waited for on the host alone, and judged the moment it goes: a sweeping host
@@ -952,10 +953,7 @@ pub(crate) fn assert_closing_the_window_releases(
         released,
         "{what} is still parented after its window was torn down"
     );
-    drain_for(
-        Clock::Frame,
-        TOOLTIP_HOVER_DRAIN + Duration::from_millis(200),
-    );
+    crate::testpump::drain_past_tooltip();
 }
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -967,7 +965,8 @@ mod gtk_integration_tests {
     /// screen shorter than twice the menu puts the real context menu in.
     const TALLER_THAN_ANY_MONITOR: i32 = 20_000;
 
-    use crate::testpump::{drain_for, until, until_for, until_or_for, Clock, TOOLTIP_HOVER_DRAIN};
+    use crate::testpump::{until, until_for, until_or_for, Clock};
+    use crate::widgets::hoverdrain::TOOLTIP_HOVER_DRAIN;
     use std::time::Duration;
 
     /// How long a popover is given to close itself. The self-dismissal runs on a
@@ -1002,7 +1001,7 @@ mod gtk_integration_tests {
     /// `gdk_surface_get_device_position` critical, fatal under the suite.
     fn close(popover: &gtk::Popover) {
         popover.popdown();
-        drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+        crate::testpump::drain_past_tooltip();
         popover.unparent();
     }
 
@@ -1084,7 +1083,7 @@ mod gtk_integration_tests {
             };
             // The release waits out GTK's tooltip delay (GTK4Rs/AP-117), so the menu's
             // own map-time enter is let fire first.
-            drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+            crate::testpump::drain_past_tooltip();
             menu.upgrade().expect("the menu is still open").popdown();
             until_for(
                 Clock::Frame,
@@ -1137,7 +1136,7 @@ mod gtk_integration_tests {
             });
             crate::window::set_action_enabled(&win, "change-case-available", false);
             menu.popdown();
-            drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+            crate::testpump::drain_past_tooltip();
             drop(view);
         });
     }
@@ -1193,7 +1192,7 @@ mod gtk_integration_tests {
                 assert_eq!(next, own, "the row beneath Select All");
                 assert!(!texts.iter().any(|t| t == other), "{other} is offered too");
                 menu.popdown();
-                drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+                crate::testpump::drain_past_tooltip();
             }
             drop(view);
         });
@@ -1298,7 +1297,7 @@ mod gtk_integration_tests {
                     );
                 }
                 menu.popdown();
-                drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+                crate::testpump::drain_past_tooltip();
             }
             view.buffer().add_selection_clipboard(&primary);
             drop(view);

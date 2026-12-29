@@ -820,10 +820,7 @@ fn dispose_closes_the_marker_card() {
 
     // Run out the tooltip timeout the popover's mapping armed while its surface is
     // still alive: the dispose below unrealizes it mid-delay otherwise (GTK4Rs/AP-117).
-    crate::testpump::drain_for(
-        crate::testpump::Clock::Frame,
-        crate::testpump::TOOLTIP_HOVER_DRAIN,
-    );
+    crate::testpump::drain_past_tooltip();
     // Force dispose: detach the pane and drop every strong ref this test holds.
     win.set_child(gtk::Widget::NONE);
     drop(view);

@@ -158,10 +158,7 @@ mod gtk_integration_tests {
 
     fn close(popover: &gtk::Popover) {
         popover.popdown();
-        crate::testpump::drain_for(
-            crate::testpump::Clock::Frame,
-            std::time::Duration::from_millis(600),
-        );
+        crate::testpump::drain_past_tooltip();
     }
 
     fn bool_state(app: &gtk::Application, action: &str) -> bool {
@@ -336,7 +333,7 @@ mod gtk_integration_tests {
             let zoom = toolbarchrome::section_action("zoom");
             let (toolbar, popover) = open(&win);
             click(&row_for(&popover, &zoom));
-            settle(600);
+            crate::testpump::drain_past_tooltip();
             assert!(
                 !bool_state(&app, toolbarchrome::SHOW),
                 "the whole bar hides"
@@ -378,7 +375,7 @@ mod gtk_integration_tests {
                 "the menu's `closed` handler must not unparent it inside the emission"
             );
             assert_eq!(popover.parent().as_ref(), Some(toolbar.upcast_ref()));
-            settle(crate::widgets::TOOLTIP_HOVER_DRAIN.as_millis() as u64 + 200);
+            crate::testpump::drain_past_tooltip();
             assert!(
                 popover.parent().is_none(),
                 "the closed menu is released afterwards"

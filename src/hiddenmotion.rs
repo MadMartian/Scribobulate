@@ -16,7 +16,7 @@
 //! MEASURED on Linux (GTK 4.6.9, X11): a right-click within about 0.6 s of closing the
 //! document's context menu was lost in close to half the attempts. Every lost press arrived
 //! at the closed popover, which was marked as hovered; no press that worked did. Context
-//! menus are unparented `TOOLTIP_HOVER_DRAIN` after they close, which is what ended it.
+//! menus are unparented a while after they close, which is what ended it.
 //!
 //! **Not seen on newer GTK**, and why is not known: the suite's control does not reproduce it
 //! on Linux with 4.22.4 or on Windows with 4.24.1, where the same clicks were also driven
@@ -241,10 +241,7 @@ mod tests {
     /// pointer arms (GTK4Rs/AP-117).
     fn close(window: &gtk::Window, popover: &gtk::Popover) {
         popover.popdown();
-        drain_for(
-            Clock::Frame,
-            crate::widgets::TOOLTIP_HOVER_DRAIN + Duration::from_millis(200),
-        );
+        crate::testpump::drain_past_tooltip();
         popover.unparent();
         window.destroy();
     }

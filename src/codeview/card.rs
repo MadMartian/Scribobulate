@@ -1021,10 +1021,7 @@ mod gtk_integration_tests {
 
         // Run out the tooltip timeout the card's mapping armed while its surface is alive:
         // the teardown below unrealizes it (GTK4Rs/AP-117).
-        crate::testpump::drain_for(
-            crate::testpump::Clock::Frame,
-            crate::testpump::TOOLTIP_HOVER_DRAIN,
-        );
+        crate::testpump::drain_past_tooltip();
         card.teardown();
         let still_there = root
             .observe_controllers()

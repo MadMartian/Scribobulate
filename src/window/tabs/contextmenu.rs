@@ -798,10 +798,7 @@ mod gtk_integration_tests {
         let popover = std::iter::successors(bar.first_child(), |w| w.next_sibling())
             .find_map(|w| w.downcast::<gtk::Popover>().ok())
             .expect("the tab menu is parented to the tab bar");
-        crate::testpump::drain_for(
-            crate::testpump::Clock::Frame,
-            crate::testpump::TOOLTIP_HOVER_DRAIN,
-        );
+        crate::testpump::drain_past_tooltip();
         assert!(popover.is_visible(), "precondition: the menu is open");
 
         let parented_in_closed = std::rc::Rc::new(std::cell::Cell::new(None));
@@ -816,10 +813,7 @@ mod gtk_integration_tests {
             Some(true),
             "the tab menu's `closed` handler must not unparent it inside the emission"
         );
-        crate::testpump::drain_for(
-            crate::testpump::Clock::Frame,
-            crate::widgets::TOOLTIP_HOVER_DRAIN + std::time::Duration::from_millis(200),
-        );
+        crate::testpump::drain_past_tooltip();
         assert!(
             popover.parent().is_none(),
             "the closed menu is released afterwards"

@@ -22,8 +22,8 @@
 //! popover that mapped under the pointer has armed GTK's tooltip hover timeout against
 //! itself. Unrealizing it before that timeout fires leaves the timeout aimed at a dead
 //! surface (GTK4Rs/AP-117), which is a `GDK_IS_SURFACE` critical, and fatal under
-//! `G_DEBUG=fatal-criticals`. So the release runs [`TOOLTIP_HOVER_DRAIN`] after the LAST
-//! close, and only if the popover is still hidden then. A reopen cancels nothing — it
+//! `G_DEBUG=fatal-criticals`. So the release runs through [`after_hover_drain`] after the
+//! LAST close, and only if the popover is still hidden then. A reopen cancels nothing — it
 //! emits no `closed` — so the pending release finds the popover visible and leaves it;
 //! a second close replaces the pending release, so it cannot fire early.
 //!
@@ -36,9 +36,7 @@ use gtk::glib::translate::IntoGlib;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 
-/// How long after a popover closes before its surface is released — defined beside the
-/// widgets because the toolbar menu's own release waits it too, on every platform.
-pub(crate) use crate::widgets::TOOLTIP_HOVER_DRAIN;
+use crate::widgets::hoverdrain::{after_hover_drain, HoverDrain};
 
 thread_local! {
     /// Whether a closed popover is released. Off unless the platform asks for it.
@@ -48,8 +46,8 @@ thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
     /// One pending release per closed popover. A popover that closes again before its
     /// release runs replaces its own entry, so the release always runs a full
-    /// [`TOOLTIP_HOVER_DRAIN`] after the LAST close.
-    static PENDING: RefCell<Vec<(glib::WeakRef<gtk::Popover>, glib::SourceId)>> =
+    /// [`after_hover_drain`] after the LAST close.
+    static PENDING: RefCell<Vec<(glib::WeakRef<gtk::Popover>, HoverDrain)>> =
         const { RefCell::new(Vec::new()) };
 }
 
@@ -108,20 +106,16 @@ unsafe extern "C" fn on_closed_hook(
     glib::ffi::GTRUE
 }
 
-/// Schedule `popover`'s release [`TOOLTIP_HOVER_DRAIN`] from now, replacing any release
-/// already pending for it.
+/// Schedule `popover`'s release, replacing any release already pending for it.
 fn schedule_release(popover: &gtk::Popover) {
     if !ENABLED.with(Cell::get) {
         return;
     }
-    let superseded = take_pending(popover);
-    if let Some(id) = superseded {
-        // Unfired: a release that fires removes its own entry before it does anything
-        // else, so an id still in `PENDING` has not run (GTK4Rs/AP-128, GTK4Rs/AP-353).
-        id.remove();
+    if let Some(superseded) = take_pending(popover) {
+        superseded.cancel();
     }
     let weak = popover.downgrade();
-    let id = glib::timeout_add_local_once(TOOLTIP_HOVER_DRAIN, {
+    let wait = after_hover_drain(&popover.display(), {
         let weak = weak.clone();
         move || {
             let popover = weak.upgrade();
@@ -134,22 +128,22 @@ fn schedule_release(popover: &gtk::Popover) {
             }
         }
     });
-    PENDING.with(|p| p.borrow_mut().push((weak, id)));
+    PENDING.with(|p| p.borrow_mut().push((weak, wait)));
 }
 
 /// Remove and return the pending release for `popover`, dropping any entry whose popover
 /// is gone.
-fn take_pending(popover: &gtk::Popover) -> Option<glib::SourceId> {
+fn take_pending(popover: &gtk::Popover) -> Option<HoverDrain> {
     PENDING.with(|p| {
         let mut p = p.borrow_mut();
         let mut found = None;
         let mut kept = Vec::with_capacity(p.len());
-        for (weak, id) in p.drain(..) {
+        for (weak, wait) in p.drain(..) {
             match weak.upgrade() {
-                Some(q) if &q == popover => found = Some(id),
-                Some(_) => kept.push((weak, id)),
+                Some(q) if &q == popover => found = Some(wait),
+                Some(_) => kept.push((weak, wait)),
                 // Its popover is gone, so its release would only upgrade to nothing.
-                None => id.remove(),
+                None => wait.cancel(),
             }
         }
         *p = kept;
@@ -169,6 +163,7 @@ fn release_if_hidden(popover: &gtk::Popover) {
 mod tests {
     use super::*;
     use crate::testpump::{drain_for, until, Clock};
+    use crate::widgets::hoverdrain::TOOLTIP_HOVER_DRAIN;
     use std::time::Duration;
 
     /// A presented window with a label to parent popovers to.
@@ -206,13 +201,19 @@ mod tests {
         }
     }
 
-    /// The raw ids of the releases pending for `popover`, in scheduling order.
+    /// The raw ids of the sources the releases pending for `popover` are waiting on, in
+    /// scheduling order.
     fn pending_for(popover: &gtk::Popover) -> Vec<u32> {
         PENDING.with(|p| {
             p.borrow()
                 .iter()
                 .filter(|(w, _)| w.upgrade().as_ref() == Some(popover))
-                .map(|(_, id)| id.as_raw())
+                .filter_map(|(_, wait)| {
+                    let id = wait.0.take();
+                    let raw = id.as_ref().map(|id| id.as_raw());
+                    wait.0.set(id);
+                    raw
+                })
                 .collect()
         })
     }
@@ -223,14 +224,6 @@ mod tests {
     fn source_is_attached(id: u32) -> bool {
         // SAFETY: a NULL context is the default one, and the call only looks the id up.
         !unsafe { glib::ffi::g_main_context_find_source_by_id(std::ptr::null_mut(), id) }.is_null()
-    }
-
-    /// Past the release delay, with slack for the timeout to dispatch.
-    fn past_the_delay() {
-        drain_for(
-            Clock::Frame,
-            TOOLTIP_HOVER_DRAIN + Duration::from_millis(300),
-        );
     }
 
     /// **A closed popover gives its surface back, and only once it has stayed closed.**
@@ -252,7 +245,7 @@ mod tests {
         set_enabled(false);
         open(&popover);
         popover.popdown();
-        past_the_delay();
+        crate::testpump::drain_past_tooltip();
         assert!(
             popover.is_realized(),
             "precondition: with releasing off a closed popover stays realized, else this \
@@ -266,7 +259,7 @@ mod tests {
             popover.is_realized(),
             "the release must wait out the tooltip delay"
         );
-        past_the_delay();
+        crate::testpump::drain_past_tooltip();
         assert!(
             !popover.is_realized(),
             "a closed popover still holds its surface — on macOS that keeps the frame \
@@ -281,7 +274,7 @@ mod tests {
         popover.popdown();
         drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN / 3);
         open(&popover);
-        past_the_delay();
+        crate::testpump::drain_past_tooltip();
         assert!(
             popover.is_mapped(),
             "a release scheduled before a reopen tore down the open popover"
@@ -289,6 +282,38 @@ mod tests {
 
         drop(releasing);
         popover.popdown();
+        popover.unparent();
+        window.destroy();
+    }
+
+    /// **A loop held past the delay right after a close releases nothing yet**: the delay
+    /// counts from when the close's events have been handled, not from the close.
+    ///
+    /// Mutation check: counting [`TOOLTIP_HOVER_DRAIN`] from the close in
+    /// [`after_hover_drain`] releases in the first turns after the hold.
+    #[gtktest::test]
+    fn a_held_loop_releases_nothing_before_the_closes_events_are_handled() {
+        let (window, label) = host();
+        let popover = gtk::Popover::new();
+        popover.set_child(Some(&gtk::Button::with_label("body")));
+        popover.set_parent(&label);
+        let releasing = Releasing::on();
+
+        open(&popover);
+        popover.popdown();
+        std::thread::sleep(TOOLTIP_HOVER_DRAIN + Duration::from_millis(100));
+        let context = glib::MainContext::default();
+        for _ in 0..50 {
+            context.iteration(false);
+        }
+        assert!(
+            popover.is_realized(),
+            "released as soon as the held loop turned: the delay was counted from the close"
+        );
+        crate::testpump::drain_past_tooltip();
+        assert!(!popover.is_realized(), "the release never ran");
+
+        drop(releasing);
         popover.unparent();
         window.destroy();
     }
@@ -326,18 +351,22 @@ mod tests {
         open(&popover);
         popover.popdown();
         let first_close = std::time::Instant::now();
-        let first_release = match pending_for(&popover)[..] {
-            [id] => id,
-            ref ids => panic!("precondition: one close schedules one release, found {ids:?}"),
-        };
+        let scheduled = pending_for(&popover);
+        assert_eq!(
+            scheduled.len(),
+            1,
+            "precondition: one close schedules one release, found {scheduled:?}"
+        );
         drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN / 2);
         open(&popover);
+        // Read here: the release waits on one source after another.
+        let first_release = pending_for(&popover).first().copied().unwrap_or(0);
         // The precondition is STATE, not a clock: the first close's release must still
         // be pending when the second close lands, or the second close supersedes
         // nothing and every assertion below would hold on a build with no supersession.
         // A loaded host can let it fire inside the reopen's pump (finding the popover
         // visible, it does nothing); that run is announced, not failed.
-        if !(source_is_attached(first_release) && pending_for(&popover) == [first_release]) {
+        if !(first_release != 0 && source_is_attached(first_release)) {
             support::testsymlink::skipped(
                 "popover release: supersession",
                 &format!(
@@ -390,7 +419,7 @@ mod tests {
                 ),
             );
         }
-        past_the_delay();
+        crate::testpump::drain_past_tooltip();
         assert!(!popover.is_realized(), "the superseding release never ran");
 
         drop(releasing);
@@ -422,7 +451,7 @@ mod tests {
         );
         until(Clock::Frame, "the menu to map", || popover.is_mapped());
         button.popdown();
-        past_the_delay();
+        crate::testpump::drain_past_tooltip();
         assert!(
             !popover.is_realized(),
             "the GtkMenuButton's own PopoverMenu kept its surface after closing"

@@ -336,7 +336,7 @@ mod tests {
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
     use super::*;
-    use crate::testpump::{drain_for, until, Clock, TOOLTIP_HOVER_DRAIN};
+    use crate::testpump::{until, Clock};
     use crate::widgets::floating_card::FloatingCardExt;
     use gtk::gdk;
 
@@ -395,7 +395,7 @@ mod gtk_integration_tests {
             menu.popdown();
         }
         card.popdown();
-        drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+        crate::testpump::drain_past_tooltip();
         for menu in menus {
             menu.unparent();
         }

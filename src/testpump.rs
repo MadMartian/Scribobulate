@@ -243,11 +243,17 @@ pub(crate) fn settle_idles() {
     until(Clock::Idle, "the queued idles to run", || ran.get());
 }
 
-/// How long [`destroy_after_tooltip_delay`] waits between closing a window's popovers and
-/// destroying it: past GTK's tooltip hover delay, so the tooltip timeout an enter armed
-/// has fired while the popover's surface still exists. The app's popover release waits
-/// out the same delay for the same reason, and owns the number.
-pub(crate) const TOOLTIP_HOVER_DRAIN: Duration = crate::widgets::TOOLTIP_HOVER_DRAIN;
+/// Pump until a popover closed just before this call is past the app's own hover drain
+/// ([`after_hover_drain`](crate::widgets::hoverdrain::after_hover_drain)): its events are
+/// handled, the tooltip timeout an enter armed has fired while its surface exists, and
+/// any release the close scheduled has run.
+pub(crate) fn drain_past_tooltip() {
+    let display = gtk::gdk::Display::default().expect("a display");
+    let past = Rc::new(Cell::new(false));
+    let marker = Rc::clone(&past);
+    crate::widgets::hoverdrain::after_hover_drain(&display, move || marker.set(true));
+    until(Clock::Frame, "the popover hover drain", || past.get());
+}
 
 /// Destroy a test window that showed a `set_parent`ed popover, without leaving GTK's
 /// tooltip timeout aimed at a destroyed surface (GTK4Rs/AP-117).
@@ -258,11 +264,11 @@ pub(crate) const TOOLTIP_HOVER_DRAIN: Duration = crate::widgets::TOOLTIP_HOVER_D
 /// `GtkWindow` clears the tooltip's reference to itself. A timeout still pending then
 /// fires in whichever test next turns the loop, and the `GDK_IS_SURFACE` critical aborts
 /// that innocent test. So: `close` pops the popovers down (a popdown keeps the surface),
-/// the loop runs past the hover delay, and only then is the window destroyed.
+/// [`drain_past_tooltip`] runs, and only then is the window destroyed.
 pub(crate) fn destroy_after_tooltip_delay(win: &gtk::Window, close: impl FnOnce()) {
     use gtk::prelude::*;
     close();
-    drain_for(Clock::Frame, TOOLTIP_HOVER_DRAIN);
+    drain_past_tooltip();
     win.destroy();
 }
 
