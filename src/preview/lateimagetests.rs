@@ -241,6 +241,35 @@ fn the_window_answers_while_a_remote_image_is_fetched() {
     until_images(&view, "the image takes its place", &[Pane::Picture(40, 30)]);
 }
 
+/// Page Down straight after Ctrl+Home in a zoomed page, with an image far down the page
+/// arriving meanwhile, still ends one page below the top.
+#[gtktest::test]
+fn a_page_down_after_ctrl_home_moves_a_whole_page_while_an_image_arrives() {
+    let server = HeldServer::start();
+    let _teardown = crate::window::testkit::Teardown::new();
+    let _motion = crate::testmotion::AnimatedScrolls::pin();
+    let url = server.url("tall.png");
+    let half = "A paragraph long enough to wrap in the pane.\n\n".repeat(750);
+    let shown = Shown::new("paged", &format!("{half}![a]({url})\n\n{half}"));
+    server.next_request();
+    settle_panes(&shown.st);
+    let adj = shown.view().vadjustment().expect("a scroller");
+    crate::saferizer::scrollpos::jump(&adj, adj.upper() / 2.0);
+    shown.zoom_in();
+    let view = shown.view();
+    view.emit_move_cursor(gtk::MovementStep::BufferEnds, -1, false);
+    view.emit_move_cursor(gtk::MovementStep::Pages, 1, false);
+    server.answer(Answer::Image(png(40, 300)));
+    until_images(
+        &view,
+        "the image takes its place",
+        &[Pane::Picture(40, 300)],
+    );
+    settle_panes(&shown.st);
+    let (now, due) = (adj.value(), adj.page_increment());
+    assert!((now - due).abs() < 2.0, "at {now}, due {due}");
+}
+
 /// Two images with one address share one request, and a later render asks for nothing.
 #[gtktest::test]
 fn images_with_one_address_share_one_fetch() {

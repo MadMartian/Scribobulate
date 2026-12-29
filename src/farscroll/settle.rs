@@ -144,6 +144,8 @@ where
 /// through an end-to-end pixel reading that names the reader's position rather than
 /// which behaviour broke. A test drives this at a 1 ms tick with the latch set by hand.
 ///
+/// The quiet window is counted from the latch, never from before it.
+///
 /// `layout_valid` is a ONE-WAY LATCH: [`super::after_line_heights_validated`] sets it
 /// once and nothing clears it, so a layout that goes invalid again after the oracle
 /// fired leaves the conjunction resting on the quiet window alone. That is deliberate —
@@ -196,7 +198,10 @@ fn arm_settle<F>(
     glib::timeout_add_local(tick, move || {
         ticks += 1;
         let seen = writes.get();
-        if seen == last_seen {
+        // Quiet is counted from the latch on. Nothing writes the adjustment while GTK is
+        // still measuring, and a scroll asked for as it finishes writes nothing until the
+        // next frame: counted from before, the wait was over with that scroll still ahead.
+        if seen == last_seen && layout_valid.get() {
             quiet_ticks += 1;
         } else {
             quiet_ticks = 0;
@@ -345,6 +350,28 @@ mod gtk_integration_tests {
             },
         );
         (view, window, Rc::new(Cell::new(true)))
+    }
+
+    /// **The quiet before the latch does not count.** A page GTK is still measuring is
+    /// quiet, and a scroll asked for as the measuring ends has written nothing yet.
+    #[gtktest::test]
+    fn the_quiet_window_starts_when_the_layout_is_valid() {
+        let (view, window, valid) = presented_view();
+        valid.set(false);
+        let ran = Rc::new(Cell::new(false));
+        let tick = Duration::from_millis(40);
+        arm_settle(&view, tick, Rc::clone(&valid), Rc::new(Cell::new(0)), {
+            let ran = Rc::clone(&ran);
+            move |_| ran.set(true)
+        });
+        crate::testpump::drain_for(Clock::Frame, tick * (SETTLE_QUIET_TICKS + 2));
+        valid.set(true);
+        // One tick is due, and one turn of the loop takes it.
+        std::thread::sleep(tick * 2);
+        glib::MainContext::default().iteration(false);
+        assert!(!ran.get(), "one tick after the latch is not a quiet window");
+        until(Clock::Frame, "the settle to fire", || ran.get());
+        window.destroy();
     }
 
     /// **`f` runs exactly once**, however long the loop keeps turning afterwards.

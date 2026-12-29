@@ -136,6 +136,52 @@ fn a_page_down_just_after_ctrl_home_in_a_rezoomed_page_moves_a_whole_page() {
     }
 }
 
+/// A wait for a scroll to be over does not end between that scroll being asked for and its
+/// first frame. A key held for the measuring is pressed as the measuring ends, and the loop
+/// is then held up here past the wait's next tick, which is due before that frame.
+#[gtktest::test]
+fn a_page_key_held_for_the_measuring_has_arrived_once_the_scroll_is_over() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let _motion = crate::testmotion::AnimatedScrolls::pin();
+    // Long enough that a zoom is measured over many ticks of the wait.
+    let (window, st) = open_long("held", "preview", 2500);
+    // Zoomed or not, from either end.
+    for (zoom, end, page) in [
+        (Some(1.25), -1, 1),
+        (Some(1.0), 1, -1),
+        (None, -1, 1),
+        (None, 1, -1),
+    ] {
+        go_to_the_middle(&st);
+        if let Some(zoom) = zoom {
+            super::zoom::apply_zoom(&window, zoom);
+        }
+        let view = preview(&st);
+        view.emit_move_cursor(MovementStep::BufferEnds, end, false);
+        view.emit_move_cursor(MovementStep::Pages, page, false);
+        let over = Rc::new(std::cell::Cell::new(false));
+        let done = Rc::clone(&over);
+        crate::farscroll::after_scroll_settles(&view, move |_| done.set(true));
+        crate::farscroll::after_line_heights_validated(&view, |_| {
+            std::thread::sleep(Duration::from_millis(80));
+        });
+        until(Clock::Frame, "the scroll to be over", || over.get());
+        let adj = view.vadjustment().expect("a scroller");
+        let from = if end < 0 {
+            0.0
+        } else {
+            adj.upper() - adj.page_size()
+        };
+        let due = from + f64::from(page) * adj.page_increment();
+        let now = adj.value();
+        assert!(
+            (now - due).abs() < 2.0,
+            "zoom {zoom:?}, end {end}: at {now}, due {due}"
+        );
+        settle_panes(&st);
+    }
+}
+
 /// Before the scroll of the key before it has arrived: the page key counts from where that
 /// one leads, at once or part of the way there.
 #[gtktest::test]
