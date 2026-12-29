@@ -765,7 +765,8 @@ fn discarding_the_recovery_of_an_untitled_document_discards_its_text() {
         assert_eq!(swaps_left(dir.path(), "untitled").len(), 1, "precondition");
 
         let notice = tab.chrome().recovery_toast.clone();
-        std::iter::successors(notice.first_child(), |w| w.next_sibling())
+        let buttons = crate::window::toast::answers_of(&notice);
+        std::iter::successors(buttons.first_child(), |w| w.next_sibling())
             .filter_map(|w| w.downcast::<gtk::Button>().ok())
             .find(|b| b.label().as_deref() == Some("Discard recovery"))
             .expect("the notice offers to discard")
@@ -873,7 +874,7 @@ enum FileAtLaunch {
 
 /// The button of a toast captioned `label`.
 fn button_labelled(toast: &gtk::Box, label: &str) -> gtk::Button {
-    let mut child = toast.first_child();
+    let mut child = crate::window::toast::answers_of(toast).first_child();
     while let Some(widget) = child {
         child = widget.next_sibling();
         if let Some(button) = widget.downcast_ref::<gtk::Button>() {

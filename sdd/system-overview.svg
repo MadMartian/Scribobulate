@@ -225,10 +225,10 @@
 
   <!-- ── network egress ─────────────────────────────────────────────────── -->
   <rect class="note" x="26" y="900" width="948" height="65" rx="4" stroke-width="1"/>
-  <text class="t" x="36" y="917" font-size="10.5" font-weight="bold">Network — imagefetch.rs · the process's ONLY outbound connection, and only with "Show Unsafe Images" on</text>
+  <text class="t" x="36" y="917" font-size="10.5" font-weight="bold">Network — fetch.rs · the process's ONLY outbound connection, and only with the reader's say-so</text>
   <text class="lbl" x="36" y="932" font-size="9.5">An in-process HTTPS GET (system trust store, system proxy), <tspan font-style="italic">not</tspan> a URI handed to GIO: GIO resolves http/https only where a backend claims the scheme — a</text>
-  <text class="lbl" x="36" y="945" font-size="9.5">daemon on Linux, an in-DLL VFS on Windows, nothing on macOS. Bounded by connect/global timeouts and a byte cap; blocks the main thread for the fetch.</text>
-  <text class="lbl" x="36" y="958" font-size="9.5">Gated by <tspan class="mono">imagecache</tspan> — a URL→texture store with a byte budget and a short negative TTL, so a re-render does no network work for a URL already answered.</text>
+  <text class="lbl" x="36" y="945" font-size="9.5">daemon on Linux, an in-DLL VFS on Windows, nothing on macOS. Bounded by timeouts and a byte cap, and always off the main thread. Carries an import, the signed</text>
+  <text class="lbl" x="36" y="958" font-size="9.5">update manifest, its installer and, with "Show Unsafe Images" on, remote images one at a time, through <tspan class="mono">imagecache</tspan> — a byte-budgeted store that asks for a URL once.</text>
 
   <!-- ── image decode + animation ───────────────────────────────────────── -->
   <rect class="note" x="26" y="981" width="948" height="65" rx="4" stroke-width="1"/>

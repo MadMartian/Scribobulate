@@ -50,7 +50,7 @@ pub(crate) struct Span {
 }
 
 impl Span {
-    fn plain(open: &str, close: &'static str) -> Span {
+    pub(crate) fn plain(open: &str, close: &'static str) -> Span {
         Span {
             open: open.to_string(),
             close,
@@ -59,7 +59,7 @@ impl Span {
 
     /// A `<span …>` with the given attribute text (which must begin with a space, or
     /// be empty).
-    fn attrs(attrs: &str) -> Span {
+    pub(crate) fn attrs(attrs: &str) -> Span {
         Span {
             open: format!("<span{attrs}>"),
             close: "</span>",
@@ -449,7 +449,14 @@ fn named_face(ctx: &gtk::pango::Context, family: &str) -> Option<gtk::pango::Fon
 /// own — the preview's renderer, which builds buffer text and cell markup, not widgets.
 pub(crate) fn widget_font_context() -> gtk::pango::Context {
     use pangocairo::prelude::FontMapExt;
-    pangocairo::FontMap::default().create_context()
+    #[cfg(test)]
+    crate::testfonts::hold();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the seam tests reach the font map by"
+    )]
+    let map = pangocairo::FontMap::default();
+    map.create_context()
 }
 
 /// `text` escaped as Pango markup, with each cluster [`mark_cover`] answers for wrapped in
@@ -735,8 +742,8 @@ mod tests {
 pub(crate) fn host_has_a_face_for(c: char) -> bool {
     use gtk::pango;
     use gtk::pango::prelude::{FontExt, FontFamilyExt, FontMapExt};
-    let map = pangocairo::FontMap::default();
-    let ctx = map.create_context();
+    let ctx = crate::testfonts::context();
+    let map = ctx.font_map().expect("a context made from a font map");
     let language = pango::Language::default();
     map.list_families().iter().any(|family| {
         let mut desc = pango::FontDescription::new();

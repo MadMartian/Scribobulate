@@ -27,6 +27,7 @@
 //! accepted and rewritten. Once the chooser is open, naming the file is the reader's
 //! responsibility (TDD 25.11).
 
+use super::exporttoast::Started;
 use super::{dialog_dir_for, remember_dialog_dir};
 use crate::export::{self, default_export_name, ExportTarget};
 use crate::winstate::{self, state, TabState};
@@ -137,16 +138,22 @@ fn choose_destination(window: &ApplicationWindow, st: Rc<TabState>, target: Expo
 
 /// Render and write, then report. The subject `st` was resolved before the chooser
 /// opened and is carried here rather than re-asked.
-fn run_export(window: &ApplicationWindow, st: Rc<TabState>, target: ExportTarget, path: PathBuf) {
+pub(super) fn run_export(
+    window: &ApplicationWindow,
+    st: Rc<TabState>,
+    target: ExportTarget,
+    path: PathBuf,
+) {
     log::info!(
         "tab {}: exporting to {} at {}",
         st.id,
         target.target(),
         path.display()
     );
+    let export = Started::new(st.chrome());
     match target {
-        ExportTarget::Html => export_html(window, st, path),
-        ExportTarget::Pdf => start_pdf_export(window, st, path),
+        ExportTarget::Html => export_html(window, st, path, export),
+        ExportTarget::Pdf => start_pdf_export(window, st, path, export),
     }
 }
 
@@ -160,13 +167,13 @@ fn run_export(window: &ApplicationWindow, st: Rc<TabState>, target: ExportTarget
 ///
 /// `HIGH_IDLE`, so a long document still being laid out does not hold it back, and a
 /// wake-up, because a source added inside that native callback does not end the wait.
-fn start_pdf_export(window: &ApplicationWindow, st: Rc<TabState>, path: PathBuf) {
+fn start_pdf_export(window: &ApplicationWindow, st: Rc<TabState>, path: PathBuf, export: Started) {
     let win_weak = window.downgrade();
-    let mut job = Some((st, path));
+    let mut job = Some((st, path, export));
     gtk::glib::idle_add_local_full(gtk::glib::Priority::HIGH_IDLE, move || {
-        if let Some((st, path)) = job.take() {
+        if let Some((st, path, export)) = job.take() {
             match win_weak.upgrade() {
-                Some(window) => super::export_pdf::export_pdf(&window, st, path),
+                Some(window) => super::export_pdf::export_pdf(&window, st, path, export),
                 None => log::warn!("export to {}: its window is gone", path.display()),
             }
         }
@@ -175,7 +182,7 @@ fn start_pdf_export(window: &ApplicationWindow, st: Rc<TabState>, path: PathBuf)
     gtk::glib::MainContext::default().wakeup();
 }
 
-fn export_html(window: &ApplicationWindow, st: Rc<TabState>, path: PathBuf) {
+fn export_html(window: &ApplicationWindow, st: Rc<TabState>, path: PathBuf, started: Started) {
     // Resolved on the main thread, where GTK is: the palette's link-3 fallback probes
     // the desktop through a style context. Everything downstream of this is pure.
     let theme = crate::theme::active();
@@ -189,7 +196,7 @@ fn export_html(window: &ApplicationWindow, st: Rc<TabState>, path: PathBuf) {
     ) else {
         let refusal = export::too_deep_to_export();
         log::error!("export to {} refused: {refusal}", path.display());
-        report(&st.chrome(), Some(window), &path, Err(refusal));
+        report(&started, Some(window), &path, Err(refusal));
         return;
     };
     let html = export::html::render(&doc, &palette, &theme);
@@ -198,12 +205,11 @@ fn export_html(window: &ApplicationWindow, st: Rc<TabState>, path: PathBuf) {
     let win_weak = window.downgrade();
     // Armed, not shown: nothing appears unless the write outlives the busy delay, so
     // a fast export never blinks (Status-notice CAM row 6).
-    let busy = winstate::BusyNotice::arm(&st.chrome(), "Exporting…");
-    // The notice's stack is captured HERE, at the push, never re-resolved when the
+    let busy = winstate::BusyNotice::arm(started.chrome(), "Exporting…");
+    // The notice's stack was captured when the export STARTED, never re-resolved when the
     // write lands — the tab can be closed or moved to another window while the write
     // is out, and a retraction that re-derives its own destination is the general
     // shape of the bug (Status-notice CAM columns B and C).
-    let chrome = st.chrome();
     gtk::glib::MainContext::default().spawn_local(async move {
         // The same off-main-thread atomic write every document write uses: a
         // co-located temp renamed into place, so an interruption leaves no partial
@@ -221,31 +227,26 @@ fn export_html(window: &ApplicationWindow, st: Rc<TabState>, path: PathBuf) {
         // watching (TDD 25.14). Against the captured chrome, so it lands in the
         // window the export was started from even if the tab has since moved or the
         // window that owns it now is a different one.
-        report(&chrome, win_weak.upgrade().as_ref(), &path, result);
+        report(&started, win_weak.upgrade().as_ref(), &path, result);
     });
 }
 
-/// Raise the outcome notice for a finished export.
+/// Raise the outcome notice for a finished export: an offer to open the file it wrote, or
+/// why there is none.
 pub(super) fn report(
-    chrome: &Rc<crate::winstate::WindowChrome>,
+    export: &Started,
     window: Option<&ApplicationWindow>,
     path: &Path,
     result: std::io::Result<()>,
 ) {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string());
     match result {
-        Ok(()) => {
-            super::toast::show_export_toast(chrome, &format!("Exported {name}"));
-        }
+        Ok(()) => super::exporttoast::offer_exported_file(export, path),
         Err(e) => {
             // Named, not generic: on Windows the ordinary failure is a destination the
             // reader still has open in a viewer, whose remedy is theirs to apply, and
             // "write failed" describes neither the cause nor it (TDD 25.24).
             let message = describe_export_error(&e);
-            super::toast::show_export_toast(chrome, &format!("Export failed — {message}"));
+            super::toast::show_export_toast(export.chrome(), &format!("Export failed — {message}"));
             if let Some(window) = window {
                 log::warn!("export error surfaced to the reader: {message}");
                 let _ = window;
@@ -276,12 +277,12 @@ pub(crate) fn describe_export_error(e: &std::io::Error) -> String {
 
 /// What the export tests share: a window to export from, and the wait for its outcome.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
-mod testkit {
+pub(super) mod testkit {
     use crate::winstate::{state, TabState};
     use gtk::prelude::*;
     use std::rc::Rc;
 
-    pub(super) fn pump(what: &str, done: &mut dyn FnMut() -> bool) {
+    pub(in crate::window) fn pump(what: &str, done: &mut dyn FnMut() -> bool) {
         crate::testpump::until_for(
             crate::testpump::Clock::Idle,
             std::time::Duration::from_secs(20),
@@ -291,7 +292,7 @@ mod testkit {
     }
 
     /// A mapped window showing `source`, in an application of its own named for `id`.
-    pub(super) fn exporting_window(
+    pub(in crate::window) fn exporting_window(
         id: &str,
         source: &str,
     ) -> (gtk::ApplicationWindow, Rc<TabState>) {

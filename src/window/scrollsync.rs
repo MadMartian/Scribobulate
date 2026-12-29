@@ -3,6 +3,7 @@
 use super::*;
 use crate::preview::scrib_render_data;
 use crate::readingpos::{self, DocPosition};
+use crate::window::splitplace;
 use crate::winstate::EditorTop;
 /// The `(editor_sw, preview_sw)` scrollers of the split `SplitView`, when in
 /// split mode. Both are distinct persistent widgets on the SplitView (the editor
@@ -150,63 +151,34 @@ fn follower_range_established(upper: f64, page_size: f64) -> bool {
 }
 
 /// Where the driver pane says the follower belongs: the follower's scroller and view, and
-/// the character of its buffer that goes at the top edge. `None` outside split mode or
-/// before the preview has rendered.
+/// the place in it that goes at the top edge. `None` outside split mode or before the
+/// preview has rendered.
 fn follower_target(
     window: &ApplicationWindow,
     st: &TabState,
-) -> Option<(gtk::ScrolledWindow, gtk::TextView, i32)> {
+) -> Option<(gtk::ScrolledWindow, gtk::TextView, splitplace::Place)> {
     let (editor_sw, preview_sw) = split_scrollers(window)?;
     let preview_view = preview_sw
         .child()
         .and_downcast::<crate::codeview::CodePreviewView>()?;
     let rd = scrib_render_data(&preview_view)?;
-
-    // Resolve the follower scroller + view + the buffer offset in it that
-    // corresponds to the driver's top-of-viewport document position. The char<->byte
-    // conversions read the render's OWN source snapshot (`rd.md_owned`) rather than
-    // cloning the live editor text every frame — and it is the snapshot the map was
-    // built from, so the two stay mutually consistent even while a debounced
-    // re-render lags the editor by a keystroke or two (hardening).
-    let target = {
-        let rd = rd.borrow();
-        // The render maps are in CLEANED coordinates (CriticMarkup extracted), while
-        // the EDITOR buffer holds the ORIGINAL source. Translate each position
-        // across the shift table (cleaned↔original mapping): editor char↔byte uses
-        // `original_owned`; the map side is cleaned bytes. Both translations are
-        // identity when `shifts == [(0,0)]`, so an un-annotated document behaves
-        // exactly as before — the annotated case is the only one that shifts.
-        let original = &rd.original_owned;
-        match st.scroll.driver.get() {
-            // Editor drives: editor top char -> ORIGINAL byte -> CLEANED byte ->
-            // preview buffer char (inverse map, binary-searched). The editor's top is
-            // a LINE start, and a heading's own waypoint sits after its `#`s, so the
-            // lookup takes the first waypoint past the line's first byte
-            // (`line_to_preview_char`).
-            ScrollDriver::Editor => {
-                let pos = readingpos::from_editor_char(original, view_top_offset(&st.editor));
-                let buf_char = readingpos::line_to_preview_char(
-                    &rd.waypoint_map_inv,
-                    &rd.shifts,
-                    original,
-                    pos,
-                );
-                (preview_sw.clone(), preview_view.clone().upcast(), buf_char)
-            }
-            // Preview drives: preview top buffer char -> CLEANED byte (forward map)
-            // -> ORIGINAL byte -> editor char (the editor buffer IS the original).
-            ScrollDriver::Preview => {
-                let pos = readingpos::from_preview_char(
-                    &rd.waypoint_map,
-                    &rd.shifts,
-                    view_top_offset(&preview_view),
-                );
-                let ed_char = readingpos::to_editor_char(original, pos);
-                (editor_sw.clone(), st.editor.clone().upcast(), ed_char)
-            }
+    let editor: gtk::TextView = st.editor.clone().upcast();
+    let preview: gtk::TextView = preview_view.upcast();
+    // The conversions read the render's OWN source snapshot (`rd.original_owned`) rather
+    // than cloning the live editor text every frame, and it is the snapshot the map was
+    // built from, so the two stay mutually consistent even while a debounced re-render
+    // lags the editor by a keystroke or two.
+    let rd = rd.borrow();
+    Some(match st.scroll.driver.get() {
+        ScrollDriver::Editor => {
+            let place = splitplace::in_preview(&rd, &editor, &preview);
+            (preview_sw.clone(), preview, place)
         }
-    };
-    Some(target)
+        ScrollDriver::Preview => {
+            let place = splitplace::in_editor(&rd, &preview);
+            (editor_sw.clone(), editor, place)
+        }
+    })
 }
 
 /// Re-project the driver pane onto the follower, LINE-ACCURATELY via the render's
@@ -225,7 +197,7 @@ fn project_scroll(window: &ApplicationWindow) {
         return;
     }
     let driver = st.scroll.driver.get();
-    let Some((dst_sw, dst_view, dst_offset)) = follower_target(window, &st) else {
+    let Some((dst_sw, dst_view, place)) = follower_target(window, &st) else {
         return;
     };
 
@@ -237,8 +209,11 @@ fn project_scroll(window: &ApplicationWindow) {
     if !follower_range_established(dst_adj.upper(), dst_adj.page_size()) {
         return;
     }
+    let dst_offset = place.offset;
     let iter = dst_view.buffer().iter_at_offset(dst_offset);
-    // Y of the target line via `line_yrange`, NOT `iter_location` (GTK4Rs/AP-89).
+    // Y of the target line via `line_yrange`, NOT `iter_location` (GTK4Rs/AP-89); only a
+    // place further into a wrapped line than its first row needs the latter, below, and
+    // `splitplace::row_y` says why that is safe.
     // This tick fires in the frame-clock UPDATE phase, BEFORE this frame's
     // layout/allocate, and often right after a `re_render` rebuilt the follower's
     // content. `iter_location` builds+caches a line DISPLAY, inserting it into the
@@ -270,13 +245,14 @@ fn project_scroll(window: &ApplicationWindow) {
     if height == 0 && st.scroll.awaits_measuring.get() {
         return;
     }
-    let line_flush =
-        crate::saferizer::viewport::ViewportTopIter::value_for_top_y(&dst_view, y).clamp(0.0, max);
+    let row_y = splitplace::row_y(&dst_view, &iter, y) + place.below;
+    let line_flush = crate::saferizer::viewport::ViewportTopIter::value_for_top_y(&dst_view, row_y)
+        .clamp(0.0, max);
     // The page's top margin goes with its first line, which put flush would hide it: a page
     // showing some of that margin stays, and any other goes to the very top (TDD 7.15d).
-    let target = match iter.line() {
-        0 if dst_adj.value() <= line_flush => dst_adj.value(),
-        0 => 0.0,
+    let target = match (iter.line(), row_y == y) {
+        (0, true) if dst_adj.value() <= line_flush => dst_adj.value(),
+        (0, true) => 0.0,
         _ => line_flush,
     };
 
@@ -421,6 +397,11 @@ fn note_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver, scrolls: bool) {
     let Some(st) = tab_of_pane(pane) else {
         return;
     };
+    // In Preview the outline follows the page, so scrolling it is the reader moving. In
+    // Split it follows the caret, and a scroll moves no caret (TDD 12.12).
+    if scrolls && st.view_mode.get() == ViewMode::Preview {
+        st.release_outline_hold();
+    }
     if early {
         if scrolls {
             st.scroll.scrolled_early.set(true);
@@ -696,12 +677,13 @@ pub(super) fn rerender_split_preview_driven_by_editor(window: &ApplicationWindow
 pub(super) fn rerender_split_preview_after_edit(window: &ApplicationWindow, md: &str) {
     rerender_split_preview_driven_by_editor(window, md);
     let Some(st) = state(window) else { return };
-    let Some((_, view, offset)) = follower_target(window, &st) else {
+    let Some((_, view, splitplace::Place { offset, below })) = follower_target(window, &st) else {
         return;
     };
     if let Some(preview) = view.downcast_ref::<crate::codeview::CodePreviewView>() {
-        let line = view.buffer().iter_at_offset(offset).line();
-        crate::preview::note_followed_place(preview, line);
+        let at = view.buffer().iter_at_offset(offset);
+        let at = crate::preview::lineanchor::LineAnchor::at(&at);
+        crate::preview::note_followed_place(preview, at, below);
     }
     let tab = st.id;
     // A reader who has taken the preview since leads the sync.
@@ -712,7 +694,7 @@ pub(super) fn rerender_split_preview_after_edit(window: &ApplicationWindow, md: 
             let st = state(&window)?;
             (st.id == tab && st.scroll.driver.get() == ScrollDriver::Editor)
                 .then(|| follower_target(&window, &st))?
-                .map(|(_, _, offset)| (window, offset))
+                .map(|(_, _, place)| (window, place.offset))
         }
     };
     let offset = target.clone();

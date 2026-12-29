@@ -1406,33 +1406,24 @@ fn nested_list(depth: usize) -> String {
 /// render: a document nested thirty deep held the main loop for minutes at 300 items,
 /// where depth 20 took a fraction of a second.
 ///
-/// Judged by growth, not by a wall-clock bound: a chain eight levels deep and one three
-/// times deeper are each built and copied whole, and three times the depth must cost well
-/// under the nine times a quadratic walk would — never the thousands an exponential one
-/// does. The pre-fix code needed ~2^24 node visits for the deep chain.
+/// Judged by work counted, not time: a chain eight levels deep and one three times deeper
+/// are each built and copied whole, and the deeper may ask at most `GROWTH` times as many
+/// ends of nodes. The pre-fix code needed ~2^24 for the deep chain.
 #[test]
 fn building_the_source_map_of_deeply_nested_lists_grows_with_depth_not_exponentially() {
-    let time = |depth: usize| {
+    const GROWTH: usize = 16;
+    let copy = |depth: usize, ceiling: usize| {
         let source = nested_list(depth);
-        // The best of several runs: noise only ever adds time.
-        (0..5)
-            .map(|_| {
-                let started = std::time::Instant::now();
-                let (t, md, _slice) = render(&source);
-                let copied = resolve(&t, &md, 0, t.char_count);
-                let elapsed = started.elapsed();
-                assert_eq!(copied, md, "whole-buffer copy reproduces the source");
-                elapsed
-            })
-            .min()
-            .expect("five runs")
+        htmlmark::work::within(ceiling, || {
+            let (t, md, _slice) = render(&source);
+            let copied = resolve(&t, &md, 0, t.char_count);
+            assert_eq!(copied, md, "whole-buffer copy reproduces the source");
+        })
+        .1
     };
-    let shallow = time(8);
-    let deep = time(24);
-    assert!(
-        deep < shallow * 40 + std::time::Duration::from_millis(50),
-        "{shallow:?} at depth 8, {deep:?} at depth 24 — grows faster than the depth"
-    );
+    let shallow = copy(8, usize::MAX);
+    assert!(shallow > 0, "the walk is counted");
+    copy(24, shallow * GROWTH);
 }
 
 // ── Focus Here (TDD 9.41): select_span / buffer_span ──

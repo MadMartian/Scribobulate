@@ -186,8 +186,7 @@ fn pdf_of(t: &Theme) -> String {
 }
 
 fn pdf_of_md(md: &str, t: &Theme) -> String {
-    use gtk::pango::prelude::FontMapExt;
-    let ctx = pangocairo::FontMap::default().create_context();
+    let ctx = crate::testfonts::context();
     // Through `Paged`, the same entry point `window::export_pdf` uses — so this sweep
     // cannot pass against a stage sequence production does not perform
     // (F-PAGINATE-001).

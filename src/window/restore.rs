@@ -35,6 +35,7 @@
 use super::*;
 use crate::docio::LoadedDoc;
 use crate::session::TabSession;
+use std::cell::Cell;
 
 /// Replay a tab's persisted view mode + split ORIENTATION onto whichever tab is
 /// currently ACTIVE in `window`, through the real `win.view-mode` GAction — the
@@ -233,6 +234,32 @@ fn restore_window(
     window
 }
 
+thread_local! {
+    static RESTORING: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Held for as long as a [`restore_session`] runs, and let go however it ends.
+pub(crate) struct Restoring(());
+
+impl Restoring {
+    pub(crate) fn new() -> Self {
+        RESTORING.set(RESTORING.get() + 1);
+        Self(())
+    }
+}
+
+impl Drop for Restoring {
+    fn drop(&mut self) {
+        RESTORING.set(RESTORING.get().saturating_sub(1));
+    }
+}
+
+/// Whether the saved session is being restored, so that its windows may still be missing
+/// although another launch has opened one.
+pub(crate) fn is_restoring_session() -> bool {
+    RESTORING.get() > 0
+}
+
 /// App-startup entry point: rebuild every window from the last saved session.
 /// Returns `false` (having created no windows) when there is no saved session
 /// yet, so the caller falls back to today's single blank welcome window.
@@ -250,6 +277,7 @@ fn restore_window(
 /// uninterrupted synchronous pass, so nothing the user does — or another `open`
 /// invocation does — can interleave with a half-restored session.
 pub(crate) async fn restore_session(app: &Application) -> bool {
+    let _restoring = Restoring::new();
     let mut session = crate::session::load();
     if session.windows.is_empty() {
         log::info!("session restore: no saved session, starting with a blank window");
@@ -288,7 +316,8 @@ pub(crate) async fn restore_session(app: &Application) -> bool {
         crate::session::prune_open_tabs(session.windows.into_iter().zip(docs).collect(), |p| {
             crate::app::find_open_tab_for_path(app, p).is_some()
         });
-    for (ws, window_docs) in &windows {
+    // They were saved front first, and the last one built is the one in front.
+    for (ws, window_docs) in windows.iter().rev() {
         restore_window(app, ws, window_docs);
     }
     log::info!("session restore: windows built, warming deferred tabs");

@@ -113,6 +113,7 @@ pub(crate) enum DetailsTag {
 
 /// Widen `range` to hold `run` as well.
 fn extend(range: &mut Option<std::ops::Range<usize>>, run: &std::ops::Range<usize>) {
+    htmlmark::work::charge(1);
     *range = Some(match range.take() {
         Some(held) => held.start.min(run.start)..held.end.max(run.end),
         None => run.clone(),
@@ -433,6 +434,7 @@ pub(crate) fn scan_document(md: &str, show: Show) -> Vec<DisclosureSpan> {
                 // frames enclosing it, so text before the first `<details>` extends
                 // nothing.
                 for tag in scan_disclosure_tags(&html) {
+                    htmlmark::work::charge(1);
                     match tag {
                         DetailsTag::Text { at, ref text } => {
                             let run = lines.of(&(at..at + text.len()));
@@ -767,14 +769,13 @@ mod tests {
                 Some("d")
             ]
         );
-        let start = std::time::Instant::now();
+        // Counted, not timed: text given to every open disclosure is looked at once each.
+        const PER_BYTE: usize = 4;
         let many = "<details>x".repeat(60_000);
-        assert_eq!(
-            super::scan_document(&many, super::Show::AsDisclosure).len(),
-            60_000
-        );
-        let took = start.elapsed();
-        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
+        let (spans, _) = htmlmark::work::within(PER_BYTE * many.len(), || {
+            super::scan_document(&many, super::Show::AsDisclosure)
+        });
+        assert_eq!(spans.len(), 60_000);
     }
 
     #[test]

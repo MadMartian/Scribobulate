@@ -60,10 +60,17 @@ fn every_control_leaves_the_selection(
 ) {
     let caret = buf.cursor_position();
     let check = |what: &str| {
+        // A span for the two that must not move; nothing announces that nothing happened.
         crate::testpump::drain_for(Clock::Frame, std::time::Duration::from_millis(60));
         assert_eq!(selection(buf), want, "{what}");
         assert_eq!(buf.cursor_position(), caret, "{what}: the caret");
-        assert_eq!(in_selection_available(win), want.is_some(), "{what}");
+        // Waited for: beside the editor, the preview's selection reaches the control
+        // only in the active window, and activation arrives when the display says so.
+        until(
+            Clock::Frame,
+            &format!("{what}: the in-selection control to follow the selection"),
+            || in_selection_available(win) == want.is_some(),
+        );
     };
     check("to begin with");
     act(win, "find");
@@ -123,6 +130,10 @@ fn the_first_find_on_a_one_line_selection_keeps_it() {
         });
         buf.select_range(&buf.iter_at_offset(4), &buf.iter_at_offset(9));
         act(&win, "find");
+        // The span below starts once the field is there to claim the selection.
+        until(Clock::Frame, "the find field to be on screen", || {
+            state(&win).is_some_and(|st| st.chrome().find_entry.is_mapped())
+        });
         crate::testpump::drain_for(Clock::Frame, std::time::Duration::from_millis(300));
         let st = state(&win).expect("a tab");
         assert_eq!(st.chrome().find_entry.text(), "alpha", "{mode}: the term");

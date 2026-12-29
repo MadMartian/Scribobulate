@@ -11,18 +11,27 @@
 //! (ScrAP-163). So an un-escaped string here is not a cosmetic defect; it is a blank
 //! page.
 
+use super::pdf::{BASE_PT, PANGO_WEIGHT_NORMAL};
 use super::{ExportDoc, ImageSource, Inline};
+use crate::pangospan::Span;
 use crate::theme::Theme;
 use std::fmt::Write as _;
 
-/// The colours an inline run takes from the surface it sits on, which only the caller
-/// knows.
+/// How much smaller a comment is than the page's own text: a step of Pango's size scale, its
+/// `small`. In points it is the same one wherever the comment stands, where `small` is one
+/// step from whatever the text around it is set in.
+const NOTE_SCALE: f64 = 1.0 / 1.2;
+
+/// What an inline run takes from the surface it sits on, which only the caller knows.
 #[derive(Clone, Copy, Default)]
-pub(super) struct RunInks {
+pub(super) struct RunInks<'a> {
     /// The inline-code chip's fill (`palette::CodeChips`).
     pub(super) chip: Option<gtk::gdk::RGBA>,
     /// A link's ink where the theme's own cannot be read (`palette::LinkInks`).
     pub(super) link: Option<gtk::gdk::RGBA>,
+    /// The page's own face, where the run is in a block that is set in another: what a
+    /// comment in it is set in.
+    pub(super) page_face: Option<&'a str>,
 }
 
 /// Pango markup for an inline run, every string escaped.
@@ -35,224 +44,287 @@ pub(super) fn inline_markup(
     theme: &Theme,
     surface: RunInks,
 ) -> String {
-    let mut out = String::new();
-    emit_markup(inlines, doc, theme, surface, &mut out);
-    out
+    markup_within(None, inlines, doc, theme, surface)
 }
 
-fn emit_markup(
+/// [`inline_markup`] in a span `of` its own, if there is one.
+fn markup_within(
+    of: Option<Span>,
     inlines: &[Inline],
     doc: &ExportDoc,
     theme: &Theme,
     surface: RunInks,
-    out: &mut String,
-) {
-    for inline in inlines {
-        match inline {
-            Inline::Text { text, .. } => out.push_str(&escape_pango(text)),
-            Inline::Code { text: c, .. } => {
-                // The chip, from the ONE builder the preview's table cell also reads.
-                // `surface` is the caller's, because the fill is a function of the SURFACE
-                // this run sits on — a banded heading, a quote panel, a header cell —
-                // and only the caller knows which (`palette::CodeChips`; ScrAP-356).
-                let span = crate::pangospan::code(surface.chip);
-                out.push_str(&span.open);
-                out.push_str(&escape_pango(c));
-                out.push_str(span.close);
-            }
-            Inline::Emphasis(v) => tag(out, "i", "", v, doc, theme, surface),
-            // Themed: `bold_weight` / `supsub_scale` + rise — the SAME `Typography`
-            // methods the table cell uses (`renderer::bold_open` etc.), called
-            // directly here because this sink resolves against an EXPLICIT `Theme`
-            // (System-light for the PDF, TDD 25.9), never `crate::theme::active()`
-            // (TDD 18.18 / plan constraint 1 — now a three-way parity, not two).
-            Inline::Strong(v) => span(out, &crate::pangospan::bold(theme), v, doc, theme, surface),
-            // Themed: the strike colour — the same key the body tag and the table cell
-            // read (TDD 18.23). Unset ⇒ the bare `<s>` this sink always emitted, which
-            // is why the pair comes from one call (ScrAP-163).
-            Inline::Strikethrough(v) => span(
-                out,
-                &crate::pangospan::strike(theme),
-                v,
-                doc,
-                theme,
-                surface,
-            ),
-            Inline::Superscript(v) => span(
-                out,
-                &crate::pangospan::superscript(theme),
-                v,
-                doc,
-                theme,
-                surface,
-            ),
-            Inline::Subscript(v) => span(
-                out,
-                &crate::pangospan::subscript(theme),
-                v,
-                doc,
-                theme,
-                surface,
-            ),
-            // The SAME span the preview's table cell emits, from the one builder — it
-            // was a second copy, byte-identical except for `mark_fg`, and that single
-            // difference is the whole mechanism behind `mark_fg` never reaching the
-            // page (POLICY "One theme key, every application path").
-            Inline::Highlight(v) => {
-                span(out, &crate::pangospan::mark(theme), v, doc, theme, surface)
-            }
-            Inline::Claim {
-                idx,
-                style,
-                tail,
-                inner: v,
-            } => {
-                // The claim highlight, or a suggested edit's colours on paper — the ONE
-                // builder the preview's table cell also reads.
-                let inks = crate::palette::SuggestionInks::for_paper(theme);
-                // No chip inside a claim: Pango paints a nested span's background over
-                // its parent's, so an opaque chip would hide the claim's wash on the
-                // code it holds. Without one the code shows the claim's highlight, as
-                // the preview draws it (TDD 25.13).
-                span(
-                    out,
-                    &crate::pangospan::claim(*style, theme, inks),
-                    v,
-                    doc,
-                    theme,
-                    RunInks {
-                        chip: None,
-                        ..surface
-                    },
-                );
-                // The comment as a margin note beside its claim — the in-file review
-                // loop is the product thesis, and an export that drops the review is
-                // the wrong document (TDD 25.13).
-                //
-                // **Once per claim, on the TAIL fragment.** A claim spanning inline
-                // markup is several fragments and this emitted the note in each of
-                // them, so `{==a **bold** word==}` printed its comment three times
-                // (F-AP-B-204).
-                if !*tail {
-                    continue;
+) -> String {
+    let mut run = Run {
+        doc,
+        theme,
+        page_face: surface.page_face,
+        out: String::new(),
+        around: Vec::new(),
+    };
+    match of {
+        Some(span) => run.within(span, inlines, surface),
+        None => run.emit(inlines, surface),
+    }
+    run.out
+}
+
+/// A comment as its margin note, in the one look it has wherever in the page it stands
+/// (TDD 25.36): its size, weight and face are stated, for a heading, a header cell or a
+/// section's label would lend it theirs. `None` for a bare highlight, which has no comment (TDD 17.67).
+///
+/// `page_face` is [`RunInks::page_face`].
+pub(super) fn comment_markup(
+    idx: usize,
+    doc: &ExportDoc,
+    theme: &Theme,
+    page_face: Option<&str>,
+) -> Option<String> {
+    let comment = &doc.annotations.get(idx)?.comment;
+    if comment.is_empty() {
+        return None;
+    }
+    // TDD 18.19: the chip's colour keys, applied to the note's background/ink. A sprite has
+    // no expression here (Pango markup carries no inline image), which is a scope limit
+    // stated once here rather than silently absent.
+    let mut attrs = format!(
+        " size=\"{}\" weight=\"{PANGO_WEIGHT_NORMAL}\" style=\"italic\"",
+        (BASE_PT * NOTE_SCALE * f64::from(gtk::pango::SCALE)) as i32,
+    );
+    if let Some(face) = page_face {
+        let _ = write!(attrs, " font_family=\"{}\"", escape_pango(face));
+    }
+    if let Some(bg) = theme.annotation_chip_bg {
+        let _ = write!(attrs, " background=\"{}\"", crate::palette::to_hex_rgba(bg));
+    }
+    if let Some(fg) = theme.annotation_chip_fg {
+        let _ = write!(attrs, " foreground=\"{}\"", crate::palette::to_hex_rgba(fg));
+    }
+    Some(format!("<span{attrs}>[{}]</span>", escape_pango(comment)))
+}
+
+/// One inline run being written.
+struct Run<'a> {
+    doc: &'a ExportDoc,
+    theme: &'a Theme,
+    page_face: Option<&'a str>,
+    out: String,
+    /// The spans open around the point reached, outermost first.
+    around: Vec<Span>,
+}
+
+impl Run<'_> {
+    fn emit(&mut self, inlines: &[Inline], surface: RunInks) {
+        for inline in inlines {
+            match inline {
+                Inline::Text { text, .. } => self.out.push_str(&escape_pango(text)),
+                Inline::Code { text: c, .. } => {
+                    // The chip, from the ONE builder the preview's table cell also reads.
+                    // `surface` is the caller's, because the fill is a function of the SURFACE
+                    // this run sits on — a banded heading, a quote panel, a header cell —
+                    // and only the caller knows which (`palette::CodeChips`; ScrAP-356).
+                    let span = crate::pangospan::code(surface.chip);
+                    self.out.push_str(&span.open);
+                    self.out.push_str(&escape_pango(c));
+                    self.out.push_str(span.close);
                 }
-                // A bare highlight has no comment, so no margin note (TDD 17.67).
-                if let Some(ann) = doc
-                    .annotations
-                    .get(*idx)
-                    .filter(|ann| !ann.comment.is_empty())
-                {
-                    // TDD 18.19: the chip's colour keys, applied to the note's
-                    // background/ink. Empty unless the theme sets at least one, so a
-                    // theme that sets neither renders this BYTE-IDENTICAL to before
-                    // the chip could be themed at all — a sprite has no expression
-                    // here (Pango markup carries no inline image), which is a scope
-                    // limit stated once here rather than silently absent.
-                    let mut chip_attrs = String::new();
-                    if let Some(bg) = theme.annotation_chip_bg {
-                        let _ = write!(
-                            chip_attrs,
-                            " background=\"{}\"",
-                            crate::palette::to_hex_rgba(bg)
-                        );
-                    }
-                    if let Some(fg) = theme.annotation_chip_fg {
-                        let _ = write!(
-                            chip_attrs,
-                            " foreground=\"{}\"",
-                            crate::palette::to_hex_rgba(fg)
-                        );
-                    }
-                    let _ = std::fmt::Write::write_fmt(
-                        out,
-                        format_args!(
-                            " <span size=\"small\" style=\"italic\"{chip_attrs}>[{}]</span>",
-                            escape_pango(&ann.comment)
-                        ),
+                Inline::Emphasis(v) => self.within(Span::plain("<i>", "</i>"), v, surface),
+                // Themed: `bold_weight` / `supsub_scale` + rise — the SAME `Typography`
+                // methods the table cell uses (`renderer::bold_open` etc.), called
+                // directly here because this sink resolves against an EXPLICIT `Theme`
+                // (System-light for the PDF, TDD 25.9), never `crate::theme::active()`
+                // (TDD 18.18 / plan constraint 1 — now a three-way parity, not two).
+                Inline::Strong(v) => self.within(crate::pangospan::bold(self.theme), v, surface),
+                // Themed: the strike colour — the same key the body tag and the table cell
+                // read (TDD 18.23). Unset ⇒ the bare `<s>` this sink always emitted, which
+                // is why the pair comes from one call (ScrAP-163).
+                Inline::Strikethrough(v) => {
+                    self.within(crate::pangospan::strike(self.theme), v, surface)
+                }
+                Inline::Superscript(v) => {
+                    self.within(crate::pangospan::superscript(self.theme), v, surface)
+                }
+                Inline::Subscript(v) => {
+                    self.within(crate::pangospan::subscript(self.theme), v, surface)
+                }
+                // The SAME span the preview's table cell emits, from the one builder — it
+                // was a second copy, byte-identical except for `mark_fg`, and that single
+                // difference is the whole mechanism behind `mark_fg` never reaching the
+                // page (POLICY "One theme key, every application path").
+                Inline::Highlight(v) => self.within(crate::pangospan::mark(self.theme), v, surface),
+                Inline::Claim {
+                    idx,
+                    style,
+                    tail,
+                    inner: v,
+                } => {
+                    let opens_the_run = self.is_at_the_start();
+                    // The claim highlight, or a suggested edit's colours on paper — the ONE
+                    // builder the preview's table cell also reads.
+                    let inks = crate::palette::SuggestionInks::for_paper(self.theme);
+                    // No chip inside a claim: Pango paints a nested span's background over
+                    // its parent's, so an opaque chip would hide the claim's wash on the
+                    // code it holds. Without one the code shows the claim's highlight, as
+                    // the preview draws it (TDD 25.13).
+                    self.within(
+                        crate::pangospan::claim(*style, self.theme, inks),
+                        v,
+                        RunInks {
+                            chip: None,
+                            ..surface
+                        },
                     );
+                    // The comment as a margin note beside its claim — the in-file review
+                    // loop is the product thesis, and an export that drops the review is
+                    // the wrong document (TDD 25.13).
+                    //
+                    // **Once per claim, on the TAIL fragment.** A claim spanning inline
+                    // markup is several fragments and this emitted the note in each of
+                    // them, so `{==a **bold** word==}` printed its comment three times
+                    // (F-AP-B-204).
+                    if !*tail {
+                        continue;
+                    }
+                    self.note(*idx, opens_the_run && v.is_empty());
                 }
-            }
-            Inline::Link { href, inner, .. } => {
-                // Underlined in the theme's link colour, and the destination shown
-                // where it differs from the text — a printed page cannot be clicked,
-                // so a bare link label loses the only thing it carried.
-                // The ink, the underline STYLE and its own optional colour, from the
-                // one builder (TDD 18.23).
-                span(
-                    out,
-                    &crate::pangospan::link(theme, surface.link),
-                    inner,
-                    doc,
-                    theme,
-                    surface,
-                );
-                let label = super::plain_text(inner);
-                if !href.is_empty() && *href != label {
-                    out.push_str(&escape_pango(&format!(" ({href})")));
+                Inline::Link { href, inner, .. } => {
+                    // Underlined in the theme's link colour, and the destination shown
+                    // where it differs from the text — a printed page cannot be clicked,
+                    // so a bare link label loses the only thing it carried.
+                    // The ink, the underline STYLE and its own optional colour, from the
+                    // one builder (TDD 18.23).
+                    self.within(
+                        crate::pangospan::link(self.theme, surface.link),
+                        inner,
+                        surface,
+                    );
+                    let label = super::plain_text(inner);
+                    if !href.is_empty() && *href != label {
+                        self.out.push_str(&escape_pango(&format!(" ({href})")));
+                    }
                 }
+                Inline::Image(img) => {
+                    // A PDF cannot reference a URL the way HTML can, so a remote image is
+                    // named rather than silently absent (TDD 25.12).
+                    let note = match &img.source {
+                        ImageSource::Remote(url) => format!("[image: {url}]"),
+                        ImageSource::Missing(reason) => format!("[{reason}]"),
+                        ImageSource::Embedded { .. } if img.alt.is_empty() => "[image]".to_string(),
+                        ImageSource::Embedded { .. } => format!("[image: {}]", img.alt),
+                    };
+                    self.out.push_str("<span style=\"italic\">");
+                    self.out.push_str(&escape_pango(&note));
+                    self.out.push_str("</span>");
+                }
+                Inline::Break => self.out.push('\n'),
+                // A PDF sink carries no in-document fragments, so a named position has
+                // nothing to become.
+                Inline::Anchor(_) => {}
             }
-            Inline::Image(img) => {
-                // A PDF cannot reference a URL the way HTML can, so a remote image is
-                // named rather than silently absent (TDD 25.12).
-                let note = match &img.source {
-                    ImageSource::Remote(url) => format!("[image: {url}]"),
-                    ImageSource::Missing(reason) => format!("[{reason}]"),
-                    ImageSource::Embedded { .. } if img.alt.is_empty() => "[image]".to_string(),
-                    ImageSource::Embedded { .. } => format!("[image: {}]", img.alt),
-                };
-                out.push_str("<span style=\"italic\">");
-                out.push_str(&escape_pango(&note));
-                out.push_str("</span>");
-            }
-            Inline::Break => out.push('\n'),
-            // A PDF sink carries no in-document fragments, so a named position has
-            // nothing to become.
-            Inline::Anchor(_) => {}
+        }
+    }
+
+    /// Whether nothing is written yet but the spans around the point reached.
+    fn is_at_the_start(&self) -> bool {
+        self.out.len()
+            == self
+                .around
+                .iter()
+                .map(|span| span.open.len())
+                .sum::<usize>()
+    }
+
+    /// Emit `v` wrapped in a themed [`Span`].
+    ///
+    /// The pair comes from ONE value, so the open and the close cannot be chosen
+    /// independently — which they could when each arm formatted its own tag name, and a
+    /// mismatched pair renders the whole run EMPTY with no warning (ScrAP-163).
+    fn within(&mut self, span: Span, v: &[Inline], surface: RunInks) {
+        self.out.push_str(&span.open);
+        self.around.push(span);
+        self.emit(v, surface);
+        if let Some(span) = self.around.pop() {
+            self.out.push_str(span.close);
+        }
+    }
+
+    /// Write a comment, outside every span it stands within: it is a note in the margin that
+    /// has no margin, and bold text or a link it is written in is not about it. The colour
+    /// behind a highlight could not be taken off it any other way.
+    fn note(&mut self, idx: usize, opens_the_run: bool) {
+        let Some(note) = comment_markup(idx, self.doc, self.theme, self.page_face) else {
+            return;
+        };
+        for span in self.around.iter().rev() {
+            self.out.push_str(span.close);
+        }
+        // A space between the comment and the text it is beside.
+        if opens_the_run {
+            let _ = write!(self.out, "{note} ");
+        } else {
+            let _ = write!(self.out, " {note}");
+        }
+        for span in &self.around {
+            self.out.push_str(&span.open);
         }
     }
 }
 
-/// The Pango span that carries a theme's heading rule (TDD 18.22), as an
-/// `(open, close)` pair. `("", "")` when the theme draws no rule, so the heading run a
-/// PDF measures and inks is byte-identical to before the key existed (TDD 18.2).
+/// Pango markup for a heading's run, in the level's own ink and with its rule.
+pub(super) fn heading_markup(
+    inlines: &[Inline],
+    doc: &ExportDoc,
+    theme: &Theme,
+    level_index: usize,
+    surface: RunInks,
+) -> String {
+    let rule = heading_rule(theme, level_index);
+    let text = markup_within(rule, inlines, doc, theme, surface);
+    match heading_ink(theme, level_index) {
+        Some(ink) => format!("{}{text}{}", ink.open, ink.close),
+        None => text,
+    }
+}
+
+/// **A heading's own INK.** This sink carried four of the five heading
+/// decorations — scale, weight, band, rule — and not the colour, so a Synthwave
+/// export printed banded, ruled, correctly-scaled headings in body black. It is
+/// also what makes SCHEMA's `blockquote_fg` row true here: a heading inside a quote
+/// keeps its own colour only if it carries a foreground span, and without one it
+/// took the quote's cairo pen while a LINK in the same quote kept its colour.
+///
+/// Per level and already folded (`Theme::resolve`), so an unstated level carries
+/// the bare `heading_color` and this indexes rather than re-deriving.
+fn heading_ink(theme: &Theme, level_index: usize) -> Option<Span> {
+    let ink = crate::palette::to_hex_rgba(theme.heading_colors[level_index]?);
+    Some(Span::attrs(&format!(" foreground=\"{ink}\"")))
+}
+
+/// The Pango span that carries a theme's heading rule (TDD 18.22). `None` when the theme
+/// draws no rule, so the heading run a PDF measures and inks is byte-identical to before the
+/// key existed (TDD 18.2).
 ///
 /// Wrapping is the whole mechanism: the rule is a text decoration over the heading's
 /// glyph run, so it is spelled as attributes on a span around that run and never as a
-/// separate drawn line. `overline`/`overline_color` reached Pango markup in 1.46; this
-/// project's GTK 4.6 floor requires 1.50, so the attribute is always understood — which
-/// matters more than it looks, because an attribute Pango does not recognise fails the
-/// whole `pango_parse_markup` and renders the run EMPTY, silently (ScrAP-163).
-pub(super) fn heading_span(theme: &Theme, level_index: usize) -> (String, &'static str) {
+/// separate drawn line. `overline` reached Pango markup in 1.46; this project's GTK 4.6
+/// floor requires 1.50, so the attribute is always understood — which matters more than it
+/// looks, because an attribute Pango does not recognise fails the whole
+/// `pango_parse_markup` and renders the run EMPTY, silently (ScrAP-163).
+///
+/// **Never `overline="none"`**, which parses and then aborts the process as the text is laid
+/// out (MEASURED, Pango 1.50.6). So the rule cannot be taken off a part of the heading by a
+/// span inside this one, and a comment in the heading is written outside it.
+fn heading_rule(theme: &Theme, level_index: usize) -> Option<Span> {
     let rule = &theme.heading_rule;
-    let mut attrs = String::new();
-    // **The heading's own INK.** This sink carried four of the five heading
-    // decorations — scale, weight, band, rule — and not the colour, so a Synthwave
-    // export printed banded, ruled, correctly-scaled headings in body black. It is
-    // also what makes SCHEMA's `blockquote_fg` row true here: a heading inside a quote
-    // keeps its own colour only if it carries a foreground span, and without one it
-    // took the quote's cairo pen while a LINK in the same quote kept its colour.
-    //
-    // Per level and already folded (`Theme::resolve`), so an unstated level carries
-    // the bare `heading_color` and this arm indexes rather than re-deriving.
-    if let Some(c) = theme.heading_colors[level_index] {
-        let _ = write!(attrs, " foreground=\"{}\"", crate::palette::to_hex_rgba(c));
-    }
-    if rule.is_absent_at(level_index) {
-        return finish_heading_span(attrs);
-    }
     let (overline, underline) = (rule.overline[level_index], rule.underline[level_index]);
-    if !overline.is_none() {
-        // Pango's overline vocabulary is none/single, which `LineStyle::overline`
-        // already clamped to; spell what it resolved to, not what the theme typed.
-        let spelled = match overline.overline() {
-            gtk::pango::Overline::Single => "single",
-            _ => "none",
-        };
-        // No `overline_color`: the overline takes the run's own ink on every path,
-        // because the preview cannot colour it (see `theme::HeadingRule`) and an
-        // artefact that coloured it would be showing something the reader's preview
-        // does not (TDD 25.3).
-        let _ = write!(attrs, " overline=\"{spelled}\"");
+    let mut attrs = String::new();
+    // Pango's overline vocabulary is none/single, which `LineStyle::overline` clamps to:
+    // what it resolved to, not what the theme typed. No `overline_color`: the overline
+    // takes the run's own ink on every path, because the preview cannot colour it (see
+    // `theme::HeadingRule`) and an artefact that coloured it would be showing something
+    // the reader's preview does not (TDD 25.3).
+    if overline.overline() == gtk::pango::Overline::Single {
+        attrs.push_str(" overline=\"single\"");
     }
     if !underline.is_none() {
         let _ = write!(attrs, " underline=\"{}\"", underline.pango_markup());
@@ -264,12 +336,9 @@ pub(super) fn heading_span(theme: &Theme, level_index: usize) -> (String, &'stat
             );
         }
     }
-    finish_heading_span(attrs)
+    (!attrs.is_empty()).then(|| Span::attrs(&attrs))
 }
 
-/// Close [`heading_span`]'s two exits onto one shape: no attributes means no span at
-/// all, so a theme that states nothing about a heading emits the byte-identical markup
-/// this sink always did (TDD 18.2).
 /// The Pango span carrying a theme's `disclosure_fg` (TDD 18.51), as an
 /// `(open, close)` pair. `("", "")` where the theme states none, so the summary label
 /// a PDF measures and inks is byte-identical to before the key existed (TDD 18.2).
@@ -288,52 +357,11 @@ pub(super) fn disclosure_span(theme: &Theme) -> (String, &'static str) {
     if let Some(c) = theme.disclosure_fg {
         let _ = write!(attrs, " foreground=\"{}\"", crate::palette::to_hex_rgba(c));
     }
-    finish_heading_span(attrs)
-}
-
-fn finish_heading_span(attrs: String) -> (String, &'static str) {
     if attrs.is_empty() {
         (String::new(), "")
     } else {
         (format!("<span{attrs}>"), "</span>")
     }
-}
-
-fn tag(
-    out: &mut String,
-    name: &str,
-    attrs: &str,
-    v: &[Inline],
-    doc: &ExportDoc,
-    theme: &Theme,
-    surface: RunInks,
-) {
-    out.push('<');
-    out.push_str(name);
-    out.push_str(attrs);
-    out.push('>');
-    emit_markup(v, doc, theme, surface, out);
-    out.push_str("</");
-    out.push_str(name);
-    out.push('>');
-}
-
-/// Emit `v` wrapped in a themed [`crate::pangospan::Span`].
-///
-/// The pair comes from ONE value, so the open and the close cannot be chosen
-/// independently — which they could when each arm formatted its own tag name, and a
-/// mismatched pair renders the whole run EMPTY with no warning (ScrAP-163).
-fn span(
-    out: &mut String,
-    s: &crate::pangospan::Span,
-    v: &[Inline],
-    doc: &ExportDoc,
-    theme: &Theme,
-    surface: RunInks,
-) {
-    out.push_str(&s.open);
-    emit_markup(v, doc, theme, surface, out);
-    out.push_str(s.close);
 }
 
 /// Escape for Pango markup.
@@ -419,7 +447,15 @@ mod markup_tests {
         let Some(Block::Paragraph(inlines)) = d.blocks.first() else {
             panic!("expected one paragraph: {:?}", d.blocks);
         };
-        inline_markup(inlines, &d, &theme, RunInks { chip, link: None })
+        inline_markup(
+            inlines,
+            &d,
+            &theme,
+            RunInks {
+                chip,
+                ..RunInks::default()
+            },
+        )
     }
 
     /// TDD 25.13: inline code inside a claim is drawn inside the claim's highlight,
@@ -500,13 +536,12 @@ mod markup_tests {
     fn the_heading_rule_reaches_export_markup_and_the_markup_parses() {
         let mut theme = crate::theme::Themes::builtin().resolve("system");
         // Absent by default: a theme with no rule wraps nothing at all.
-        let (open, close) = super::heading_span(&theme, 0);
-        assert!(open.is_empty() && close.is_empty());
+        assert_eq!(super::heading_rule(&theme, 0), None);
 
         theme.heading_rule.overline[0] = crate::theme::LineStyle::Single;
         theme.heading_rule.underline[0] = crate::theme::LineStyle::Wavy;
         theme.heading_rule.underline_color[0] = Some(gtk::gdk::RGBA::new(0.0, 0.0, 1.0, 1.0));
-        let (open, close) = super::heading_span(&theme, 0);
+        let super::Span { open, close } = super::heading_rule(&theme, 0).expect("a rule");
         assert!(open.contains("overline=\"single\""), "{open}");
         // …and NEVER an `overline_color`: see `theme::HeadingRule`.
         assert!(!open.contains("overline_color"), "{open}");
@@ -515,6 +550,35 @@ mod markup_tests {
         assert!(open.contains("underline_color=\"#0000ff\""), "{open}");
         gtk::pango::parse_markup(&format!("{open}Heading{close}"), '\0')
             .expect("the heading-rule span must parse as Pango markup");
+    }
+
+    /// TDD 25.36: a comment is written outside every span around it, so that none of them
+    /// shows on it: a rule, a highlight's fill, a link's colour, a strike.
+    #[test]
+    fn a_comment_is_outside_every_span_it_stands_within() {
+        let mut theme = crate::theme::Themes::builtin().resolve("system");
+        theme.heading_rule.overline[0] = crate::theme::LineStyle::Single;
+        theme.heading_rule.underline[0] = crate::theme::LineStyle::Double;
+        for md in [
+            "# a {>>n<<} b\n",
+            "# {>>n<<}b\n",
+            "# **{==a==}{>>n<<}** b\n",
+            "# ~~a {>>n<<}~~ ==b==\n",
+            "# ==a {>>n<<}==\n",
+            "# a^b {>>n<<}^ c\n",
+            "# ***a* {>>n<<} [b](https://e.example)**\n",
+            "# [a *b {>>n<<}*](https://e.example)\n",
+        ] {
+            let d = doc::build(md, &RenderOptions::default());
+            let Some(Block::Heading { inlines, .. }) = d.blocks.first() else {
+                panic!("expected a heading: {:?}", d.blocks);
+            };
+            let out = super::heading_markup(inlines, &d, &theme, 0, RunInks::default());
+            let before = out.split_once("[n]").expect(&out).0;
+            let open = before.matches('<').count() - 2 * before.matches("</").count();
+            assert_eq!(open, 1, "only the comment's own span: {out}");
+            gtk::pango::parse_markup(&out, '\0').expect(&out);
+        }
     }
 
     /// Every spelling in the vocabulary parses, not just the one a shipped theme uses —
@@ -530,9 +594,13 @@ mod markup_tests {
                 theme.heading_rule.underline[0] = under;
                 theme.heading_rule.underline_color[0] =
                     Some(gtk::gdk::RGBA::new(0.4, 0.5, 0.6, 1.0));
-                let (open, close) = super::heading_span(&theme, 0);
-                gtk::pango::parse_markup(&format!("{open}H{close}"), '\0')
-                    .unwrap_or_else(|e| panic!("{over:?}/{under:?} → {open:?} failed: {e}"));
+                let d = doc::build("# H\n", &RenderOptions::default());
+                let Some(Block::Heading { inlines, .. }) = d.blocks.first() else {
+                    panic!("expected a heading: {:?}", d.blocks);
+                };
+                let out = super::heading_markup(inlines, &d, &theme, 0, RunInks::default());
+                gtk::pango::parse_markup(&out, '\0')
+                    .unwrap_or_else(|e| panic!("{over:?}/{under:?} → {out:?} failed: {e}"));
             }
         }
     }

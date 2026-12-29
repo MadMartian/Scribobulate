@@ -48,7 +48,8 @@ pub(super) fn screen<'a>(bytes: &'a [u8], origin: &str) -> Option<Screened<'a>> 
         Err(reason) => {
             log::warn!(
                 "image {origin} not loaded: refused before decoding because {reason} — \
-                 SVG XInclude is blocked while librsvg carries CVE-2026-96889"
+                 SVG XInclude is blocked while librsvg carries CVE-2026-96889",
+                origin = crate::quoted::logged(origin)
             );
             refusals::record(origin, bytes);
             None

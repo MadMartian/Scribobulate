@@ -65,6 +65,8 @@
 //!   ordered marker parsers).
 //! * [`indent`] — list-item indent / dedent (`list_indent`), shared by the two
 //!   format commands and the editor's Tab / Shift+Tab.
+//! * [`renumber`] — keeping a numbered list in sequence when an item joins or leaves
+//!   it (`renumbered`), for Enter, every deletion, both indent commands and every paste.
 //! * [`codeblock`] — fenced-code-block wrap/unwrap plus the Enter-convenience
 //!   `code_fence_close` (and `is_in_code_block`, which the clipboard asks).
 //! * [`hr`] — thematic-break insertion.
@@ -86,6 +88,7 @@ mod inline;
 mod insert;
 mod list;
 mod quote;
+mod renumber;
 mod text;
 
 pub(crate) use codeblock::{code_fence_close, is_in_code_block};
@@ -93,6 +96,12 @@ pub(crate) use continuation::{line_continuation, LineContinuation};
 pub(crate) use indent::{list_indent, IndentDir, ListIndent};
 pub(crate) use insert::{
     image_markup, link_markup, link_target_at, parse_image, parse_link, table_markup,
+};
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) use renumber::tests::wild::odd_text;
+pub(crate) use renumber::{
+    all_moved, end_of_block_over, has_numbered_item, is_blank, is_whole_lines, lost_marker,
+    may_hold_blocks, moved, outside_lists, renumbered, Change, Renumbered, Splice, TakenApart,
 };
 
 /// A formatting command.  `Heading` carries its tier (1..=6, validated by the

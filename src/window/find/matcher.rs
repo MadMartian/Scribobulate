@@ -28,6 +28,7 @@
 //! came to have a byte offset and a char offset in adjacent variables.
 
 use super::options::FindOptions;
+use crate::saferizer::regex_match;
 
 /// How a regular expression is bounded to whole words. **The non-capturing group is the
 /// whole point**: `\b` around a bare alternation binds each anchor to one branch, so
@@ -99,7 +100,65 @@ pub(crate) fn configure_engine_query(
 ) {
     use sourceview::prelude::SearchSettingsExt;
     let pattern = editor_pattern(query, opts);
-    settings.set_search_text((!pattern.is_empty()).then_some(pattern.as_str()));
+    // A refused query is never run: the readout says why (`refusal`).
+    let run = !pattern.is_empty() && refusal(query, opts).is_none();
+    settings.set_search_text(run.then_some(pattern.as_str()));
+}
+
+/// What a reader is told of a query that would hang or mislead the search.
+const ONE_BYTE_REFUSED: &str = "\\C, which matches a single byte, is not supported";
+
+/// Why `query` is refused although it compiles, or `None`. A regular expression holding `\C`
+/// matches part of a character, which no position in a document is, and GtkSourceView's search
+/// of some such patterns never returns.
+pub(crate) fn refusal(query: &str, opts: FindOptions) -> Option<&'static str> {
+    (opts.regex && matches_one_byte(query)).then_some(ONE_BYTE_REFUSED)
+}
+
+/// Whether the regular expression `pattern` holds the escape `\C`: not an escaped backslash
+/// with a `C` after it, and not those characters quoted between `\Q` and `\E` or written in a
+/// comment.
+///
+/// Which of these a `\C` is, the library says: in its place goes text that will not compile
+/// where it is read as part of the pattern, outside a class (the first) or inside one (the
+/// second), and is as harmless as what it replaced everywhere else.
+fn matches_one_byte(pattern: &str) -> bool {
+    let bytes = pattern.as_bytes();
+    // The backslashes in an unbroken run that ends in front of byte `at`.
+    let run = |at: usize| {
+        bytes[..at]
+            .iter()
+            .rev()
+            .take_while(|&&b| b == b'\\')
+            .count()
+    };
+    let escapes: Vec<usize> = (pattern.match_indices("\\C"))
+        .map(|(at, _)| at)
+        .filter(|&at| {
+            let mut slashes = run(at + 1);
+            let before = at + 1 - slashes;
+            // `\c` takes the first of them as its letter.
+            if bytes[..before].ends_with(b"c") && run(before - 1) % 2 == 1 {
+                slashes -= 1;
+            }
+            slashes % 2 == 1
+        })
+        .collect();
+    !escapes.is_empty()
+        && [r"\g{0}", "z-a"].iter().any(|probe| {
+            let mut probed = pattern.to_string();
+            for &at in escapes.iter().rev() {
+                probed.replace_range(at..at + 2, probe);
+            }
+            !matches!(
+                glib::Regex::new(
+                    &probed,
+                    glib::RegexCompileFlags::MULTILINE,
+                    glib::RegexMatchFlags::empty(),
+                ),
+                Ok(Some(_))
+            )
+        })
 }
 
 /// A compiled query, ready to be run against any number of texts.
@@ -155,6 +214,11 @@ impl Matcher {
                 needle: query.chars().map(|c| fold(c, fold_case)).collect(),
                 case_sensitive: opts.case_sensitive,
                 whole_word: opts.whole_word,
+            });
+        }
+        if let Some(refused) = refusal(query, opts) {
+            return Err(PatternError {
+                message: refused.to_string(),
             });
         }
         let pattern = editor_pattern(query, opts);
@@ -311,7 +375,8 @@ fn regex_ranges(re: &glib::Regex, hay: &str) -> Vec<Range> {
     // `match_` borrows the haystack as a NUL-terminated GLib string; it must outlive
     // the `MatchInfo`.
     let subject = glib::GString::from(hay.to_owned());
-    let info = match re.match_(subject.as_gstr(), glib::RegexMatchFlags::empty()) {
+    let found = regex_match::match_full(re, subject.as_gstr(), glib::RegexMatchFlags::empty());
+    let info = match found {
         Ok(info) => info,
         Err(e) => {
             // A compiled pattern can still fail at match time (GRegex's backtracking
@@ -564,5 +629,33 @@ mod tests {
     fn count_counts_every_case_insensitive_occurrence() {
         let m = Matcher::compile("note", opts(false, false, false)).expect("literal");
         assert_eq!(m.count("note NOTE notebook"), 3);
+    }
+
+    /// TDD 11.28: which `\C` is the one-byte escape.
+    #[test]
+    fn the_one_byte_escape_is_told_from_what_only_looks_like_it() {
+        for pattern in [
+            r"\C",
+            r"a\\\C",
+            r"[\C]",
+            r"[(?#]\C",
+            r"[\Q]\E(?#]\C",
+            "(?x) #(?#\n\\C",
+            r"\c\\C",
+            r"\Q\E\C",
+        ] {
+            assert!(super::matches_one_byte(pattern), "{pattern:?}");
+        }
+        for pattern in [
+            r"C",
+            r"\\C",
+            r"[\\C]",
+            r"\c\C",
+            r"\Q\C\E",
+            r"(?#\C)a",
+            r"(?#\C)\\C",
+        ] {
+            assert!(!super::matches_one_byte(pattern), "{pattern:?}");
+        }
     }
 }

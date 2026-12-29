@@ -106,6 +106,8 @@ const MENU_MNEMONICS: &[(&str, &str)] = &[
     // Help
     ("Keyboard Shortcuts", "_Keyboard Shortcuts"),
     ("Markdown Reference", "_Markdown Reference"), ("About", "_About"),
+    ("Check for Updates", "Check for _Updates"),
+    ("Check for Updates Automatically", "_Check for Updates Automatically"),
 ];
 
 /// The mnemonic-marked form of `label` for the menubar, or `label` unchanged when

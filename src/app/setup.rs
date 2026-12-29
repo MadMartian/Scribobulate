@@ -104,6 +104,7 @@ pub(crate) fn setup_app(app: &Application) {
     app.connect_startup(on_startup);
     app.connect_activate(on_activate);
     app.connect_open(super::openbatch::on_open);
+    crate::window::wire_system_close(app);
     // Ends the main loop's wait after each of the two above. macOS delivers a file to open
     // from inside that wait, and without this the file appears only at the next input
     // event. After both handlers, so what they start is there to be run.
@@ -208,6 +209,9 @@ fn on_startup(app: &Application) {
     // and the policy the paintables subscribe to — no picture exists yet that reads it).
     add_play_animations_action(app);
     super::spellmenu::add_actions(app);
+    super::update::add_actions(app);
+    super::updatefailed::add_action(app);
+    once_windows_exist(app, super::update::begin);
     install_keymap(app);
     register_accelerators(app);
 
@@ -354,18 +358,27 @@ fn install_keymap(app: &Application) {
     show_keymap_notice_once_windows_exist(app, notice);
 }
 
-/// Show `notice` in the window in front ([`front_window`]) as soon as the launch has
-/// built its windows. The windows are built after startup, so this waits for the first
-/// document window and then for idle.
+fn show_keymap_notice_once_windows_exist(app: &Application, notice: String) {
+    once_windows_exist(app, move |app| {
+        if let Some(window) = front_window(app) {
+            crate::window::show_keymap_notice(&window, &notice);
+        }
+    });
+}
+
+/// Run `then` as soon as the launch has built its windows, for something to say in the one
+/// in front ([`front_window`]). The windows are built after startup, so this waits for the
+/// first document window and then for idle. Every route a cold process starts by builds one.
 ///
 /// Not on that first window: a session restore builds ALL its windows in one
 /// synchronous pass, so by idle the first one built sits at the bottom of the stack and
 /// the last one is in front. Telling the first one put the notice behind the reader
 /// (measured on Linux with a window manager, and seen on macOS with eight windows).
-fn show_keymap_notice_once_windows_exist(app: &Application, notice: String) {
+fn once_windows_exist(app: &Application, then: impl FnOnce(&Application) + 'static) {
     let handler: std::rc::Rc<std::cell::Cell<Option<glib::SignalHandlerId>>> =
         std::rc::Rc::default();
     let slot = std::rc::Rc::clone(&handler);
+    let then = std::cell::Cell::new(Some(then));
     let id = app.connect_window_added(move |app, window| {
         // A DOCUMENT window: anything else added first keeps the wait going.
         if !window.is::<ApplicationWindow>() {
@@ -374,13 +387,13 @@ fn show_keymap_notice_once_windows_exist(app: &Application, notice: String) {
         if let Some(id) = slot.take() {
             app.disconnect(id);
         }
-        let notice = notice.clone();
+        let Some(then) = then.take() else { return };
         let app = app.downgrade();
         // After the launch's construction finishes, so every window and its status bar
         // exists.
         glib::idle_add_local_once(move || {
-            if let Some(window) = app.upgrade().as_ref().and_then(front_window) {
-                crate::window::show_keymap_notice(&window, &notice);
+            if let Some(app) = app.upgrade() {
+                then(&app);
             }
         });
     });
@@ -429,7 +442,9 @@ pub(super) fn bare_launch(
             let app = app.clone();
             gtk::glib::MainContext::default().spawn_local(async move {
                 let _hold = hold;
-                if !crate::window::restore_session(&app).await {
+                if crate::window::restore_session(&app).await {
+                    super::startfront::settle(&app);
+                } else {
                     new_window(&app, "Scribobulate", WELCOME, None);
                 }
                 if let Some(window) = front_window(&app) {
@@ -465,9 +480,11 @@ pub(super) fn bare_launch(
     // quits before the session it is restoring ever appears.
     let hold = app.hold();
     let app = app.clone();
+    super::startfront::forget();
     gtk::glib::MainContext::default().spawn_local(async move {
         let _hold = hold;
         let blank = if crate::window::restore_session(&app).await {
+            super::startfront::settle(&app);
             None
         } else {
             let window = new_window(&app, "Scribobulate", WELCOME, None);

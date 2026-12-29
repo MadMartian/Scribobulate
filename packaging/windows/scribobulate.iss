@@ -40,6 +40,10 @@
 #endif
 #define AppPublisher   "Extollit"
 #define AppExeName     "scribobulate.exe"
+; Our programs in {app}\bin that can stand in Setup's way, each name followed by a `|`: the
+; ones a user closes, and the ones that end by themselves soon after.
+#define ClosedByUser   AppExeName + "|"
+#define EndAlone       "gdbus.exe|"
 ; The version floor for the runtime check, READ OFF THE FILE WE EMBED rather
 ; than written here. A hardcoded floor is the same defect stage.ps1 records
 ; against hardcoding `Microsoft.VC143.CRT`: CI builds on a different Visual
@@ -92,6 +96,10 @@ TimeStampsInUTC=yes
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; Setup never closes a running copy. Asked to close by Windows, the app ends at once and
+; what was typed in the last few seconds is lost, with no recovery copy. PrepareToInstall
+; stops instead, before anything is changed.
+CloseApplications=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile={#SourcePath}\..\..\LICENSE
@@ -109,8 +117,13 @@ Name: "assocmd"; Description: "Make Scribobulate the default app for &Markdown (
     GroupDescription: "File associations:"; Flags: unchecked
 
 [Files]
-Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\bin\{#AppExeName}"; \
+    Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourcePath}\scribobulate.ico"; DestDir: "{app}"; Flags: ignoreversion
+; The program itself LAST: it knows its own version, and once it is the new one it finds
+; nothing newer to install. Were it replaced among the others, a Setup cut off after it
+; would leave old files that no update repairs.
+Source: "{#StageDir}\bin\{#AppExeName}"; DestDir: "{app}\bin"; Flags: ignoreversion
 ; EMBEDDED, not downloaded, so the installer stays turn-key offline -- the same
 ; property staging the runtime app-local used to provide. It costs ~24 MB in the
 ; setup.exe.
@@ -134,9 +147,11 @@ Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\bin\{#AppExeName}"; Tasks: desktopicon
 
 [Registry]
+; HKA is HKCU for an installation of one user's own and HKLM for one for all users.
+; Versions before 1.4.0 wrote HKCU for both; see RemoveOldAssociations below.
 ; --- ProgID: always registered, so the app is offered in "Open with" without
 ;     ever silently becoming the default handler. ---
-Root: HKCU; Subkey: "Software\Classes\Scribobulate.Document"; \
+Root: HKA; Subkey: "Software\Classes\Scribobulate.Document"; \
     ValueType: string; ValueName: ""; ValueData: "Markdown Document"; Flags: uninsdeletekey
 ; The name shown for the APP in "Open with" and Settings ▸ Default apps. The
 ; shell resolves it as FriendlyAppName → the exe's VERSIONINFO FileDescription
@@ -145,41 +160,41 @@ Root: HKCU; Subkey: "Software\Classes\Scribobulate.Document"; \
 ; installer can correct without a rebuild. Verified applied on an upgrade install
 ; via /LOG. It is no help against the MuiCache trap, though — see the README
 ; beside this file before trusting any observation about the displayed name.
-Root: HKCU; Subkey: "Software\Classes\Scribobulate.Document"; \
+Root: HKA; Subkey: "Software\Classes\Scribobulate.Document"; \
     ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#AppName}"
 ; The DOCUMENT icon (what a .md file looks like once associated), which is a
 ; different thing from the app icon the exe carries — hence the loose .ico.
-Root: HKCU; Subkey: "Software\Classes\Scribobulate.Document\DefaultIcon"; \
+Root: HKA; Subkey: "Software\Classes\Scribobulate.Document\DefaultIcon"; \
     ValueType: string; ValueName: ""; ValueData: "{app}\scribobulate.ico"
-Root: HKCU; Subkey: "Software\Classes\Scribobulate.Document\shell\open\command"; \
+Root: HKA; Subkey: "Software\Classes\Scribobulate.Document\shell\open\command"; \
     ValueType: string; ValueName: ""; ValueData: """{app}\bin\{#AppExeName}"" ""%1"""
 
 ; Advertise as a candidate for .md/.markdown without displacing the incumbent.
-Root: HKCU; Subkey: "Software\Classes\.md\OpenWithProgids"; \
+Root: HKA; Subkey: "Software\Classes\.md\OpenWithProgids"; \
     ValueType: string; ValueName: "Scribobulate.Document"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\Classes\.markdown\OpenWithProgids"; \
+Root: HKA; Subkey: "Software\Classes\.markdown\OpenWithProgids"; \
     ValueType: string; ValueName: "Scribobulate.Document"; ValueData: ""; Flags: uninsdeletevalue
 
 ; --- Default handler: ONLY when the user opted in. ---
-Root: HKCU; Subkey: "Software\Classes\.md"; ValueType: string; ValueName: ""; \
+Root: HKA; Subkey: "Software\Classes\.md"; ValueType: string; ValueName: ""; \
     ValueData: "Scribobulate.Document"; Tasks: assocmd; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\Classes\.markdown"; ValueType: string; ValueName: ""; \
+Root: HKA; Subkey: "Software\Classes\.markdown"; ValueType: string; ValueName: ""; \
     ValueData: "Scribobulate.Document"; Tasks: assocmd; Flags: uninsdeletevalue
 
 ; Registered Applications — puts Scribobulate in Settings ▸ Default apps.
 ; The parent key is created implicitly by its Capabilities child, so it needs its own
 ; row to be removed on uninstall; `ifempty` leaves it if anything else was put there.
-Root: HKCU; Subkey: "Software\Scribobulate"; Flags: uninsdeletekeyifempty
-Root: HKCU; Subkey: "Software\Scribobulate\Capabilities"; \
+Root: HKA; Subkey: "Software\Scribobulate"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Scribobulate\Capabilities"; \
     ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Scribobulate\Capabilities"; \
+Root: HKA; Subkey: "Software\Scribobulate\Capabilities"; \
     ValueType: string; ValueName: "ApplicationDescription"; \
     ValueData: "Native Markdown viewer and editor that renders on the CPU"
-Root: HKCU; Subkey: "Software\Scribobulate\Capabilities\FileAssociations"; \
+Root: HKA; Subkey: "Software\Scribobulate\Capabilities\FileAssociations"; \
     ValueType: string; ValueName: ".md"; ValueData: "Scribobulate.Document"
-Root: HKCU; Subkey: "Software\Scribobulate\Capabilities\FileAssociations"; \
+Root: HKA; Subkey: "Software\Scribobulate\Capabilities\FileAssociations"; \
     ValueType: string; ValueName: ".markdown"; ValueData: "Scribobulate.Document"
-Root: HKCU; Subkey: "Software\RegisteredApplications"; \
+Root: HKA; Subkey: "Software\RegisteredApplications"; \
     ValueType: string; ValueName: "{#AppName}"; ValueData: "Software\Scribobulate\Capabilities"; \
     Flags: uninsdeletevalue
 
@@ -212,7 +227,129 @@ Filename: "{app}\bin\{#AppExeName}"; Description: "Launch {#AppName}"; \
 ;  worse than declining to install it, and it is the outcome a happy-path test
 ;  never shows you.
 ; ---------------------------------------------------------------------------
+; The update mode ("Update and Restart"): off unless /SCRIBUPDATE is given. Before the
+; [Code] below, which calls UpdFail and UpdPrepare.
+#include "update.iss"
+
 [Code]
+procedure RemoveOldExtension(const Extension: String);
+var
+  Key, Found: String;
+begin
+  Key := 'Software\Classes\' + Extension;
+  RegDeleteValue(HKEY_CURRENT_USER, Key + '\OpenWithProgids', 'Scribobulate.Document');
+  if RegQueryStringValue(HKEY_CURRENT_USER, Key, '', Found) and
+     (Found = 'Scribobulate.Document') then
+    RegDeleteValue(HKEY_CURRENT_USER, Key, '');
+end;
+
+{ An installation for all users wrote its file associations to HKCU before 1.4.0. What it
+  left there would win over HKLM for that user, so it goes, but only if it opens documents
+  with this installation: a copy the same user installed for themselves keeps its own. }
+<event('CurStepChanged')>
+procedure RemoveOldAssociations(CurStep: TSetupStep);
+var
+  Found: String;
+begin
+  if (CurStep <> ssPostInstall) or not IsAdminInstallMode then exit;
+  if not RegQueryStringValue(HKEY_CURRENT_USER,
+       'Software\Classes\Scribobulate.Document\shell\open\command', '', Found) or
+     (CompareText(Found, ExpandConstant('"{app}\bin\{#AppExeName}" "%1"')) <> 0) then exit;
+  Log('Removing the file associations an older version made for this user alone');
+  RemoveOldExtension('.md');
+  RemoveOldExtension('.markdown');
+  RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\Classes\Scribobulate.Document');
+  RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\Scribobulate\Capabilities');
+  RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, 'Software\Scribobulate');
+  RegDeleteValue(HKEY_CURRENT_USER, 'Software\RegisteredApplications', '{#AppName}');
+end;
+
+{ Is one of Names, each followed by a `|`, in use in our own folder? A program of the same
+  name that runs from elsewhere is not looked at. }
+function AnyInUse(Names: String): Boolean;
+var
+  Stop: Integer;
+begin
+  Result := False;
+  while (Names <> '') and not Result do begin
+    Stop := Pos('|', Names);
+    Result := UpdInUse(ExpandConstant('{app}\bin\') + Copy(Names, 1, Stop - 1));
+    Delete(Names, 1, Stop);
+  end;
+end;
+
+const
+  { For an app that has closed its windows and is still ending, or a virus scanner. }
+  APP_SETTLE_MS = 3000;
+
+{ GLib starts the session bus, gdbus.exe, from our own folder, and it ends by itself about
+  three seconds after the last program using it. Until then its files can be neither
+  deleted nor replaced. While the app is open the bus stays, so there is nothing to wait
+  for. }
+procedure WaitForPrograms;
+var
+  ForApp, ForBus: Integer;
+begin
+  ForApp := 0;
+  while AnyInUse('{#ClosedByUser}') and (ForApp < APP_SETTLE_MS) do begin
+    Sleep(200);
+    ForApp := ForApp + 200;
+  end;
+  ForBus := 0;
+  while AnyInUse('{#EndAlone}') and not AnyInUse('{#ClosedByUser}') and
+        (ForBus < UPD_SETTLE_MS) do begin
+    Sleep(200);
+    ForBus := ForBus + 200;
+  end;
+  Log('Waited ' + IntToStr(ForApp) + ' ms for the app and ' + IntToStr(ForBus) +
+      ' ms for the session bus to end');
+end;
+
+{ What of ours is still running, or an empty text. }
+function StillOpen: String;
+begin
+  WaitForPrograms;
+  Result := '';
+  if AnyInUse('{#ClosedByUser}') then begin
+    Result := 'Scribobulate is open';
+    if IsAdminInstallMode then Result := Result + ', in this or another user''s session';
+    Result := Result + '. Save your work and close it.';
+  end else if AnyInUse('{#EndAlone}') then
+    Result := 'Files of Scribobulate are still in use.';
+end;
+
+{ Go on once nothing of ours is open. A user is asked to close the app, as often as it
+  takes; a silent run is not asked. The result says why we cannot go on, or is empty. }
+function AskToClose(const Silent: Boolean): String;
+begin
+  repeat
+    Result := StillOpen;
+    if (Result = '') or Silent then break;
+  until MsgBox(Result + #13#10 + #13#10 + 'Then choose Retry to go on.',
+               mbInformation, MB_RETRYCANCEL) <> IDRETRY;
+  if Result <> '' then Log('Not going on: ' + Result);
+end;
+
+function PrepareFolder: String;
+begin
+  Result := AskToClose(WizardSilent);
+  if Result <> '' then Result := Result + ' Nothing has been installed.';
+end;
+
+{ Before anything is removed. }
+function InitializeUninstall: Boolean;
+begin
+  Result := AskToClose(UninstallSilent) = '';
+end;
+
+<event('CurUninstallStepChanged')>
+procedure AskBeforeRemoving(CurUninstallStep: TUninstallStep);
+begin
+  { Asked again: a copy may have been opened while Windows asked `Are you sure`. Here Abort
+    ends the uninstall with nothing removed. }
+  if (CurUninstallStep = usUninstall) and (AskToClose(UninstallSilent) <> '') then Abort;
+end;
+
 var
   RuntimeChecked: Boolean;
   RuntimeMissing: Boolean;
@@ -265,7 +402,8 @@ begin
   Result := RuntimeMissing;
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+{ Install the runtime if this machine needs it. An empty result means go on. }
+function PrepareRuntime(var NeedsRestart: Boolean): String;
 var
   ExitCode: Integer;
 begin
@@ -283,6 +421,7 @@ begin
     { ShellExec itself failed -- the overwhelmingly common cause is the user
       dismissing the UAC prompt (ERROR_CANCELLED, 1223). Nothing has been
       written yet; say what is missing and why, and stop. }
+    UpdFail('approval');
     Result := 'Scribobulate needs a newer Microsoft Visual C++ runtime than' + #13#10 +
               'this computer has. Installing it requires administrator' + #13#10 +
               'approval, and that was not given.' + #13#10 + #13#10 +
@@ -298,9 +437,27 @@ begin
     NeedsRestart := True;
     exit;
   end;
-  if ExitCode <> 0 then
+  if ExitCode <> 0 then begin
+    UpdFail('runtime');
     Result := 'The Microsoft Visual C++ runtime installer failed with code ' +
               IntToStr(ExitCode) + '.' + #13#10 + #13#10 +
               'Nothing has been installed, because Scribobulate cannot start' + #13#10 +
               'without that runtime.';
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  { First of all, so that nothing has been changed. An update has its own way with files in
+    use, and other copies may stay open. }
+  Result := '';
+  if not UpdMode then Result := PrepareFolder;
+  if Result <> '' then exit;
+  Result := PrepareRuntime(NeedsRestart);
+  if Result <> '' then exit;
+  { Asked again: installing the runtime takes a while, and a copy may have been opened. }
+  if UpdMode then Result := UpdPrepare else Result := PrepareFolder;
+  { The runtime may have asked for a restart, and Setup would carry it out although it
+    installs nothing: with a copy open, and in a silent run without a question. }
+  if Result <> '' then NeedsRestart := False;
 end;

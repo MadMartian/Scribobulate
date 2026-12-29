@@ -140,6 +140,12 @@ editor with the resource footprint of a native desktop application.
    being moved or sent, and the review comments travel with it.
 8. Quit and come back later: every window reopens with its own tabs, view
    mode, split arrangement, and zoom level exactly as they were left.
+9. Hear of a new version: Help ▸ Check for Updates asks whether one is out, and
+   Scribobulate asks once, on its second launch, whether it may check by itself each day,
+   and again within the hour if a check fails.
+   It sends nothing until you say yes, and believes only what the project signed.
+   A notice names the version and opens its release page. Where a copy can replace itself,
+   Update and Restart installs it, asks about unsaved documents and reopens the windows.
 
 ## Vocabulary
 

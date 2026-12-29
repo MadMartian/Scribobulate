@@ -71,8 +71,12 @@ pub(super) fn register_editor_actions(window: &ApplicationWindow, heading_btn: &
         window,
         move |_, _| {
             if let Some(st) = state(&w) {
-                // interactive + respect editability; removes the selection.
-                st.editor_buf.delete_selection(true, true);
+                // The Delete key's own signal, so that a list it empties of items is
+                // renumbered alike (`wire_item_deletions`). With nothing selected it would
+                // take a character.
+                if st.editor_buf.has_selection() {
+                    st.editor.emit_delete_from_cursor(gtk::DeleteType::Chars, 1);
+                }
             }
         }
     ));

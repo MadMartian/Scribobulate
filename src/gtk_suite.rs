@@ -86,6 +86,7 @@ mod annotations;
 mod annotations_view;
 mod app;
 mod atomic_io;
+mod certificate;
 mod clipboard;
 mod codeview;
 #[cfg(any(windows, target_os = "macos"))]
@@ -108,6 +109,7 @@ mod sourcemap;
 // always built `--cfg test` under that same feature, so it needs no gate here —
 // but it does need the declaration, or `install_once` below drops out with
 // nothing failing (`cargo xtask lint-references` check 4).
+mod fetch;
 mod grabrelease;
 mod gtk_log_harness;
 mod hiddenmotion;
@@ -116,10 +118,10 @@ mod iconhold;
 mod icons;
 mod imagecache;
 mod imagedecode;
-mod imagefetch;
 mod instance;
 mod keymap;
 mod keynav;
+mod launch;
 mod limits;
 mod lineendings;
 mod links;
@@ -137,6 +139,7 @@ mod pangospan;
 mod platform;
 mod popoverrelease;
 mod preview;
+mod quoted;
 mod readingpos;
 mod renderer;
 mod saferizer;
@@ -163,11 +166,14 @@ mod testmotion;
 // the moment a symlink test in it reaches the shared helper.
 mod sprite;
 mod testlog;
+// Reached by `pangospan::widget_font_context` and by each body below.
+mod testfonts;
 mod testsymlink;
 // Same story as `testsymlink` above: test-only in `lib.rs`, needs the declaration here or
 // the suite build breaks the moment a timing guard in it reaches the shared sampler.
 mod testtiming;
 mod theme;
+mod update;
 mod widgets;
 mod window;
 mod winstate;
@@ -498,6 +504,7 @@ fn run_child(cases: &[&Case], names: &[&str], report: Option<&str>) -> ! {
 fn run_case(case: &Case) -> bool {
     // Animations off for this body, restored after it (`testmotion`'s module docs). The
     // libtest wrapper `#[gtktest::test]` generates takes the same guard.
+    let _fonts = testfonts::scope();
     let motion = testmotion::SuiteMotion::off();
     let outcome = std::panic::catch_unwind(case.run);
     drop(motion);

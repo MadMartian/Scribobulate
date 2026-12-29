@@ -129,15 +129,29 @@ impl MessageStack {
 
     /// Push a transient notice; returns its ctx for a later [`pop`](Self::pop).
     fn push(&mut self, msg: &str) -> StatusCtx {
+        self.insert(self.entries.len(), msg)
+    }
+
+    /// [`push`](Self::push) beneath every notice already up, over the base alone.
+    fn push_beneath(&mut self, msg: &str) -> StatusCtx {
+        let base = self.base_ctx();
+        let over_base = usize::from(self.entries.first().is_some_and(|e| e.ctx == base));
+        self.insert(over_base, msg)
+    }
+
+    fn insert(&mut self, at: usize, msg: &str) -> StatusCtx {
         let ctx = StatusCtx {
             stack: self.id,
             seq: self.next_seq,
         };
         self.next_seq += 1;
-        self.entries.push(StatusEntry {
-            ctx,
-            msg: msg.to_string(),
-        });
+        self.entries.insert(
+            at,
+            StatusEntry {
+                ctx,
+                msg: msg.to_string(),
+            },
+        );
         ctx
     }
 
@@ -231,6 +245,14 @@ impl StatusStack {
     /// Push a transient notice; returns its ctx for a later [`pop`](Self::pop).
     pub(crate) fn push(&mut self, msg: &str) -> StatusCtx {
         let ctx = self.stack.push(msg);
+        self.sync();
+        ctx
+    }
+
+    /// Push a transient notice that shows only while no other does; returns its ctx for a
+    /// later [`pop`](Self::pop).
+    pub(crate) fn push_beneath(&mut self, msg: &str) -> StatusCtx {
+        let ctx = self.stack.push_beneath(msg);
         self.sync();
         ctx
     }
@@ -424,6 +446,25 @@ mod tests {
         let _b = s.push("b");
         s.pop(a);
         assert_eq!(s.top(), "b");
+    }
+
+    #[test]
+    fn a_notice_pushed_beneath_shows_only_once_the_others_have_gone() {
+        for with_base in [true, false] {
+            let mut s = MessageStack::new();
+            if with_base {
+                s.set_base("base");
+            }
+            let (a, b) = (s.push("a"), s.push("b"));
+            let quiet = s.push_beneath("quiet");
+            assert_eq!(s.top(), "b");
+            s.pop(b);
+            assert_eq!(s.top(), "a");
+            s.pop(a);
+            assert_eq!(s.top(), "quiet", "over the base");
+            assert_eq!(s.pop(quiet), PopOutcome::Retracted);
+            assert_eq!(s.top(), if with_base { "base" } else { "" });
+        }
     }
 
     #[test]

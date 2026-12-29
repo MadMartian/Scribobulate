@@ -262,24 +262,29 @@ pub(super) async fn off_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + '
 /// documents stuck on a dead share. Nothing counts these reads: one per tab can be out at
 /// once, so the reserve covers them for that many tabs at a time and no more.
 pub(crate) async fn read_snapshot_head(path: std::path::PathBuf) -> Option<Vec<u8>> {
-    let read = move || {
-        use std::io::Read;
-        let mut head = Vec::new();
-        let file = std::fs::File::open(&path)?;
-        #[cfg(test)]
-        wait_with_head_open(&path);
-        file.take(crate::swapfile::HEADER_PEEK_BYTES as u64)
-            .read_to_end(&mut head)?;
-        std::io::Result::Ok(head)
-    };
+    let read = move || read_snapshot_head_blocking(&path);
     #[expect(
         clippy::disallowed_methods,
         reason = "the snapshot writer's own read, ungated: it uses the headroom docio::budget::RESERVED_FOR_SNAPSHOT keeps from the gates, which caps no count of these reads"
     )]
     match gtk::gio::spawn_blocking(read).await {
-        Ok(head) => head.ok(),
+        Ok(head) => head,
         Err(panic) => std::panic::resume_unwind(panic),
     }
+}
+
+/// [`read_snapshot_head`] on the calling thread, for the one write that may not wait for a
+/// worker (`window::swap::commit_window_swaps`).
+pub(crate) fn read_snapshot_head_blocking(path: &std::path::Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    let file = std::fs::File::open(path).ok()?;
+    #[cfg(test)]
+    wait_with_head_open(path);
+    file.take(crate::swapfile::HEADER_PEEK_BYTES as u64)
+        .read_to_end(&mut head)
+        .ok()?;
+    Some(head)
 }
 
 /// One read of a snapshot's head to stop with its file open: it reports that it has the

@@ -56,8 +56,19 @@ pub(crate) fn line_continuation(line: &str, cursor_col: usize) -> Option<LineCon
 
     // A blockquote prefix (possibly nested), then a list marker on the remainder —
     // so `"> - foo"` continues as `"> - "` and `"> 1. foo"` as `"> 2. "`.
-    let qp = quote_prefix(&after_indent);
-    let after_quote: String = after_indent.chars().skip(qp.chars().count()).collect();
+    // An item nested in a quoted list is indented again behind the prefix; that is part of
+    // what its next item repeats. Without an item there it is the text's own.
+    let mut qp = quote_prefix(&after_indent);
+    let mut after_quote: String = after_indent.chars().skip(qp.chars().count()).collect();
+    let inner = after_quote
+        .chars()
+        .take_while(|&c| c == ' ' || c == '\t')
+        .count();
+    let unindented: String = after_quote.chars().skip(inner).collect();
+    if list_item(&unindented).is_some() {
+        qp.extend(after_quote.chars().take(inner));
+        after_quote = unindented;
+    }
 
     // A task item is a bullet or a number followed by a box (`- [x] `, `1. [ ] `); its
     // continuation starts a FRESH, unchecked box (`- [ ] `), never repeating a `[x]`.
@@ -289,6 +300,24 @@ mod tests {
                 trim: 0,
             })
         );
+        // So does one nested in that list, at its own indentation.
+        assert_eq!(
+            line_continuation(">    1. item", 12),
+            Some(LineContinuation::Continue {
+                marker: ">    2. ".into(),
+                replace: 0,
+                trim: 0,
+            })
+        );
+        // Indented text that is no item keeps only the quote's prefix.
+        assert_eq!(
+            line_continuation(">    text", 9),
+            Some(LineContinuation::Continue {
+                marker: "> ".into(),
+                replace: 0,
+                trim: 0,
+            })
+        );
         // Empty nested item clears the whole line.
         assert_eq!(
             line_continuation("> - ", 4),
@@ -343,6 +372,14 @@ mod tests {
             line_continuation("> - [ ] ", 8),
             Some(LineContinuation::Clear { line_len: 8 })
         );
+    }
+
+    /// TDD 10.31: an escaped marker is text.
+    #[test]
+    fn line_continuation_ignores_an_escaped_marker() {
+        for line in [r"3\. text", r"   3\) text"] {
+            assert_eq!(line_continuation(line, line.chars().count()), None);
+        }
     }
 
     #[test]

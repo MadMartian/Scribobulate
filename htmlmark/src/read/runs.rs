@@ -6,6 +6,7 @@
 //! that say the same thing merge, whatever elements said it.
 
 use crate::model::{ImageRef, Inline};
+use crate::work::charge;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -120,6 +121,7 @@ impl Runs {
     /// one: these sources use it for padding, and an otherwise empty cell holds one.
     /// Control characters are dropped — none is content, and a text buffer refuses NUL.
     pub(super) fn text(&mut self, format: &Format, text: &str) {
+        charge(text.len());
         let mut kept = String::with_capacity(text.len());
         for c in text.chars() {
             if c.is_whitespace() {
@@ -230,6 +232,7 @@ impl Runs {
         self.trim_end();
         let fresh = Self::new(&self.links);
         let pieces = std::mem::replace(self, fresh).pieces;
+        charge(pieces.len());
         let is_break = |p: &Piece| p.content == Content::Break;
         let mut paragraphs: Vec<Vec<Piece>> = vec![Vec::new()];
         let mut breaks = 0;
@@ -336,6 +339,7 @@ impl Level {
 }
 
 fn nest(pieces: &[Piece], level: Level, links: &LinkBudget) -> Vec<Inline> {
+    charge(pieces.len());
     let mut out = Vec::new();
     for group in pieces.chunk_by(|a, b| level.same(&a.format, &b.format)) {
         let inner = match level {

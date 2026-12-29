@@ -5,8 +5,9 @@
 #
 # A full pipeline run costs ~20 minutes locally and ~27 on CI, and two of the cheapest
 # ways to waste one are a formatting slip and a clippy warning — both caught here in
-# about a minute. This hook runs those two steps and nothing else; the full pipeline
-# stays the gate before a merge (POLICY § Build pipeline).
+# about a minute. The full pipeline stays the gate before a merge (POLICY § Version
+# control), and is run by hand: this hook never runs it, but refuses a push to any remote's
+# master whose content no pipeline run at GitHub has passed ("ratified" below).
 #
 # It checks the COMMITS BEING PUSHED, not the working tree. A push sends commits; an
 # uncommitted fix in the tree would otherwise pass a push whose commits fail, and an
@@ -38,7 +39,8 @@
 # Enable once per clone:   git config core.hooksPath scripts/git-hooks
 # Run without pushing:     git push --dry-run
 # Prove it refuses:        scripts/git-hooks/pre-push --self-test
-# Override for one push:   git push --no-verify
+# Skip fmt and clippy once: SCRIB_PREPUSH_SKIP_LINT=1 git push
+# Not --no-verify, which takes the check on master with it.
 #
 # On Windows the hook brings its own build environment, by ASKING that tree's runner for
 # it (`pipeline.ps1 -PrintSetupEnv`) rather than restating it here. Without that, a push
@@ -173,6 +175,60 @@ if [ "${1-}" = "--self-test" ]; then
             tail -3 "$st/sl.log" >&2
             exit 1
         }
+        # Master takes only content a pipeline run has passed. `gh` is a stand-in that names
+        # the trees in a file, or fails when there is none.
+        mkdir -p "$st/bin"
+        git init -q --bare "$st/hub.git"
+        git remote add hub "$st/hub.git"
+        printf '#!/bin/sh\necho "$2" >>"%s/asked"\ncat "%s/passed"\n' "$st" "$st" >"$st/bin/gh"
+        chmod +x "$st/bin/gh"
+        PATH="$st/bin:$PATH"
+        refused() { # <what> <what the hook must say> <git push arguments...>
+            local what="$1" says="$2"
+            shift 2
+            if git push -q "$@" >"$st/hub.log" 2>&1; then
+                echo "pre-push self-test: FAILED — $what was accepted" >&2
+                exit 1
+            fi
+            grep -q "$says" "$st/hub.log" || {
+                echo "pre-push self-test: FAILED — $what refused, but not for that:" >&2
+                tail -3 "$st/hub.log" >&2
+                exit 1
+            }
+        }
+        accepted() { # <what> <git push arguments...>
+            local what="$1"
+            shift
+            git push -q "$@" >"$st/hub.log" 2>&1 || {
+                echo "pre-push self-test: FAILED — $what was refused:" >&2
+                tail -3 "$st/hub.log" >&2
+                exit 1
+            }
+        }
+        refused "a push to master with no answer from GitHub" "did not say" hub main:master
+        git rev-parse 'HEAD~1^{tree}' >"$st/passed"
+        accepted "a branch no run has passed" hub main:topic
+        # Its commits are at the remote now, so none is left to check, only what they hold.
+        refused "content no run has passed" "no pipeline run has passed" hub main:master
+        git rev-parse 'HEAD^{tree}' >>"$st/passed"
+        accepted "content a run has passed" hub main:master
+        grep -q "^repos/MadMartian/Scribobulate/actions/workflows/pipeline.yml/runs?status=success" "$st/asked" || {
+            echo "pre-push self-test: FAILED — asked for other runs than those that passed" >&2
+            exit 1
+        }
+        # A merge commit that changes nothing holds what was tested; one more edit does not.
+        git commit -q --allow-empty -m "same content"
+        accepted "the same content in another commit" hub main:master
+        echo more >GOOD && git commit -qam "edited after the run"
+        refused "an edit after the run" "no pipeline run has passed" hub main:master
+        SCRIB_PREPUSH_SKIP_PIPELINE=1 accepted "a push the operator lets through" hub main:master
+        echo again >GOOD && git commit -qam "another edit"
+        # Skipping the lint is no way round the check on master, and does skip the lint.
+        SCRIB_PREPUSH_SKIP_LINT=1 refused "an edit pushed without its lint" \
+            "no pipeline run has passed" hub main:master
+        touch BAD && git add BAD && git commit -qm "bad again"
+        SCRIB_PREPUSH_SKIP_LINT=1 accepted "a push without its lint" hub main:topic
+        git reset -q --hard HEAD~1
         # ...while history that genuinely predates it (no ancestor ever had the file) still
         # goes through, UNCHECKED, so the refusal above is not "no contract, no push".
         git checkout -q --orphan prehistory
@@ -188,7 +244,7 @@ if [ "${1-}" = "--self-test" ]; then
             exit 1
         }
     ) || exit 1
-    echo "pre-push self-test: ok (buried failing commit refused on an existing and a new ref; clean history accepted; merge of a pushed branch checks the merge alone; contract deletion refused; unlisted new source refused, listed or excluded accepted; pre-contract history accepted UNCHECKED)"
+    echo "pre-push self-test: ok (buried failing commit refused on an existing and a new ref; clean history accepted; merge of a pushed branch checks the merge alone; contract deletion refused; master takes only content a run has passed, lint skipped or not; unlisted new source refused, listed or excluded accepted; pre-contract history accepted UNCHECKED)"
     exit 0
 fi
 
@@ -206,19 +262,55 @@ case "$(uname -s)" in
         # there is no platform this blocks that it could have checked.
         echo "pre-push: unrecognised platform '$(uname -s)': scripts/pipeline.steps has no" \
             "cmd.<platform> for it, so the push is refused UNCHECKED. Override this one push" \
-            "with --no-verify." >&2
-        exit 1
+            "with SCRIB_PREPUSH_SKIP_LINT=1." >&2
+        [ "${SCRIB_PREPUSH_SKIP_LINT-}" = 1 ] || exit 1
         ;;
 esac
 CONTRACT="scripts/pipeline.steps"
 export PLATFORM CONTRACT
 
+# Has the pipeline passed on exactly what commit $1 holds? Asked of this project's own
+# repository, which records with each run the tree of the commit it ran on, whatever remote
+# is being pushed to: an address can name GitHub in too many ways to be recognised, and a
+# mirror's master holds what the project's does. The tree and not the commit: a merge that
+# changes nothing holds what was tested, and one that does change something does not.
+# Whatever leaves the answer open refuses.
+ratified() {
+    local tree passed
+    if [ "${SCRIB_PREPUSH_SKIP_PIPELINE-}" = 1 ]; then
+        echo "pre-push: UNRATIFIED push to master, by SCRIB_PREPUSH_SKIP_PIPELINE=1." >&2
+        return 0
+    fi
+    tree="$(git rev-parse --verify --quiet "$1^{tree}")" || return 1
+    passed="$(gh api "repos/MadMartian/Scribobulate/actions/workflows/pipeline.yml/runs?status=success&per_page=100" \
+        --jq '.workflow_runs[].head_commit.tree_id')" || {
+        echo "pre-push: GitHub did not say which pipeline runs passed; refusing to push to" \
+            "master (is gh installed and signed in?)." >&2
+        return 1
+    }
+    # Windows' gh may end its lines with a CR.
+    if tr -d '\r' <<<"$passed" | grep -qxF -- "$tree"; then
+        echo "pre-push: the pipeline has passed on this content; master may have it"
+        return 0
+    fi
+    echo "pre-push: no pipeline run has passed on what $(git rev-parse --short "$1") holds, so" \
+        "master may not have it. Push it to a branch, start the run with" \
+        "'gh workflow run pipeline.yml --ref <branch>', and push to master when it is green" \
+        "(POLICY § Version control). Only the operator may skip this, with" \
+        "SCRIB_PREPUSH_SKIP_PIPELINE=1." >&2
+    return 1
+}
+
 # Git feeds one line per pushed ref: <local ref> <local oid> <remote ref> <remote oid>.
 # An all-zero local oid is a deletion, which sends no commits to check. Commits are
 # gathered oldest first and de-duplicated across refs.
 oids=()
-while read -r _lref loid _rref roid; do
+while read -r _lref loid rref roid; do
     [[ "$loid" =~ ^0+$ ]] && continue
+    # Ahead of the list of commits, which is empty when they are on another branch already.
+    if [ "$rref" = refs/heads/master ]; then
+        ratified "$loid" || exit 1
+    fi
     range=("$loid" --not --remotes)
     if ! [[ "$roid" =~ ^0+$ ]] && git cat-file -e "$roid^{commit}" 2>/dev/null; then
         range+=("$roid")
@@ -304,7 +396,7 @@ check_tree() (
         echo "pre-push: $id — $cmd"
         eval "$cmd" || {
             echo "pre-push: '$id' failed, so the push was refused. Fix it, or override" \
-                "this one push with --no-verify." >&2
+                "this one push with SCRIB_PREPUSH_SKIP_LINT=1." >&2
             exit 1
         }
     done
@@ -381,6 +473,11 @@ trap cleanup EXIT
 
 for oid in "${oids[@]}"; do
     short="$(git rev-parse --short "$oid")"
+    if [ "${SCRIB_PREPUSH_SKIP_LINT-}" = 1 ]; then
+        echo "pre-push: fmt and clippy SKIPPED for $short, by SCRIB_PREPUSH_SKIP_LINT=1." >&2
+        scope_check "$oid" "$short" || exit 1
+        continue
+    fi
     if ! git cat-file -e "$oid:$CONTRACT" 2>/dev/null; then
         # "No contract in this commit" means two different things, and only one of them is
         # harmless. If NOTHING in the commit's ancestry ever touched the path, the
@@ -390,7 +487,7 @@ for oid in "${oids[@]}"; do
         if [ -n "$(git log -1 --format=%H "$oid" -- "$CONTRACT")" ]; then
             echo "pre-push: $short has no $CONTRACT, but its history does — this commit" \
                 "or an ancestor removed the contract, so the push is refused. Restore it," \
-                "or override this one push with --no-verify." >&2
+                "or override this one push with SCRIB_PREPUSH_SKIP_LINT=1." >&2
             exit 1
         fi
         echo "pre-push: UNCHECKED $short — it predates $CONTRACT, so it has no steps to run." >&2

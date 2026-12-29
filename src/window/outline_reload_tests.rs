@@ -397,7 +397,6 @@ fn a_live_reload_keeps_the_caret_and_the_filtered_outline_in_split() {
 /// outline a section on.
 #[gtktest::test]
 fn a_live_reload_returns_a_hand_scrolled_preview_to_the_same_line() {
-    use gtk::subclass::prelude::*;
     let doc = document();
     let window = open("outline_reload.preview_hand", "preview", &doc);
     park_in_preview(&window, false);
@@ -410,12 +409,21 @@ fn a_live_reload_returns_a_hand_scrolled_preview_to_the_same_line() {
         .and_then(|c| c.downcast::<crate::codeview::CodePreviewView>().ok())
         .expect("a preview view");
     let vadj = view.vadjustment().expect("the view is in a scroller");
-    // Scroll the way a reader does — `user_scrolling` is what every hand-scroll input
-    // source sets — to just above the heading the navigation parked at the top.
-    view.imp().user_scrolling.set(true);
-    // A synchronous write: the tracked reading line, the top line and the outline all
-    // follow inside this call (`value-changed`), so the place is read straight after.
-    crate::saferizer::scrollpos::jump(&vadj, vadj.value() - 4.0);
+    // Scroll the way a reader does, through the scrollbar, which says the scroll is
+    // theirs, to just above the heading the navigation parked at the top. The write is
+    // synchronous: the tracked reading line, the top line and the outline all follow
+    // inside this call (`value-changed`), so the place is read straight after.
+    let range = state(&window)
+        .unwrap()
+        .split
+        .preview_scroller()
+        .and_then(|sw| sw.vscrollbar().first_child())
+        .and_downcast::<gtk::Range>()
+        .expect("the scrollbar's range");
+    range.emit_by_name::<bool>(
+        "change-value",
+        &[&gtk::ScrollType::Jump, &(vadj.value() - 4.0)],
+    );
     let (before_row, before_top, _) = place(&window);
     assert_ne!(
         before_row.as_deref(),

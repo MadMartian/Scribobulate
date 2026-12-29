@@ -185,9 +185,37 @@ pub(crate) fn select(name: Option<InstanceName>) {
 }
 
 /// This process's instance, or `None` for the default one (and in tests, which never
-/// select one).
+/// select one; [`testing::as_instance`] stands in).
 pub(crate) fn current() -> Option<&'static InstanceName> {
+    #[cfg(test)]
+    if let Some(name) = testing::NAMED.get() {
+        return Some(name);
+    }
     CURRENT.get().and_then(Option::as_ref)
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::InstanceName;
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static NAMED: Cell<Option<&'static InstanceName>> = const { Cell::new(None) };
+    }
+
+    /// Run `body` as if this thread's process were the instance `name`.
+    pub(crate) fn as_instance<T>(name: &str, body: impl FnOnce() -> T) -> T {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                NAMED.set(None);
+            }
+        }
+        let name = InstanceName::parse(name).expect("a valid name");
+        NAMED.set(Some(Box::leak(Box::new(name))));
+        let _reset = Reset;
+        body()
+    }
 }
 
 /// The application ID: `base` for the default instance, `base.<key>` for a named one.

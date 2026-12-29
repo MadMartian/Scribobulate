@@ -20,6 +20,8 @@ pub(super) struct Chrome {
     pub backing_loss_toast: gtk::Box,
     pub backing_loss_toast_label: gtk::Label,
     pub info_toast: winstate::InfoToast,
+    pub update_toast: super::updatetoast::UpdateToast,
+    pub export_toast: super::exporttoast::ExportToast,
     /// The outline section's scroller (child swapped by `refresh_outline`).
     pub outline_scroller: gtk::ScrolledWindow,
     /// The annotations section's scroller (child swapped by `refresh_annotations`).
@@ -339,6 +341,20 @@ pub(super) fn build_chrome(
     let (backing_loss_toast, backing_loss_toast_label) =
         super::toast::make_backing_loss_toast(window);
     let info_toast = super::toast::make_info_toast();
+    // The export's before the update's: it is about what the reader just did (TDD 25.34).
+    let export_toast = super::exporttoast::ExportToast::new(&[
+        &conflict_toast,
+        &recovery_toast,
+        &backing_loss_toast,
+        info_toast.widget(),
+    ]);
+    let update_toast = super::updatetoast::UpdateToast::new(&[
+        &conflict_toast,
+        &recovery_toast,
+        &backing_loss_toast,
+        info_toast.widget(),
+        export_toast.widget(),
+    ]);
     let content_overlay = gtk::Overlay::new();
     content_overlay.set_vexpand(true);
     content_overlay.set_child(Some(tabs.widget()));
@@ -346,6 +362,8 @@ pub(super) fn build_chrome(
     content_overlay.add_overlay(&recovery_toast);
     content_overlay.add_overlay(&backing_loss_toast);
     content_overlay.add_overlay(info_toast.widget());
+    content_overlay.add_overlay(update_toast.widget());
+    content_overlay.add_overlay(export_toast.widget());
 
     // ── sidebar: two stacked collapsible sections ──────────────────────────────
     // A horizontal GtkPaned wraps the content: start child = the sidebar box, end
@@ -755,6 +773,8 @@ pub(super) fn build_chrome(
         backing_loss_toast,
         backing_loss_toast_label,
         info_toast,
+        update_toast,
+        export_toast,
         outline_scroller,
         annotations_scroller,
         outline_section,

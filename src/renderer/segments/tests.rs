@@ -378,14 +378,13 @@ fn nesting_is_judged_as_if_every_construct_were_asked() {
     );
 }
 
-/// The size is one that took a minute when every span looked at every construct.
+/// The size is one that took a minute when every span looked at every construct. Judged
+/// by work counted, not time, so load cannot change the verdict.
 #[test]
 fn one_paragraph_of_many_constructs_is_scanned_at_once() {
-    let start = std::time::Instant::now();
+    const PER_BYTE: usize = 3;
     for unit in ["^a^ *b* ", "~~a~~ [^1] ", "==a== `b` "] {
         let md = unit.repeat(60_000);
-        let _ = BlockScripts::scan(&md);
+        let _ = htmlmark::work::within(PER_BYTE * md.len(), || BlockScripts::scan(&md));
     }
-    let took = start.elapsed();
-    assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
 }

@@ -150,6 +150,13 @@ pub fn present(window: &impl IsA<gtk::Window>, place: &Place) {
     platform::present(window, place, monitor.as_ref());
 }
 
+/// Run `then` once every window presented in full screen so far is there, at once if none is
+/// on its way. Each takes the screen as its transition ends, whatever was presented since.
+#[cfg(target_os = "macos")]
+pub fn after_full_screen(then: impl FnOnce() + 'static) {
+    platform::after_full_screen(Box::new(then));
+}
+
 /// Ask GTK for `place`'s full screen (on `monitor`, if it is still attached), else for
 /// its maximized state: how a platform unit puts a window in its state before it is
 /// presented, unless the platform needs another way.

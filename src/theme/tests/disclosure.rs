@@ -62,8 +62,7 @@ fn html_of(t: &Theme) -> String {
 /// which for this document can only be the summary label's band.
 #[cfg(feature = "gtk-integration-tests")]
 fn pdf_bands_anything(t: &Theme) -> bool {
-    use gtk::pango::prelude::FontMapExt;
-    let ctx = pangocairo::FontMap::default().create_context();
+    let ctx = crate::testfonts::context();
     let doc = crate::export::doc::build(DOC, &crate::export::RenderOptions::default());
     // Through `Paged`, the same entry point `window::export_pdf` uses, so this cannot
     // pass against a stage sequence production does not perform.

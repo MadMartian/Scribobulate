@@ -277,6 +277,10 @@ pub(crate) fn re_render(
         }
     }
 
+    // Off the page, but not let go: this list and the view's `image_bounded` hold them until
+    // the new ones are installed, and the render below takes from them the images the cache
+    // has no room for (`imagecache::shown`). Emptying both here could fetch those again.
+
     // Render into the view's LIVE buffer (shared parse-and-extract — M5). Not into a
     // fresh one handed over with `set_buffer`: that is the fatal path this function's
     // doc comment describes.

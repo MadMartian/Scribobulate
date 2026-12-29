@@ -54,6 +54,8 @@ mod longpara_reload_tests;
 mod menuveil_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod movekey_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod outline_keys_tests;
 mod outline_nav;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod outline_reload_tests;
@@ -79,15 +81,20 @@ mod reloadplace;
 mod rename;
 mod save;
 mod scrollsync;
+mod splitplace;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod suggest_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod tallblock_scroll_tests;
 #[cfg(test)]
 pub(crate) mod testkit;
 mod typingview;
+mod updatetoast;
 mod zoom;
 
 use actions::*;
 use editbar::*;
+pub(crate) use editbar::{is_by_a_numbered_list, paste_counted, Shows};
 use find::*;
 use reload::*;
 use rename::*;
@@ -121,9 +128,11 @@ pub(crate) use rename::update_rename_action_state;
 // The two find types `TabState` stores. The module itself stays private — the engine is
 // window-internal; only the shapes the per-tab state has to *hold* are named crate-wide.
 pub(crate) use backingloss::{clear_backing_loss, mark_backing_lost};
+pub(crate) use departure::Departure;
+pub(crate) use exporttoast::ExportToast;
 pub(crate) use find::{
     row_label, EditorHit, FindCursor, FindHistory, FindOptions, FindScope, PreviewFindCache,
-    PreviewScope, RenderKey,
+    PreviewScope, RenderKey, Searched,
 };
 pub(crate) use findbar::refresh_preview_find_highlight;
 pub(crate) use foldreveal::defer_with_tab;
@@ -132,19 +141,26 @@ pub(crate) use imagerefusal::install as install_image_refusal_notice;
 pub(crate) use import::{ADDRESS as IMPORT_ADDRESS, HTML as IMPORT_HTML};
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use lifecycle::persist_all_windows_session as persist_for_test;
-pub(crate) use lifecycle::quit_all_windows;
+pub(crate) use lifecycle::{close_for_the_system, quit_all_windows, wire_system_close};
 pub(crate) use outline_nav::apply_scroll_spy;
 pub(crate) use outline_nav::refresh_outline;
 pub(crate) use outline_nav::wire_persistent_editor_scroll_spy;
 pub(crate) use outline_nav::wire_scroll_spy;
 pub(crate) use outline_nav::{outline_collapse_all, outline_expand_all};
+pub(crate) use panestay::{is_in_split, keep_place_over};
 pub(crate) use reload::adopt_disk_text;
 pub(crate) use reload::check_and_reload;
 pub(crate) use reload::check_and_reload_tab;
 pub(crate) use reload::write_loaded_text;
+#[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
+pub(crate) use restore::is_restoring_session;
+#[cfg(all(test, unix, feature = "gtk-integration-tests"))]
+pub(crate) use restore::Restoring;
 pub(crate) use restore::{apply_tab_layout, restore_session};
 pub(crate) use rewatch::follow as follow_document_folder;
 pub(crate) use save::refresh_dirty_status;
+#[cfg(target_os = "macos")]
+pub(crate) use save::say_no_file_dialog;
 pub(crate) use scrollsync::content_reading_position;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use swap::{clear_snapshot_failure_for_test, report_snapshot_failure_for_test};
@@ -173,6 +189,10 @@ pub(crate) use toast::{
     show_keymap_notice, show_unmatched_patterns_notice, sync_backing_loss_toast,
     sync_recovery_toast,
 };
+pub(crate) use updatetoast::{
+    mention_failed_check, refresh_update_notice, show_up_to_date_notice, show_update_notice,
+    withdraw_update_notices, UpdateToast,
+};
 pub(crate) use zoom::rerender_preview_from_live_edit;
 pub(crate) use zoom::rerender_tab_preview_in_place;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -188,12 +208,15 @@ mod caretcarry_tests;
 mod chrome;
 mod chrome_fit;
 mod copylink;
+mod cornernotice;
+mod departure;
 mod editoractions;
 mod editorstay;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod editorstay_tests;
 mod export;
 mod export_pdf;
+mod exporttoast;
 mod findbar;
 pub(crate) mod focushere;
 mod imagerefusal;
@@ -220,11 +243,15 @@ pub(crate) use statusbar::{
     refresh_position_indicator, refresh_status_indicators, refresh_zoom_indicator,
     set_hover_target, window_exporting, ExportProgress, StatusBar,
 };
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod paste_caret_tests;
 mod splitview;
 mod swap;
 mod swaprecovery;
 mod tabs;
 pub(crate) mod toast;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod toast_narrow_tests;
 mod toolbar;
 pub(crate) mod toolbarchrome;
 mod toolbarmenu;
@@ -831,6 +858,10 @@ fn build_window_chrome_state(
         backing_loss_toast: chrome.backing_loss_toast.clone(),
         backing_loss_toast_label: chrome.backing_loss_toast_label.clone(),
         info_toast: chrome.info_toast.clone(),
+        update_toast: chrome.update_toast.clone(),
+        asking_to_close: Rc::default(),
+        discarded_in_close: Rc::default(),
+        export_toast: chrome.export_toast.clone(),
         status: RefCell::new(winstate::StatusStack::new(chrome.statusbar.message.clone())),
         statusbar: chrome.statusbar.clone(),
         annotations_title: chrome.annotations_title.clone(),
@@ -877,6 +908,7 @@ fn build_window_chrome_state(
         tab_drag: RefCell::new(None),
         retiring: Cell::new(false),
         info_notices: RefCell::new(Vec::new()),
+        timed_notices: RefCell::new(Vec::new()),
     })
 }
 

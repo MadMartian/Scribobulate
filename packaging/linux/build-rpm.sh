@@ -5,9 +5,9 @@
 # payload.sh and shared, so the two packages cannot drift in what they install.
 #
 # BUILT FROM A PRE-STAGED BUILDROOT, not from a %build section. The spec below has no
-# %prep or %build: the binary is already compiled by the pipeline's step 3, and having
-# rpmbuild compile it again would mean the packaged artefact is not the one the gates
-# ran against. `%install` is a copy of the staged tree, nothing more.
+# %prep or %build: this script has cargo build the binary first, in the tree the gates
+# ran in, and rpmbuild would compile it elsewhere. `%install` is a copy of the staged
+# tree, nothing more.
 #
 # DEPENDENCY NAMES ARE RPM-WORLD NAMES. `gtk4` and `gtksourceview5` are what Fedora and
 # openSUSE call these; the deb's `libgtk-4-1`/`libgtksourceview-5-0` are Debian names
@@ -22,8 +22,7 @@
 # as "the artefact installs".
 #
 # Usage:
-#   packaging/linux/build-rpm.sh            # build (expects a release binary)
-#   packaging/linux/build-rpm.sh --build    # cargo build --release first
+#   packaging/linux/build-rpm.sh
 #
 set -euo pipefail
 
@@ -41,8 +40,8 @@ VERSION="$(read_version)"
 [ -n "$VERSION" ] || { echo "build-rpm: could not read version from Cargo.toml" >&2; exit 1; }
 
 BIN="target/release/$PKG"
-[ "${1:-}" = "--build" ] && cargo build --release
-require_fresh_binary "$BIN"
+# Always: see build-deb.sh.
+cargo build --release
 
 # rpm's arch names differ from dpkg's; ask uname rather than translating dpkg's answer.
 ARCH="$(uname -m)"
@@ -129,9 +128,8 @@ Requires:       gtksourceview5
 # rsvg-pixbuf-loader requires librsvg2, which carries it.
 Requires:       rsvg-pixbuf-loader
 
-# The binary is built by the pipeline's step 3 and staged into BUILDROOT before
-# rpmbuild runs, so there is deliberately no %prep and no %build. Re-compiling here
-# would package an artefact the gates never ran against.
+# The binary is built and staged into BUILDROOT before rpmbuild runs, so there is
+# deliberately no %prep and no %build.
 %global debug_package %{nil}
 
 %description

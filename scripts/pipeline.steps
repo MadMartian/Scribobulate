@@ -523,6 +523,9 @@ na.windows  licences  permanent  The check draws the three-target shipped graph 
 # artefact must have, and one platform not reaching it yet is a gap to close (an Apple
 # Developer Program membership and a notarization step), not a standard to lower. See
 # POLICY § "Artefact signing".
+#
+# EACH COMMAND BUILDS THE BINARY IT PACKAGES. Step 5b leaves one with the tests' features in
+# target/release, over step 3's, and a package must never carry that.
 # ---------------------------------------------------------------------------
 step   9  package
 intent package  A transferable installer artefact a non-developer can install with no toolchain, versioned from Cargo.toml

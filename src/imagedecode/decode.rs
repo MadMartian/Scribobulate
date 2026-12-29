@@ -74,7 +74,10 @@ fn decode_richimg(bytes: &[u8], origin: &str) -> Option<DecodedImage> {
     let info = match richimg::probe(bytes, &limits) {
         Ok(info) => info,
         Err(err) => {
-            log::warn!("image {origin} not decoded (richimg probe: {err})");
+            log::warn!(
+                "image {origin} not decoded (richimg probe: {err})",
+                origin = crate::quoted::logged(origin)
+            );
             return None;
         }
     };
@@ -85,7 +88,10 @@ fn decode_richimg(bytes: &[u8], origin: &str) -> Option<DecodedImage> {
     let frame = match richimg::first_frame(bytes, &limits) {
         Ok(frame) => frame,
         Err(err) => {
-            log::warn!("image {origin} not decoded (richimg: {err})");
+            log::warn!(
+                "image {origin} not decoded (richimg: {err})",
+                origin = crate::quoted::logged(origin)
+            );
             return None;
         }
     };
@@ -128,12 +134,16 @@ impl FramePixels {
             log::warn!(
                 "image {origin} decoded to a frame too large to address ({}x{}) — not loaded",
                 frame.width,
-                frame.height
+                frame.height,
+                origin = crate::quoted::logged(origin)
             );
             return None;
         };
         if width == 0 || height == 0 {
-            log::warn!("image {origin} decoded to an empty frame ({width}x{height}) — not loaded");
+            log::warn!(
+                "image {origin} decoded to an empty frame ({width}x{height}) — not loaded",
+                origin = crate::quoted::logged(origin)
+            );
             return None;
         }
         Some(Self {
@@ -269,14 +279,16 @@ fn within_cap<'a>(bytes: &'a [u8], origin: &str) -> Option<LoaderInput<'a>> {
         log::warn!(
             "image {origin} not loaded: its dimensions could not be read, so the \
              {}-pixel cap cannot be enforced and the decode is refused",
-            crate::limits::MAX_IMAGE_PIXELS
+            crate::limits::MAX_IMAGE_PIXELS,
+            origin = crate::quoted::logged(origin)
         );
         return None;
     };
     if !crate::limits::image_pixels_within_cap(w, h) {
         log::warn!(
             "image {origin} decodes to {w}×{h} pixels (cap {}) — not loaded",
-            crate::limits::MAX_IMAGE_PIXELS
+            crate::limits::MAX_IMAGE_PIXELS,
+            origin = crate::quoted::logged(origin)
         );
         return None;
     }
@@ -309,7 +321,7 @@ fn decode_gtk(bytes: &[u8], origin: &str) -> Option<DecodedImage> {
                 animation: None,
             }),
             Err(err) => {
-                log::warn!("image {origin} not decoded: {err}");
+                log_undecoded(origin, &err);
                 None
             }
         };
@@ -323,10 +335,20 @@ fn decode_gtk(bytes: &[u8], origin: &str) -> Option<DecodedImage> {
             animation: None,
         }),
         Err(err) => {
-            log::warn!("image {origin} not decoded: {err}");
+            log_undecoded(origin, &err);
             None
         }
     }
+}
+
+/// A decoder's own words can quote the image, which may have come over the network, so
+/// they are cleaned first (TDD 21.15).
+fn log_undecoded(origin: &str, err: &dyn std::fmt::Display) {
+    let err = crate::quoted::logged(&err.to_string());
+    log::warn!(
+        "image {origin} not decoded: {err}",
+        origin = crate::quoted::logged(origin)
+    );
 }
 
 /// Decode already-read `bytes` into a `gdk_pixbuf::Pixbuf` rather than a
@@ -346,7 +368,10 @@ pub(crate) fn decode_pixbuf(bytes: &[u8], origin: &str) -> Option<gtk::gdk_pixbu
         return match richimg::first_frame(bytes, &limits) {
             Ok(frame) => pixbuf_from_frame(frame, origin),
             Err(err) => {
-                log::warn!("image {origin} not decoded (richimg: {err})");
+                log::warn!(
+                    "image {origin} not decoded (richimg: {err})",
+                    origin = crate::quoted::logged(origin)
+                );
                 None
             }
         };
@@ -358,7 +383,7 @@ pub(crate) fn decode_pixbuf(bytes: &[u8], origin: &str) -> Option<gtk::gdk_pixbu
     let input = within_cap(bytes, origin)?;
     if input.svg_only() {
         return decode_svg(&input, None)
-            .map_err(|err| log::warn!("image {origin} not decoded: {err}"))
+            .map_err(|err| log_undecoded(origin, &err))
             .ok();
     }
     let stream = gtk::gio::MemoryInputStream::from_bytes(&gtk::glib::Bytes::from_owned(
@@ -368,7 +393,7 @@ pub(crate) fn decode_pixbuf(bytes: &[u8], origin: &str) -> Option<gtk::gdk_pixbu
     match gtk::gdk_pixbuf::Pixbuf::from_stream(&stream, gtk::gio::Cancellable::NONE) {
         Ok(pixbuf) => Some(pixbuf),
         Err(err) => {
-            log::warn!("image {origin} not decoded: {err}");
+            log_undecoded(origin, &err);
             None
         }
     }
@@ -411,7 +436,8 @@ pub(crate) fn rasterize_vector_bytes(
             Err(err) => {
                 log::debug!(
                     "vector image {origin} not re-rendered at {target_w}px wide ({err}) — \
-                     using its natural size"
+                     using its natural size",
+                    origin = crate::quoted::logged(origin)
                 );
                 None
             }
@@ -434,7 +460,8 @@ pub(crate) fn rasterize_vector_bytes(
             // decode, so the image still appears — just not re-rendered for zoom.
             log::debug!(
                 "vector image {origin} not re-rendered at {target_w}px wide ({err}) — \
-                 using its natural size"
+                 using its natural size",
+                origin = crate::quoted::logged(origin)
             );
             None
         }
@@ -446,7 +473,8 @@ fn pixbuf_from_frame(frame: richimg::Frame, origin: &str) -> Option<gtk::gdk_pix
         log::warn!(
             "image {origin} decoded to an empty frame ({}x{}) — not loaded",
             frame.width,
-            frame.height
+            frame.height,
+            origin = crate::quoted::logged(origin)
         );
         return None;
     }
@@ -560,6 +588,26 @@ mod tests {
     #[test]
     fn truncated_webp_bytes_degrade_to_none() {
         assert!(decode(b"RIFF\x00\x00\x00\x00WEBPVP8 ", "test:truncated.webp").is_none());
+    }
+
+    /// TDD 21.15: neither a remote image's address nor what a decoder says of its bytes
+    /// reaches the log as it is. Mutation: log either raw.
+    #[test]
+    fn a_failed_decode_is_logged_in_a_short_excerpt() {
+        let hostile = "\u{202E}\n".repeat(1_000);
+        let cap = crate::testlog::capture();
+        log_undecoded(&hostile, &hostile);
+        assert!(decode(b"this is not an image at all", &hostile).is_none());
+        let warned: Vec<_> = cap
+            .records()
+            .into_iter()
+            .filter(|record| record.level == log::Level::Warn)
+            .collect();
+        assert_eq!(warned.len(), 2, "{warned:?}");
+        for line in warned.iter().map(|record| &record.message) {
+            assert!(!line.contains(['\u{202E}', '\n']), "{line}");
+            assert!(line.chars().count() < 10_000, "{}", line.len());
+        }
     }
 
     #[test]

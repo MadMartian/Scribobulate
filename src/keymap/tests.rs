@@ -380,7 +380,7 @@ fn every_problem_message_escapes_what_it_quotes() {
 #[test]
 fn the_keymap_path_is_escaped_but_never_cut() {
     let long = format!("/home/u/{}\n\u{202E}x/keymap.toml", "d".repeat(100));
-    let shown = escape(&long);
+    let shown = crate::quoted::escaped(&long);
     assert!(shown.ends_with("\\u{a}\\u{202e}x/keymap.toml"), "{shown}");
     assert!(!shown.contains('\n') && !shown.contains('\u{202E}'));
     assert!(shown.contains(&"d".repeat(100)));

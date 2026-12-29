@@ -15,6 +15,7 @@
 //! is why an apostrophe in an unquoted value (`<a href=it's>`) is ordinary text here
 //! rather than the start of a quoted run that swallows the rest of the block.
 
+use crate::work::charge;
 use std::ops::Range;
 
 /// One attribute read off a tag: its lowercased name, and its value when it has one.
@@ -43,13 +44,16 @@ pub fn tag_end(html: &str, lt: usize) -> Option<usize> {
     // across the whitespace that may follow it, cleared by anything else.
     let mut value_may_begin = false;
     while i < bytes.len() {
+        charge(1);
         match bytes[i] {
             b'>' => return Some(i),
             q @ (b'"' | b'\'') if value_may_begin => {
                 // An unterminated quote is an unterminated TAG: a browser keeps
                 // consuming to the end of input looking for the closing quote, and so
                 // do we by refusing to name a `>` at all.
-                let close = html[i + 1..].find(q as char)?;
+                let close = html[i + 1..].find(q as char);
+                charge(close.unwrap_or(bytes.len() - i - 1));
+                let close = close?;
                 i += 1 + close + 1;
                 value_may_begin = false;
                 continue;
@@ -111,6 +115,7 @@ fn spans(tag: &str) -> Vec<(String, Option<Range<usize>>)> {
     let skipped = tag.len() - s.len();
     let s = s.strip_suffix('>').unwrap_or(s);
     let bytes = s.as_bytes();
+    charge(bytes.len());
     let mut out = Vec::new();
 
     // Step over the element name (and a close tag's `/`); attributes start after it.

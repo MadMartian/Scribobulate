@@ -184,6 +184,7 @@ pub(crate) fn go_to_line(window: &ApplicationWindow) {
             // the life of the tab.
             let mark =
                 crate::codeview::move_or_create_mark(buf.upcast_ref(), "scrib-go-to-line", &iter);
+            crate::saferizer::owned_mark::keep_in_place(&mark);
             crate::window::panescroll::editor_to_mark(
                 &st,
                 &mark,

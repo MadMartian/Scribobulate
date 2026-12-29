@@ -554,6 +554,42 @@ fn closing_another_tab_leaves_a_running_export_alone() {
     });
 }
 
+/// TDD 25.8: a tab moved to another window while its PDF is drawn. The window the export was
+/// started from hears of it, not the tab's new one. Mutation: ask the tab for its window
+/// after the run.
+#[gtktest::test]
+fn an_export_answers_in_the_window_it_was_started_from() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = testkit::Teardown::new();
+        let source = "A paragraph.\n\n".repeat(400);
+        let pair = Rc::new(Pair::open("exportbegan", dir.path(), &source));
+        pair.window.present();
+        let chrome = winstate::chrome(&pair.window).expect("chrome");
+        export::run_export(
+            &pair.window,
+            Rc::clone(&pair.one),
+            crate::export::ExportTarget::Pdf,
+            dir.path().join("one.pdf"),
+        );
+        let moved = Rc::new(RefCell::new(None));
+        glib::timeout_add_local(Duration::from_millis(1), {
+            let (pair, chrome, moved) = (Rc::clone(&pair), Rc::clone(&chrome), Rc::clone(&moved));
+            move || {
+                if chrome.export_op.borrow().is_none() {
+                    return glib::ControlFlow::Continue;
+                }
+                moved.replace(Some(pair.move_out(&pair.one)));
+                glib::ControlFlow::Break
+            }
+        });
+        assert!(settle(|| chrome.export_toast.text().is_some()));
+        let moved = moved.take().expect("moved while the export ran");
+        let other = winstate::chrome(&moved).expect("chrome");
+        assert_eq!(other.export_toast.text(), None);
+    });
+}
+
 /// TDD 25.23: a close that waited for the export finds its tab the window's last one. The
 /// window closes with it. Mutation: closing the tab as though others stood beside it
 /// leaves a window with no tabs.

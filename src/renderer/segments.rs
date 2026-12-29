@@ -472,7 +472,12 @@ impl Nesting {
             .take_while(|r| r.start < span.end);
         let from = self.by_end.partition_point(|r| r.end <= span.start);
         let mut ending = self.by_end[from..].iter().take_while(|r| r.end < span.end);
-        starting.all(|r| r.end <= span.end) && ending.all(|r| r.start >= span.start)
+        let count = |_: &&Range<usize>| htmlmark::work::charge(1);
+        starting.by_ref().inspect(count).all(|r| r.end <= span.end)
+            && ending
+                .by_ref()
+                .inspect(count)
+                .all(|r| r.start >= span.start)
     }
 }
 
@@ -488,6 +493,7 @@ fn cut_chunk(cuts: &[Cut], base: usize, len: usize) -> Vec<Seg> {
         .iter()
         .take_while(|cut| cut.stitch.start < end)
     {
+        htmlmark::work::charge(1);
         if cut.stitch.end <= at || cut.stitch.is_empty() {
             continue;
         }

@@ -5,8 +5,9 @@ use super::*;
 /// Wire the window's close-request: persist session geometry / view state and, for a
 /// dirty document, prompt before closing.
 pub(super) fn wire_close_request(window: &ApplicationWindow) {
-    let force_close = Rc::new(Cell::new(false));
-    let asking = Rc::new(Cell::new(false));
+    let asking = winstate::chrome(window)
+        .map(|chrome| Rc::clone(&chrome.asking_to_close))
+        .unwrap_or_default();
     window.connect_close_request(move |win| {
         // A close during a PDF export cancels the export and closes once it has
         // stopped, rather than destroying the window beneath it.
@@ -19,9 +20,8 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
             return glib::Propagation::Stop;
         }
         log::info!(
-            "window close-request ({} tabs, forced: {})",
-            winstate::tabs_for_window(win).len(),
-            force_close.get()
+            "window close-request ({} tabs)",
+            winstate::tabs_for_window(win).len()
         );
         // Persist EVERY currently-open window's geometry/zoom/tabs (TDD 7.2),
         // not just this closing one — otherwise closing
@@ -35,9 +35,6 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
         // and FREEZES `session::save` for the duration, so this call no-ops then.
         persist_all_windows_session(win);
 
-        if force_close.get() {
-            return glib::Propagation::Proceed;
-        }
         // Already asking. A prompt is modal, but the Save As chooser one leads to is not, so
         // a second quit can arrive while it is up. A second round of questions would end the
         // first quit's hold on the session when cancelled, and the windows that quit had
@@ -53,13 +50,17 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
         // now confirms (Save As / Discard / Cancel) instead of silently
         // discarding the content, and a clean doc over a deleted file confirms
         // too — closing it without a Save would lose its only copy.
+        // Not one the reader has discarded: the close that follows the last answer comes
+        // here too, and so does the quit of an update, which asks before it closes anything
+        // (`window::departure`). Nothing else says that a window was answered for, so a
+        // window that stays open can never be closed on the strength of old answers.
         let needs_prompt = winstate::tabs_for_window(win)
             .iter()
-            .any(|t| t.needs_close_prompt());
+            .any(|t| t.awaits_an_answer());
         if !needs_prompt {
             return glib::Propagation::Proceed;
         }
-        confirm_close(win, &force_close, &asking);
+        confirm_close(win, &asking);
         glib::Propagation::Stop
     });
 }
@@ -88,6 +89,11 @@ pub(crate) fn quit_all_windows(app: &gtk::Application) {
         log::info!("quit ignored: an earlier one is still asking about unsaved changes");
         return;
     }
+    // It asks about every window before it closes any, and quits by itself after the last.
+    if super::departure::is_asking() {
+        log::info!("quit ignored: an update is asking about unsaved changes");
+        return;
+    }
     let windows = app.windows();
     if let Some(anchor) = windows
         .iter()
@@ -109,6 +115,57 @@ pub(crate) fn quit_all_windows(app: &gtk::Application) {
     });
     for w in &windows {
         w.close();
+    }
+}
+
+/// Write down everything unsaved when the system closes the application by itself, without
+/// asking and without touching a document's own file (TDD 22.21).
+///
+/// Two moments. `query-end` is the session's announcement, delivered while the system waits
+/// for the answer. `shutdown` is for a system that sends the end without an announcement, as
+/// Windows does when an installer closes the application: GTK then quits it at once, with
+/// its windows still open. After an ordinary quit no window is left by then, and there is
+/// nothing to do.
+pub(crate) fn wire_system_close(app: &gtk::Application) {
+    // A sign-out announced by `query-end` can still be called off, so only the write
+    // happens there; one that goes through comes to `shutdown` with the windows open.
+    app.connect_query_end(commit_unsaved_work);
+    app.connect_shutdown(|app| {
+        // After the quit of an update no window is left, and the update goes on.
+        if app.windows().iter().any(|w| w.is::<ApplicationWindow>()) {
+            super::departure::system_is_closing();
+        }
+        commit_unsaved_work(app);
+    });
+}
+
+/// End the application because the system is ending the session, and tells it so only by a
+/// quit (macOS) or a `SIGTERM` (unix). Written at once: nothing says how long the process has
+/// left.
+pub(crate) fn close_for_the_system(app: &gtk::Application) {
+    log::info!("the system is ending the session: unsaved work is kept, and nothing is asked");
+    super::departure::system_is_closing();
+    commit_unsaved_work(app);
+    app.quit();
+    // The quit is looked for between two turns of the main loop, and macOS delivers the event
+    // inside a wait that it does not end: with a question open nothing else would (GTK4Rs/AP-185).
+    glib::MainContext::default().wakeup();
+}
+
+fn commit_unsaved_work(app: &gtk::Application) {
+    let windows: Vec<ApplicationWindow> = app
+        .windows()
+        .into_iter()
+        .filter_map(|w| w.downcast().ok())
+        .collect();
+    let Some(anchor) = windows.first() else {
+        return;
+    };
+    // The copies first: writing one can give its document a new id, which the session names.
+    super::swap::commit_window_swaps(&windows);
+    // A half-restored session would replace the whole one it is being read from.
+    if !super::restore::is_restoring_session() {
+        persist_all_windows_session(anchor);
     }
 }
 
@@ -184,10 +241,11 @@ pub(crate) fn persist_all_windows_session(closing: &ApplicationWindow) {
         sections: toolbar_sections,
     } = crate::window::toolbarchrome::current(&app);
     // The saved values, not this process's: the choice is written when it is made
-    // (`app::spellmenu`), and another process sharing this session may have made the last.
+    // (`app::spellmenu`, `app::update`), and another process sharing this session may have made the last.
     let crate::session::Session {
         spell_check,
         spell_language,
+        updates,
         ..
     } = crate::session::load();
     crate::session::save(&crate::session::Session {
@@ -211,6 +269,7 @@ pub(crate) fn persist_all_windows_session(closing: &ApplicationWindow) {
         spell_language,
         // App-wide, like the theme: one memory for every window (TDD 1.12).
         last_dialog_dir: crate::app::last_dialog_dir(),
+        updates,
         windows,
     });
 }

@@ -19,7 +19,7 @@
 //! comment is not a budget.
 //!
 //! So the caps live here, each consumer asks for its own, and the sum is asserted
-//! against the headroom at compile time. Adding a fourth consumer means adding a
+//! against the headroom at compile time. Adding a consumer means adding a
 //! variant — which does not compile until its cap is declared, and does not link until
 //! the sum still fits.
 
@@ -61,9 +61,9 @@ macro_rules! consumers {
 consumers! {
     /// Every read and write of a user document, through [`super::pool`].
     ///
-    /// Four: the live-reload monitor fires one read per affected tab, and one checkout
+    /// Three: the live-reload monitor fires one read per affected tab, and one checkout
     /// across a documentation tree rewrites every open document at once.
-    Document => 4,
+    Document => 3,
     /// Animation frame decodes, through `animation::worker`.
     ///
     /// Two: a decode is CPU-bound and short, and more buys nothing a reader can see.
@@ -74,6 +74,11 @@ consumers! {
     /// would be counting a document nobody is looking at; the status bar queues the
     /// rest one deep PER TAB rather than holding more threads.
     WordCount => 1,
+    /// Remote images, through `imagecache::remote`.
+    ///
+    /// One. A request can hold its thread until `fetch`'s own timeout, where a read
+    /// of a document takes microseconds, and the page is there to be read meanwhile.
+    ImageFetch => 1,
 }
 
 /// GLib's base I/O pool size — `G_TASK_POOL_SIZE`, and the cliff.

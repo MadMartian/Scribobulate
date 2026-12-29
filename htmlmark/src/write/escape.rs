@@ -1,6 +1,8 @@
 //! What has to be escaped for text to be read back as itself.
 
 /// The length of the longest run of `c` in `text`.
+use crate::work::charge;
+
 pub(super) fn longest_run(text: &str, c: char) -> usize {
     let mut longest = 0;
     let mut run = 0;
@@ -32,6 +34,7 @@ pub(super) fn html(text: &str) -> String {
 /// Append `text` to `out` so that it reads as itself wherever it stands in a line. What
 /// matters only at the start of one is [`line_start`]'s.
 pub(super) fn text(text: &str, out: &mut String) {
+    charge(text.len());
     let mut previous = out.chars().next_back();
     let mut rest = text.chars();
     while let Some(c) = rest.next() {
@@ -75,6 +78,7 @@ fn starts_reference(after: &str) -> bool {
 /// [`text`]; `continues` says a line of the same paragraph stands above it, which lets a
 /// few more characters mean something.
 pub(super) fn line_start(line: &str, continues: bool) -> String {
+    charge(line.len());
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
     let after_digits = &line[digits..];
     let ends_marker = |rest: &str| rest.is_empty() || rest.starts_with([' ', '\n']);

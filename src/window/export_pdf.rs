@@ -42,7 +42,12 @@ use std::rc::Rc;
 /// (TDD 25.13 constrains the page setup: a margin note needs margin to sit in).
 const MARGIN_PT: f64 = 54.0;
 
-pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: PathBuf) {
+pub(super) fn export_pdf(
+    window: &ApplicationWindow,
+    st: Rc<TabState>,
+    path: PathBuf,
+    started: super::exporttoast::Started,
+) {
     // Paper has no dark mode (TDD 25.9). The PDF resolves through the same engine as
     // every other surface, but against the **System** theme rather than the active
     // reading theme, and against a paper base rather than the desktop probe — a dark
@@ -60,7 +65,7 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
     ) else {
         let refusal = export::too_deep_to_export();
         log::error!("export to {} refused: {refusal}", path.display());
-        super::export::report(&st.chrome(), Some(window), &path, Err(refusal));
+        super::export::report(&started, Some(window), &path, Err(refusal));
         return;
     };
 
@@ -75,7 +80,7 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
                 "export: could not stage a temp beside {}: {e}",
                 path.display()
             );
-            super::export::report(&st.chrome(), Some(window), &path, Err(e));
+            super::export::report(&started, Some(window), &path, Err(e));
             return;
         }
     };
@@ -99,7 +104,9 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
     let drawn = Rc::new(export::pdf::PageTally::default());
     // Registers the operation as this window's running export (Cancel, the disabled
     // Export command, a deferred close) and arms the progress display (TDD 25.23).
-    let progress = Rc::new(super::ExportProgress::arm(&st.chrome(), st.id, &op));
+    // In the window the export was started from: the tab can be moved to another while the
+    // pages are drawn (TDD 25.8).
+    let progress = Rc::new(super::ExportProgress::arm(started.chrome(), st.id, &op));
     super::export::update_export_action_state(window);
 
     op.connect_begin_print({
@@ -156,16 +163,15 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
         .as_ref()
         .is_none_or(export::pdf::Paged::holds_all_text);
     let outcome = finish(result, drawn.count(), expected, holds_all_text);
-    let chrome = st.chrome();
     match outcome {
         Outcome::Promote => match publish.publish_external() {
             Ok(()) => {
                 log::info!("exported {} ({expected} pages)", path.display());
-                super::export::report(&chrome, Some(window), &path, Ok(()));
+                super::export::report(&started, Some(window), &path, Ok(()));
             }
             Err(e) => {
                 log::error!("export: promoting {} failed: {e}", path.display());
-                super::export::report(&chrome, Some(window), &path, Err(e));
+                super::export::report(&started, Some(window), &path, Err(e));
             }
         },
         Outcome::Discard { failure } => {
@@ -175,7 +181,7 @@ pub(super) fn export_pdf(window: &ApplicationWindow, st: Rc<TabState>, path: Pat
             if let Some(failure) = failure {
                 log::warn!("export to {} abandoned: {failure}", path.display());
                 super::export::report(
-                    &chrome,
+                    &started,
                     Some(window),
                     &path,
                     Err(std::io::Error::other(failure.to_string())),
@@ -655,8 +661,7 @@ mod export_destination_tests {
     /// Whether the theme's body face, shaped by Pango as the export shapes it, turns
     /// `word` into fewer glyphs than it has characters — i.e. forms a ligature.
     fn body_face_ligates(theme: &crate::theme::Theme, word: &str) -> bool {
-        use pangocairo::prelude::FontMapExt;
-        let ctx = pangocairo::FontMap::default().create_context();
+        let ctx = crate::testfonts::context();
         let layout = gtk::pango::Layout::new(&ctx);
         let mut desc = gtk::pango::FontDescription::new();
         if let Some(family) = theme.font_family.as_ref() {

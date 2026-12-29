@@ -70,14 +70,14 @@ use gtk::PrintOperationResult;
 
 /// Base body size in points, matching the HTML sink's. Structural, not themed — a
 /// theme owns the heading SCALE and never the base size (THEMING.md).
-const BASE_PT: f64 = 11.0;
+pub(super) const BASE_PT: f64 = 11.0;
 
 /// Space between blocks, in points.
 const BLOCK_GAP_PT: f64 = 6.0;
 
 /// Pango's numeric weight for normal text, named because a bare `400` in a font
 /// descriptor reads as a magic number.
-const PANGO_WEIGHT_NORMAL: i32 = 400;
+pub(super) const PANGO_WEIGHT_NORMAL: i32 = 400;
 
 /// One drawable line: a Pango layout line plus where it sits horizontally.
 pub(crate) struct Line {

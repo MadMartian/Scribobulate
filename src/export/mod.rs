@@ -53,6 +53,8 @@
 //! # File layout
 //!
 //! * [`doc`] — display-free: event stream + annotations → [`ExportDoc`].
+//! * [`walk`] — display-free: the event walk `doc` runs, which puts each comment that
+//!   highlights nothing down as it passes it (`walk::comments`).
 //! * [`html`] — display-free: [`ExportDoc`] + resolved style → `String`.
 //! * `paginate` — display-free: [`ExportDoc`] + page metrics → pages.
 //! * `pdf` — the only GTK-touching file, a thin adapter with no logic of its own.

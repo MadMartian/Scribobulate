@@ -95,6 +95,13 @@ impl Drop for ThemeInForce {
     }
 }
 
+/// Let a test emit `shutdown` with windows open and have only the handlers connected before
+/// this run: GTK's own tears the application down, and on Quartz keeps a window alive.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) fn keep_gtk_from_shutting_down(app: &gtk::Application) {
+    app.connect_shutdown(|app| gtk::glib::signal::signal_stop_emission_by_name(app, "shutdown"));
+}
+
 /// As [`test_app`], applying this suite's application-id convention to `suffix`.
 ///
 /// The convention was previously spelled out at one call site and implied at the others,
@@ -213,6 +220,28 @@ pub(crate) fn resize_mapped_window(window: &impl IsA<gtk::Window>, width: i32, h
     window.set_default_size(width, height);
     #[cfg(windows)]
     crate::platform::win32::frame::set_client_size(window.as_ref(), width, height);
+}
+
+/// Resize a MAPPED window to `width`×`height` and wait until it has that width.
+///
+/// It asks again while the window is wider or narrower than asked. On GDK-Win32 one large
+/// step down stops at the least width of the content as it is laid out then: a toolbar that
+/// has not wrapped yet held a step from 1200 px to 360 at 479 (measured, GTK 4.24.1). It
+/// wraps at that width, and the next request goes through. A drag gets there by its many
+/// steps.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) fn resize_until_reached(window: &impl IsA<gtk::Window>, width: i32, height: i32) {
+    let window = window.as_ref();
+    use crate::testpump::{drain_for, until, Clock};
+    let settle = std::time::Duration::from_millis(50);
+    until(Clock::Frame, "the window to be resized", || {
+        if window.width() != width {
+            resize_mapped_window(window, width, height);
+            drain_for(Clock::Frame, settle);
+        }
+        window.width() == width
+    });
+    drain_for(Clock::Frame, settle);
 }
 
 /// Most main-loop turns [`teardown`] spends draining before it calls the loop wedged. A

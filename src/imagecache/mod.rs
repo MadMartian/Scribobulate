@@ -4,7 +4,7 @@
 //!
 //! A render is no longer a rare event — a disclosure fold-toggle, a theme
 //! switch, or a live reload re-walks every image tag. Remote images would be
-//! re-fetched synchronously on the main thread (GTK4Rs/AP-44). Local images would
+//! fetched again, each a placeholder until it arrived. Local images would
 //! be re-decoded, and on an animated WebP that decode leaks (~12 MB per call
 //! through the gdk-pixbuf incremental path). This module is the fix for both:
 //! a hit returns the already-decoded texture with no network call and no
@@ -27,7 +27,8 @@
 //!
 //! Successful entries live for the session — there is no positive TTL and
 //! nothing ever proactively expires one; the only way a decoded texture leaves
-//! the cache is LRU eviction under [`IMAGE_CACHE_BUDGET_BYTES`].
+//! the cache is LRU eviction under [`IMAGE_CACHE_BUDGET_BYTES`]. A remote image that has
+//! left it while a page shows it is found on that page ([`shown`]).
 //!
 //! ## Animation (TDD 27.1)
 //!
@@ -53,8 +54,16 @@
 mod keys;
 mod loader;
 mod policy;
+mod queue;
+mod remote;
+mod shown;
 
-pub(crate) use loader::{load_texture, LoadedImage};
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) use loader::is_alive;
+pub(crate) use loader::{address_to_fetch, load_texture, LoadedImage};
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) use remote::is_awaited;
+pub(crate) use remote::when_fetched;
 
 use gtk::prelude::TextureExt;
 use policy::Cache;
@@ -83,9 +92,8 @@ const IMAGE_CACHE_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 /// How long a failed fetch is remembered before the next disclosure toggle (or
 /// any other re-render) is allowed to retry it. This is the number that stands
 /// between the two failure modes negative caching exists to balance: with **no**
-/// negative TTL, a dead URL is re-fetched synchronously on every re-render —
-/// the exact freeze this cache exists to remove, since a fold toggle is exactly
-/// such a re-render. With a **long** (or session-lasting) TTL, a transient
+/// negative TTL, a dead URL is fetched again on every re-render, and a fold toggle is
+/// exactly such a re-render. With a **long** (or session-lasting) TTL, a transient
 /// failure — a flaky host, a momentary DNS blip — reads as permanently broken
 /// for the rest of the session, with no way for the reader to make it retry
 /// short of restarting the app. ~60 seconds comfortably absorbs a burst of fold
@@ -124,7 +132,7 @@ pub(crate) struct CachedTexture {
 /// Cairo software renderer this project forces. Not exact for every source
 /// pixel format `GdkTexture::from_bytes` might choose internally, but it is the
 /// same order of magnitude for all of them, and it is the decoded size the byte
-/// budget prunes against — never the compressed transfer size `imagefetch`'s own
+/// budget prunes against — never the compressed transfer size `crate::fetch`'s own
 /// cap already bounds separately. A pure `i32 -> usize` function (rather than
 /// taking `&gtk::gdk::Texture` directly) so the arithmetic is unit-tested with
 /// no GTK type at all.
@@ -144,11 +152,16 @@ fn cached_bytes(texture: &gtk::gdk::Texture, animation: &AnimationHint) -> usize
     decoded_byte_size(texture.width(), texture.height()) + retained
 }
 
+/// What the cache has for `key` now, fetching nothing.
+fn look_up(key: &str) -> policy::Lookup<CachedTexture> {
+    CACHE.with(|cell| cell.borrow_mut().lookup(key, Instant::now()))
+}
+
 /// Look up `key` in the process-wide cache; call `fetch` only on an outright
 /// miss (never on a hit, never during a live negative-cache window), and record
-/// its outcome. `fetch` should perform the actual network GET/local read +
-/// decode (`imagecache::loader`'s `load_remote_texture`/`load_local` supply it),
-/// returning the decoded texture and its [`AnimationHint`] — this function owns
+/// its outcome. `fetch` should perform the local read + decode, or the decode of what
+/// came over the network (`imagecache::loader`'s `load_local`/`keep_remote_image` supply
+/// it), returning the decoded texture and its [`AnimationHint`] — this function owns
 /// only whether that ever needs to happen.
 pub(crate) fn get_or_fetch(
     key: &str,
@@ -191,6 +204,13 @@ pub(crate) fn get_or_fetch_at(
 /// handler. A test that touches the shipped cache resets it first.
 #[cfg(test)]
 pub(crate) fn reset_for_test() {
+    empty_the_cache();
+    shown::reset_for_test();
+}
+
+/// The cache alone: what a page still holds goes on being found there.
+#[cfg(test)]
+pub(crate) fn empty_the_cache() {
     CACHE.with(|cell| {
         *cell.borrow_mut() = Cache::new(IMAGE_CACHE_BUDGET_BYTES, NEGATIVE_CACHE_TTL);
     });

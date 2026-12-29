@@ -101,7 +101,8 @@ pub(crate) enum Icon {
     /// generic `emblem-photos-symbolic` it used to carry is drawn by Breeze as two
     /// overlapping rectangles, and is absent from gvsbuild's Adwaita 50.0 (GTK4Rs/AP-48),
     /// so a generic name gave a different glyph, or a placeholder, per platform.
-    /// The bundled framed-landscape art now draws everywhere.
+    /// The bundled framed-landscape art now draws everywhere. Also stands in the page for
+    /// an image that is still being fetched.
     UnsafeImages,
     /// Toolbar split "swap panes" toggle.
     ObjectFlipHorizontal,

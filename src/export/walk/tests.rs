@@ -29,7 +29,7 @@ fn inlines(blocks: &[Block]) -> Vec<Inline> {
                     out.extend(cell.clone());
                 }
             }
-            Block::CodeBlock { .. } | Block::Rule => {}
+            Block::CodeBlock { .. } | Block::Rule | Block::Comment { .. } => {}
         }
     }
     out
@@ -157,7 +157,9 @@ fn order(blocks: &[Block]) -> String {
             Block::Heading { inlines, .. } | Block::Paragraph(inlines) => {
                 inlines.iter().map(inline).collect()
             }
-            Block::Table { .. } | Block::CodeBlock { .. } | Block::Rule => String::new(),
+            Block::Table { .. } | Block::CodeBlock { .. } | Block::Rule | Block::Comment { .. } => {
+                String::new()
+            }
         })
         .collect()
 }

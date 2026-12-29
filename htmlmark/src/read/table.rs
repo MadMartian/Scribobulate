@@ -7,6 +7,7 @@ use super::tree::{Element, Node, NodeId, Tree};
 use super::Stopped;
 use crate::model::{Block, Inline};
 use crate::table::Align;
+use crate::work::charge;
 
 /// The widest span a cell may claim, as HTML itself limits it.
 const MAX_COLUMN_SPAN: usize = 1000;
@@ -134,6 +135,7 @@ impl<'a> Reader<'a> {
     /// Count `cells`, or lines of code in them, against the caller's node limit: neither is
     /// an element the HTML spelled out.
     pub(super) fn spend(&mut self, cells: usize) -> Result<(), Stopped> {
+        charge(cells);
         self.cells = self.cells.saturating_add(cells);
         if self.cells > self.options.limits.nodes {
             return Err(Stopped::TooManyNodes);
@@ -181,6 +183,7 @@ impl<'a> Reader<'a> {
                 cells.push(Cell::default());
             }
             // So that the next row looks no further than the last column still reached.
+            charge(reach.len());
             let reached = reach.iter().rposition(|down| *down > 0);
             reach.truncate(reached.map_or(0, |at| at + 1));
             grid.push(cells);

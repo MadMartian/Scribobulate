@@ -226,51 +226,11 @@ impl Problem {
     }
 }
 
-/// `text` made safe to quote in a notice or a log line: at most
-/// [`MAX_ECHO_CHARS`] characters, with control characters, line breaks and the
-/// bidirectional overrides and isolates escaped, so a crafted entry can neither forge a
-/// log line nor reorder a notice's text. Callers show the result as plain text, never
-/// as Pango markup.
+/// At most [`MAX_ECHO_CHARS`] characters of `text`, safe to quote in a notice or a log line
+/// ([`crate::quoted`]), so a crafted entry can neither forge a log line nor reorder a
+/// notice's text.
 pub(crate) fn echo(text: &str) -> String {
-    let mut out = String::new();
-    for (n, c) in text.chars().enumerate() {
-        if n == MAX_ECHO_CHARS {
-            out.push('…');
-            break;
-        }
-        push_escaped(&mut out, c);
-    }
-    out
-}
-
-/// `text` with control, line-break and bidirectional-override characters escaped, and
-/// nothing cut: for the keymap file's own path in the log and the Keyboard Shortcuts
-/// window, which come from the environment rather than the file and would be useless
-/// cut short.
-pub(crate) fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        push_escaped(&mut out, c);
-    }
-    out
-}
-
-fn push_escaped(out: &mut String, c: char) {
-    let bidi = matches!(
-        c,
-        '\u{061C}'
-            | '\u{200E}'
-            | '\u{200F}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2066}'..='\u{2069}'
-    );
-    if c.is_control() || bidi {
-        out.extend(c.escape_unicode());
-    } else {
-        out.push(c);
-    }
+    crate::quoted::within(text, MAX_ECHO_CHARS)
 }
 
 /// Commands with their keystrokes, as a file names them.

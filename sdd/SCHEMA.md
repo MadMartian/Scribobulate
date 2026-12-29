@@ -36,6 +36,9 @@ member. For a stateful action the work is driven by `change-state`, not
 | `app.play-animations` | — | `b` | Whether animated images play (TDD 27.5). |
 | `app.spell-check` | — | `b` | Whether spell checking is on (TDD §31). Never disabled: with no dictionary to use, the Language menu says why nothing is marked. |
 | `app.spell-language` | `s` | `s` | The language checked, a dictionary's tag (`en_GB`), or `""` for the system's. Radio group backing Spell Checker ▸ Language. |
+| `app.check-for-updates` | — | — | Ask now whether a newer version is out, and answer whatever comes back (TDD 32.7). |
+| `app.update-failed` | `s` | — | Say that an update failed, in one of the words of [`--update-failed`](#a-failed-update---update-failed). Asked for by a launch that joined this copy; in no menu (TDD 32.18). |
+| `app.automatic-updates` | — | `b` | Whether the application checks by itself, once a day and again within the hour after a check that failed (TDD 32.3). Disabled in a build with no public key. |
 | `app.about` | — | — | Show the About dialog. |
 | `app.markdown-help` | — | — | Show the bundled Markdown reference. |
 | `app.preview-theme` | `s` | `s` | The active reading theme, identified by theme id. Radio group backing the theme menu. |
@@ -367,6 +370,76 @@ A `sidebar_split` under `[windows.chrome]` that is not a number (a string, a boo
 table) is read as the even split, `0.5`, logged at `warn`: it costs that window its
 remembered divider, never the session. A number of any magnitude is accepted as read and
 made harmless where it is used (TDD 20.21).
+
+## Updates in the session file (`[updates]`)
+
+What is remembered about updates (TDD §32), for the instance the session belongs to. Read
+by `session::UpdateSession`; a table that does not read is logged and starts again, which
+also withdraws consent. Each key is written as it changes.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `automatic` | boolean | `false` | Whether automatic checks are on. |
+| `asked` | boolean | `false` | Whether the first-time question has been on screen, or answered on the Help menu. |
+| `launched` | boolean | `false` | Whether a version that can ask was launched before. |
+| `last_check` | integer | absent | When a check last had an answer, in seconds since 1970. A failed check does not count, nor a rehearsal build's. |
+| `skipped` | string | absent | The version the reader chose to skip. It and any older one are not announced. A rehearsal build writes none. |
+| `newest` | string | absent | The newest version that update information the project signed was ever about; a rehearsal build writes none. Information about an older one is a failed check (TDD 32.10). A value that is no version is disregarded. |
+
+## Update manifest (`scribobulate-update.toml`)
+
+The signed file each release carries beside its installers, fetched from
+`https://github.com/MadMartian/Scribobulate/releases/latest/download/scribobulate-update.toml`
+over HTTPS alone, at most 64 KiB. Written by `cargo xtask sign-update-manifest`, which takes
+the installers' digests from the packaging run that made them; one source
+file, `src/update/manifest.rs`, defines the format for both. A release without one answers
+404, which means no newer version is known.
+
+The first line is a TOML comment, `# signature: ` and then an Ed25519 signature in 128
+hexadecimal digits. It covers **every byte after that line's newline**, and is checked before
+any of them is parsed, against each public key in `src/update/keys.rs`; one match is enough.
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `format` | integer | yes | `1`. Any other value is refused as a newer format. |
+| `product` | string | yes | `Scribobulate`, exactly. Anything else, or none, is refused as another program's. |
+| `version` | string | yes | The release's version, `MAJOR.MINOR.PATCH`, digits only. |
+| `[[installer]]` | table array | no | One per installer on the release. A copy that updates itself uses the one entry with the exact name it expects (`src/update/kinds.rs`), and none if there are two. |
+| `installer.name` | string | yes | The file's name on the release. Compared, never used: the application makes the name in its download address and on its disk itself. |
+| `installer.size` | integer | yes | Its size in bytes. A download of any other size is refused, and so is one over 256 MiB. |
+| `installer.sha256` | string | yes | Its SHA-256, in lower-case hexadecimal. |
+
+An unknown key is ignored, so a later release may add one without raising `format`. The
+release page's address is made from `version`, never read from the file.
+
+The installer comes from `…/releases/download/v<version>/<name>`, over HTTPS alone.
+
+## Downloaded installers (`updates/`)
+
+A folder in the instance's state directory, with one folder in it for each update while that
+runs: `updates/<32 hexadecimal digits>/`, named at random and private to the user.
+
+| File | Meaning |
+|---|---|
+| `lock` | Empty, and held locked by the copy that made the folder for as long as it uses it. |
+| *the installer* | Under the name it has on the release. |
+
+The folder goes with its update, or some seconds later where its installer still has it open,
+except that one whose installer is running stays until a later start. A start, and each new update, removes every such folder nobody holds locked, and
+leaves anything else in `updates/` alone.
+
+## A failed update (`--update-failed`)
+
+`--update-failed=<word>` is how an installer, starting the application again, says that it did
+not update it, and how the application says so to itself when the installer did not go on. It
+is not in `--help`.
+
+| Word | Meaning |
+|---|---|
+| `in-use` | Files it had to replace were in use. |
+| `approval` | Approval was not given. |
+| `runtime` | A component the new version needs could not be installed. |
+| `failed` | Anything else. Any other word, no word, and the switch given twice also mean this. |
 
 ## Session loan files (`lent.lock`, `lent.returned`)
 

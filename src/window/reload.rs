@@ -1622,7 +1622,7 @@ mod gtk_integration_tests {
             settle("the first change prompts", || conflict.is_visible());
 
             // The real Dismiss button.
-            let dismiss = conflict
+            let dismiss = crate::window::toast::answers_of(&conflict)
                 .last_child()
                 .and_downcast::<gtk::Button>()
                 .expect("Dismiss is the prompt's last button");

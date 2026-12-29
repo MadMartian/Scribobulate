@@ -48,7 +48,7 @@ pub(super) fn confirm_dialog(
     buttons: &[(&str, gtk::ResponseType)],
     default: gtk::ResponseType,
     on_response: impl Fn(&ApplicationWindow, gtk::ResponseType) + 'static,
-) {
+) -> gtk::MessageDialog {
     let dialog = gtk::MessageDialog::builder()
         .transient_for(window)
         .modal(true)
@@ -69,7 +69,9 @@ pub(super) fn confirm_dialog(
         }
     });
     dialog.show();
+    dialog
 }
+
 /// What one call to [`save_window`] did.
 ///
 /// A three-way answer rather than a `bool`, because the third case is new and is
@@ -493,6 +495,21 @@ fn show_save_error(window: &ApplicationWindow, err: &std::io::Error) {
         |_, _| {},
     );
 }
+/// Say that macOS did not show the file dialog that was asked for (`saferizer::native_dialog`).
+#[cfg(target_os = "macos")]
+pub(crate) fn say_no_file_dialog(window: &ApplicationWindow) {
+    confirm_dialog(
+        window,
+        gtk::MessageType::Error,
+        "The file dialog could not be opened",
+        "This can happen when Scribobulate was moved, deleted or replaced while it was running. \
+         Copy any text you have not saved to another application, then quit Scribobulate and \
+         open it again.",
+        &[("OK", gtk::ResponseType::Close)],
+        gtk::ResponseType::Close,
+        |_, _| {},
+    );
+}
 /// Promote a window to a titled document at `path`: set the path, write the editor
 /// text (via `save_window`, which also refreshes the clean baseline), then
 /// attach the file backing (title, the path-dependent Copy Full Path / Reload
@@ -815,29 +832,45 @@ pub(super) fn close_question(tab: &TabState, act: &str) -> String {
     format!("Save changes to {} before {act}?", name_in_question(tab))
 }
 
-/// One window's close, from its first question to its last (TDD 7.4, 7.4b).
-struct CloseSweep {
-    /// Set right before the final `close()`, so the close-request handler lets that second
-    /// close through without asking again.
-    force_close: Rc<Cell<bool>>,
-    /// Set from the first question until the close is called off. A close that goes through
-    /// leaves it set: `force_close` is what counts by then.
+/// The questions about one window's documents, from the first to the last (TDD 7.4, 7.4b).
+pub(super) struct CloseSweep {
+    /// What follows once each document is answered for.
+    finish: Box<dyn Fn(&ApplicationWindow)>,
+    /// Set from the first question until the last is answered or the close is called off.
     asking: Rc<Cell<bool>>,
-    /// The tabs the user chose to discard, so that calling the close off can withdraw it.
+    /// The tabs of this window the user chose to discard, so that calling the close off can
+    /// withdraw it. The window's own list, not this close's: a document edited after the last
+    /// answer is asked about by a further close, and a Cancel there takes back every answer.
     /// The discard itself is recorded on each tab (`TabState::discard_text`), where the
     /// saves and the crash recovery still waiting on it can see it.
-    discarded: std::cell::RefCell<Vec<winstate::TabId>>,
+    discarded: Rc<std::cell::RefCell<Vec<winstate::TabId>>>,
     /// The tab in front when the close began. The sweep brings each tab it asks about
     /// forward, and the session persists "which tab was active" per window: it should be the
     /// user's own last choice, not whichever tab was asked about last.
     original_active: Option<winstate::TabId>,
+    /// What Enter answers. Cancel to a question that comes up by itself, which an update's
+    /// does: the Enter may have been meant for the document (TDD 32.15).
+    default: gtk::ResponseType,
+    /// Called off, so that a save still out leads to nothing when it ends.
+    is_off: Cell<bool>,
+    /// The question up.
+    prompt: glib::WeakRef<gtk::MessageDialog>,
 }
 
 impl CloseSweep {
     /// The user called the close off: the window can be closed anew, and the session is
     /// saved again in case this was part of a coordinated quit (TDD 15.10). A standalone
     /// close never froze it, so thawing is then a harmless no-op.
-    fn call_off(&self) {
+    ///
+    /// A departure with nothing left to leave for calls off its own the same way
+    /// (`window::departure`), which is why the question up goes too.
+    pub(super) fn call_off(&self) {
+        if self.is_off.replace(true) {
+            return;
+        }
+        if let Some(prompt) = self.prompt.upgrade() {
+            prompt.destroy();
+        }
         self.asking.set(false);
         crate::session::thaw();
         // A tab the user discarded is still open after all, unsaved, and its recovery copy
@@ -849,7 +882,40 @@ impl CloseSweep {
                 crate::window::sync_tab_swap(&tab);
             }
         }
+        super::departure::sweep_called_off(self);
     }
+}
+
+/// Ask about `window`'s documents without closing it: a departure's part in one window
+/// (`window::departure`). What the reader discards is held until the window closes or this
+/// is called off.
+pub(super) fn ask_before_leaving(window: &ApplicationWindow) -> Rc<CloseSweep> {
+    let asking = winstate::chrome(window)
+        .map(|chrome| Rc::clone(&chrome.asking_to_close))
+        .unwrap_or_default();
+    sweep(window, asking, gtk::ResponseType::Cancel, |_| {})
+}
+
+fn sweep(
+    window: &ApplicationWindow,
+    asking: Rc<Cell<bool>>,
+    default: gtk::ResponseType,
+    finish: impl Fn(&ApplicationWindow) + 'static,
+) -> Rc<CloseSweep> {
+    asking.set(true);
+    let sweep = Rc::new(CloseSweep {
+        finish: Box::new(finish),
+        asking,
+        discarded: winstate::chrome(window)
+            .map(|chrome| Rc::clone(&chrome.discarded_in_close))
+            .unwrap_or_default(),
+        original_active: state(window).map(|st| st.id),
+        default,
+        is_off: Cell::new(false),
+        prompt: glib::WeakRef::new(),
+    });
+    confirm_next_tab(window, Rc::clone(&sweep));
+    sweep
 }
 
 /// Present the modal Save / Discard / Cancel dialog for a window with unsaved
@@ -861,19 +927,17 @@ impl CloseSweep {
 /// triggers — is visibly about that tab, until none remain, at which point the window is
 /// actually closed. Any single Cancel (or backing out of a Save As) aborts the
 /// whole close, leaving the window open with whichever tabs are still dirty.
-pub(super) fn confirm_close(
-    window: &ApplicationWindow,
-    force_close: &Rc<Cell<bool>>,
-    asking: &Rc<Cell<bool>>,
-) {
-    asking.set(true);
-    let sweep = CloseSweep {
-        force_close: Rc::clone(force_close),
-        asking: Rc::clone(asking),
-        discarded: std::cell::RefCell::default(),
-        original_active: state(window).map(|st| st.id),
+pub(super) fn confirm_close(window: &ApplicationWindow, asking: &Rc<Cell<bool>>) {
+    // The close-request handler lets this one through, because no document awaits an answer
+    // any more. Never from within that handler, where GTK ignores it: it is called with
+    // something to ask.
+    let default = if super::departure::is_leaving() {
+        gtk::ResponseType::Cancel
+    } else {
+        gtk::ResponseType::Accept
     };
-    confirm_next_tab(window, Rc::new(sweep));
+    let sweep = sweep(window, Rc::clone(asking), default, ApplicationWindow::close);
+    super::departure::join(&sweep);
 }
 
 /// See [`confirm_close`]. Which tab is next is asked of the window each time, never of a
@@ -881,14 +945,17 @@ pub(super) fn confirm_close(
 /// up or a slow write is out, so a tab can gain edits, or arrive, or leave, between two
 /// questions — and the window must not close over edits nobody was asked about (TDD 7.4b).
 fn confirm_next_tab(window: &ApplicationWindow, sweep: Rc<CloseSweep>) {
+    if sweep.is_off.get() {
+        return; // While the save its last question led to was out.
+    }
     let next = winstate::tabs_for_window(window)
         .into_iter()
         .rev()
-        .find(|t| t.needs_close_prompt() && !t.text_is_discarded());
+        .find(|t| t.awaits_an_answer());
     let Some(tab) = next else {
         // Every tab resolved (or none ever needed it): restore the tab the
         // user actually had focused before this sweep started switching pages
-        // to display each prompt, then actually close.
+        // to display each prompt, then go on, which is usually to close.
         if let (Some(chrome), Some(t)) = (
             winstate::chrome(window),
             sweep.original_active.and_then(winstate::tab_by_id),
@@ -898,8 +965,8 @@ fn confirm_next_tab(window: &ApplicationWindow, sweep: Rc<CloseSweep>) {
             let _no_history = winstate::nav_suppress(window);
             chrome.tabs.focus_page(&t.content_box);
         }
-        sweep.force_close.set(true);
-        window.close();
+        sweep.asking.set(false);
+        (sweep.finish)(window);
         return;
     };
     // Make the tab this prompt is about the visible one. Not a navigation (TDD 23.9).
@@ -907,18 +974,19 @@ fn confirm_next_tab(window: &ApplicationWindow, sweep: Rc<CloseSweep>) {
         let _no_history = winstate::nav_suppress(window);
         chrome.tabs.focus_page(&tab.content_box);
     }
-    confirm_dialog(
+    let asked_by = Rc::clone(&sweep);
+    let prompt = confirm_dialog(
         window,
         gtk::MessageType::Question,
         &close_question(&tab, "closing"),
         "If you don't save, your changes will be lost.",
-        // Order: Cancel (left), Discard, Save (right / default).
+        // Order: Cancel (left), Discard, Save (right).
         &[
             ("Cancel", gtk::ResponseType::Cancel),
             ("Discard", gtk::ResponseType::Reject),
             ("Save", gtk::ResponseType::Accept),
         ],
-        gtk::ResponseType::Accept,
+        sweep.default,
         move |w, resp| match resp {
             gtk::ResponseType::Accept => {
                 let sweep = Rc::clone(&sweep);
@@ -953,7 +1021,9 @@ fn confirm_next_tab(window: &ApplicationWindow, sweep: Rc<CloseSweep>) {
             _ => sweep.call_off(),
         },
     );
+    asked_by.prompt.set(Some(&prompt));
 }
+
 /// Recompute the persistent status-bar line alone from the ACTIVE tab: its path (TDD
 /// 16.18), then the standing conditions [`refresh_dirty_status`] describes. Its own
 /// entry point because a rename or a tab switch changes the path without changing any

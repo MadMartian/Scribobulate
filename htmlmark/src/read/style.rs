@@ -4,6 +4,7 @@
 //! tag, and one wraps its whole output in `<b style="font-weight:normal">`.
 
 use crate::table::Align;
+use crate::work::charge;
 
 /// The lightest numeric weight that reads as bold, as CSS's own `bolder` treats it.
 const BOLD_FROM: u32 = 600;
@@ -48,6 +49,7 @@ fn drawn_list(value: &str) -> Option<DrawnList> {
 }
 
 pub(super) fn parse(style: &str) -> Style {
+    charge(style.len());
     let mut out = Style::default();
     for declaration in style.split(';') {
         let Some((property, value)) = declaration.split_once(':') else {

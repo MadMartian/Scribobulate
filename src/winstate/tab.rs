@@ -125,6 +125,12 @@ pub(crate) struct TabState {
     /// into that position — the wrong row, silently, with nothing about the document's
     /// text to explain it (Document-Reference CAM, ScrAP-74).
     pub(crate) outline_selected: RefCell<Option<crate::outline::expansion::HeadingPath>>,
+    /// Set while the reader's last move was to go to [`Self::outline_selected`] from the
+    /// outline: the view mode it happened in and that heading's `doc_index`. The
+    /// highlight then stays on it, whatever the panes' scrolling says, until the reader
+    /// moves themselves ([`Self::release_outline_hold`], TDD 12.30). The index is only
+    /// trusted while `outline_paths` still names the same heading there.
+    pub(crate) outline_hold: Cell<Option<(ViewMode, usize)>>,
     /// Which outline nodes this document's reader has collapsed, and the title paths of
     /// the headings the current build shows.
     ///
@@ -464,6 +470,11 @@ pub(crate) struct TabState {
     /// re-enters and borrows this again is a process abort rather than an error
     /// (GTK4Rs/AP-61).
     pub(crate) find_scope: RefCell<Option<crate::window::FindScope>>,
+    /// What the search finds in the editor, where the application does the searching
+    /// (`window::find::lineends`).
+    pub(crate) find_searched: crate::window::Searched,
+    /// How many [`EditRefreshHold`](crate::window::tabs::EditRefreshHold)s are on.
+    pub(crate) edit_refresh_holds: Cell<u32>,
     /// The editor's current match, as Find's own mark rather than the selection
     /// (`window::find::editorhit`).
     pub(crate) find_editor_hit: RefCell<Option<crate::window::EditorHit>>,
@@ -640,6 +651,12 @@ fn release_gutter_lines(gutter: &sourceview::Gutter) {
 }
 
 impl TabState {
+    /// The reader has moved on from the heading they went to from the outline: the
+    /// highlight follows their caret or their page again (see [`Self::outline_hold`]).
+    pub(crate) fn release_outline_hold(&self) {
+        self.outline_hold.set(None);
+    }
+
     /// The current source text every derived view renders from.
     ///
     /// Read-only by design: see [`Self::set_source`] for why writing goes through a
@@ -782,6 +799,7 @@ impl TabState {
             search_context,
             chrome,
         } = init;
+        let find_searched = crate::window::Searched::of(&editor_buf);
         Self {
             id,
             // Every tab is born with a fresh recovery identity; restore overwrites it
@@ -803,6 +821,7 @@ impl TabState {
             split,
             content_box,
             outline_selected: RefCell::new(None),
+            outline_hold: Cell::new(None),
             outline_collapsed: RefCell::default(),
             outline_paths: RefCell::default(),
             folds: RefCell::new(crate::fold::FoldState::default()),
@@ -859,6 +878,8 @@ impl TabState {
             // from a `TabInit` would leave those unmoved and the toggles lying.
             find_options: Cell::new(crate::window::FindOptions::default()),
             find_scope: RefCell::new(None),
+            find_searched,
+            edit_refresh_holds: Cell::new(0),
             find_editor_hit: RefCell::new(None),
             find_history: RefCell::default(),
             replace_history: RefCell::default(),
@@ -1025,6 +1046,13 @@ impl TabState {
     /// Whether to keep a crash-recovery copy: closing would prompt, and the reader has not
     /// already answered that prompt with Discard.
     pub(crate) fn wants_recovery_copy(&self) -> bool {
+        self.awaits_an_answer()
+    }
+
+    /// Whether closing has to ask about this tab: it holds what would be lost, and the
+    /// reader has not given that up. The one rule for every close, so that a question is
+    /// put exactly where there is one (TDD 7.4, 32.15).
+    pub(crate) fn awaits_an_answer(&self) -> bool {
         self.needs_close_prompt() && !self.text_is_discarded()
     }
 

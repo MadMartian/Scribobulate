@@ -1,7 +1,11 @@
-//! Pasting another application's HTML into the document as Markdown.
+//! The pastes into the document that GTK does not make itself: another application's HTML,
+//! which goes in as Markdown, and any text pasted beside a numbered list, whose items may
+//! have to be renumbered with it.
 
 use crate::htmlclip::{self, Markdown, Pasted};
 use crate::limits::MAX_CLIPBOARD_HTML_BYTES;
+use crate::saferizer::owned_mark::keep_in_place;
+use crate::window::Shows;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use std::cell::Cell;
@@ -10,21 +14,41 @@ use std::rc::Rc;
 /// How much of the clipboard is asked for at a time.
 const READ_CHUNK: usize = 64 * 1024;
 
-/// Take a paste over where the clipboard offers HTML, on this view only.
+/// What a `paste-clipboard` emission has been found not to be for, when it is emitted again
+/// from here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    /// Nothing yet: someone is pasting.
+    Anything,
+    /// Not HTML.
+    Text,
+    /// Not text either, or none that could be read.
+    Gtk,
+}
+
+/// Take a paste over where the clipboard offers HTML, or where the paste is made beside a
+/// numbered list, on this view only.
 ///
 /// Connected to `paste-clipboard`, which the keyboard, the menus and the toolbar all go
-/// through. Everything that is not foreign HTML is left to GTK's own handler, so a
-/// plain-text paste is untouched rather than imitated; and a paste that turns out, once
-/// read, to be better as text is handed back to that handler by emitting the signal again.
-pub(super) fn wire_html_paste(view: &sourceview::View) {
-    let as_text = Rc::new(Cell::new(false));
+/// through. Everything else is left to GTK's own handler, so a plain-text paste is
+/// untouched rather than imitated; and a paste that turns out, once read, not to be what it
+/// was taken for is handed on by emitting the signal again.
+///
+/// A paste beside a list is made here because GTK gives no moment to renumber in: its
+/// `paste-done` comes after the undo step has closed.
+pub(super) fn wire_document_paste(view: &sourceview::View) {
+    let ask = Rc::new(Cell::new(Ask::Anything));
     view.connect_paste_clipboard(move |view| {
-        if as_text.get() || !offers_foreign_html(view) {
+        if ask.get() != Ask::Anything || !offers_foreign_html(view) {
+            if ask.get() != Ask::Gtk && is_text_by_a_list(view) {
+                view.stop_signal_emission_by_name("paste-clipboard");
+                paste_text(view, &ask);
+            }
             return;
         }
         view.stop_signal_emission_by_name("paste-clipboard");
         let target = Target::of(&view.buffer());
-        let as_text = Rc::clone(&as_text);
+        let ask = Rc::clone(&ask);
         let view = view.downgrade();
         glib::MainContext::default().spawn_local(async move {
             let Some(clipboard) = view.upgrade().map(|view| view.clipboard()) else {
@@ -32,10 +56,66 @@ pub(super) fn wire_html_paste(view: &sourceview::View) {
             };
             let outcome = outcome_of(read(&clipboard).await);
             if let Some(view) = view.upgrade() {
-                finish(&view, &target, &as_text, &outcome);
+                finish(&view, &target, &ask, &outcome);
             }
         });
     });
+}
+
+/// Whether this paste is of text, and beside a numbered list that it could add items to.
+fn is_text_by_a_list(view: &sourceview::View) -> bool {
+    let formats = view.clipboard().formats();
+    let buffer = view.buffer();
+    let (start, end) = buffer.selection_bounds().unwrap_or_else(|| {
+        let caret = buffer.iter_at_mark(&buffer.get_insert());
+        (caret, caret)
+    });
+    view.is_editable()
+        && (formats.contains_type(glib::Type::STRING)
+            || formats.contain_mime_type("text/plain;charset=utf-8")
+            || formats.contain_mime_type("text/plain"))
+        && crate::window::is_by_a_numbered_list(&buffer, &(start.offset()..end.offset()))
+}
+
+/// Paste the clipboard's text where the paste was asked for.
+fn paste_text(view: &sourceview::View, ask: &Rc<Cell<Ask>>) {
+    let target = Target::of(&view.buffer());
+    let ask = Rc::clone(ask);
+    view.clipboard().read_text_async(
+        gio::Cancellable::NONE,
+        glib::clone!(
+            #[weak]
+            view,
+            move |read| {
+                if !target.is_still_in(&view) {
+                    return;
+                }
+                if let Ok(Some(text)) = read {
+                    target.insert(&view, &text);
+                    inserted(&view, &target);
+                } else {
+                    target.select();
+                    again(&view, &ask, Ask::Gtk);
+                }
+            }
+        ),
+    );
+}
+
+/// Once a paste made here is in: what GTK does after one of its own, the signal included, for
+/// what watches for a paste (`window::typingview`).
+fn inserted(view: &sourceview::View, target: &Target) {
+    view.scroll_mark_onscreen(&target.buffer.get_insert());
+    target
+        .buffer
+        .emit_by_name::<()>("paste-done", &[&view.clipboard()]);
+}
+
+/// Emit the paste again, for what is left of `ask`.
+fn again(view: &sourceview::View, ask: &Cell<Ask>, left: Ask) {
+    ask.set(left);
+    view.emit_paste_clipboard();
+    ask.set(Ask::Anything);
 }
 
 /// What the read of the HTML flavour says to paste.
@@ -52,22 +132,18 @@ fn outcome_of(read: Result<Read, glib::Error>) -> Pasted {
     }
 }
 
-/// Paste what was decided on, where the paste was asked for. `as_text` is raised while the
-/// paste goes back to GTK.
-fn finish(view: &sourceview::View, target: &Target, as_text: &Cell<bool>, outcome: &Pasted) {
-    // The view may have been given another document, or made read-only, meanwhile.
-    if view.buffer() != target.buffer || !view.is_editable() {
+/// Paste what was decided on, where the paste was asked for.
+fn finish(view: &sourceview::View, target: &Target, ask: &Cell<Ask>, outcome: &Pasted) {
+    if !target.is_still_in(view) {
         return;
     }
     if let Pasted::Insert(markdown) = outcome {
-        target.insert(markdown);
-        view.scroll_mark_onscreen(&target.buffer.get_insert());
+        target.insert(view, &target.placed(markdown));
+        inserted(view, target);
         return;
     }
     target.select();
-    as_text.set(true);
-    view.emit_paste_clipboard();
-    as_text.set(false);
+    again(view, ask, Ask::Text);
     if *outcome == Pasted::TooMuch {
         let has_text = view.clipboard().formats().contains_type(glib::Type::STRING);
         say(
@@ -189,9 +265,14 @@ impl Target {
         let selection = buffer.selection_bounds();
         let end_stays = selection.is_some();
         let (start, end) = selection.unwrap_or_else(|| (caret(), caret()));
+        let [start, end] = [(start, false), (end, end_stays)].map(|(at, stays)| {
+            let mark = buffer.create_mark(None, &at, stays);
+            keep_in_place(&mark);
+            mark
+        });
         Self {
-            start: buffer.create_mark(None, &start, false),
-            end: buffer.create_mark(None, &end, end_stays),
+            start,
+            end,
             buffer: buffer.clone(),
         }
     }
@@ -209,26 +290,35 @@ impl Target {
         self.buffer.select_range(&start, &end);
     }
 
-    /// Replace the target with `markdown`, as one undo step, and leave the caret after it.
-    fn insert(&self, markdown: &Markdown) {
+    /// Whether the target is still there to paste over: `view` may have been given another
+    /// document, or made read-only, since.
+    fn is_still_in(&self, view: &sourceview::View) -> bool {
+        view.buffer() == self.buffer && view.is_editable()
+    }
+
+    /// `markdown` as it is written at the target.
+    fn placed(&self, markdown: &Markdown) -> String {
         let buffer = &self.buffer;
         let text = |from: &gtk::TextIter, to: &gtk::TextIter| {
             crate::saferizer::BufferText::of_range(buffer, from, to)
         };
-        let (mut start, mut end) = self.bounds();
+        let (start, end) = self.bounds();
         let (first, last) = (buffer.start_iter(), buffer.end_iter());
         let endings =
             crate::winstate::statusbar::LineEndings::classify(text(&first, &last).as_str());
-        let placed = markdown.placed(
+        markdown.placed(
             text(&first, &start).as_str(),
             text(&end, &last).as_str(),
             endings,
-        );
-        let _grp = crate::window::undo::UndoGroup::new(buffer);
-        buffer.delete(&mut start, &mut end);
-        buffer.insert(&mut buffer.iter_at_mark(&self.start), &placed);
-        // That mark has right gravity, so it stands after what was inserted.
-        buffer.place_cursor(&buffer.iter_at_mark(&self.start));
+        )
+    }
+
+    /// Replace the target with `text`, as one undo step, and leave the caret after it.
+    fn insert(&self, view: &sourceview::View, text: &str) {
+        let (start, end) = self.bounds();
+        let range = start.offset()..end.offset();
+        let after = crate::window::paste_counted(view.upcast_ref(), range, text, Shows::Caret);
+        self.buffer.place_cursor(&self.buffer.iter_at_offset(after));
     }
 }
 
@@ -399,19 +489,19 @@ mod gtk_integration_tests {
     fn a_late_paste_leaves_another_document_and_a_read_only_one_alone() {
         let html = crate::platform::html_for_clipboard("<b>a</b>").into_bytes();
         let outcome = outcome_of(Ok(Read::Whole(html)));
-        let as_text = Cell::new(false);
+        let ask = Cell::new(Ask::Anything);
 
         let (buffer, view, window) = editor("one ", Holds::Document);
         let target = Target::of(buffer.upcast_ref());
         view.set_editable(false);
-        finish(&view, &target, &as_text, &outcome);
+        finish(&view, &target, &ask, &outcome);
         assert_eq!(text_of(&buffer), "one ", "read-only");
 
         view.set_editable(true);
         let other = crate::lineendings::new_editor_buffer();
         other.set_text("two ");
         view.set_buffer(Some(&other));
-        finish(&view, &target, &as_text, &outcome);
+        finish(&view, &target, &ask, &outcome);
         assert_eq!(
             (text_of(&buffer), text_of(&other)),
             ("one ".into(), "two ".into())
@@ -419,7 +509,7 @@ mod gtk_integration_tests {
 
         // The same paste lands where nothing has changed.
         view.set_buffer(Some(&buffer));
-        finish(&view, &target, &as_text, &outcome);
+        finish(&view, &target, &ask, &outcome);
         assert_eq!(text_of(&buffer), "one **a**");
         window.destroy();
     }

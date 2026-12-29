@@ -734,8 +734,8 @@ fn build_file_menu() -> Menu {
     file_menu
 }
 
-/// Help menu — Keyboard Shortcuts, Markdown Reference, and About in its own
-/// trailing section.
+/// Help menu — Keyboard Shortcuts, Markdown Reference, the two update commands in a
+/// section of their own, and About in its own trailing section.
 fn build_help_menu() -> Menu {
     let help_menu = Menu::new();
     // Keyboard Shortcuts opens the GtkShortcutsWindow via the per-window
@@ -744,6 +744,14 @@ fn build_help_menu() -> Menu {
     // Markdown Reference — opens the CommonMark syntax reference in the browser
     // (app.markdown-help). CommonMark because that's the syntax the app renders.
     help_menu.append(Some(&mnem("Markdown Reference")), Some("app.markdown-help"));
+    let updates = Menu::new();
+    for (label, action) in [
+        ("Check for Updates", super::update::CHECK),
+        ("Check for Updates Automatically", super::update::AUTOMATIC),
+    ] {
+        updates.append(Some(&mnem(label)), Some(&format!("app.{action}")));
+    }
+    help_menu.append_section(None, &updates);
     // About sits alone in a trailing section (HIG: separated from the help items).
     let about_section = Menu::new();
     about_section.append(Some(&mnem("About")), Some("app.about"));

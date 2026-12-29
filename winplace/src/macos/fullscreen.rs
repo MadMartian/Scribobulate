@@ -77,6 +77,8 @@ thread_local! {
         const { RefCell::new(std::collections::VecDeque::new()) };
     /// The window whose transition is running, if any.
     static IN_FLIGHT: RefCell<Option<glib::WeakRef<gtk::Window>>> = const { RefCell::new(None) };
+    /// What waits for the last transition to end ([`after_all`]).
+    static AFTER_ALL: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
     static OBSERVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Counts turns, so a watchdog or a deferred hand-on can tell whether its turn is
     /// still the running one.
@@ -112,6 +114,17 @@ pub(super) fn in_turn(window: &gtk::Window, monitor: Option<gtk::gdk::Monitor>) 
         FULLSCREEN_QUEUE.with(|q| q.borrow_mut().push_back((window.downgrade(), monitor)));
     } else {
         ask(window, monitor.as_ref());
+    }
+}
+
+/// Run `then` once no window waits for full screen or is on its way there; at once if none
+/// does now.
+pub(super) fn after_all(then: Box<dyn FnOnce()>) {
+    let busy = IN_FLIGHT.with(|f| f.borrow().is_some());
+    if busy {
+        AFTER_ALL.with_borrow_mut(|waiting| waiting.push(then));
+    } else {
+        then();
     }
 }
 
@@ -196,6 +209,12 @@ fn hand_on() {
             ask(&window, monitor.as_ref());
             return;
         }
+    }
+    let waiting = AFTER_ALL.take();
+    if !waiting.is_empty() {
+        // Not inside a closing window's `destroy`, nor asleep in a native callback's poll.
+        glib::idle_add_local_once(move || waiting.into_iter().for_each(|then| then()));
+        glib::MainContext::default().wakeup();
     }
 }
 

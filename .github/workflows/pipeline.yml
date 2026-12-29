@@ -26,37 +26,70 @@
 # TRIGGERS ARE A CROSS-PROJECT DECISION, NOT A BRANCH DETAIL. A workflow file is not scoped
 # by the branch it sits on: it runs against the shared repository the moment anything
 # merges. An earlier `windows.yml` was removed on the Windows port branch for exactly that
-# reason (packaging/windows/README.md). This one runs on every branch deliberately — a gate
-# that only fires on master reports after the fact — and carries no `pull_request` trigger,
-# which for a single-maintainer repository that pushes branches directly would only
-# duplicate every run. Add it when a fork PR first arrives.
+# reason (packaging/windows/README.md). No push starts this one: a run takes about an hour,
+# and a branch needs one answer, before it is merged. Somebody asks for it
+# (`gh workflow run pipeline.yml --ref <branch>`), and scripts/git-hooks/pre-push refuses
+# to push to master any content that no run here has passed, so the asking cannot be
+# forgotten. A `pull_request` trigger is to be added when a fork PR first arrives.
 name: pipeline
 
 on:
-  push:
-  # Packaging runs HERE, not on a tag and not on every push. The operator cuts a release
-  # when satisfied; this builds the three installers from that exact commit and attaches
-  # them to it, so the artefact set IS the release's contents by construction. A push
-  # trigger would spend a Windows gvsbuild unpack on commits nobody is shipping.
+  # The operator cuts a release when satisfied; this builds the three installers from that
+  # exact commit and attaches them to it, so the artefact set IS the release's contents by
+  # construction.
   release:
     types: [published]
-  # Retained PERMANENTLY, not as a bring-up crutch. A gate is trusted only once shown to
-  # fail, and that obligation cannot be met by cutting throwaway public releases -- so
-  # packaging must be drivable without one. `package: true` runs the identical path a
-  # release takes, minus the upload to a release that does not exist.
+  # The run a branch needs before it is merged into master. `package: true` also takes the
+  # identical packaging path a release takes, minus the upload to a release that does not
+  # exist: a gate is trusted only once shown to fail, and that cannot be done by cutting
+  # throwaway public releases.
   workflow_dispatch:
     inputs:
       package:
         description: Also run the packaging step and upload the installers
         type: boolean
         default: false
+      # Installers that update from a server on their own machine, for proving an update
+      # with nothing published (tests/MANUAL-TEST.md, section 32). Inputs exist on a
+      # dispatch alone, so no release can carry one.
+      rehearsal_key:
+        description: "Rehearsal only: the public key from `cargo xtask rehearsal-key`; needs the box above"
+        type: string
+        default: ''
+      rehearsal_version:
+        description: "Rehearsal only: the version its installers have"
+        type: string
+        default: '9.0.0'
 
+# A newer run replaces an older one of the same kind on the same ref. The kind is part of the
+# group because a release and a dispatch can run on one ref, and a release run that lost to
+# the other would leave a public release with no installers. Nothing
+# cancels a release run once it has started.
 concurrency:
-  group: pipeline-${{ github.ref }}
-  cancel-in-progress: true
+  group: pipeline-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
 
 permissions:
   contents: read
+
+# NO CACHE IN A RELEASE RUN: every `actions/cache` step is skipped on a release, so nothing is
+# restored or saved. A run reads the caches made under its own ref, and whoever could push the
+# release's tag to a commit of his own first, and delete it again, would have filled them; the
+# release would then package his files, and the signing would accept them, because this run
+# made them. The price is a cold build. xtask/src/update/workflow.rs fails on a cache step
+# without the condition and on an action it does not know.
+#
+# Marks what a run packages as a published build (`build.rs`), which is how a copy knows to
+# send its reader to the release page for a newer version. Empty, so a source build, unless
+# the run packages, and always in a fork: a fork carries this project's keys and address, so
+# a copy of it that counted as published would take this project's next release for its own.
+# If the project is ever renamed, its name changes here and in src/update/mark.rs; until it
+# does, `check-published` and `check-update-keys` refuse to run.
+# Here, once, so that the three platforms cannot disagree.
+env:
+  SCRIB_PUBLISHED_BUILD: ${{ github.repository == 'MadMartian/Scribobulate' && !github.event.repository.fork && (github.event_name == 'release' || inputs.package) && !inputs.rehearsal_key && '1' || '' }}
+  # A rehearsal build (`build.rs`). Empty on every event but a dispatch that asks for one.
+  SCRIB_REHEARSAL_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.package && inputs.rehearsal_key || '' }}
 
 jobs:
   # --------------------------------------------------------------------------------------
@@ -71,7 +104,7 @@ jobs:
   # `--self-test` before touching its environment, deliberately, and the cross-reference
   # gate's `--list-scan` exits before any check runs, so a parity artefact does not depend
   # on whether the box has GTK installed — which is what makes a three-platform matrix
-  # affordable enough to run on every push. `cargo` is used, and only `cargo`: it is
+  # cheap. `cargo` is used, and only `cargo`: it is
   # preinstalled on all three runner images, and `xtask` is a small crate with a `regex`
   # dependency, not the application.
   # --------------------------------------------------------------------------------------
@@ -218,6 +251,11 @@ jobs:
       # looser bound. The override announces itself in the log, so a green run here is
       # never mistakable for a green run at the default. See src/testtiming.rs.
       SCRIBTEST_TIMING_SAMPLES: "25"
+      # The tools this job installs, which run in it before the packages are built. Moved
+      # deliberately, here alone: each version is in its cache's key.
+      LLVM_COV_VERSION: "0.9.4"
+      DENY_VERSION: "0.22.3"
+      ABOUT_VERSION: "0.9.3"
     steps:
       - uses: actions/checkout@v4
 
@@ -249,6 +287,7 @@ jobs:
         run: rustup component add rustfmt clippy llvm-tools-preview
 
       - uses: actions/cache@v4
+        if: github.event_name != 'release'
         with:
           path: |
             ~/.cargo/registry
@@ -258,32 +297,61 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
 
       # A dev subcommand, not a crate dependency — POLICY § Build pipeline (coverage ratchet). Cached
-      # as a binary because building it costs minutes and it changes only when pinned.
+      # as a binary because building it costs minutes.
       - uses: actions/cache@v4
+        if: github.event_name != 'release'
         id: llvmcov
         with:
           path: ~/.cargo/bin/cargo-llvm-cov
-          key: cargo-llvm-cov-${{ runner.os }}-v1
+          key: cargo-llvm-cov-${{ runner.os }}-${{ env.LLVM_COV_VERSION }}
       - name: Install cargo-llvm-cov
         if: steps.llvmcov.outputs.cache-hit != 'true'
-        run: cargo install cargo-llvm-cov --locked
+        run: cargo install "cargo-llvm-cov@$LLVM_COV_VERSION" --locked
 
       # Step 8b's two tools, cached the same way for the same reason. Two commands, not
       # one: cargo-about's binary is behind its `cli` feature, and `cargo install`
       # applies `--features` to every crate named on the line -- cargo-deny has no
       # such feature and refuses the install (measured on this runner).
       - uses: actions/cache@v4
+        if: github.event_name != 'release'
         id: licencetools
         with:
           path: |
             ~/.cargo/bin/cargo-deny
             ~/.cargo/bin/cargo-about
-          key: cargo-licence-tools-${{ runner.os }}-v1
+          key: cargo-licence-tools-${{ runner.os }}-${{ env.DENY_VERSION }}-${{ env.ABOUT_VERSION }}
       - name: Install cargo-deny and cargo-about
         if: steps.licencetools.outputs.cache-hit != 'true'
         run: |
-          cargo install cargo-deny --locked
-          cargo install cargo-about --locked --features cli
+          cargo install "cargo-deny@$DENY_VERSION" --locked
+          cargo install "cargo-about@$ABOUT_VERSION" --locked --features cli
+
+      # A release whose application holds no public key could never hear of a later one, and
+      # its reader would have to be told by hand (RELEASE.md gate 2). Refused here too,
+      # because no installer is attached unless this job passes. A fork, whose copies are source
+      # builds, is let through by the command itself.
+      - name: The update check's public keys are built in
+        if: github.event_name == 'release'
+        run: cargo xtask check-update-keys
+
+      # The application opens the page of the tag `v<version>` and orders releases by the
+      # version alone, so under any other tag its readers are sent to a page that is not
+      # there, or a pre-release passes for the release itself.
+      - name: The tag is this version's
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        shell: bash
+        run: cargo xtask check-release-tag "$TAG"
+
+      # Before anything is built, so that every packaging script reads this version. Refused
+      # by the command itself in a run that is no rehearsal.
+      - name: Give the rehearsal its version
+        if: env.SCRIB_REHEARSAL_KEY != ''
+        env:
+          REHEARSAL_VERSION: ${{ inputs.rehearsal_version }}
+        shell: bash
+        run: cargo xtask rehearsal-version "$REHEARSAL_VERSION"
 
       # The gate. No step is named here; the runner derives them from the contract --
       # `--package` is the runner's own opt-in flag for the `packaging`-class step, not a
@@ -308,6 +376,20 @@ jobs:
             found=$((found + 1))
           done
           [ "$found" -ge 2 ] || { echo "::error::expected a .deb and an .rpm; found $found"; exit 1; }
+
+      # What each installer CARRIES says it is published, or its reader is told to update from
+      # source. Read out of the finished package, so a marking lost anywhere on the way (the
+      # variable's name here or in build.rs, a cached build) fails the job. So does a binary
+      # built for the tests, which build.rs never marks. In a fork the check asks for the
+      # opposite. It tells the two apart by itself, from what every runner is given about the
+      # event and the repository, so that it never takes this file's word for it.
+      - name: The installers hold a rightly marked copy
+        if: github.event_name == 'release' || inputs.package
+        run: |
+          set -euo pipefail
+          dpkg-deb --fsys-tarfile target/deb/*.deb > "$RUNNER_TEMP/deb.payload"
+          rpm2cpio target/rpm/RPMS/*/*.rpm > "$RUNNER_TEMP/rpm.payload"
+          cargo xtask ${{ env.SCRIB_REHEARSAL_KEY && 'check-rehearsal' || 'check-published' }} "$RUNNER_TEMP/deb.payload" "$RUNNER_TEMP/rpm.payload"
 
       - name: Upload the Linux installers
         if: github.event_name == 'release' || inputs.package
@@ -340,21 +422,8 @@ jobs:
   # with the semantic reason beside it), so this job installs no coverage tooling. That is
   # the contract deciding, not the workflow: nothing below names a step.
   #
-  # BROUGHT UP ON PUSH, and the plan's `workflow_dispatch`-only bring-up state was tried
-  # and abandoned for a reason worth recording: `workflow_dispatch` requires admin rights
-  # on the repository, so for any contributor who lacks them a dispatch-gated job does not
-  # run "on request" — it does not run AT ALL, and reports a green skip while doing it.
-  # That is a gate whose failure mode is a vacuous pass, which is the one shape this
-  # project refuses everywhere else. The bring-up isolation the gate was meant to buy comes
-  # instead from the branch: a workflow file is not scoped by the branch it sits on for
-  # anyone who MERGES it, but it does only run its own branch's pushes until then, so an
-  # unstable job turning a scratch branch red is exactly the feedback wanted here and
-  # affects nobody else. Dispatch remains a trigger on the workflow, for whoever does hold
-  # admin rights; it is simply not this job's gate.
-  #
-  # The unknown that gate was hedging against is real and stands: step 5 opens real windows
-  # and a hosted runner's session is not a logged-in desktop. Watching it fail on a branch
-  # is a better way to learn that than never running it.
+  # No condition on this job asks who started the run or why: a job that skips itself reports
+  # green without having run, which is the one shape of gate this project refuses.
   # --------------------------------------------------------------------------------------
   execute-macos:
     name: execute (macos)
@@ -393,6 +462,7 @@ jobs:
         run: rustup component add rustfmt clippy
 
       - uses: actions/cache@v4
+        if: github.event_name != 'release'
         with:
           path: |
             ~/.cargo/registry
@@ -400,6 +470,15 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
+
+      # Before anything is built, so that every packaging script reads this version. Refused
+      # by the command itself in a run that is no rehearsal.
+      - name: Give the rehearsal its version
+        if: env.SCRIB_REHEARSAL_KEY != ''
+        env:
+          REHEARSAL_VERSION: ${{ inputs.rehearsal_version }}
+        shell: bash
+        run: cargo xtask rehearsal-version "$REHEARSAL_VERSION"
 
       # The gate. No step is named here; the runner derives them from the contract --
       # `--package` is the runner's own opt-in flag for the `packaging`-class step.
@@ -419,6 +498,11 @@ jobs:
             echo "  $f  ($sz bytes)"
             [ "$sz" -ge 1000000 ] || { echo "::error::$f is implausibly small ($sz bytes)"; exit 1; }
           done
+
+      # See execute-linux. The bundle the disk image was made from: dmg.sh copies it whole.
+      - name: The disk image holds a rightly marked copy
+        if: github.event_name == 'release' || inputs.package
+        run: cargo xtask ${{ env.SCRIB_REHEARSAL_KEY && 'check-rehearsal' || 'check-published' }} target/macos/Scribobulate.app/Contents/MacOS/scribobulate
 
       - name: Upload the macOS disk image
         if: github.event_name == 'release' || inputs.package
@@ -544,6 +628,7 @@ jobs:
         run: rustup component add rustfmt clippy
 
       - uses: actions/cache@v4
+        if: github.event_name != 'release'
         id: gtk
         with:
           path: C:\gtk-build
@@ -640,6 +725,7 @@ jobs:
           Write-Host "GTK prefix OK: $env:SCRIB_GTK_PREFIX (runtime: $($dll.Name))"
 
       - uses: actions/cache@v4
+        if: github.event_name != 'release'
         with:
           path: |
             ~/.cargo/registry
@@ -702,6 +788,15 @@ jobs:
       # runner also restores the preference afterwards, which a workflow step had no reason
       # to do and no place to do it from.
 
+      # Before anything is built, so that every packaging script reads this version. Refused
+      # by the command itself in a run that is no rehearsal.
+      - name: Give the rehearsal its version
+        if: env.SCRIB_REHEARSAL_KEY != ''
+        env:
+          REHEARSAL_VERSION: ${{ inputs.rehearsal_version }}
+        shell: bash
+        run: cargo xtask rehearsal-version "$REHEARSAL_VERSION"
+
       # The gate. No step is named here; the runner derives them from the contract --
       # `-Package` is the runner's own opt-in flag for the `packaging`-class step.
       - name: Run the pipeline
@@ -721,6 +816,14 @@ jobs:
           if (-not $exe) { throw "no installer was produced in build\installer" }
           Write-Host ("  {0}  ({1} bytes)" -f $exe.FullName, $exe.Length)
           if ($exe.Length -lt 1000000) { throw "$($exe.Name) is implausibly small ($($exe.Length) bytes)" }
+
+      # See execute-linux. The staged copy the installer was compiled from.
+      - name: The installer holds a rightly marked copy
+        if: github.event_name == 'release' || inputs.package
+        shell: pwsh
+        run: |
+          cargo xtask ${{ env.SCRIB_REHEARSAL_KEY && 'check-rehearsal' || 'check-published' }} build\stage\Scribobulate\bin\scribobulate.exe
+          exit $LASTEXITCODE
 
       - name: Upload the Windows installer
         if: github.event_name == 'release' || inputs.package
@@ -796,6 +899,13 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
+          # The update manifest is attached last and by hand, and names these files' digests.
+          # Other installers put under it would be refused by every copy that is updating.
+          attached="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          if grep -qxF scribobulate-update.toml <<< "$attached"; then
+            echo "::error::$TAG has its update manifest, so its installers stay as they are. To replace them, delete scribobulate-update.toml from the release, run this again and sign again."
+            exit 1
+          fi
           gh release upload "$TAG" \
              upload/*.deb upload/*.rpm upload/*.dmg upload/*.exe upload/SHA256SUMS.txt \
              --clobber --repo "$GITHUB_REPOSITORY"

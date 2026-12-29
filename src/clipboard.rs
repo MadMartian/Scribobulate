@@ -2,7 +2,7 @@
 //!
 //! A copy of Markdown also offers the same content as HTML ([`set_markdown`]), and a paste
 //! into the document reads the HTML another application offers ([`paste`]). Neither
-//! changes the text flavour or how it is pasted, which is the rest of this module. What
+//! changes the text flavour or how it is read, which is the rest of this module. What
 //! the HTML says is `crate::htmlclip`'s.
 //!
 //! Scoped to the editor view deliberately (M46): the preview pane is a plain, un-taken-over
@@ -80,6 +80,8 @@
 //! readable, and a middle-click paste through it works with a three-button mouse.
 //! `probes/primary-liveness.c` and `probes/primary-middleclick.c`.
 
+use crate::saferizer::owned_mark::keep_in_place;
+use crate::window::Shows;
 use gtk::glib;
 use gtk::prelude::*;
 
@@ -265,8 +267,12 @@ fn wire_plaintext_clipboard(view: &sourceview::View, holds: Holds) {
             // `UndoGroup`, not a raw begin/end pair: it also flushes the redo-merge
             // barrier first, which a hand-rolled pair here would silently omit.
             let _grp = crate::window::undo::UndoGroup::new(&buf);
-            buf.delete_selection(true, v.is_editable());
+            // The Delete key's own signal, so that a list the cut takes items from is
+            // renumbered alike (`window::wire_item_deletions`).
+            v.emit_delete_from_cursor(gtk::DeleteType::Chars, 1);
         }
+        // As GTK's own cut does, which this one replaces.
+        v.scroll_mark_onscreen(&v.buffer().get_insert());
         v.stop_signal_emission_by_name("cut-clipboard");
     });
 }
@@ -294,9 +300,9 @@ pub(crate) enum Holds {
 /// pair someone eventually half-opts into.
 pub(crate) fn wire_editor_clipboards(view: &sourceview::View, holds: Holds) {
     wire_plaintext_clipboard(view, holds);
-    wire_middle_click_paste(view);
+    wire_middle_click_paste(view, holds);
     if holds == Holds::Document {
-        paste::wire_html_paste(view);
+        paste::wire_document_paste(view);
     }
 }
 
@@ -357,7 +363,7 @@ fn paste_iter(view: &sourceview::View, bx: i32, by: i32) -> gtk::TextIter {
     })
 }
 
-fn wire_middle_click_paste(view: &sourceview::View) {
+fn wire_middle_click_paste(view: &sourceview::View, holds: Holds) {
     let gesture = gtk::GestureClick::new();
     gesture.set_button(gtk::gdk::BUTTON_MIDDLE);
     // Capture, not bubble: see the doc comment. Bubble double-pastes.
@@ -383,6 +389,7 @@ fn wire_middle_click_paste(view: &sourceview::View) {
             let iter = paste_iter(&view, bx, by);
             let buf = view.buffer();
             let mark = buf.create_mark(None, &iter, true);
+            keep_in_place(&mark);
 
             let primary = view.primary_clipboard();
             primary.read_text_async(
@@ -399,8 +406,18 @@ fn wire_middle_click_paste(view: &sourceview::View) {
                         let mut at = buf.iter_at_mark(&mark);
                         // One group, so the whole paste is one undo step — the property
                         // TDD 1.11 asserts for every other paste route.
-                        let _grp = crate::window::undo::UndoGroup::new(&buf);
-                        buf.insert(&mut at, &text);
+                        if holds == Holds::Document {
+                            let at = at.offset();
+                            crate::window::paste_counted(
+                                view.upcast_ref(),
+                                at..at,
+                                &text,
+                                Shows::SameLines,
+                            );
+                        } else {
+                            let _grp = crate::window::undo::UndoGroup::new(&buf);
+                            buf.insert(&mut at, &text);
+                        }
                         buf.delete_mark(&mark);
                     }
                 ),
@@ -424,7 +441,7 @@ mod gtk_integration_tests {
         let view = sourceview::View::with_buffer(&buf);
         view.set_editable(true);
         wire_plaintext_clipboard(&view, Holds::Document);
-        wire_middle_click_paste(&view);
+        wire_middle_click_paste(&view, Holds::Document);
         (buf, view)
     }
 

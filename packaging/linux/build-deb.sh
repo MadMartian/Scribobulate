@@ -12,8 +12,7 @@
 # build-rpm.sh. Only Debian's metadata lives here.
 #
 # Usage:
-#   packaging/linux/build-deb.sh            # build (expects a release binary)
-#   packaging/linux/build-deb.sh --build    # cargo build --release first
+#   packaging/linux/build-deb.sh
 #
 set -euo pipefail
 
@@ -28,15 +27,18 @@ VERSION="$(read_version)"
 ARCH="$(dpkg --print-architecture)"
 BIN="target/release/$PKG"
 
-[ "${1:-}" = "--build" ] && cargo build --release
-require_fresh_binary "$BIN"
+# Always, and never whatever is there: the memory gates (pipeline step 5b) leave a binary
+# with the tests' features in this same place. It costs nothing when nothing changed.
+cargo build --release
 
 GLIBC_MIN="$(glibc_floor "$BIN")"
 [ -n "$GLIBC_MIN" ] || { echo "build-deb: could not derive a libc floor from $BIN" >&2; exit 1; }
 
 out="target/deb"
 stage="$out/${PKG}_${VERSION}_${ARCH}"
-rm -rf "$stage"
+# The whole directory: a package of another version left in it, by a restored cache for
+# one, would be taken for this run's.
+rm -rf "$out"
 mkdir -p "$stage/DEBIAN" "$stage/usr/share/doc/$PKG"
 
 stage_payload "$stage" "$BIN" "$VERSION"

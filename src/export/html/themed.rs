@@ -124,10 +124,10 @@ impl Presentation for Themed<'_> {
 
     /// The claim highlight.
     ///
-    /// **The `id` here and the aside in [`Self::claim_close`] ride the TAIL fragment
+    /// **The `id` here and the comment ([`Self::comment_in_line`]) ride the TAIL fragment
     /// only.** A claim spanning inline markup is several fragments, and emitting both per
     /// fragment wrote the comment N times and N duplicate `id="claim-N"` — invalid HTML,
-    /// and it makes the aside's own back-link ambiguous (F-AP-B-204). The other fragments
+    /// and it makes the comment's own back-link ambiguous (F-AP-B-204). The other fragments
     /// carry the class alone, which is what the highlight styling reads.
     fn claim_open(&self, idx: usize, style: ClaimStyle, tail: bool, out: &mut String) {
         let class = claim_class(style);
@@ -138,22 +138,26 @@ impl Presentation for Themed<'_> {
         }
     }
 
-    /// The comment as an aside beside its claim — the in-file review loop is the product
-    /// thesis, so an export that drops the review is the wrong document (TDD 25.13). A
-    /// bare highlight has no comment, so no aside (TDD 17.67).
-    fn claim_close(&self, idx: usize, _style: ClaimStyle, tail: bool, out: &mut String) {
+    fn claim_close(&self, _style: ClaimStyle, out: &mut String) {
         out.push_str("</span>");
-        if !tail {
-            return;
+    }
+
+    /// The comment beside its claim — the in-file review loop is the product thesis, so an
+    /// export that drops the review is the wrong document (TDD 25.13). A `<span>`: a browser
+    /// ends the paragraph at an `<aside>`, and what follows the comment would be outside it.
+    fn comment_in_line(&self, idx: usize, out: &mut String) {
+        if let Some(text) = self.comment_text(idx) {
+            let _ = write!(out, "<span class=\"comment\" role=\"note\">{text}</span>");
         }
-        let commented = |ann: &&crate::export::ExportAnnotation| !ann.comment.is_empty();
-        if let Some(ann) = self.doc.annotations.get(idx).filter(commented) {
-            let _ = write!(
+    }
+
+    /// It has no claim, so its number leads to itself.
+    fn comment_block(&self, idx: usize, out: &mut String) {
+        if let Some(text) = self.comment_text(idx) {
+            let _ = writeln!(
                 out,
-                "<aside class=\"comment\"><a href=\"#claim-{}\">{}</a> {}</aside>",
-                idx + 1,
-                idx + 1,
-                escape(&ann.comment)
+                "<aside class=\"comment\" id=\"claim-{}\">{text}</aside>",
+                idx + 1
             );
         }
     }
@@ -178,5 +182,20 @@ impl Presentation for Themed<'_> {
                 );
             }
         }
+    }
+}
+
+impl Themed<'_> {
+    /// A comment as it is shown wherever it stands: its number, which leads to its claim, and
+    /// its words. `None` for a bare highlight, which has no comment (TDD 17.67).
+    fn comment_text(&self, idx: usize) -> Option<String> {
+        let comment = &self.doc.annotations.get(idx)?.comment;
+        let number = idx + 1;
+        (!comment.is_empty()).then(|| {
+            format!(
+                "<a href=\"#claim-{number}\">{number}</a> {}",
+                escape(comment)
+            )
+        })
     }
 }

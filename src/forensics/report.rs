@@ -305,6 +305,8 @@ pub(crate) fn install_panic_hook(
             .map(ToString::to_string)
             .unwrap_or_else(|| "(unknown)".to_owned());
         if richimg::contained_panic_in_progress() || super::contain::in_progress() {
+            // A library's panic can quote the data it was given, which is not ours.
+            let message = crate::quoted::logged(without_quoted_text(&message));
             log::error!("contained panic: {message} at {location}");
         } else if let Some(path) = report_path.as_deref() {
             let fault = format!("panic: {message}\nlocation: {location}");
@@ -316,6 +318,13 @@ pub(crate) fn install_panic_hook(
         }
         previous(info);
     }));
+}
+
+/// `message` up to the text that a failed slice quotes at its end, which is the reader's.
+fn without_quoted_text(message: &str) -> &str {
+    let quotes = ["slicing `", " of `", "string `"];
+    let from = quotes.iter().filter_map(|quote| message.find(quote)).min();
+    from.map_or(message, |at| &message[..at])
 }
 
 /// The panic payload as text, for the two shapes `panic!` can produce.
@@ -332,6 +341,20 @@ fn panic_message(info: &std::panic::PanicHookInfo<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// What a document says is not for the log, and a failed slice of it says it.
+    #[test]
+    fn a_failed_slice_is_told_without_the_text() {
+        for (from, to) in [(3, 1), (0, 2), (0, 99), (99, 100)] {
+            let failed = std::panic::catch_unwind(|| "sécret"[from..to].len()).unwrap_err();
+            let message = failed
+                .downcast_ref::<String>()
+                .expect("a formatted message");
+            assert!(message.contains("cret"), "{message}");
+            let told = super::without_quoted_text(message);
+            assert!(!told.contains("cret") && !told.is_empty(), "{told}");
+        }
+        assert_eq!(super::without_quoted_text("on purpose"), "on purpose");
+    }
 
     /// A crash report must be owner-only, and the assertion has to be made in the
     /// ORDER that actually defeats it.
@@ -977,6 +1000,9 @@ mod tests {
         let limits = richimg::Limits::default();
         let result = richimg::first_frame(bytes, &limits);
         let ours = crate::forensics::contain::contained(|| -> u8 { panic!("a dictionary's") });
+        let quoting = "\u{202E}\n".repeat(10_000);
+        let long = crate::forensics::contain::contained(|| -> u8 { panic!("quotes {quoting}") });
+        assert_eq!(long, None);
 
         restore();
 
@@ -999,5 +1025,8 @@ mod tests {
             "the contained panic must still be logged, or the failure is silent: {:?}",
             cap.records()
         );
+        // Its message may quote what was being read, which is not ours to choose.
+        assert!(!cap.logged(log::Level::Error, "\u{202E}"));
+        assert!(!cap.logged(log::Level::Error, &"\\u{202e}".repeat(1_000)));
     }
 }

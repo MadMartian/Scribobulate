@@ -53,6 +53,7 @@ mod copybutton;
 mod disclosurebands;
 mod firstrow;
 mod geometry;
+mod growth;
 mod gutter;
 mod listmarkers;
 mod markercard;
@@ -241,6 +242,10 @@ mod imp {
         /// The zoom this render's images were registered at — the second half of the
         /// image fit, since a fit decided at zoom 1.0 has to be scaled back up by it.
         pub(crate) image_zoom: Cell<f64>,
+        /// Images waiting to take their place above the reader's, and whether the wait for
+        /// the page to come to rest is under way ([`super::growth`]).
+        pub(super) growths: RefCell<Vec<super::growth::Growth>>,
+        pub(super) growing: Cell<bool>,
         /// Widget-coordinate hit-boxes recorded on each paint: `(rect, annotation
         /// indices on that line)`, so a click can map to the marker's annotations
         /// without re-measuring layout off the paint path.
@@ -453,6 +458,8 @@ mod imp {
                 first_rows: Default::default(),
                 gutter_zoom: Cell::new(1.0),
                 image_zoom: Cell::new(1.0),
+                growths: RefCell::default(),
+                growing: Cell::new(false),
                 code_block_rects: RefCell::new(Vec::new()),
                 hovered_code_block: Cell::new(None),
                 pointer_on_copy_button: Cell::new(None),
@@ -526,6 +533,11 @@ mod imp {
         fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
             self.measures.set(self.measures.get() + 1);
             self.parent_measure(orientation, for_size)
+        }
+
+        fn map(&self) {
+            self.parent_map();
+            self.obj().grow_when_at_rest();
         }
 
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {

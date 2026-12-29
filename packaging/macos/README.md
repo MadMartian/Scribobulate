@@ -46,7 +46,8 @@ go unmentioned in this file and in the root README at the same time.
 `bundle.sh`, `dmg.sh`, `install.sh` and `uninstall.sh` each take an optional
 `[OUTPUT_DIR]`, defaulting to `target/macos`, and the routers pass it through.
 
-`dmg.sh` rebuilds via `bundle.sh` and wraps the result in a drag-install disk image.
+`dmg.sh` rebuilds via `bundle.sh` and wraps the result in a drag-install disk image. It
+deletes any earlier image in the output directory, whatever its version.
 It takes the version from the built `.app`'s `CFBundleShortVersionString` rather than
 re-parsing `Cargo.toml` — one derivation, not two that can drift — and the architecture
 from `uname -m` rather than assuming.

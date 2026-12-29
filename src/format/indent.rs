@@ -23,8 +23,9 @@
 //!   its tick. A numbered item is renumbered to follow the item before it at its new
 //!   level (or `1` when it is the first there), because CommonMark starts a list at
 //!   its FIRST item's number: an item indented as `3.` would otherwise open its new
-//!   sublist at 3. Only that item's number changes; later numbers do not affect the
-//!   rendering.
+//!   sublist at 3. Its subtree follows its new content column. The items it left behind
+//!   and those after it at its new level are the caller's to put right, with
+//!   [`super::renumber`], so that every edit does that by one rule.
 //! * **Containers are respected.** The blockquote prefix is held back (the
 //!   container-prefix rule in [`super::text`]), indentation is measured after it, and
 //!   no search crosses into a line of a different quote depth.
@@ -42,7 +43,7 @@ use super::text::{line_end_of, line_start_of, trim_trailing_newline};
 use super::Edit;
 
 /// Columns a tab advances to, as CommonMark measures indentation.
-const TAB_STOP: usize = 4;
+pub(super) const TAB_STOP: usize = 4;
 
 /// Which way [`list_indent`] moves the items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,14 +66,14 @@ pub(crate) enum ListIndent {
 
 /// A list item's marker as indent/dedent needs it.
 #[derive(Clone, Copy)]
-struct Marker {
+pub(super) struct Marker {
     /// Chars from the end of the indentation to the item's content column: the
     /// marker plus the spaces after it (CommonMark: 1–4; five or more count as one).
     width: usize,
     /// Chars of the marker itself, without the spaces after it.
-    len: usize,
+    pub(super) len: usize,
     /// `(number, delimiter)` for a numbered item.
-    ordered: Option<(u64, char)>,
+    pub(super) ordered: Option<(u64, char)>,
 }
 
 fn marker_of(body: &str) -> Option<Marker> {
@@ -93,23 +94,23 @@ fn marker_of(body: &str) -> Option<Marker> {
 }
 
 /// One document line split into container prefix, indentation and body.
-struct Line {
+pub(super) struct Line {
     /// The blockquote prefix, verbatim.
-    quote: String,
+    pub(super) quote: String,
     /// Indentation in columns.
     indent: usize,
     /// Chars of leading whitespace as written.
-    ws_len: usize,
+    pub(super) ws_len: usize,
     /// Everything after the indentation.
-    body: String,
+    pub(super) body: String,
     /// The marker, when the line is a list item.
-    marker: Option<Marker>,
+    pub(super) marker: Option<Marker>,
     /// Quote depth (number of `>`), the container a search may not leave.
     depth: usize,
 }
 
 impl Line {
-    fn parse(raw: &str) -> Line {
+    pub(super) fn parse(raw: &str) -> Line {
         let q = quote_prefix_len(raw);
         let (quote, rest) = raw.split_at(q);
         let mut indent = 0;
@@ -279,6 +280,11 @@ fn move_item(lines: &mut [Line], moved: &mut [Option<Moved>], i: usize, to: usiz
         let rest: String = lines[i].body.chars().skip(len).collect();
         let new_marker = format!("{n}{delim}");
         let new_len = new_marker.chars().count();
+        for l in &mut lines[i + 1..end] {
+            if !l.blank() {
+                l.indent = (l.indent + new_len).saturating_sub(len);
+            }
+        }
         lines[i].body = format!("{new_marker}{rest}");
         lines[i].marker = marker_of(&lines[i].body);
         if let Some(rec) = moved[i].as_mut() {
@@ -475,6 +481,19 @@ mod tests {
 
     fn dedent(src: &str, s: usize, e: usize) -> String {
         run(src, s, e, IndentDir::Out).map_or_else(|| src.to_string(), |(t, _, _)| t)
+    }
+
+    /// The number an item takes can be wider or narrower than the one it had (`1.` lifted to
+    /// follow `9.`); what is under it follows its content column.
+    #[test]
+    fn a_renumbered_item_keeps_its_children_when_the_number_changes_width() {
+        let nine: String = (1..=9).map(|n| format!("{n}. i\n")).collect();
+        let src = format!("{nine}   1. x\n      - y\n");
+        let from = at(&src, "x");
+        let out = dedent(&src, from, from);
+        assert!(out.ends_with("9. i\n10. x\n    - y\n"), "{out:?}");
+        let from = at(&out, "x");
+        assert_eq!(indent(&out, from, from), src);
     }
 
     /// Offset of the first `needle` in `src`, in chars.

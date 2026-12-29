@@ -1286,18 +1286,17 @@ fn an_opener_spelled_by_a_reference_or_escape_does_not_swallow_a_split() {
     }
 }
 
-/// The style-text pass reads each byte once however its markup is left unended.
+/// The style-text pass reads each byte once however its markup is left unended. Judged by
+/// work, as the screen is below.
 #[test]
-fn unended_markup_in_a_style_is_read_in_linear_time() {
+fn unended_markup_in_a_style_is_read_in_linear_work() {
+    const PER_BYTE: usize = 5;
     let cap = crate::limits::MAX_LOCAL_IMAGE_BYTES as usize;
     for unit in ["<!--a", "<?a", "<x a=\"", "<x", "<x>a", "</x>a"] {
         let text = format!("<style>a{}b", unit.repeat(cap / 8 / unit.len()));
-        let started = std::time::Instant::now();
+        EXAMINED.with(|n| n.set(0));
+        EXAMINED_CEILING.with(|c| c.set(PER_BYTE * text.len()));
         let _ = without_joining_markup(text.as_bytes());
-        let took = started.elapsed();
-        assert!(
-            took < std::time::Duration::from_secs(5),
-            "{unit:?}: {took:?}"
-        );
+        EXAMINED_CEILING.with(|c| c.set(usize::MAX));
     }
 }

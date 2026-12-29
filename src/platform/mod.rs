@@ -25,6 +25,8 @@ pub(crate) mod win32;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 
+pub(crate) mod update;
+
 // Answers a GTK defect on the two backends where a surface can let a press through.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) mod tooltipinput;
@@ -36,6 +38,9 @@ pub(crate) mod x11;
 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) mod x11reply;
+
+#[cfg(unix)]
+pub(crate) mod session_end;
 
 // ── where a point on a surface is on the screen ─────────────────────────────────────
 
@@ -163,6 +168,29 @@ fn platform_mark_fallback_family() -> Option<&'static str> {
 #[cfg(not(windows))]
 fn platform_mark_fallback_family() -> Option<&'static str> {
     None
+}
+
+// ── a quit that ends the session ─────────────────────────────────────────────────
+
+/// Whether the `quit` action being handled is the system ending the session (TDD 22.21). The
+/// caller then has to end the application without asking anything.
+///
+/// Only macOS delivers it as a quit. Elsewhere GTK emits `query-end`, or ends the application.
+pub(crate) fn quit_ends_the_session() -> bool {
+    #[cfg(test)]
+    if ENDS_THE_SESSION.get() {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    return mac::systemclose::take();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Stands in for the system's quit in a test.
+    pub(crate) static ENDS_THE_SESSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 // ── which process holds the front (tests only) ────────────────────────────────────

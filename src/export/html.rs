@@ -34,6 +34,8 @@ use crate::palette::{to_hex_rgba, Palette};
 use crate::theme::{MarkerKind, Theme};
 use std::fmt::Write as _;
 
+#[cfg(test)]
+mod comment_tests;
 mod structure;
 mod themed;
 
@@ -44,6 +46,9 @@ pub(crate) use structure::escape;
 /// and zoom providers write disjoint properties and the theme owns SCALE, never SIZE
 /// (THEMING.md).
 const BASE_PT: f64 = 11.0;
+
+/// A comment's size, as a part of the page's.
+const COMMENT_SCALE: f64 = 0.9;
 
 /// Serialise `doc` to a complete HTML document.
 pub(crate) fn render(doc: &ExportDoc, palette: &Palette, theme: &Theme) -> String {
@@ -434,7 +439,9 @@ fn chrome_rules(p: &Palette, t: &Theme) -> String {
         ".claim {{ background: {claim}; }}
 {suggestion_css}.claim code, .claim-addition code, .claim-deletion code {{ background: none; }}
 .comment {{ display: block; border-left: {bar_w}px solid {bar}; margin: 0.4em 0 0.4em 1rem;
-  padding-left: {bar_gap}px; font-size: 0.9em; opacity: 0.85; }}
+  padding-left: {bar_gap}px; opacity: 0.85;
+  font-family: {body_font}; font-size: {comment_size:.2}pt; font-weight: normal; }}
+.comment + br {{ display: none; }}
 .missing-image {{ border: 1px dashed {rule}; padding: 0.2em 0.4em; opacity: 0.75; }}
 .export-note {{ max-width: 46rem; margin: 1.5rem auto; font-size: 0.9em; opacity: 0.8; }}
 .annotations {{ max-width: 46rem; margin: 2rem auto 0; border-top: 1px solid {rule};
@@ -446,11 +453,27 @@ img {{ max-width: 100%; height: auto; }}
         bar = to_hex_rgba(p.blockquote_bar),
         bar_w = m.blockquote_bar_width,
         bar_gap = m.blockquote_text_gap,
+        // Stated outright, for a comment in a heading or a header cell would take theirs, and
+        // comments look alike wherever they stand (TDD 25.36).
+        body_font = body_font(t),
+        comment_size = BASE_PT * COMMENT_SCALE,
         rule = to_hex_rgba(p.rule),
         chip_css = annotation_chip_css(t),
         suggestion_css = suggestion_css(p, t),
     );
     css
+}
+
+/// Keep a heading's rule off a comment in it. A line over or under text is drawn through
+/// every block inside the text's own, whatever that block says, and through no inline one: so
+/// the comment is one, as wide as the block it would have been. Empty where the theme rules no
+/// heading.
+fn ruled_heading_comment_css(t: &Theme) -> &'static str {
+    if (0..crate::theme::HEADING_LEVELS).all(|level| t.heading_rule.is_absent_at(level)) {
+        return "";
+    }
+    ":is(h1, h2, h3, h4, h5, h6) .comment { display: inline-block; box-sizing: border-box; \
+     width: calc(100% - 1rem); }\n"
 }
 
 /// The class a run of annotated text takes: the claim highlight, or one side of a
@@ -533,6 +556,7 @@ fn heading_rules(p: &Palette, t: &Theme, uris: &SpriteUris) -> String {
             band = heading_band_css(t, slot, uris),
         );
     }
+    css.push_str(ruled_heading_comment_css(t));
     css
 }
 
@@ -2220,7 +2244,10 @@ mod html_sink_tests {
         // TDD 17.67: highlighted in the page, listed in the summary by its claim alone.
         let out = html_of("The {==claim==} here.\n");
         assert!(out.contains("class=\"claim\""), "{out}");
-        assert!(!out.contains("<aside"), "no comment, no aside: {out}");
+        assert!(
+            !out.contains("class=\"comment\""),
+            "no comment, no aside: {out}"
+        );
         assert!(out.contains("<section class=\"annotations\">"), "{out}");
         assert!(
             out.contains("<blockquote class=\"claim\">claim</blockquote></li>"),
@@ -2246,9 +2273,9 @@ mod html_sink_tests {
     fn a_claim_ending_in_inline_code_puts_its_aside_after_the_code() {
         let out = html_of("{==ends in `code`==}{>>c<<}\n");
         let code = out.find("<code>code</code>").expect(&out);
-        let aside = out.find("<aside").expect(&out);
+        let aside = out.find("class=\"comment\"").expect(&out);
         assert!(code < aside, "aside precedes the code: {out}");
-        assert_eq!(out.matches("<aside").count(), 1, "{out}");
+        assert_eq!(out.matches("class=\"comment\"").count(), 1, "{out}");
         assert_eq!(out.matches("id=\"claim-1\"").count(), 1, "{out}");
     }
 
@@ -2259,12 +2286,12 @@ mod html_sink_tests {
     fn a_claimless_comment_is_in_the_body_and_the_summary_without_an_empty_quote() {
         let out = html_of("First words. {>>a note<<}\n\nSecond.\n");
         let body = &out[..out.find("<section class=\"annotations\">").expect(&out)];
-        assert!(body.contains("<aside class=\"comment\">"), "{out}");
+        assert!(body.contains("class=\"comment\""), "{out}");
         let (first, second) = (
             body.find("First words.").unwrap(),
             body.find("Second.").unwrap(),
         );
-        let aside = body.find("<aside").unwrap();
+        let aside = body.find("class=\"comment\"").unwrap();
         assert!(first < aside && aside < second, "aside misplaced: {out}");
         assert!(out.contains("<li><p>a note</p></li>"), "{out}");
         assert!(
@@ -2281,7 +2308,7 @@ mod html_sink_tests {
         let body = &out[..out.find("<section class=\"annotations\">").expect(&out)];
         let aside = body.find("about next").expect(&out);
         assert!(body.find("First.").unwrap() < aside, "{out}");
-        assert_eq!(body.matches("<aside").count(), 1, "{out}");
+        assert_eq!(body.matches("class=\"comment\"").count(), 1, "{out}");
     }
 
     /// TDD 18.21 / 25.3 — the artefact shows the per-level heading colour and face the

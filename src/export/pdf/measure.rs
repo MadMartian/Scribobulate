@@ -14,7 +14,7 @@
 //! the decisions out is what made them answerable directly; splitting this out is what
 //! keeps them from drifting back in.
 
-use super::super::markup::{escape_pango, inline_markup, RunInks};
+use super::super::markup::{escape_pango, heading_markup, inline_markup};
 use super::super::paginate::Fragment;
 use super::super::{Block, ExportDoc, ImageRef, ImageSource, Inline, ListItem};
 use super::decide::{
@@ -51,6 +51,7 @@ pub(crate) fn lay_out(
     // describe different themes. This sink's palette is always the PAPER one (TDD
     // 25.9), and the drawing pass is handed the same resolution of the same theme.
     let paper = crate::palette::Palette::for_paper(theme);
+    let script_fallback = crate::platform::script_fallback_family();
     let mut b = Layouter {
         ctx,
         theme,
@@ -64,7 +65,8 @@ pub(crate) fn lay_out(
         fragments: Vec::new(),
         quote_seq: 0,
         text_overflows: false,
-        script_fallback: crate::platform::script_fallback_family(),
+        page_face: inks::page_face(ctx, theme, script_fallback.as_deref()),
+        script_fallback,
     };
     for block in &doc.blocks {
         b.block(block, doc, 0.0, None, 0);
@@ -171,25 +173,11 @@ struct Layouter<'a> {
     /// the platform's font map needs telling (`platform::script_fallback_family`). Read
     /// once per export: it is the desktop's face, which does not change mid-layout.
     script_fallback: Option<String>,
+    /// The face the page's own text is set in, for a comment in a block set in another.
+    page_face: Option<String>,
 }
 
 impl Layouter<'_> {
-    /// The inline-code chip for a run at this position — the SAME precedence the
-    /// preview's tag choice takes (`palette::surface_at`): a banded heading level wins
-    /// over a quote it sits inside, and everything else is the page.
-    fn inks(&self, heading_level: Option<usize>, quote: Option<&QuoteRef>) -> RunInks {
-        let on =
-            crate::palette::surface_at(self.theme, heading_level, usize::from(quote.is_some()));
-        self.inks_on(on.fill())
-    }
-
-    fn inks_on(&self, on: crate::palette::CodeSurface) -> RunInks {
-        RunInks {
-            chip: self.chips.on(on),
-            link: self.link_inks.instead_on(on),
-        }
-    }
-
     /// Build a Pango layout for this sink, from the four things that actually vary.
     ///
     /// **One constructor, because there were two and they had already drifted.** The
@@ -416,16 +404,12 @@ impl Layouter<'_> {
                 // The theme's heading rule (TDD 18.22/25.3) wraps the whole run, so the
                 // artefact carries the same overline/underline the preview's heading tag
                 // does. Empty unless the theme states one.
-                let (span_open, span_close) =
-                    super::super::markup::heading_span(self.theme, level_index);
-                let markup = format!(
-                    "{span_open}{}{span_close}",
-                    inline_markup(
-                        inlines,
-                        doc,
-                        self.theme,
-                        self.inks(Some(level_index), quote.as_ref())
-                    )
+                let markup = heading_markup(
+                    inlines,
+                    doc,
+                    self.theme,
+                    level_index,
+                    self.inks(Some(level_index), quote.as_ref()),
                 );
                 // A heading keeps its first body line company where it can — the
                 // paginator honours it only when the pair actually fits.
@@ -663,6 +647,27 @@ impl Layouter<'_> {
             Block::Table { aligns, head, rows } => {
                 self.table(aligns, head, rows, doc, indent, quote)
             }
+            // Text of the page's own size, whatever it stands beside (TDD 25.36).
+            Block::Comment { idx } => {
+                if let Some(markup) =
+                    super::super::markup::comment_markup(*idx, doc, self.theme, None)
+                {
+                    self.paragraph(
+                        &markup,
+                        ParagraphSpec {
+                            family: None,
+                            space_above: BLOCK_GAP_PT,
+                            space_below: 0.0,
+                            size_pt: BASE_PT,
+                            weight: PANGO_WEIGHT_NORMAL,
+                            indent,
+                            quote,
+                            keep_with_next: false,
+                            right_inset: 0.0,
+                        },
+                    );
+                }
+            }
             Block::Rule => {
                 // A rule is one indivisible fragment of its own, so a page break can
                 // fall either side of it but never through it.
@@ -717,7 +722,7 @@ impl Layouter<'_> {
         let decoded = match &img.source {
             ImageSource::Embedded { bytes, .. } => decode(bytes),
             // A PDF cannot follow a URL the way HTML can, and fetching here would be a
-            // second network path (POLICY routes them all through `imagefetch`).
+            // second network path (POLICY routes them all through `fetch`).
             ImageSource::Remote(_) | ImageSource::Missing(_) => None,
         };
         let Some((surface, nat_w, nat_h)) = decoded else {
@@ -1137,6 +1142,7 @@ fn drawn_size_pt(
     (w, h)
 }
 
+mod inks;
 mod table;
 
 #[cfg(test)]
@@ -1172,3 +1178,6 @@ mod drawn_size_tests {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod comment_tests;

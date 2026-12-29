@@ -2,7 +2,7 @@
 //! moment it can no longer act. Why it must is in the parent module's header; what is said
 //! on the wire is defined there, for both ends.
 
-use super::{CONFIRMED_TAG, MAX_MESSAGE_BYTES, PROTOCOL_TAG, READY, TAKEN};
+use super::{CONFIRMED_TAG, FAILED_UPDATE, MAX_MESSAGE_BYTES, PROTOCOL_TAG, READY, TAKEN};
 use gtk::gio;
 use gtk::prelude::*;
 use gtk::{glib, Application};
@@ -300,7 +300,12 @@ fn dispatch(app: &gio::Application, line: &[u8]) {
     let mut files = Vec::new();
     let mut rejected = 0usize;
     let mut total = 0usize;
+    let mut told = None;
     for uri in payload.split_whitespace() {
+        if let Some(word) = uri.strip_prefix(FAILED_UPDATE) {
+            told = Some(word);
+            continue;
+        }
         total += 1;
         // Only local files. The peer is same-uid-verified (`peer_is_us`) and
         // reachable only through the owner-only rendezvous directory, but
@@ -312,6 +317,18 @@ fn dispatch(app: &gio::Application, line: &[u8]) {
         } else {
             rejected += 1;
             log::warn!("single-instance: ignoring non-local-file URI in forwarded arguments");
+        }
+    }
+
+    if let Some(word) = told {
+        crate::app::report_failed_update(app, word);
+        // The launch was an installer's, to say this and open nothing: a new window would
+        // cover the notice (TDD 32.18).
+        let has_window = app
+            .downcast_ref::<gtk::Application>()
+            .is_some_and(|app| !app.windows().is_empty());
+        if total == 0 && has_window {
+            return;
         }
     }
 
@@ -542,6 +559,50 @@ mod gtk_integration_tests {
         assert!(settle(|| answered(&after).is_some_and(|a| a == TAKEN)));
         assert!(settle(|| reception.unanswered.borrow().is_empty()));
         assert_eq!(served.get(), 1, "only the one still waiting");
+        reception.end();
+    }
+
+    /// **A launch that says why an update failed opens no window over that** (TDD 32.18), but
+    /// still its files, and a window where there is none to say it in. Mutations: reading the
+    /// word as a file; `activate` whether or not a window is there.
+    #[gtktest::test]
+    fn a_failed_update_is_told_to_the_running_copy_beside_the_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("handoff.sock");
+        let app = Application::new(Some(&id("updatefailed")), FLAGS);
+        app.register(gio::Cancellable::NONE).unwrap();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let action = gio::SimpleAction::new("update-failed", Some(glib::VariantTy::STRING));
+        let to = Rc::clone(&seen);
+        action.connect_activate(move |_, word| {
+            let word = word.and_then(glib::Variant::str).unwrap_or("none");
+            to.borrow_mut().push(format!("told {word}"));
+        });
+        app.add_action(&action);
+        let to = Rc::clone(&seen);
+        app.connect_activate(move |_| to.borrow_mut().push("bare".to_owned()));
+        let to = Rc::clone(&seen);
+        app.connect_open(move |_, files, _| {
+            to.borrow_mut().push(format!("{} file(s)", files.len()));
+        });
+        let reception = listen(app.upcast_ref(), &path).unwrap();
+
+        let hears = |said: &str, expected: &[&str]| {
+            let sent = launch(&path, &format!("{CONFIRMED_TAG}{said}\n"));
+            assert!(settle(|| answered(&sent).is_some_and(|a| a == TAKEN)));
+            // Served whole before the answer to a later question.
+            let after = question(&path);
+            assert!(settle(|| answered(&after).is_some_and(|a| a == READY)));
+            assert_eq!(seen.take(), expected, "{said}");
+        };
+        hears(" update-failed:approval", &["told approval", "bare"]);
+        let _window = gtk::ApplicationWindow::new(&app);
+        hears(" update-failed:approval", &["told approval"]);
+        hears(
+            " update-failed:in-use file:///nowhere/a.md",
+            &["told in-use", "1 file(s)"],
+        );
+        hears("", &["bare"]);
         reception.end();
     }
 }

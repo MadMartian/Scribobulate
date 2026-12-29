@@ -63,8 +63,8 @@ release needs be taken without taking everything `master` has gained since the c
 - **Every commit on the branch moves the target.** The head is the target, so a fix —
   or a register entry — re-stamps the record's header and unticks gate 4 onward (the
   checklist's rule). A commit that touches no build input (only `sdd/`, `docs/`,
-  `CHANGELOG.md`) still needs gate 4's run on the new head, which the push gives for
-  free; whether gates 5–9 are re-done for it is the question below.
+  `CHANGELOG.md`) still needs gate 4's run on the new head, which has to be started by
+  hand; whether gates 5–9 are re-done for it is the question below.
 - **The branch lives until the release is published.** After gate 12 it is merged back
   into `master` (gate 13, before the version bump, so the tagged commit is an ancestor
   of `master` and the bump does not conflict with it) and then deleted, local and
@@ -77,11 +77,11 @@ release needs be taken without taking everything `master` has gained since the c
 
 - **A build-neutral commit does not re-run the artefact gates.** A commit on the
   release branch that touches no build input — a register entry, a correction to this
-  file, the change log — moves the target hash but not the artefacts. Gate 4 re-runs
-  by itself on the push, and with it gates 2 and 6's automated halves (step 8b runs on
-  every push, and that is wanted: `Cargo.lock` pins what a dependency *is*, but the
+  file, the change log — moves the target hash but not the artefacts. Gate 4 is
+  run again on the new head, and with it gates 2 and 6's automated halves (step 8b among
+  them, and that is wanted: `Cargo.lock` pins what a dependency *is*, but the
   advisory database and the licence detection can change under an unchanged lock).
-  Gates 5, 7, 8 and 9 stand on the evidence already recorded when
+  Gates 5, 7, 8, 8b and 9 stand on the evidence already recorded when
   `git diff --stat <old> <new> -- . ':!sdd' ':!docs' ':!CHANGELOG.md'` is empty, and
   the record says so against the moved target. (Decided 2026-11-12.)
 
@@ -127,10 +127,10 @@ means so the reduction is read off the diff, not argued:
   its purpose is the operator's review — the operator reads the three reports and
   gives the release a 👍 or 👎 on them (gate 8). `CHANGELOG.md` says only that the
   release was tested on all three platforms against its installers.
-- No checksum file is published; GitHub's per-asset digest is the record of what was
-  uploaded. A `SHA256SUMS` emitted by the packaging run is a need of a channel beyond
-  GitHub, and lives with that question in
-  [PLAN.distribution.md](PLAN.distribution.md).
+- The packaging run attaches `SHA256SUMS.txt` beside the installers. It and GitHub's
+  per-asset digest prove the files arrived whole, not who made them; the update manifest
+  is the one signed file, and its digests are checked against the packaging run instead
+  ([SCHEMA](SCHEMA.md#update-manifest-scribobulate-updatetoml)).
 - Distribution channels beyond GitHub are that plan's question, not this document's.
 - `cargo about`'s output is committed as `notices/50-crates.md`, one more notice section
   `build.rs` concatenates, because the build cannot run the generator itself (not a
@@ -235,7 +235,12 @@ decision the operator records, not one an agent makes.
   satisfied-or-waived rule per RustSec advisory. **Decided:** it becomes a pipeline step
   (`scripts/pipeline.steps`) with the licence check of gate 6; until that lands it is
   run by hand at this gate.
-- **Proof:** the two `gh api` outputs and the advisory check's output, and for each
+- `cargo xtask check-update-keys` passes on the target commit: the project's public keys
+  are in `src/update/keys.rs`. Without one the release never learns of a later version, and
+  its users would each have to be told by hand. This sees only that the keys are keys; gate 5
+  proves they are the right ones. **Not waivable** in a release that carries
+  the update check; the workflow refuses to attach installers to one.
+- **Proof:** the two `gh api` outputs, the advisory check's and the key check's output, and for each
   waiver its ISSUES.md letter and justification.
 
 ### 3. Open issues: the register is paid down, and what is left is explicitly deferred
@@ -304,7 +309,8 @@ already brought up to date, and so that the writing does not move the target.
 
 ### 4. The pipeline on the target commit
 
-- The target is the release branch's head. The GitHub pipeline is green on that commit
+- The target is the release branch's head. Start the GitHub pipeline on it: no push does.
+  One dispatch with `package: true` serves this gate and gate 5. It is green on that commit
   itself, every platform, no step
   skipped or declared non-applicable that is not declared so permanently in
   `scripts/pipeline.steps`.
@@ -317,12 +323,10 @@ already brought up to date, and so that the writing does not move the target.
 
 ### 5. Packaging dry run
 
-- Dispatch the workflow on the target commit with `package: true` — **after** gate 4's
-  run on that ref has finished, never beside it: the workflow's concurrency group is per
-  ref with cancel-in-progress, so a dispatch while a push run (or a re-run of its failed
-  job) is in flight cancels one of the two. Download the three artefacts: Linux `.deb`
-  and `.rpm`, macOS `.dmg`, Windows `-setup.exe`.
-- A red dry run on a tree the push pipeline already passed is usually a flake: re-run
+- Dispatch the workflow on the target commit with `package: true`, if gate 4's run was not
+  that already. A second dispatch on the same ref cancels the first. Download the
+  three artefacts: Linux `.deb` and `.rpm`, macOS `.dmg`, Windows `-setup.exe`.
+- A red dry run on a tree the pipeline already passed is usually a flake: re-run
   the failed job, and file the flake in ISSUES.md before moving on — gate 3 then has a
   new letter to decide. A red that reproduces is a fix the release needs.
 - Stage the downloaded artefacts, with a `SHA256SUMS.txt` beside them, where every seat
@@ -331,11 +335,17 @@ already brought up to date, and so that the writing does not move the target.
   operator's `/srv/pub/…` mirror of it) — the sums file lists bare filenames, not the
   download tree's subpaths, since the staging directory is flat and `shasum -c` fails
   otherwise — and have each seat verify the sum before using one.
+- **Try the signing out** on the staged artefacts, on the target commit, with the key gate
+  13 will use: `cargo xtask check-signing <version> <directory> <private key>`. It makes
+  the update manifest, has it read by this version and by the previous release with that
+  release's own keys, and writes nothing. A public key with a wrong digit passes gate 2
+  and shows only here, and once such a release is out its copies can never hear of a later
+  one. A new key signs from the release after the one that first carries it.
 - These artefacts — not a `cargo build` on a developer machine — are what gates 6–9 are
   run against. A dev build proves the code; the release proves the installer.
-- **Proof:** the run's URL; each artefact's name carries the release version and its
-  size is plausible (the workflow checks both; read the check's output, not the job's
-  colour).
+- **Proof:** the run's URL; each artefact's name carries the release version, its size
+  is plausible, and the copy in it is marked as published (the workflow checks the last
+  two; read the checks' output, not the job's colour); and `check-signing`'s output.
 
 ### 6. Licences and attribution
 
@@ -352,7 +362,7 @@ Every published artefact carries the notices its dependencies require (POLICY
   hand — `cargo deny check licenses` holds the allowlist and `cargo about` generates the
   crate notices into `notices/50-crates.md`, which `build.rs` already consumes. Both
   are configured (`deny.toml`, `about.toml`, `about.hbs`) and pipeline step 8b
-  (`scripts/licences.sh`) runs them on every push, so gate 4's green run on the target
+  (`scripts/licences.sh`) runs them in every run, so gate 4's green run on the target
   is this layer's proof; run the script by hand only to read its output.
 - **Bundled runtimes.** macOS and Windows redistribute GTK and its dependencies.
   `packaging/macos/verify-licenses.sh` and `packaging/windows/verify-licenses.ps1` prove
@@ -416,6 +426,32 @@ Every published artefact carries the notices its dependencies require (POLICY
   hash tested, the artefact's name, the date, the counts (pass / fail / not-run) and
   the NOT-RUN and FAIL item numbers with reasons; a 👎 names what sends the release
   back and to which gate.
+
+### 8b. The update, rehearsed
+
+- A copy that cannot update itself cannot be sent the fix for that, so every release, of
+  either kind, proves an update before it is published. Run `tests/MANUAL-TEST.md` 32.15
+  from beginning to end on Windows and on macOS, with installers built from the target
+  commit, or as the next point says; the item says how. A Linux copy does not update itself.
+- From the release after 1.4.0 on, the older of the two rehearsals is built from the
+  **previous release's tag**, and the newer from the target commit. The application that
+  updates and the installer it starts then differ as they will for readers, so a switch,
+  event or marker that changed between them is noticed; two builds of one commit always
+  agree.
+- **It asks nothing of the operator.** The seats run it on copies installed for one user,
+  which need no administrator approval. The Windows copy installed for all users needs a
+  person at Windows' own prompts, so that part is run only when something it rests on has
+  changed since the release that last proved it:
+  `git diff --stat <that tag> <target> -- packaging/windows/*.iss src/platform/win32/update*`
+  is not empty, or the way an update starts its installer changed elsewhere. The record
+  names the release that proved it. When it does have to run, the seat prepares
+  everything and asks the operator once, for the clicks alone.
+- They are rehearsal builds: a dispatch of their own with a throwaway key, never gate 5's
+  files, and never attached to a release. Two dispatches on one ref cancel each other, so
+  start each after the last one, gate 5's included, has finished.
+- A **FAIL** is a fix the release needs, never a deferral.
+- **Proof:** one line per platform in the release record: the two rehearsal runs' URLs, the
+  commit each was built from, and the verdict on each part of the item.
 
 ### 9. Install, launch, uninstall from the artefact
 
@@ -509,17 +545,22 @@ The writing is gate 3b's; this gate confirms it still holds once gates 4 to 9 ar
 
 ### 12. Publish
 
+- `cargo xtask check-release-tag v<version>` passes on the target commit. The release run
+  refuses any other tag, but only once the release is public.
 - Tag the target commit `v<version>` and create the GitHub release from that tag with
   the body from gate 11. Create it as a **draft** first if the notes need a second look;
   the workflow runs only on `published`.
-- Publishing triggers the packaging run. Wait for it; then verify the attached assets by
+- Publishing triggers the packaging run. It uses no cache and so builds everything, which
+  takes about an hour. Wait for it; then verify the attached assets by
   hand — the right count, the right names, the right version in each name, sizes
   matching the gate-5 dry run — and that nothing was attached from any other run.
 - If the attach job fails after every build job passed, attach that run's own
   installers by hand. Download them with `gh run download <run> -p 'installers-*'`,
   check the embedded build identity names the tagged commit, add a `SHA256SUMS.txt` of
   the four, and upload them with `gh release upload`. Never attach the gate-5 dry run's
-  files: they were built from an earlier commit and report that commit.
+  files: they were built from an earlier commit and report that commit, and gate 13 would
+  refuse to sign for them. A release that already has its update manifest takes no other
+  installers, by hand or by the workflow: delete the manifest first, and sign again after.
 - **Proof:** the release URL and the packaging run's URL.
 
 ### 13. After publishing
@@ -539,6 +580,20 @@ The writing is gate 3b's; this gate confirms it still holds once gates 4 to 9 ar
   reports the released version. A later minor or major step overrides it at the next
   gate 1.
 - Open `ISSUES.md` and remove nothing: a release does not close an issue, a fix does.
+- **Last of all, announce the release to installed copies.** With everything above done,
+  download the release's assets into an empty directory (`gh release download v<version>`)
+  and, with the tag checked out and no change in the tree, write the update manifest beside
+  them: `cargo xtask sign-update-manifest <version> <directory> <private key>`. It downloads
+  what the packaging run for the tagged commit made and refuses any installer that is not
+  the same file, because whoever could replace one on the release could replace
+  `SHA256SUMS.txt` with it. It also refuses a key that this version or the previous release
+  would not believe. **A refused installer is a security incident until explained**: sign
+  nothing, and tell the operator. GitHub keeps a run's artefacts for 90 days, so sign within
+  them. Attach the result with `gh release upload`. Every copy whose user agreed to
+  automatic checks may announce this version from then on, so nothing that could withdraw
+  the release is left to do after it.
+- **Proof:** on a copy of the previous version that has the update check, Help ▸ Check for
+  Updates names this version.
 
 The final step after the release has gone live is to notify the operator accordingly, use these settings for the notification:
 - **Application Name**: `"DevOps"`
@@ -556,7 +611,7 @@ ScrAP-366 to ScrAP-370 in [ANTI-PATTERNS.md](ANTI-PATTERNS.md).
 - **Code review.** It happened per change under POLICY; a release-time re-review of the
   whole tree is a different activity (the audit trails under `docs/`), not a release
   gate.
-- **Coverage.** The ratchet is enforced per push (POLICY § Build pipeline); the release
+- **Coverage.** The ratchet is enforced in every run (POLICY § Build pipeline); the release
   inherits the floor it stands on.
 - **Performance beyond footprint.** PLAN.profiling.md owns whether a performance gate
   exists; until it says so, none is implied here.

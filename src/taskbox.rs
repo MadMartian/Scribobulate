@@ -106,6 +106,12 @@ pub(crate) fn checkmark_path(cr: &cairo::Context, x: f64, y: f64, size: f64) {
 
 /// The ink rectangle `text` draws in the default font, measured on a scratch surface.
 fn ink_of(cr: &cairo::Context, text: &str) -> (gtk::pango::Layout, Ink) {
+    #[cfg(test)]
+    crate::testfonts::hold();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "holds the test lock itself, above"
+    )]
     let layout = pangocairo::functions::create_layout(cr);
     layout.set_text(text);
     let (ink_rect, _) = layout.pixel_extents();

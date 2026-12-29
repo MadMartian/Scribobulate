@@ -86,7 +86,7 @@ pub(crate) use pool::slow_io;
 use crate::limits;
 use content::Refusal;
 use pool::off_main;
-pub(crate) use pool::read_snapshot_head;
+pub(crate) use pool::{read_snapshot_head, read_snapshot_head_blocking};
 use std::path::{Path, PathBuf};
 
 /// A document as it came off disk: what to title it, what text to show, and
@@ -541,7 +541,7 @@ pub(crate) async fn import_html(
 /// only one out at a time (`window::import`).
 pub(crate) async fn import_address(address: String) -> Result<(String, Option<String>), String> {
     off_main(move || {
-        let document = crate::imagefetch::fetch_document(&address).map_err(|error| {
+        let document = crate::fetch::fetch_document(&address).map_err(|error| {
             let detail = error.to_string();
             // The client names an address it cannot parse, such as a redirect's.
             let detail = if detail.contains("://") {
@@ -560,6 +560,25 @@ pub(crate) async fn import_address(address: String) -> Result<(String, Option<St
         }
     })
     .await
+}
+
+/// Fetch the update manifest from `source`, off the main thread. Like [`import_address`] it
+/// holds one of this module's slots while it waits, so its caller has only one out at a time
+/// (`app::update`).
+pub(crate) async fn fetch_update(
+    source: crate::update::Source,
+) -> Result<Vec<u8>, crate::fetch::FetchError> {
+    off_main(move || source.fetch()).await
+}
+
+/// Do a part of an update that must not hold up the main thread, off it: above all the
+/// download and its check (`crate::update::Update`). It holds one of this module's slots for as long as
+/// the download takes, minutes on a slow line, so its caller has only one update at a time
+/// (`app::updating`) and `fetch::download` ends one whose server falls silent.
+pub(crate) async fn work_on_update<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    off_main(work).await
 }
 
 /// Which directory stands at `dir` — an open document's folder — asked off the main

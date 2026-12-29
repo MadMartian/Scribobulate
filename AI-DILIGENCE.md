@@ -41,9 +41,10 @@ stays free for the models you actually chose to run.
 
 Concretely, on the privacy side:
 
-- **One kind of outbound connection exists in the whole application**: fetching a
-  remote image, on an opt-in "Show Unsafe Images" path, through the app's own
-  bounded HTTP client (POLICY § Architecture rules). Off by default.
+- **It connects to nothing until you ask it to**, and always through its own bounded HTTP
+  client (POLICY § Architecture rules). It fetches a page you import by its address,
+  remote images while "Show Unsafe Images" is on, and a check for a newer version when you
+  choose one or have agreed to one a day. None of it happens by default.
 - **No telemetry, no analytics, no phone-home.** There is nothing to opt out of.
 - **Crash reports contain no document text.** They land in your own state
   directory and are safe to attach to a bug report.

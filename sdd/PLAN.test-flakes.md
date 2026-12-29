@@ -30,6 +30,23 @@ counts the positions the screen examines (`EXAMINED`, charged through `examined!
 ceiling, so a quadratic fails in steps instead of hanging. The count is exact, so every run gives
 the same ratio. **Not covered:** a quadratic inside a primitive that does not charge `EXAMINED`.
 
+The other guards that held a walk to a wall-clock ceiling count its work the same way, through
+`htmlmark::work` (on in `htmlmark`'s own tests, and in the application's by its dev-dependency's
+`work-count` feature): hostile HTML, the copy's deletion marks, the Markdown writer's limit, the
+disclosure and tight-construct scans, list renumbering and the source map of nested lists. The
+style-text pass of the XInclude screen uses `EXAMINED`. The same limit applies to all of them: a
+walk or a search that does not charge is not counted (GEP-77).
+
+Left on a clock, on purpose:
+
+- **Duration-matched growth** (`testtiming::matched_growth`: the annotation scan, two export
+  walks, the HTML block, the normaliser, the task section). Both sides take the same time, so
+  load lands on both and cancels, and unlike a count it also sees a quadratic inside a primitive.
+- **GtkSourceView's highlighting** (`mdlanguage.rs`): the work is the library's, with nothing of
+  ours to charge.
+- **Time is the subject**: network and lock deadlines, the update helper, and the test in
+  `links.rs` that nothing waits for a network share.
+
 ### ✅ 2. Split-mode live reload: wait for the restore to finish (implemented; under observation)
 
 The tests in `src/window/outline_reload_tests.rs` park on a known line with animations off, then

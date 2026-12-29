@@ -406,6 +406,49 @@ fn every_restored_window_has_the_keyboard_in_its_document() {
     });
 }
 
+/// TDD 7.2. Saved from real windows, so it holds whichever way round they are saved.
+/// Mutation: build the windows in the order they were saved; drop the `Restoring` guard where
+/// it is made.
+#[gtktest::test]
+fn the_window_that_was_in_front_comes_back_in_front() {
+    let dir = tempfile::tempdir().expect("a state home");
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let names = |app: &gtk::Application| -> Vec<Option<std::path::PathBuf>> {
+            let front_first = windows(app);
+            let path = |w| state(w).expect("a tab").path.borrow().clone();
+            front_first.iter().map(path).collect()
+        };
+        let app = crate::window::testkit::test_app_suffixed("frontsaved");
+        for name in ["a.md", "b.md", "c.md"] {
+            let file = dir.path().join(name);
+            std::fs::write(&file, name).expect("a document");
+            crate::window::new_window(&app, name, name, Some(&file));
+            settle();
+        }
+        let saved = names(&app);
+        assert_eq!(saved.len(), 3, "precondition: three windows");
+        super::lifecycle::persist_all_windows_session(&windows(&app)[0]);
+
+        let again = crate::window::testkit::test_app_suffixed("frontrestored");
+        // Asked as each window arrives, when a launch that joins would ask it.
+        let under_way = Rc::new(std::cell::RefCell::new(Vec::new()));
+        again.connect_window_added({
+            let under_way = Rc::clone(&under_way);
+            move |_, _| {
+                under_way
+                    .borrow_mut()
+                    .push(super::restore::is_restoring_session())
+            }
+        });
+        assert!(glib::MainContext::default().block_on(restore_session(&again)));
+        assert_eq!(*under_way.borrow(), [true; 3], "while windows are missing");
+        assert!(!super::restore::is_restoring_session(), "over, and said so");
+        settle();
+        assert_eq!(names(&again), saved);
+    });
+}
+
 /// Putting the current mode on again, which is what an explicit reload does, rebuilds the
 /// preview; the keyboard stays with the pane that had it, and the place with it.
 #[gtktest::test]

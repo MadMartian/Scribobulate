@@ -154,7 +154,8 @@ from starting.
 .SS State
 .TP
 .I ~/.local/state/scribobulate/session.toml
-Open documents, window geometry and the selected theme, restored at startup.
+Open documents, window geometry and the selected theme, restored at startup,
+and your answer about automatic update checks.
 .TP
 .I ~/.local/state/scribobulate/scribobulate.log
 Persistent log. Every record at
@@ -200,6 +201,14 @@ Returns 0 on a clean shutdown and a non-zero status if GTK could not be
 initialised \(em most commonly because no display is available \(em or if
 .B \-\-instance
 was given an invalid name.
+.SH UPDATES
+.B Help > Check for Updates
+asks GitHub whether a newer version has been released.
+.B Help > Check for Updates Automatically
+does so once a day; it is off until you turn it on, and the application asks about
+it once, on its second launch. The request carries the version you run, as every
+download does, and nothing about you or your documents. A newer version is only
+announced: nothing is downloaded or installed.
 .SH NOTES
 On GTK versions before 4.12 the application redirects its own
 .B XDG_CONFIG_HOME

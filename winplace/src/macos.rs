@@ -47,6 +47,11 @@ pub(crate) fn present(window: &gtk::Window, place: &Place, monitor: Option<&gdk:
     window.present();
 }
 
+/// Run `then` once every full-screen transition asked for has ended (`fullscreen`).
+pub(crate) fn after_full_screen(then: Box<dyn FnOnce()>) {
+    fullscreen::after_all(then);
+}
+
 /// No window manager to stand in for here.
 #[cfg(feature = "test-support")]
 pub(crate) fn resize_behind_gtk(_window: &gtk::Window, _width: i32, _height: i32) -> bool {

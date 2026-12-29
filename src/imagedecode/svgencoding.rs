@@ -105,7 +105,10 @@ pub(super) fn loader_input<'a>(
         Ok(inflated) => inflated,
         Err(why) => {
             match origin {
-                Some(origin) => log::warn!("image {origin} not loaded: its gzip layer {why}"),
+                Some(origin) => log::warn!(
+                    "image {origin} not loaded: its gzip layer {why}",
+                    origin = crate::quoted::logged(origin)
+                ),
                 None => log::debug!("image header probe refused: its gzip layer {why}"),
             }
             return None;

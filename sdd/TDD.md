@@ -11,28 +11,29 @@
 | 7 | Window & layout | 7.0b – 7.34 |
 | 8 | Single-instance lifecycle | 8.1 – 8.20a |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.49 |
-| 10 | Markdown formatting commands | 10.1 – 10.28 |
-| 11 | Find & replace | 11.1 – 11.25 |
-| 12 | Document outline | 12.1 – 12.29 |
+| 10 | Markdown formatting commands | 10.1 – 10.32 |
+| 11 | Find & replace | 11.1 – 11.28 |
+| 12 | Document outline | 12.1 – 12.30 |
 | 13 | Preview zoom | 13.1 – 13.12 |
-| 14 | Show Unsafe Images | 14.1 – 14.11 |
+| 14 | Show Unsafe Images | 14.1 – 14.12 |
 | 15 | Tabbed documents | 15.1 – 15.23 |
 | 16 | Keyboard-shortcuts help & status surfaces | 16.1 – 16.19 |
 | 17 | Annotation & review (CriticMarkup) | 17.1 – 17.83 |
 | 18 | Preview reading themes | 18.1 – 18.65 |
 | 19 | Local document-link navigation | 19.1 – 19.13 |
 | 20 | Annotations viewer | 20.1 – 20.25 |
-| 21 | Crash forensics | 21.1 – 21.12 |
-| 22 | Crash recovery (swap files) | 22.1 – 22.20 |
+| 21 | Crash forensics | 21.1 – 21.15 |
+| 22 | Crash recovery (swap files) | 22.1 – 22.21 |
 | 23 | Back / Forward navigation history | 23.1 – 23.16 |
 | 24 | Renaming an open document | 24.1 – 24.14 |
-| 25 | Exporting a document | 25.1 – 25.29 |
+| 25 | Exporting a document | 25.1 – 25.36 |
 | 26 | Self-contained macOS bundle | 26.1 – 26.11 |
 | 27 | Animated images | 27.1 – 27.9 |
 | 28 | Keymaps | 28.1 – 28.6 |
 | 29 | Formatted content on the clipboard | 29.1 – 29.12 |
 | 30 | Importing a document | 30.1 – 30.10 |
 | 31 | Spell checking | 31.1 – 31.24 |
+| 32 | Updates, installing and removing | 32.1 – 32.31 |
 
 ---
 
@@ -573,10 +574,10 @@
 - **Given** a document containing a remote image, with "Show Unsafe Images" enabled, whose host is slow or unreachable
 - **When** the reader toggles a disclosure several times
 - **Then** the dead URL is requested **at most once per TTL**, not once per toggle — a toggle that lands while a negative entry is live does no network work at all
-- **And** each attempt that does run is **bounded** by `imagefetch`'s connect timeout rather than open-ended, so the cost of a failure is a known quantity
+- **And** each attempt that does run is **bounded** (14.12) rather than open-ended, so the cost of a failure is a known quantity
 - **And** the negative entry expires on a deliberately short TTL, so a transient outage does not read as permanent for the rest of the session; a re-attempt roughly once a minute per URL is the contract, not a defect
-- **Limitation, stated rather than promised** the fetch is synchronous on the main thread, so the toggle on which an attempt actually runs **does block the window** for the connect timeout (MEASURED at 5.001s against the 5s timeout). This rubric therefore gates the FREQUENCY of that stall, which is what the cache can deliver; it does not promise responsiveness, which only an asynchronous fetch could. Do not read a stall on the attempting toggle as a failure of this rubric; an attempt on *every* toggle is one.
-- **Rationale** a toggle re-walks the document, so every image tag is re-visited, and an uncached fetch would re-run per toggle. The earlier wording promised "the window stays responsive throughout", which the shipped synchronous fetch does not deliver — so the manual check spent its text documenting the rubric being violated. A rubric that states a contract the code cannot meet trains its reader to ignore the check
+- **And** no toggle waits for the attempt: the window goes on answering while one runs (14.13)
+- **Rationale** a toggle re-walks the document, so every image tag is re-visited, and an uncached fetch would re-run per toggle
 
 ### 2.26l An edit forgets which blocks the reader had collapsed
 - **Given** a document open in split mode with one or more disclosures collapsed by the reader
@@ -1250,6 +1251,7 @@
 - **Given** the user has chosen a layout and window size
 - **When** they reopen the application
 - **Then** the previous layout and window size are restored
+- **And** the window that was in front is in front again, with the others behind it in the order they had
 
 ### 7.3 Split-pane arrangement
 - **Given** the window is in side-by-side split mode
@@ -1321,6 +1323,12 @@
 - **When** the user scrolls the editor by any means
 - **Then** they stay where they scrolled to, and the next mode switch keeps that place
 - **And** at the very end of a document the two still agree on the text at the top, so one pane may reach its end while the other stops short of its own: what shows last can be taller in one than in the other
+
+### 7.5h The split stays aligned inside a block taller than the pane
+- **Given** Side by Side, and a block that fills several screens: a paragraph of many lines or of one very long line, a code block or a table
+- **When** the reader scrolls either pane to a place inside it
+- **Then** the other pane shows at its top the same text, to within a row of either pane; in a table, the same row
+- **And** scrolling one way through the block and past its edges never moves the other pane back, and never moves the pane being scrolled
 
 ### 7.5g A scroll made just before leaving a tab reaches both panes
 - **Given** Side by Side, in one of several tabs
@@ -1435,6 +1443,13 @@
 - **When** the text is laid out anew by any change 7.15a names, the document reloads, or the user changes between Preview and Side by Side, in the tab in front or in one behind it
 - **Then** the page stands where it stood: that space is neither scrolled away nor brought back, and only grows and shrinks with the zoom
 - **And** in Side by Side, scrolling the editor back to its very top brings the page to its very top
+
+### 7.15g A long paste leaves the caret in view
+- **Given** a document in Edit or Side by Side, and a clipboard holding many screens of text, plain or formatted
+- **When** the user pastes it, at the end of the document or in the middle of it
+- **Then** the editor scrolls to the caret after the pasted text, however long it is
+- **And when** the user cuts a block that reaches far above the page
+- **Then** the editor scrolls to the caret where the block was
 
 ### 7.15f A key that pages straight after a new layout goes on from the reader's place
 - **Given** a long document in Preview or Side by Side, its preview focused, scrolled to some place
@@ -1951,6 +1966,9 @@
 - **And** the toolbar takes its extra rows' height from the panes below it, which is the accepted trade: on a narrow window the reader gets a reachable toolbar and a shorter document view, rather than an unreachable toolbar and no way back
 - **And** every button on a wrapped row is still reachable by **keyboard** and still reports itself to assistive technology (16.7) — wrapping changes where a control is drawn, never whether it can be reached
 - **And** rows are broken where the bar comes out shortest, so widening the window never makes a bar taller
+- **And** the persistent prompts (conflict, crash recovery, lost file) are whole and answerable at that width, in larger text too: their text and buttons wrap rather than run off the window's left edge, and beside an open sidebar they cover part of it rather than shrink to a column a word wide
+- **And** the same holds of the notices about updates and exports (25.32, 32.4, 32.14), which are placed as the prompts are
+- **And** a prompt's or such a notice's buttons are to the right of its text where the text stands on one line and the icon, the text and every button fit that line in the space there is. In every other case, a text of more than one line (broken or wrapped) or too little space, they are beneath it. Whether the text is of one line is judged by its normal widest line, not by what the buttons would leave it, and is judged again when the text, its size or the width changes
 - **And** the **find bar** is held to the same rule as the toolbar: both its rows wrap, and both its text fields are width-capped where they are built — an uncapped field's natural width would become its row's minimum and therefore the window's, which on macOS is not merely ugly (a window is not grown to meet a risen minimum there, so the controls past the edge are silently not drawn)
 - *(`MIN_WINDOW_WIDTH` is a sanity backstop only. Raising it back toward a chrome-fitting width re-breaks every clause above and does so invisibly, because the explicit floor wins the `MAX` before a second row can ever appear.)*
 
@@ -2204,6 +2222,7 @@
 - **And** applying one list kind to lines that are already a list of **another** kind converts them in place, for every pairing of bulleted, numbered and task: the old marker is replaced, never kept beside the new one (`- a` + Task List → `- [ ] a`, not `- [ ] - a`; `- [x] a` + Bulleted List → `- a`; `- a` + Numbered List → `1. a`); a block un-listed by toggle-off loses every list marker it carries, whatever its kind
 - **And** the preview renders the Bulleted/Numbered result as a real list, and the Task List result as real (read-only) checkboxes
 - **And** every block command — these, Heading (10.4) and Increase / Decrease Indent (10.21) — keeps the document's line endings: on a CRLF document each line it rewrites or adds ends in CRLF, no blank line appears — in the saved file or in the editor, whose line count (Ctrl+End, Down, Go To Line) stays the file's — and a mixed document keeps each line's own ending
+- **And** neither the caret nor an end of a selection ever rests inside a line ending, whatever put it there (a command, Undo, a jump): what is typed after a command's selection goes on that line, in front of its ending
 
 ### 10.6 Format commands require editor focus
 - **Given** preview mode, or any state where the editor pane does not hold keyboard focus
@@ -2360,7 +2379,7 @@
 - **Given** the caret on a list item, or a selection touching list items, in the editor — bulleted, numbered or task, at any depth, inside a blockquote or not
 - **When** the user invokes Increase Indent or Decrease Indent from the Format menu, the toolbar, the caret overlay or its accelerator, or presses Tab or Shift+Tab
 - **Then** Increase Indent nests each item under the item above it at the same level, so the preview shows it one level deeper, and Decrease Indent lifts it to its parent's level, so the preview shows it one level shallower
-- **And** each item keeps its kind and its marker: a bullet keeps its character, a task keeps its box and its tick; a numbered item takes the number that continues the list it joins, or starts it at 1
+- **And** each item keeps its kind and its marker: a bullet keeps its character, a task keeps its box and its tick; a numbered item takes the number that continues the list it joins, or starts it at 1, and both the list it left and the one it joined are renumbered (10.29)
 - **And** existing nesting is preserved at every tier: an item carries everything nested under it, however many levels deep, and every descendant moves by the same amount, so the branch keeps its own structure and the items around it keep their levels
 - **And** the caret and the selection stay on the same characters, and each use is one undo step
 - **And** Increase Indent keeps the selection's shape: every selected item goes exactly one level deeper, selected siblings stay siblings, and no level is skipped. If any selected item cannot nest (it is the first item of its list), nothing moves
@@ -2402,13 +2421,48 @@
 ### 10.27 A newline the user did not type is never continued
 - **Given** text holding a newline that arrives other than by the user pressing Enter — a paste (Ctrl+V or middle-click PRIMARY), a drag-and-drop, an undo/redo replay, or any programmatic edit — on or into list-item or blockquote lines
 - **When** it lands in the editor
-- **Then** none of 10.13, 10.25 or 10.26 acts on it: the text lands **verbatim and complete**, every line of a pasted block arriving, the last included, whether or not the copied region carried syntax highlighting and whether or not the destination line is itself a list item
+- **Then** none of 10.13, 10.25 or 10.26 acts on it: no marker is added and no line is ended, and the text lands **complete**, every word and line of a pasted block arriving, the last included, whether or not the copied region carried syntax highlighting and whether or not the destination line is itself a list item
+- **And** the text lands verbatim, except for the item numbers 10.32 puts in sequence
 - **Rationale** a same-app paste arrives as several insertions, one of which is a bare newline, so "the inserted text is a newline" is not a test for "the user pressed Enter" (GTK4Rs/AP-73)
 
 ### 10.28 Horizontal Bar never deletes selected text
 - **Given** text selected in the editor, on one line or across several
 - **When** the user invokes Horizontal Bar (menu, toolbar, overlay, or shortcut)
 - **Then** the selected text stays exactly as it was, still selected, and the `---` rule is inserted on its own line below the last line the selection spans (with the blank line 10.5 requires above it)
+
+### 10.29 A numbered list stays in sequence when an item joins or leaves it
+- **Given** a numbered list in the editor, at any depth of nesting, inside a blockquote or not, tight or loose, whatever its numbers were, and however its items are indented: by spaces or tabs, exactly to the text above them or further, as far as the preview still reads them as items
+- **When** the user adds an item with Enter, ends one with Enter on an empty item, or moves items in or out with Increase or Decrease Indent (or Tab and Shift+Tab)
+- **Then** every list that gained or lost an item counts up by one from the number it started at, the items above the edit included
+- **And** nothing but numbers changes: each item keeps its delimiter, its task box and its text. When a number gains or loses a digit, everything nested under that item moves with its text as far as it must, so the preview shows the same tree. Where the numbers could not be changed without changing that tree, the edit is made as it was asked for and none of them changes
+- **And** a list ends where the preview ends it (another delimiter, a bullet, a heading, a paragraph, a code block), what stands above it notwithstanding, and a list nested under an item is counted apart from it. A list the edit neither added to nor took from keeps its numbers
+- **And** the caret and the selection stay on their characters, and the edit and its renumbering are **one** undo step, which redo mirrors
+- **And** there is no pause to notice, in a very large document or in a list of thousands of items, whether for the edit, its undo or its redo
+- **And** the page comes to rest on the lines it showed, moved only as far as it takes to show the caret, and every other place held in the text stays on its characters: the passage a search is confined to, the current match, a paste still on its way
+
+### 10.30 Deleting items closes the gap they leave
+- **Given** a numbered list as in 10.29
+- **When** the user deletes one or more whole items: by Backspace or Delete, a character or a selection at a time, by Cut or the Delete command, or by typing over a selection that spans items
+- **Then** the list they left is renumbered as in 10.29, and when its first item went, the next takes that item's number
+- **And** when an edit of 10.29 to 10.32 removes what parted two numbered lists, so that the preview shows one, that one counts on from the first list's number, at any depth and inside a quotation. Lists that stay apart (their delimiters differ, say) keep their numbers
+- **And** an item, or the text that parted two lists, taken apart a character at a time is gone when its line is, not before
+- **And** text typed over a selection, the deletion and the renumbering are one undo step, whether a key or an input method gave the text. The exception is an input method that shows text while it is being composed: the selection goes when composing begins, as a step of its own, and nothing is renumbered. Which input does so depends on the platform's input method: a dead key does on Linux; on macOS and Windows it does not, so there it follows the rule
+
+### 10.31 A number is only ever changed by an item coming or going
+- **Given** a numbered list in the editor
+- **When** the user types, edits a number by hand, edits or replaces text within one line, undoes or redoes, drags text within the editor or into it, or the document changes other than by the user's own edit (a live reload, an open, any programmatic change)
+- **Then** no number changes but the one the user edited; it stays until the next edit of 10.29, 10.30 or 10.32 in that list
+- **And** a drag is not among the edits that renumber: dragged text goes where the system puts it, and an item in it keeps its number until the next such edit
+- **And** a list that an edit parts in two keeps its numbers in both parts. Only when an item of it goes in the same edit are they renumbered, each part from the list's first number
+- **And** text that only looks like an item is never renumbered: a line of a code block or of an HTML block or comment, blank lines in it or not, a number that only continues a paragraph, or an escaped marker (`1\. text`), which is the way to write numbers out of order. Such a line above an edited list, in it or below it does not keep the list from being counted. Enter on an escaped marker starts a plain line; on any other of these it writes the next number, and no other changes
+
+### 10.32 Numbered items pasted into a numbered list take their place in it
+- **Given** text holding whole lines, numbered items among them
+- **When** the user puts it among the items of a numbered list, by Paste or a middle click, from this application or another
+- **Then** the list is numbered in sequence as in 10.29, the arriving items included, at every level of nesting, and it keeps its first number, even when they land above its first item
+- **And** a paste and its renumbering are one undo step
+- **And** the page shows the caret after a Paste that changes numbers, however much was pasted and however many changed. A middle click leaves the page where it is
+- **And** any other text lands as it is: text put inside a line, text with no numbered item, and a numbered list with no list there to join
 
 ---
 
@@ -2629,6 +2683,32 @@
 - **When** they step, replace, or replace all, however soon after the last letter
 - **Then** it acts on the term now in the field, and the match it lands on stays the current one
 
+### 11.26 Windows line endings change nothing about a search
+- **Given** two documents with the same text, one with LF line endings and one with CRLF, and any regular expression that does not name the carriage return, by `\r` or by any other spelling of it
+- **When** the reader searches each, in the whole document or in a selection
+- **Then** both show the same count, light the same matches and step through the same ones, lookarounds and line breaks in the pattern included
+- **And** Replace and Replace All leave the same text in both, with the lines of the CRLF document still ending in CRLF, a line break that the replacement puts in among them however it is spelt; Replace All makes as many replacements as the count shown, and one Undo takes it back
+- **And given** a document with both kinds of line ending
+- **Then** every line not replaced keeps its own
+- **And given** a search that itself names the carriage return, and not as an optional one as in `\r?\n`
+- **Then** it means it: replacing `\r` with nothing turns the line endings into LF
+
+### 11.27 Every match counted is replaced
+- **Given** an open search with a count of matches
+- **When** the reader presses Replace All, in the whole document or in a selection, or Replace
+- **Then** every match counted is replaced (Replace: the one current), each by what the replacement makes of it, also where a match depends on the text after it or on what the replacement before it changed
+- **And** one Undo takes Replace All back, and what follows the document (the title, the footer, the outline) is brought up to date once for the operation and once for its Undo or Redo, not once per match
+- **And given** a regular expression
+- **Then** an escape in the replacement, such as `\n`, means the same whether or not the replacement refers to a group, and a malformed replacement changes nothing and says the pattern is invalid
+- **And given** a literal search
+- **Then** the replacement is inserted exactly as typed
+
+### 11.28 A search for a single byte is refused
+- **Given** the regular-expression option
+- **When** the query holds `\C`, which matches one byte of a character
+- **Then** it is treated as a malformed pattern (11.15) in either pane, and the application stays responsive
+- **And** an escaped backslash followed by `C`, `\C` quoted between `\Q` and `\E`, and a literal search for `\C` are searched as ever
+
 ## 12. Document outline
 
 > A collapsible sidebar lists the document's headings and navigates to them.
@@ -2823,6 +2903,13 @@
 - **Then** the filter is re-applied to the current headings, and each document keeps its own filter text
 - **And** the outline's current-section highlight falls on the nearest shown heading when its own section is filtered out
 
+### 12.30 A heading gone to from the outline stays highlighted until the reader moves
+- **Given** the outline has the keyboard or the pointer, in any view mode
+- **When** the user presses Down or Up, once or several times without waiting, or clicks a heading
+- **Then** each press moves the highlight by exactly one shown row, and it stays there: the scroll it starts never moves it back, including to a heading too near the end of the document to reach the top of the pane, and to one inside a disclosure that going there opens
+- **And** it stays until the reader moves: in preview mode by scrolling the page, in edit and split mode by moving the caret (12.12, 12.14), and in any mode by going somewhere with a command, editing or reloading the document, or changing the view mode
+- **And** from then on the highlight follows the reader again (12.12, 12.14)
+
 ## 13. Preview zoom
 
 > Zoom In / Zoom Out / Reset Zoom scale the preview text on a discrete ladder
@@ -2975,6 +3062,38 @@
 - **Given** a document opened by a link or by File ▸ Open, whose file is slow to read
 - **When** the user switches to another tab before it opens
 - **Then** it opens with the unsafe-images setting of the document it was opened from, not of the one now in front
+
+### 14.12 A slow remote image is given up within seconds
+- **Given** a remote image being shown, from a server that is unreachable, stops answering, or sends without ever finishing
+- **When** it is fetched
+- **Then** the attempt is over within a few seconds, whatever the server went on sending, and the "Could not load image" placeholder stands in its place
+- **And** the limit is for each image; the window goes on answering meanwhile (14.13)
+
+### 14.13 A remote image is fetched while the window goes on answering
+- **Given** a document with remote images, "Show Unsafe Images" on, and a server that is slow or never answers
+- **When** the document is rendered
+- **Then** the page is shown at once, with a placeholder where each image not yet fetched will be, and the window goes on answering input
+- **And** the placeholder's tooltip and accessible name read "Loading image: …" with the `src`; once the image is known not to be had they read "Could not load image: …" and the picture icon becomes the broken-image one
+- **And** an image that arrives takes its placeholder's place without the document being rendered again, so a selection stays as it was
+- **And** images are fetched one at a time; one address is requested once, however many images or documents show it
+- **And** a server that could not be reached or stopped answering does not hold up the images of others: its remaining images are asked for after theirs
+- **And** an image arriving after its document was rendered again, closed, or shown with the setting turned off is not put in; one whose turn had not come and that no document waits for any more is never requested; what arrives for nobody is dropped without being decoded
+- **And** a window closed meanwhile is gone at once, not when the fetch ends
+- **Limitation** the image is decoded on the main thread, as a local one is, so a very large one can still hold the window for the time that takes
+
+### 14.14 A remote image that arrives does not move the text being read
+- **Given** a remote image still to arrive, and a reader further down the page
+- **When** the image arrives and makes the page above them longer
+- **Then** the text they are reading stays where it was, in every frame painted; in Side by Side this holds for both panes
+- **And** while the reader is scrolling, or a jump is under way, the image waits until the page is at rest, so neither is cut short
+- **And** an image arriving in a background tab goes in when that tab is shown, with the reader's place kept
+- **And** an image whose line is at or below the top of the page goes in at once (in Side by Side, once the panes are at rest): what stands under it moves down
+
+### 14.15 An image on the page is not fetched again because the page is rendered again
+- **Given** a document showing remote images too large to be kept in memory together, or one too large by itself
+- **When** the document is rendered again with them still in it: an edit in Side by Side, a zoom, a section folded elsewhere
+- **Then** nothing is requested, no placeholder is shown, and the page does not change height on their account
+- **And** once no page shows an image, nothing beyond the ordinary image cache keeps it in memory
 
 ---
 
@@ -3283,7 +3402,7 @@ Rubrics 15.10a–15.10f cover restoring each window's **window place** (PRODUCT.
 ### 16.16 A lost file stays reported while it is lost
 - **Given** the active document's file is deleted or emptied on disk
 - **Then** the status bar says so for as long as that remains true — not for a few seconds — and stops the moment the file returns or the document is saved
-- **And** switching tabs shows each tab's own state
+- **And** switching tabs shows each tab's own state, and a passing message still up from another tab gives way to it at once
 - **And given** live reload could not watch a document's file, **Then** the status bar says live reload is off for it, wherever the application can tell
 
 ### 16.17 Status-bar indicators have accessible names
@@ -4617,6 +4736,11 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **And** a level `RUST_LOG` would not display at all contributes nothing to a milestone or closing summary — collapsing never manufactures visible output for a level nothing asked to see
 - **And** two different messages interleaved never collapse into one another's run, and neither run's count is ever attributed to the other
 
+### 21.15 Text from the network cannot fill the log or misstate it
+- **Given** something to log about a request over the network: the address asked, what the server sent, or what a library says of either
+- **When** it is logged
+- **Then** the log holds a short excerpt on the line it belongs to, with control characters, line breaks and characters that reorder text shown as codes
+
 ---
 
 ## 22. Crash recovery (swap files)
@@ -4768,6 +4892,14 @@ buffer holds the only copy.
 - **Then** each has a recovery file of its own, and after both are force-killed a relaunch recovers both edits
 - **And** the instance that writes second finds the first's file at the name it would use, owned by a running instance, and takes a fresh document id for that tab rather than replace it; a file whose owner is not running, or is this instance's own, is replaced as ever
 - **And** where liveness cannot be confirmed (22.14) the file is replaced, as there — the duplicated-tab outcome is the lesser loss
+
+### 22.21 The system closing the application loses nothing that was typed
+- **Given** documents with changes that have not been saved, however recently they were typed
+- **When** the system closes the application by itself: the user signs out, the computer shuts down or restarts, or an installer closes it
+- **Then** all of the documents come back at the next start as they were at that moment, still marked as having unsaved changes
+- **And** only their recovery data is written: no file of the user's is saved without their consent
+- **And** the application does not hold up the sign-out with a question
+- **And** an update that was about to be installed is not installed
 
 ## 23. Back / Forward navigation history
 
@@ -5094,16 +5226,17 @@ up doing.
 
 ### 25.13 Annotations appear in the export
 - **Given** a document carrying CriticMarkup annotations
-- **Then** the export shows each claim highlighted and its comment beside it — an aside in HTML, a margin note in PDF, matching what the preview shows
+- **Then** the export shows each claim highlighted and its comment beside it — a note in HTML, a margin note in PDF, matching what the preview shows
 - **And** the highlight covers exactly the annotated characters, even where the rendered text is shorter than its source because construct markers were stripped
-- **And** the comment appears **once per annotation**, however many pieces the highlight is drawn in. A claim that spans inline markup — `{==a **bold** word==}` — is split at every construct boundary, and in HTML the anchor the aside links back to is written on exactly one of those pieces: N copies of a comment is a different document, and N elements sharing one `id` is invalid and makes the back-link ambiguous
-- **And** a bare highlight (17.67) is exported highlighted and listed by its claim alone: it has no comment, so it gets no aside or margin note and no empty paragraph in the summary
+- **And** the comment appears **once per annotation**, however many pieces the highlight is drawn in. A claim that spans inline markup — `{==a **bold** word==}` — is split at every construct boundary, and in HTML the anchor the comment links back to is written on exactly one of those pieces: N copies of a comment is a different document, and N elements sharing one `id` is invalid and makes the back-link ambiguous
+- **And** a bare highlight (17.67) is exported highlighted and listed by its claim alone: it has no comment, so it gets no note and no empty paragraph in the summary
 - **And** inline code inside a claim is highlighted with the text around it, and a comment follows the whole claim, including a claim that ends in inline code
-- **And** a comment with no claim (`{>>a note<<}`) is exported where the preview puts its margin marker, as an aside or margin note with no highlight, and the HTML summary lists it by its comment alone, with no empty quote
+- **And** a comment with no claim is exported with no highlight, where 25.30 puts it, and the HTML summary lists it by its comment alone, with no empty quote
 
 ### 25.14 An export announces itself, either way
 - **Given** a completed export
-- **Then** a transient status notice reports the outcome — on success *and* on failure — because a silent export is indistinguishable from a broken one and the file it wrote is somewhere the reader was not watching
+- **Then** a notice and the status bar both report the outcome — on success *and* on failure — because a silent export is indistinguishable from a broken one and the file it wrote is somewhere the reader was not watching
+- **And** the notice of a success stays, with an offer to open the file (25.32); the notice of a failure passes by itself and offers nothing to open, and a cancelled export raises none
 
 ### 25.15 An export does not move the footprint
 - **Given** a release build with a representative document open
@@ -5219,6 +5352,59 @@ up doing.
 - **Given** a paragraph, heading or code block whose line reads from the right, including a line with no direction of its own that takes it from the lines before
 - **When** the document is exported to PDF
 - **Then** the line stands at the right of its column, as in the preview, and a marker at the end of a heading stands after its words, which is to their left
+
+### 25.30 A comment with no claim is exported where it was written
+- **Given** a document with a comment that highlights nothing, anywhere the document can hold one
+- **When** it is exported to HTML or PDF
+- **Then** a comment written on a line of its own is a block of its own at that place, and no part of the heading, list item, quote, table or paragraph beside it
+- **And** it is inside the quote, list item or collapsible section it was written in, and outside those it was not; between two items of a list, the list stops for it and counts on after it
+- **And** a comment written directly above a paragraph, with no blank line between, opens that paragraph, which it introduces (17.68)
+- **And** a comment written among other content on a line stays at that point of it: before or after a line break as it was written, inside or beside bold text, a link or inline code, and in the table cell or heading it was in
+- **And** comments written one after another keep their order, and each stays a comment of its own
+- **And** where the page has no text at that point — an image's description, raw HTML the page leaves out, front matter — the comment stands beside the construct, or where it would have been
+
+### 25.31 No comment is missing from an exported page
+- **Given** a document carrying comments, whether on a highlight, on a suggested edit or on nothing
+- **When** it is exported to HTML or PDF
+- **Then** every comment listed for the document is in the body of the page exactly once, whatever it is about or beside, including one whose highlight covers nothing the page shows as text
+
+### 25.32 A finished export offers to open its file
+- **Given** an export that wrote its file
+- **When** its notice appears in the window the export was started from
+- **Then** it names the file, offers to open it or be dismissed, and stays until one is chosen or the window's next export starts, whatever tab is in front
+- **And** when exports overlap, the offer is the one started last, whichever finishes first: an older one that finishes later is announced in passing and leaves that offer up
+- **And** opening hands exactly the file that was written, whatever characters its name holds, to the system's default application for it, and closes the notice
+- **And** nothing opens unless the reader asks, and the document gains nothing by it: a link in a document still cannot open a file
+- **And** the notice blocks nothing and leaves the keyboard where it was; its buttons can be reached from the keyboard and are named for a screen reader
+- **And** it is whole and every button usable in the narrowest window (9.38), however long the file's name and in a larger font: its text and its buttons take more lines, and it never sets how narrow the window can be
+- **And** its buttons are beside its text or beneath it by the rule of 9.38: beside a short file name where there is room, beneath a name too long for one line
+
+### 25.33 A file that cannot be opened says why
+- **Given** a finished export's offer
+- **When** the reader takes it and the file has gone, or the system reports that no application is set up for it or that it could not be opened
+- **Then** a notice names the file and the reason and stays until dismissed, and the status bar says so too
+- **And** where the system answers the reader itself, its answer stands alone: for a type no application is set for, macOS and Windows put up a dialog of their own and report success to the application, which then says nothing. Only on Linux does the application's own notice say that none is set up
+
+### 25.34 An export's notice has its turn in the corner
+- **Given** a finished export's offer, or the notice that its file could not be opened
+- **When** another notice wants the same corner, whichever came first
+- **Then** one about a document is shown alone, and the export's appears when that one goes
+- **And** one about updates stands aside for the export's, and is there when the export's has gone (32.5)
+
+### 25.35 A badly nested section costs an export none of its words
+- **Given** a document whose collapsible sections do not nest with what is around them: begun in a list item, a quote or another section and ended outside it, or the other way about; never ended; or ended without being begun
+- **When** it is exported to HTML or PDF, or a selection of it is copied as rich text
+- **Then** every word the preview shows for it is there once, in the preview's order, in the list item or quote it was written in as far as that reaches
+- **And** a section that its list item or quote ends before its own closing tag does, ends there, and what follows stands after it
+- **And** a list or quote that a section's closing tag falls inside goes on after the section, a numbered list counting on
+- **And** a second label in a section, or one with no section, is ordinary text
+
+### 25.36 A comment looks the same wherever an export puts it
+- **Given** a document with comments, on a highlight, on a suggested edit or on nothing, under any theme
+- **When** it is exported to HTML or PDF
+- **Then** every comment beside or below the text has the one size, weight and typeface, whatever its line is set in: a heading of any level, a table's header, a section's label, or bold, slanted, struck, raised, highlighted or linked text
+- **And** none of that text's own lines or fill is drawn on it, and the text goes on after it as it was
+- **And** one written in a heading's line is still in the heading
 
 ## 26. Self-contained macOS bundle
 
@@ -5528,7 +5714,8 @@ up doing.
 ### 30.5 An import that cannot be done says why
 - **Given** a file or an address that cannot be read or reached, is not text of a kind that can be imported, is incomplete, is too large or complex, or holds nothing Markdown can show
 - **When** the reader imports it
-- **Then** a notice gives the reason, no document is opened, and the application stays responsive throughout
+- **Then** a notice gives the reason, no document is opened, and the application stays responsive throughout; a site whose security certificate is refused (expired, self-signed, issued for another name) is said to be that, not one that could not be reached
+- **And** however an import ended, the next can begin
 
 ### 30.6 Text arrives in the characters its author wrote
 - **Given** an HTML file in any encoding a browser understands, declared by the page or not
@@ -5553,7 +5740,7 @@ up doing.
 ### 30.10 Only the address asked for is contacted
 - **Given** an import from a web address
 - **When** it runs
-- **Then** nothing is contacted but that address and wherever its site forwards it, within a limited time and size, and the page's images are subject to the same consent as any document's
+- **Then** nothing is contacted but that address and wherever its site forwards it, within a limited size and a limited time, however slowly the site sends, and the page's images are subject to the same consent as any document's
 
 ## 31. Spell checking
 
@@ -5712,3 +5899,203 @@ spell checking is on, the language in use, and the words ignored in scope.
 - **Given** a large document
 - **When** the reader turns spell checking on, or edits it
 - **Then** the window stays responsive while the check completes
+
+---
+
+## 32. Updates, installing and removing
+
+**Automatic checks**: whether the application asks by itself, once a day and again within the hour
+after a check that failed, if a newer version has been released. **Update information**: the small file, signed by the project,
+that each release carries to say which version it is.
+
+### 32.1 Nothing is sent without consent
+- **Given** a reader who has not agreed to automatic checks
+- **When** the application starts and runs
+- **Then** it makes no network request about updates
+
+### 32.2 The reader is asked once
+- **Given** a reader who has never been asked about automatic checks
+- **When** they launch the application for the second time, whether bare or with files
+- **Then** a notice in the window in front asks whether to check automatically, saying who would be asked and how often, failed checks included, and nothing asks on the first launch
+- **And** once it has been on screen it is never put again, whether it was answered, ignored or answered on the Help menu first; unanswered, automatic checks stay off
+
+### 32.3 Consent can be changed at any time
+- **Given** a reader who has answered the question either way
+- **When** they change Check for Updates Automatically on the Help menu
+- **Then** the new choice applies at once, in every window, and is kept after a restart
+
+### 32.4 A newer release is announced once, quietly
+- **Given** a reader who agreed to automatic checks, and a release newer than theirs
+- **When** a check completes
+- **Then** a notice in the window in front names the new version and offers its release notes, without taking the keyboard or interrupting typing
+- **And** it, the first-time question and the notice of a failed check are whole and usable in the narrowest window, as an export's notice is (25.32), with their buttons beside or beneath the text by the rule of 9.38
+- **And** it is not repeated for that version while the application runs
+
+### 32.5 What the reader is doing comes before updates
+- **Given** a notice about updates
+- **When** a prompt or notice about a document, or about a file just exported, is in the same corner, whichever came first
+- **Then** the other is shown alone, and the one about updates is on screen once it goes
+- **And** standing aside answers nothing: the first-time question returns with its answers, and until it has been on screen it has not been put (32.2)
+
+### 32.6 A skipped version stays skipped
+- **Given** a reader who chose to skip a version
+- **When** later automatic checks find that same version
+- **Then** no notice appears, and a still newer version is announced as usual
+
+### 32.7 A check the reader asked for always answers
+- **Given** any update setting, and a version skipped or not
+- **When** the reader chooses Check for Updates
+- **Then** they are told that a version is available, that they have the latest, or that the check failed and why
+- **And** a release that carries no update information counts as no newer version known, not as a failure
+- **And** however a check ended, one that broke off without an answer included, the next can begin
+
+### 32.8 An automatic check that fails says so quietly
+- **Given** a computer that is offline or cannot reach the release
+- **When** an automatic check fails
+- **Then** the status bar of the window in front reports the failure for a moment and nothing else appears, the keyboard stays where it was, the application is not delayed, the reason is logged, and it is tried again later
+- **And** the report covers no other status message, nor a lost file's (16.16); where one stays up throughout, the log alone holds the failure
+- **And** a release that carries no update information is no failure (32.7), and a check whose consent was withdrawn meanwhile reports nothing
+
+### 32.9 Only the project's own update information is believed
+- **Given** update information that is altered, incomplete, not signed by the project, about another program or none, or offered over an unencrypted connection
+- **When** the application receives it
+- **Then** no version is offered from it
+- **And** a copy built without the project's key believes nothing, so it neither asks the question nor checks by itself, and says so when the reader asks it to check
+
+### 32.10 An update never goes backwards
+- **Given** genuine update information for the running version
+- **When** it is checked
+- **Then** no update is offered, and it counts as the latest
+- **And given** genuine information for a version older than the running one, or than any the application was told of before, in this run or an earlier one, **Then** the check has failed: nothing is offered from it, and nothing says that the reader has the latest version
+- **But given** a copy built from source, which may be ahead of every release, **Then** its own version does not make a check fail: the reader who asks is told that nothing newer has been announced, and an automatic check says nothing
+- **And** only what the project signed counts as told of before: neither a version found installed on disk, nor one a rehearsal named, which leaves nothing behind that a published copy would go by, its time of asking included
+
+### 32.11 Each copy is told how it is updated
+- **Given** a newer version
+- **When** the notice about it appears
+- **Then** a published copy is offered the update where it can make it (32.19) and is otherwise sent to the release's page, and a copy built from source is told to update the source and install again, by a route that works on its platform: the install script on Linux and macOS, the Windows packaging guide on Windows
+- **And** only the installers the project's own repository packages are published copies: one a fork packages counts as built from source, although it carries the project's keys
+- **And** a packaging run fails, on every platform, when a copy in its installers is marked as the other kind, and a copy built for the tests is never marked as published
+- **And** a copy built to rehearse an update, which asks only its own machine, says so wherever it says its version, and is never accepted as a published one
+
+### 32.12 Only the project's own installer is downloaded
+- **Given** genuine update information for a newer version
+- **When** the reader chooses Update and Restart
+- **Then** what is downloaded is that version's installer for this kind of computer, from the project's own release, over an encrypted connection throughout
+- **And** information that names no usable installer for this computer still announces the version, without offering the update
+
+### 32.13 Nothing is run but what the project signed
+- **Given** a downloaded installer that is altered, cut short, too long, or exchanged after it was downloaded
+- **When** it is about to be used
+- **Then** it is not started, nothing of it is kept, the installed version is unchanged, and the reader is told why
+- **And** a download is out of other users' reach while it exists, and one left behind by an earlier run is never used, only removed
+
+### 32.14 An update can be followed, and cancelled
+- **Given** an update the reader has chosen
+- **When** it downloads, is checked and gets ready, for however long that takes
+- **Then** a notice says how far it is and offers to cancel it, and the reader goes on working
+- **And** each new line it says is placed afresh by the rule of 9.38, with the same Cancel button: beside a short line, beneath one of more
+- **And** cancelling brings the offer back, so that the version can be chosen again, and leaves nothing of the update behind, or only for the moment an installer takes to end
+
+### 32.15 Updating loses no work
+- **Given** open windows, some with unsaved documents
+- **When** the update is ready to replace the application, and not before
+- **Then** each unsaved document is asked about as on any quit, and no window closes until every question is answered
+- **And** such a question, which comes up by itself, takes an Enter for Cancel, so that one meant for the document neither saves nor closes; on an ordinary close or quit Enter still saves
+- **And** a window opened after the last answer, before the application has closed, calls the update off
+- **And** refusing any question cancels the update and leaves every window and every unsaved change as it was, those given up a moment earlier included
+- **And** an application that closes, crashes or is killed in any other way meanwhile is not updated
+- **And** however the update is called off, even after every question was answered, text that is still unsaved is asked about again by any later close or quit, and nothing of the update holds one up
+- **And** a PDF being exported is finished first
+- **And** after the update the windows return as they were
+
+### 32.16 An update already installed is not installed again
+- **Given** several running copies that announced the same version, and that version or a later one since installed, from one of them or in any other way
+- **When** the reader chooses Update and Restart in another copy
+- **Then** nothing is installed again, that copy's windows and documents stay as they are, and it says that the version is used the next time it starts
+- **And** a check in such a copy says the same and offers no update
+
+### 32.17 A failed update leaves a working application
+- **Given** an update that fails, is refused or is interrupted at any point
+- **When** it does so before the application has closed
+- **Then** the application stays open, any question about closing is taken back, and the reader is told why and offered the release's page
+- **And** however far it came, a working version starts the next time, and no partial download is used
+- **And** the one exception is Windows with another copy open: cut off in the moment its files are exchanged, the application may need its installer run again, which repairs it
+
+### 32.18 A failure after the application closed is told at the next start
+- **Given** an update that failed after the application had closed for it
+- **When** the installer starts the application again
+- **Then** a notice says that it was not updated and why, in plain words, and offers the release's page, whether the launch opens windows of its own or joins a copy already running
+- **And** where the installer is gone or does not answer at that moment, so that nobody else can, the application starts itself again, as the same named instance, and says so
+- **And** nothing else about that start differs: what the installer said is never opened as a document or shown as it was given
+
+### 32.19 A copy that cannot replace itself links to the release page
+- **Given** a Linux package, a copy on Windows or macOS that is not where the project's installer puts it, one on macOS that the user cannot replace, or a separate copy beside the one that keeps the saved windows
+- **When** a newer version is found
+- **Then** the notice links to the release's page and does not offer Update and Restart
+
+### 32.20 A copy installed for all users needs one confirmation
+- **Given** a copy on Windows that was installed for all users
+- **When** the reader chooses Update and Restart
+- **Then** the only thing asked of them besides their unsaved documents is Windows' own prompt for approval, once, before anything closes
+- **And** refusing it leaves the application open and unchanged, and it says that approval was not given
+- **And** the new version runs with the user's own rights
+
+### 32.21 Two copies do not update at once
+- **Given** two running copies of the same installation
+- **When** the reader chooses Update and Restart in both
+- **Then** one is updated, and the other goes on running and says that another update is in progress, or that the version is installed already (32.16)
+
+### 32.22 On macOS a new version that cannot start gives way to the previous one
+- **Given** an update on macOS whose new version ends before it has opened a window
+- **When** the application restarts
+- **Then** the previous version, the original itself and not a copy, is back in its place and starts, and says that the update failed
+
+### 32.23 A release that copies could not follow is refused before it is published
+- **Given** a release that installed copies could not be told about or led to: it carries no key of the project, its tag is not its version, or its update information would be refused by its own copies or by those of the release before
+- **When** the release is prepared or packaged
+- **Then** it is refused, with the reason
+- **And** a fork, whose copies need no key, is told apart by what GitHub says of it and not by its name alone, so that the project under a new name is refused rather than taken for a fork
+
+### 32.24 The project signs only for installers its own packaging made
+- **Given** a published release on which any installer is not the one the packaging run for that release made, whatever the checksums beside it say
+- **When** its update information is about to be signed
+- **Then** nothing is signed, and the installer is named
+
+### 32.25 An announced release keeps its installers
+- **Given** a release that already carries its update information
+- **When** its packaging is run again
+- **Then** its installers stay as they are, and the run fails and says how they can be replaced
+
+### 32.26 No server keeps an update waiting
+- **Given** a server that stops answering, or sends so slowly that it would never finish
+- **When** the application checks for an update, or downloads one
+- **Then** the check has failed within a limited time, whatever the server went on sending
+- **And** a download goes on for as long as it makes reasonable progress, within a generous limit, and is given up as a failed update once it does not
+
+### 32.27 A request about updates does not say who asks
+- **Given** a check for an update, or the download of one
+- **When** the request is sent
+- **Then** it names the application, and neither its version nor anything else about this copy, the computer or the reader
+
+### 32.28 The previous version is kept until the new one has shown itself
+- **Given** an update that keeps the previous version to go back to, and a new version that has not opened a window yet
+- **When** time passes, or another copy is started
+- **Then** the previous version is still there for as long as the update watches the new one, a day at most
+- **And** after a restart of the computer it is still there until a copy of the application has opened a window, or the system clears its temporary files
+
+### 32.29 What the application leaves running does not stand in an installer's way
+- **Given** a Scribobulate that has just closed, whether the user or the installer closed it, and any program of its own that ends later than its windows do
+- **When** it is updated, installed over or uninstalled, with questions asked or without
+- **Then** the installer waits for those programs, for a limited time, and finishes: the new version is there whole, or nothing of the application is left
+
+### 32.30 An installer waits for and closes only the application it is changing
+- **Given** other programs that run from elsewhere, another installation of Scribobulate or a program of the same name among them
+- **When** Scribobulate is updated, installed over or uninstalled
+- **Then** they go on running, and the installer does not wait for them
+
+### 32.31 Installing over an open copy loses no work
+- **Given** Scribobulate open with changes that have not been saved
+- **When** another version is installed over it, with questions asked or without
+- **Then** those changes are still open, or come back at the next start
+- **And** an installation that cannot be done says so, and leaves the installed version working

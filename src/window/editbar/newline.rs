@@ -51,19 +51,20 @@
 //! beside it.
 
 use super::super::*;
+use super::renumber::{paste_counted, replace_counted, Shows};
 
 /// One editor buffer mutation to run in place of a plain newline. Char offsets,
 /// matching the pure core.
 #[derive(Debug)]
 enum NewlinePlan {
     /// Delete the `trim` chars straight before the caret and the `replace` chars
-    /// straight after it, insert `text` there, then place the caret at absolute
-    /// offset `caret`.
+    /// straight after it, insert `text` there, then place the caret after it, or on the
+    /// first of its new lines when it closes a code fence.
     Insert {
         text: String,
         trim: i32,
         replace: i32,
-        caret: i32,
+        closes_fence: bool,
     },
     /// Delete the first `len` chars of buffer line `line` (insert nothing).
     ClearLine { line: i32, len: i32 },
@@ -75,7 +76,6 @@ enum NewlinePlan {
 fn plan_for_caret(buf: &gtk::TextBuffer) -> Option<NewlinePlan> {
     let caret = buf.iter_at_mark(&buf.get_insert());
     let line = caret.line();
-    let caret_off = caret.offset();
     let cursor_col = caret.line_offset() as usize;
     let line_start = buf.iter_at_line(line)?;
     let mut line_end = line_start;
@@ -106,7 +106,7 @@ fn plan_for_caret(buf: &gtk::TextBuffer) -> Option<NewlinePlan> {
             text: format!("\n\n{}{}", fence.indent, fence.fence),
             trim: 0,
             replace: 0,
-            caret: caret_off + 1,
+            closes_fence: true,
         });
     }
     match format::line_continuation(&line_text, cursor_col)? {
@@ -114,21 +114,12 @@ fn plan_for_caret(buf: &gtk::TextBuffer) -> Option<NewlinePlan> {
             marker,
             replace,
             trim,
-        } => {
-            let text = format!("\n{marker}");
-            // Place the caret after the freshly-inserted marker (the "insert" mark's
-            // gravity would otherwise leave it before the newline). What is replaced
-            // lies after the caret and does not move this offset; what is trimmed lies
-            // before it and does.
-            let trim = trim as i32;
-            let caret = caret_off - trim + text.chars().count() as i32;
-            Some(NewlinePlan::Insert {
-                text,
-                trim,
-                replace: replace as i32,
-                caret,
-            })
-        }
+        } => Some(NewlinePlan::Insert {
+            text: format!("\n{marker}"),
+            trim: trim as i32,
+            replace: replace as i32,
+            closes_fence: false,
+        }),
         format::LineContinuation::Clear { line_len } => Some(NewlinePlan::ClearLine {
             line,
             len: line_len as i32,
@@ -162,19 +153,37 @@ pub(crate) fn wire_newline_edits(view: &sourceview::View) {
         glib::Propagation::Proceed,
         move |_, keyval, _, state| {
             // Enter with no modifiers. Shift/Ctrl+Enter stay a plain line break — the
-            // conventional "a newline without the list bookkeeping" escape — and every
-            // other key is none of our business.
+            // conventional "a newline without the list bookkeeping" escape, ours only over
+            // a selection of several lines, whose items leave a list — and every other key
+            // is none of our business.
             if !matches!(
                 keyval,
                 gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter
-            ) || !state
-                .intersection(gtk::accelerator_get_default_mod_mask())
-                .is_empty()
-                || !view.is_editable()
+            ) || !view.is_editable()
             {
                 return glib::Propagation::Proceed;
             }
             let buf = view.buffer();
+            let plain = !state
+                .intersection(gtk::accelerator_get_default_mod_mask())
+                .is_empty();
+            if plain {
+                let selection =
+                    (buf.selection_bounds()).filter(|(start, end)| start.line() != end.line());
+                let Some((start, end)) = selection else {
+                    return glib::Propagation::Proceed;
+                };
+                view.reset_im_context();
+                let after = paste_counted(
+                    view.upcast_ref(),
+                    start.offset()..end.offset(),
+                    "\n",
+                    Shows::Caret,
+                );
+                buf.place_cursor(&buf.iter_at_offset(after));
+                view.scroll_mark_onscreen(&buf.get_insert());
+                return glib::Propagation::Stop;
+            }
             let has_selection = buf.has_selection();
             // With no selection the decision needs nothing but the caret's line, so
             // the ordinary case goes straight back to GTK untouched.
@@ -189,28 +198,32 @@ pub(crate) fn wire_newline_edits(view: &sourceview::View) {
                 if has_selection {
                     // Enter replaces the selection, and the continuation decision
                     // belongs to the line as it stands AFTER that.
-                    buf.delete_selection(true, true);
+                    // By the Delete key's own signal, so that a list it takes items from is
+                    // renumbered (`super::renumber`).
+                    view.emit_delete_from_cursor(gtk::DeleteType::Chars, 1);
                 }
                 match plan_for_caret(&buf) {
                     Some(NewlinePlan::Insert {
                         text,
                         trim,
                         replace,
-                        caret,
+                        closes_fence,
                     }) => {
-                        let at = buf.iter_at_mark(&buf.get_insert());
-                        let (from, to) = (at.offset() - trim, at.offset() + replace);
-                        let mut at = buf.iter_at_offset(from);
-                        if from < to {
-                            buf.delete(&mut at, &mut buf.iter_at_offset(to));
-                        }
-                        buf.insert(&mut at, &text);
+                        let at = buf.iter_at_mark(&buf.get_insert()).offset();
+                        let (from, to) = (at - trim, at + replace);
+                        let caret = if closes_fence {
+                            buf.insert_at_cursor(&text);
+                            from + 1
+                        } else {
+                            let done = replace_counted(view.upcast_ref(), from..to, &text, true);
+                            let end = from as usize + done.with.chars().count();
+                            format::moved(&done.splices, end) as i32
+                        };
                         buf.place_cursor(&buf.iter_at_offset(caret));
                     }
                     Some(NewlinePlan::ClearLine { line, len }) => {
-                        let mut s = buf.iter_at_line(line).unwrap_or_else(|| buf.start_iter());
-                        let mut e = buf.iter_at_offset(s.offset() + len);
-                        buf.delete(&mut s, &mut e);
+                        let s = buf.iter_at_line(line).unwrap_or_else(|| buf.start_iter());
+                        replace_counted(view.upcast_ref(), s.offset()..s.offset() + len, "", false);
                     }
                     // Reachable only via the selection branch: deleting it left an
                     // ordinary line. Finish the Enter here rather than propagating,

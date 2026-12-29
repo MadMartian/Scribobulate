@@ -25,6 +25,23 @@ thread_local! {
     static DOWNLOADING: Cell<bool> = const { Cell::new(false) };
 }
 
+/// The one download, held by the future that runs it, so that however it ends the next can
+/// begin.
+struct Download;
+
+impl Download {
+    /// `None` while another is out.
+    fn begin() -> Option<Self> {
+        (!DOWNLOADING.replace(true)).then_some(Self)
+    }
+}
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        DOWNLOADING.set(false);
+    }
+}
+
 /// Register `win.import`. Available whenever there is a window: it changes no open document.
 pub(crate) fn register_import_action(window: &ApplicationWindow) {
     let action = super::actions::nested_submenu_action(
@@ -133,17 +150,17 @@ fn import_address(window: &ApplicationWindow, address: String) {
     let Some(chrome) = winstate::chrome(window) else {
         return;
     };
-    if DOWNLOADING.replace(true) {
+    let Some(download) = Download::begin() else {
         report_failure(&chrome, "another page is still being downloaded.");
         return;
-    }
+    };
     let win_weak = window.downgrade();
     let busy = winstate::BusyNotice::arm(&chrome, "Importing…");
     gtk::glib::MainContext::default().spawn_local(async move {
-        let host = docimport::host_of(&address).to_owned();
+        let host = crate::quoted::logged(docimport::host_of(&address));
         log::info!("importing a document from {host}");
         let result = crate::docio::import_address(address).await;
-        DOWNLOADING.set(false);
+        drop(download);
         drop(busy);
         let Some(window) = win_weak.upgrade().filter(|w| winstate::chrome(w).is_some()) else {
             return;
@@ -309,5 +326,17 @@ mod gtk_integration_tests {
             assert!(!DOWNLOADING.get());
         }
         assert_eq!(winstate::tabs_for_window(&window).len(), 1);
+    }
+
+    /// Mutation: clear the flag after the await.
+    #[gtktest::test]
+    fn a_download_that_ends_in_a_panic_leaves_the_next_one_free() {
+        let ended = std::panic::catch_unwind(|| {
+            let _download = Download::begin().expect("none is out");
+            assert!(Download::begin().is_none(), "one at a time");
+            panic!("on purpose");
+        });
+        assert!(ended.is_err());
+        assert!(Download::begin().is_some());
     }
 }

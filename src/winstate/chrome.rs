@@ -65,6 +65,19 @@ pub(crate) struct WindowChrome {
     /// then auto-dismissed. See [`InfoToast`] for why the notices share a single
     /// widget rather than getting one each.
     pub(crate) info_toast: InfoToast,
+    /// The notice about updates. About the application rather than a document, so nothing
+    /// re-derives it on a tab switch; it keeps clear of the toasts above by itself.
+    pub(crate) update_toast: crate::window::UpdateToast,
+    /// Whether this window's documents are being asked about, by its own close or by a
+    /// departure (`window::departure`).
+    pub(crate) asking_to_close: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The tabs discarded in answer to those questions while the window is still open, for
+    /// whatever calls the close off to take back.
+    pub(crate) discarded_in_close: std::rc::Rc<std::cell::RefCell<Vec<super::TabId>>>,
+    /// The offer to open the file the window's last export wrote. About a file rather than
+    /// the active document, so a tab switch leaves it too; it gives way to the document
+    /// prompts and `info_toast` by itself, and `update_toast` gives way to it.
+    pub(crate) export_toast: crate::window::ExportToast,
     /// The footer status bar's message stack (unsaved indicator + transient notices).
     pub(crate) status: RefCell<StatusStack>,
     /// The footer status bar's widgets — the message area [`status`](Self::status)
@@ -337,6 +350,9 @@ pub(crate) struct WindowChrome {
     /// done, and left standing they sit over the persistent line that reports what is
     /// wrong with the file.
     pub(crate) info_notices: RefCell<Vec<super::StatusCtx>>,
+    /// The status entry of every timed notice still up, those acknowledgements among
+    /// them, for a switch to a tab whose own report none of them may cover.
+    pub(crate) timed_notices: RefCell<Vec<super::StatusCtx>>,
 }
 
 impl WindowChrome {
@@ -366,26 +382,37 @@ impl WindowChrome {
     /// A condition that can end before its notice's time is up is not a timed notice: it
     /// belongs in the persistent base line, as a lost file does (TDD 16.16).
     pub(crate) fn push_timed_notice(self: &Rc<Self>, msg: &str, duration: Duration) {
-        self.push_timed_notice_ctx(msg, duration);
+        let ctx = self.status.borrow_mut().push(msg);
+        self.retract_after(ctx, duration);
     }
 
-    fn push_timed_notice_ctx(self: &Rc<Self>, msg: &str, duration: Duration) -> super::StatusCtx {
-        let ctx = self.status.borrow_mut().push(msg);
+    fn retract_after(self: &Rc<Self>, ctx: super::StatusCtx, duration: Duration) {
+        self.timed_notices.borrow_mut().push(ctx);
         let chrome = Rc::downgrade(self);
         gtk::glib::timeout_add_local_once(duration, move || {
             if let Some(chrome) = chrome.upgrade() {
                 chrome.status.borrow_mut().pop(ctx);
                 chrome.info_notices.borrow_mut().retain(|c| *c != ctx);
+                chrome.timed_notices.borrow_mut().retain(|c| *c != ctx);
             }
         });
-        ctx
     }
 
     /// [`push_timed_notice`](Self::push_timed_notice) for an acknowledgement that a
     /// condition raised afterwards supersedes: its entry is remembered so
     /// [`retract_info_notices`](Self::retract_info_notices) can take it down early.
     pub(crate) fn push_info_notice(self: &Rc<Self>, msg: &str, duration: Duration) {
-        let ctx = self.push_timed_notice_ctx(msg, duration);
+        let ctx = self.status.borrow_mut().push(msg);
+        self.retract_after(ctx, duration);
+        self.info_notices.borrow_mut().push(ctx);
+    }
+
+    /// [`push_info_notice`](Self::push_info_notice) for something every other message
+    /// matters more than: it goes beneath the notices already up, so it is seen only if
+    /// they have gone before its own time is up.
+    pub(crate) fn push_quiet_notice(self: &Rc<Self>, msg: &str, duration: Duration) {
+        let ctx = self.status.borrow_mut().push_beneath(msg);
+        self.retract_after(ctx, duration);
         self.info_notices.borrow_mut().push(ctx);
     }
 
@@ -396,6 +423,17 @@ impl WindowChrome {
     pub(crate) fn retract_info_notices(&self) {
         self.info_toast.hide();
         let ctxs: Vec<_> = self.info_notices.borrow_mut().drain(..).collect();
+        let mut status = self.status.borrow_mut();
+        for ctx in ctxs {
+            status.pop(ctx);
+        }
+    }
+
+    /// Take down every timed notice, because the tab being switched to has something to
+    /// report that none of them may cover (TDD 16.16).
+    pub(crate) fn retract_timed_notices(&self) {
+        self.retract_info_notices();
+        let ctxs: Vec<_> = self.timed_notices.borrow_mut().drain(..).collect();
         let mut status = self.status.borrow_mut();
         for ctx in ctxs {
             status.pop(ctx);

@@ -41,6 +41,7 @@ pub(crate) mod annotations;
 pub(crate) mod annotations_view;
 pub(crate) mod app;
 pub(crate) mod atomic_io;
+pub(crate) mod certificate;
 pub(crate) mod clipboard;
 pub(crate) mod codeview;
 // The write side of the desktop light/dark channel, shared by the two platform
@@ -59,6 +60,7 @@ pub(crate) mod docio;
 pub(crate) mod docref;
 pub(crate) mod export;
 pub(crate) mod farscroll;
+pub(crate) mod fetch;
 /// Clears a window's focus before the widget holding it is unrealized, so GTK 4.24's
 /// Win32 input method can remove its message filter (a GTK use-after-free otherwise).
 pub(crate) mod focusrelease;
@@ -92,10 +94,10 @@ pub(crate) mod imagecache;
 /// (`renderer::start`), theme sprites (`sprite.rs`), and PDF export (`export::pdf`) —
 /// goes through it.
 pub(crate) mod imagedecode;
-pub(crate) mod imagefetch;
 pub(crate) mod instance;
 pub(crate) mod keymap;
 pub(crate) mod keynav;
+pub(crate) mod launch;
 pub(crate) mod limits;
 pub(crate) mod lineendings;
 pub(crate) mod links;
@@ -149,6 +151,7 @@ pub(crate) mod platform;
 #[cfg(any(target_os = "macos", all(test, feature = "gtk-integration-tests")))]
 pub(crate) mod popoverrelease;
 pub(crate) mod preview;
+pub(crate) mod quoted;
 /// The PRIMARY-selection policy: what a selection change owes the display-global
 /// selection. Display-free, because its decisive case — a FOREIGN owner — cannot be
 /// staged inside this process at all.
@@ -175,6 +178,9 @@ pub(crate) mod tags;
 /// The task checkbox as a drawn shape, shared by the preview gutter and the PDF sink.
 pub(crate) mod taskbox;
 pub(crate) mod tasklist;
+/// Test-only. One thread at a time in cairo's fonts — see the module's doc.
+#[cfg(test)]
+pub(crate) mod testfonts;
 /// Test-only. Capture of the `log` facade, so a test can assert a refusal was
 /// *diagnosed* and not merely that the decoration is absent — the two are
 /// pixel-identical in this project's inert-by-default vocabulary (ScrAP-324).
@@ -206,6 +212,7 @@ pub(crate) mod testsymlink;
 #[cfg(test)]
 pub(crate) mod testtiming;
 pub(crate) mod theme;
+pub(crate) mod update;
 pub(crate) mod widgets;
 pub(crate) mod window;
 pub(crate) mod winstate;
@@ -257,6 +264,12 @@ pub fn run() -> glib::ExitCode {
         println!("{}", app::STARTUP_PROBE_MARKER);
         return glib::ExitCode::SUCCESS;
     }
+    // The process that replaces the bundle while the application is not running: this same
+    // binary, answered before it touches a setting, a log or GTK.
+    #[cfg(target_os = "macos")]
+    if let Some(code) = platform::mac::update::run_if_asked(&argv) {
+        return code;
+    }
     // Windows only: GLib counts what `run_with_args` is given and nothing more (below).
     #[cfg(windows)]
     let raw_argv = argv.clone();
@@ -275,6 +288,10 @@ pub fn run() -> glib::ExitCode {
     let argv = match instance::instance_argv(argv) {
         Ok((name, rest)) => {
             instance::select(name);
+            // An installer's word that an update failed (TDD 32.18), out of argv before
+            // any of it can pass for a file or an unknown switch.
+            let (failure, rest) = app::update_failed_argv(rest);
+            app::remember_failed_update(failure);
             rest
         }
         Err(refusal) => {
@@ -426,11 +443,17 @@ pub fn run() -> glib::ExitCode {
     let app: Application = app::ScribobulateApplication::new(app_id.as_str(), flags).upcast();
 
     app::setup_app(&app);
+    // GTK 4.6 emits `query-end`, at which the unsaved work is written, only to an
+    // application that registers with the session (TDD 22.21).
+    #[cfg(target_os = "linux")]
+    app.set_register_session(true);
+    #[cfg(unix)]
+    platform::session_end::wire(&app, window::close_for_the_system);
 
     // Beside a running copy, a separate one leaves the saved windows and their unsaved work
     // to it (TDD 8.5); alone, it restores and saves them like any launch. What is returned
     // tells the next separate copy that this one runs, so it lives to the end of `run`.
-    let _separate_copy = force_new.then(|| {
+    let separate_copy = force_new.then(|| {
         session::lent::borrow_unless_beside_another(|| {
             #[cfg(target_os = "macos")]
             return platform::mac::single_instance::start_separate_copy();
@@ -462,15 +485,38 @@ pub fn run() -> glib::ExitCode {
     // and it is why the two platforms disagreed at all, since GIO parses options before it
     // forwards and Linux therefore never showed the defect.
     #[cfg(target_os = "macos")]
-    let _single_instance = if force_new || app::carries_option_argument(&args) {
+    let single_instance = if force_new || app::carries_option_argument(&args) {
         None
     } else {
         use crate::platform::mac::single_instance::{elect, Launch};
         match elect(&app, args.get(1..).unwrap_or_default()) {
-            Launch::Forwarded => return glib::ExitCode::SUCCESS,
+            Launch::Forwarded => {
+                platform::mac::update::launch_was_forwarded();
+                return glib::ExitCode::SUCCESS;
+            }
             Launch::Primary(guard) => Some(guard),
         }
     };
 
-    app.run_with_args(&args)
+    #[cfg(target_os = "macos")]
+    platform::mac::update::once_a_window_is_built(&app, || {
+        platform::mac::update::confirm_started();
+        platform::mac::update::clear_leftovers();
+    });
+    #[cfg(target_os = "macos")]
+    glib::idle_add_local_once(platform::mac::bundle::load_schemas);
+
+    let code = app.run_with_args(&args);
+
+    // An installer waiting for this process hears "go on" only here, with everything the
+    // application held already let go, so that the next one starts as if this had never
+    // run. Nothing may follow it but the return: no `process::exit` before it, because
+    // macOS finishes in an exit handler, and no work after it, because the installer may
+    // already be replacing the files.
+    drop(app);
+    drop(separate_copy);
+    #[cfg(target_os = "macos")]
+    drop(single_instance);
+    app::proceed_if_left(code);
+    code
 }

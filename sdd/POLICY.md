@@ -107,6 +107,8 @@ without the operator recording why.
 - Never `#[cfg]` a test away by platform. Skip at runtime and print
   `SKIPPED [<rubric>]: <reason>`.
 - A test that installs process-global state restores it before returning.
+- A test that lays out or draws text gets its font context from `testfonts` (`src/testfonts.rs`):
+  cairo's fonts are not safe across threads, and the test runner uses many.
 - A new gate or guard is mutation-tested: break what it protects and watch it fail.
 - After any change to the XInclude screen (`src/imagedecode/xinclude.rs`), and in a
   review round of it, run the differential test's long run on each platform as well
@@ -337,8 +339,16 @@ confident falsehood. MANUAL-TEST §A.2 and §A.3 each state their own rule.
   is justified, say why in the code.
 - **All document I/O goes through the async document-I/O module**, never on the main
   thread. Only the app's own small state files may be read synchronously.
-- **All network access goes through the one fetch module** (`imagefetch`). Never hand a
+- **All network access goes through the one fetch module** (`fetch`). Never hand a
   URL to GIO.
+- **The application contacts nobody without the user's say-so**: a command they chose, or
+  a setting they turned on. A setting that sends anything starts off.
+- **Update information is believed only once its signature is checked**, over its raw bytes
+  and before they are parsed, against the keys in `src/update/keys.rs`. Never commit a
+  private key; a test makes a throwaway one as it runs.
+- **A downloaded program is started only as a `platform::update::Verified`**, which only the
+  check of the locked file gives. Nothing fetched ever becomes part of a path, an address or
+  a command.
 - **All GTK access happens on the main thread.** The app starts no threads of its own;
   off-thread work goes to GLib's pool, carries only plain owned data, and has a stated
   concurrency bound. One exception: an import converts on a thread its pool job starts
@@ -406,8 +416,14 @@ not fit one commit is more than one batch.
   unrelated small tasks — never directly on `master`. A release is prepared on
   `release/<version>` under [RELEASE.md](RELEASE.md)'s rules.
 - Merge a branch to `master` only once the GitHub pipeline has passed on it in full.
-  Every push triggers it. When a commit needs fixing, amend it and force-push the branch
-  rather than stacking follow-up commits, so each commit on `master` is one that passed.
+  No push starts it: it takes about an hour, so run it once, when the branch is ready to
+  merge, with `gh workflow run pipeline.yml --ref <branch>`. The pre-push hook holds this
+  rule: it refuses a push to `master` whose content (the tree, so a merge commit counts if
+  it changes nothing) no run has passed, at any remote. `SCRIB_PREPUSH_SKIP_PIPELINE=1`
+  skips it for one push, and only the operator decides that. Never push with `--no-verify`,
+  which skips it unsaid; `SCRIB_PREPUSH_SKIP_LINT=1` skips the lint alone. When a commit needs fixing, amend it and
+  force-push the branch rather than stacking follow-up commits, so each commit on `master`
+  is one that passed.
 - When merging a branch to master, just do a fast-forward merge if there's only one commit on the branch
 
 ### Version numbers
@@ -467,7 +483,10 @@ kind of release the tree is heading for:
   unrecoverably. Copy the file aside and restore with `cp`.
 - No `sudo` in any command an agent runs — it hangs on the password prompt. Ask the
   operator to install what is missing.
-- Never block the GTK main thread on file I/O.
+- Never block the GTK main thread on file I/O. One exception: when the system closes the
+  app (sign-out, shutdown, an installer), it may wait for its own recovery and session
+  files to be written, since the process can end before a background write does (TDD 22.21).
+  Never for a file of the user's, and never on an ordinary Quit.
 - Do not set `panic = "abort"`; the crash reporter relies on unwinding.
 
 ## Logging

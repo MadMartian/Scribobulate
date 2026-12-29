@@ -460,9 +460,11 @@ mod tests {
         // In paragraphs of their own there is little to read.
         assert!(copied(&"{--a--}\n\n".repeat(too_many)).is_some());
         // One may cover any number of formatted runs, which are marked in one walk.
-        let start = std::time::Instant::now();
-        assert!(copied(&format!("{{--{}--}} z", "*a* ".repeat(20_000))).is_some());
-        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        // Counted, not timed: a walk per run would look at the runs times themselves.
+        const PER_BYTE: usize = 4;
+        let md = format!("{{--{}--}} z", "*a* ".repeat(20_000));
+        let (html, _) = htmlmark::work::within(PER_BYTE * md.len(), || copied(&md));
+        assert!(html.is_some());
         // What is not shown costs nothing, so it is not counted.
         assert!(copied(&"{==a==}{>>b<<} ".repeat(too_many)).is_some());
     }

@@ -87,7 +87,10 @@ mod imp {
             use crate::platform::linux::handoff;
             #[cfg(windows)]
             use crate::platform::win32::handoff;
-            handoff::register(gtk::prelude::Cast::upcast_ref(&*self.obj()));
+            let app = self.obj();
+            let app = gtk::prelude::Cast::upcast_ref(&*app);
+            handoff::register(app);
+            crate::app::updatefailed::hand_over(app);
             self.parent_handle_local_options(options)
         }
     }

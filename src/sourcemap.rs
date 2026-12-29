@@ -415,6 +415,7 @@ impl Node {
     /// a 30-deep list took minutes to render. Each end follows one path, so the cost is the
     /// depth.
     fn src_start(&self) -> usize {
+        htmlmark::work::charge(1);
         match self {
             Node::Leaf { src, .. } | Node::Opaque { src, .. } => src.start,
             Node::Branch { open, children, .. } => {
@@ -429,6 +430,7 @@ impl Node {
 
     /// Where the node's source ends; the mirror of [`Node::src_start`].
     fn src_end(&self) -> usize {
+        htmlmark::work::charge(1);
         match self {
             Node::Leaf { src, .. } | Node::Opaque { src, .. } => src.end,
             Node::Branch {

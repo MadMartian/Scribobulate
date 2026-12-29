@@ -28,3 +28,6 @@ docs
 .DS_Store
 git.commit.txt
 .claude/prompts/
+
+# Rulings awaiting the operator: a private queue, never committed
+sdd/RULINGS.md

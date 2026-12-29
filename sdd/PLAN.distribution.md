@@ -149,6 +149,10 @@ To enter TDD.md when the first channel beyond GitHub is delivered.
 - A Homebrew cask and a winget manifest both key on the asset URL and SHA-256; neither
   can be written before the packaging run has attached the asset, so the bump is a
   post-publish step by construction.
+- An upgrade by winget installs silently. With Scribobulate open, Setup refuses (TDD 32.31), as
+  closing the app would lose what was typed last. Before a winget channel, the app has to save
+  itself when Windows asks it to close, and Setup may then close it; copies older than that
+  still cannot.
 - winget's manifest validates the installer's `ProductCode` and version against what
   Inno Setup wrote; those come from `packaging/windows/scribobulate.iss`, which reads
   the version from `Cargo.toml`, so the manifest's version is the Cargo version.

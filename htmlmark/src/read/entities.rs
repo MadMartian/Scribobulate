@@ -1,5 +1,6 @@
 //! Character references in text and attribute values.
 
+use crate::work::charge;
 use pulldown_cmark::{Event, Parser};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -26,6 +27,7 @@ impl References {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while let Some(amp) = rest.find('&') {
+            charge(amp + 1);
             out.push_str(&rest[..amp]);
             rest = &rest[amp..];
             let len = self.reference(rest, &mut out).unwrap_or_else(|| {
@@ -34,6 +36,7 @@ impl References {
             });
             rest = &rest[len..];
         }
+        charge(rest.len());
         out.push_str(rest);
         Cow::Owned(out)
     }
@@ -41,7 +44,10 @@ impl References {
     /// Add what the reference at the start of `at` names to `out`, and say how long the
     /// reference is.
     fn reference(&mut self, at: &str, out: &mut String) -> Option<usize> {
-        let semicolon = at.bytes().take(MAX_REFERENCE_LEN).position(|b| b == b';')?;
+        let window = &at.as_bytes()[..at.len().min(MAX_REFERENCE_LEN)];
+        let semicolon = window.iter().position(|b| *b == b';');
+        charge(semicolon.unwrap_or(window.len()));
+        let semicolon = semicolon?;
         let body = &at[1..semicolon];
         let digits = body.strip_prefix('#');
         let name = digits.unwrap_or(body);

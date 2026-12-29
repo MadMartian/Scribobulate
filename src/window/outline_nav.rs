@@ -320,6 +320,25 @@ fn activate_heading(window: &ApplicationWindow, path: &HeadingPath, row_index: u
         *st.outline_selected.borrow_mut() = Some(path.clone());
     }
     navigate_to_heading(window, path, row_index);
+    // Last, because going there leads a pane and, in the editor, moves the caret, each
+    // of which releases the hold.
+    if let Some(st) = state(window) {
+        st.outline_hold.set(Some((current_mode(window), row_index)));
+    }
+}
+
+/// The `doc_index` of the heading the reader went to from the outline, while they have
+/// not moved since (TDD 12.30). A change of view mode is a move, and so is found here
+/// rather than at each route into one.
+fn held_heading(st: &TabState, mode: ViewMode) -> Option<usize> {
+    let (held_in, doc_index) = st.outline_hold.get()?;
+    let still_there = held_in == mode
+        && st.outline_paths.borrow().get(doc_index) == st.outline_selected.borrow().as_ref();
+    if !still_there {
+        st.release_outline_hold();
+        return None;
+    }
+    Some(doc_index)
 }
 
 /// Where the heading a row names sits in the document **as it stands now** — its
@@ -410,6 +429,8 @@ fn scroll_preview_to_heading_revealing(
 ) {
     let hidden_by = super::panescroll::preview_to_heading(st, doc_index);
     super::foldreveal::reveal_folds(window, &hidden_by, move |_window, st| {
+        // The second scroll leads the pane again, which is not the reader moving.
+        let hold = st.outline_hold.get();
         // The re-render rebuilt the preview's buffer, so the heading's offset is a
         // NEW one; re-reading it through the same accessor is what makes this
         // correct rather than re-using the offset from before the expansion. `st` is
@@ -417,6 +438,7 @@ fn scroll_preview_to_heading_revealing(
         // headings and no other (`reveal_folds` drops the follow-up after a tab
         // switch).
         super::panescroll::preview_to_heading(st, doc_index);
+        st.outline_hold.set(hold);
     });
 }
 
@@ -741,20 +763,25 @@ pub(crate) fn apply_scroll_spy(window: &ApplicationWindow) {
 }
 
 /// Respond to a scroll (in any mode) by updating the outline's visual selection
-/// to the heading whose section is at the top of the viewport.
+/// to the heading whose section is at the top of the viewport — or, while the reader has
+/// not moved since going to a heading from the outline, keeping it on that heading: the
+/// scroll that took them there is not theirs, and it cannot always bring the heading to
+/// the top, nor does it move the caret (TDD 12.30).
 ///
 /// Dispatches to `preview_top_doc_index` in preview/split mode and
 /// `editor_top_doc_index` in edit mode — single source of truth for the
 /// selection update path.
 fn on_scroll(window: &ApplicationWindow) {
-    let doc_index = match current_mode(window) {
+    let mode = current_mode(window);
+    let held = state(window).and_then(|st| held_heading(&st, mode));
+    let doc_index = held.or_else(|| match mode {
         // Edit AND split: the editor CARET is the user's working position, so the
         // outline tracks the heading the caret sits in — not the viewport top (and,
         // in split, not the preview viewport, which the fraction-sync leaves only
         // approximately aligned with the caret).
         ViewMode::Edit | ViewMode::Split => editor_cursor_doc_index(window),
         ViewMode::Preview => preview_top_doc_index(window),
-    };
+    });
     scroll_spy_set_selection(window, doc_index);
 }
 

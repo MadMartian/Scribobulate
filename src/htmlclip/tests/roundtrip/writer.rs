@@ -437,11 +437,11 @@ fn writing_stops_at_its_limit() {
         start: None,
         items: vec![item(blocks)],
     }];
-    let start = std::time::Instant::now();
-    assert_eq!(write::write(&list, 100_000), Err(TooLong));
-    let took = start.elapsed();
-    // Written whole first, it takes seconds and a hundred megabytes.
-    assert!(took < std::time::Duration::from_secs(1), "took {took:?}");
+    // Written whole first, it is a hundred megabytes. Counted, not timed, so the ceiling
+    // is in characters looked at for each byte of the limit.
+    const PER_BYTE: usize = 20;
+    let (written, _) = htmlmark::work::within(PER_BYTE * 100_000, || write::write(&list, 100_000));
+    assert_eq!(written, Err(TooLong));
     let short = [paragraph("abc")];
     assert_eq!(write::write(&short, 2), Err(TooLong));
     assert_eq!(write::write(&short, 3).as_deref(), Ok("abc"));

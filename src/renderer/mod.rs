@@ -27,8 +27,9 @@
 //!   * [`emit`] — buffer-emission helpers (`insert`/`newline`/`block_sep`/
 //!     `apply_tag_per_line`/`insert_code_block`) + trivial accessors.
 //!   * [`events`] — `process`, the `Event` dispatcher.
-//!   * [`start`] — `start_tag` (block/inline opens, incl. image resolution and
-//!     the local-image cache).
+//!   * [`start`] — `start_tag` (block/inline opens, incl. the images').
+//!   * [`lateimage`] — an image of the document, shown now or put in place of its
+//!     placeholder once it has been fetched.
 //!   * [`end`] — `end_tag` (block/inline closes, incl. table-cell widget build).
 //!
 //! The `Renderer`/`TableState` structs live here so every impl submodule (a
@@ -53,6 +54,7 @@ pub(crate) mod frontmatter;
 pub(crate) mod htmlblock;
 pub(crate) mod image;
 pub(crate) mod itemsplit;
+mod lateimage;
 mod normalize;
 pub(crate) mod pending;
 pub(crate) mod picture;

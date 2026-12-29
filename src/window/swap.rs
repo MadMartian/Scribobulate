@@ -24,6 +24,9 @@
 //!   application still spawns no threads of its own and no GTK object is ever touched
 //!   off the main thread.
 //!
+//!   The exception is [`commit_window_swaps`], for when the system closes the application:
+//!   a write left to a worker is lost with the process.
+//!
 //! One measured hazard rules out the obvious GIO one-liner. `replace_contents_async`
 //! closes the stream on a write error and **ignores the close result**, and for a local
 //! file close is where the temp→destination rename happens — so an ordinary disk-full
@@ -291,6 +294,17 @@ fn settle_claim(tab_id: winstate::TabId, generation: u64, peeked: Option<Vec<u8>
     };
     tab.swap.in_flight.set(false);
     tab.swap.coalesced.set(false);
+    apply_claim(&tab, peeked);
+    if tab.swap.generation.get() == generation {
+        write_snapshot(&tab);
+    } else {
+        // Withdrawn while the read was out: re-decide from the tab's state now.
+        sync_tab_swap(&tab);
+    }
+}
+
+/// Keep `tab`'s document id or take a fresh one, by what already sits at its destination.
+fn apply_claim(tab: &Rc<TabState>, peeked: Option<Vec<u8>>) {
     tab.swap.id_claimed.set(true);
     // Lossy: the peek may end inside a multi-byte character of the body, which the header
     // does not care about and a strict UTF-8 check would refuse the whole file for.
@@ -312,12 +326,6 @@ fn settle_claim(tab_id: winstate::TabId, generation: u64, peeked: Option<Vec<u8>
              document's id; taking a fresh id"
         );
         tab.adopt_doc_id(swapfile::DocId::generate());
-    }
-    if tab.swap.generation.get() == generation {
-        write_snapshot(&tab);
-    } else {
-        // Withdrawn while the read was out: re-decide from the tab's state now.
-        sync_tab_swap(&tab);
     }
 }
 
@@ -732,6 +740,94 @@ pub(crate) fn flush_window_swaps(window: &ApplicationWindow) {
     for tab in winstate::tabs_for_window(window) {
         flush_now(&tab);
     }
+}
+
+/// Put every snapshot `windows` still owe on disk **before returning** (TDD 22.21): the
+/// system is about to end the process, and a write handed to a worker would be lost with it.
+/// The one snapshot path that writes on the main thread; nothing else may use it.
+///
+/// The shortest documents first: the system allows only so long, and one long document must
+/// not cost the others. A write that fails is reported and the rest go on.
+pub(crate) fn commit_window_swaps(windows: &[ApplicationWindow]) {
+    let mut tabs: Vec<_> = windows.iter().flat_map(winstate::tabs_for_window).collect();
+    tabs.sort_by_key(|tab| tab.editor_buf.char_count());
+    tabs.iter().for_each(commit_now);
+}
+
+fn commit_now(tab: &Rc<TabState>) {
+    if !tab.wants_recovery_copy() {
+        sync_tab_swap(tab);
+        return;
+    }
+    let armed = tab.swap.pending.take();
+    let is_on_disk = armed.is_none()
+        && tab.swap.deadline.get().is_none()
+        && !tab.swap.in_flight.get()
+        && tab.swap_fail_status.get().is_none()
+        && tab.swap.on_disk.borrow().is_some();
+    if let Some(id) = armed {
+        id.remove();
+    }
+    if is_on_disk {
+        return;
+    }
+    tab.swap.deadline.set(None);
+    match write_blocking(tab) {
+        Ok(destination) => {
+            // The process may live on, if the sign-out is called off. A write still out holds
+            // older text, and must not be put in place over this one.
+            tab.swap
+                .generation
+                .set(tab.swap.generation.get().wrapping_add(1));
+            record_promoted(tab, destination);
+            clear_snapshot_failure(tab);
+        }
+        Err(why) => {
+            report_snapshot_failure(tab, &why);
+            // An older write still out may yet succeed and retract that report. Its end then
+            // has to ask for the newer text again, or this tab would pass for written.
+            if tab.swap.in_flight.get() {
+                tab.swap.coalesced.set(true);
+            }
+        }
+    }
+}
+
+/// [`write_snapshot`] on the calling thread; returns where the snapshot now is.
+fn write_blocking(tab: &Rc<TabState>) -> Result<std::path::PathBuf, String> {
+    let destination = || {
+        swapfile::swap_path(tab.path.borrow().as_deref(), &tab.doc_id())
+            .ok_or_else(|| "there is no state directory".to_string())
+    };
+    ensure_swap_dir(&swapfile::swap_directory().ok_or("there is no state directory")?)?;
+    if !tab.swap.id_claimed.get() {
+        apply_claim(
+            tab,
+            crate::docio::read_snapshot_head_blocking(&destination()?),
+        );
+    }
+    let destination = destination()?;
+    let payload =
+        swapfile::encode(&header_for(tab), &tab.editor_text()).map_err(|e| e.to_string())?;
+    // Its own temp: a worker may still be writing to the usual one.
+    let mut temp = destination.clone().into_os_string();
+    temp.push(".last");
+    temp.push(swapfile::TEMP_SUFFIX);
+    let temp = std::path::PathBuf::from(temp);
+    let stream = gio::File::for_path(&temp)
+        .replace(
+            None,
+            false,
+            gio::FileCreateFlags::REPLACE_DESTINATION | gio::FileCreateFlags::PRIVATE,
+            gio::Cancellable::NONE,
+        )
+        .map_err(|e| e.to_string())?;
+    let failure = match stream.write_all(&payload, gio::Cancellable::NONE) {
+        Ok((_, partial)) => partial.map(|e| e.to_string()),
+        Err(e) => Some(e.to_string()),
+    };
+    promote_snapshot(&stream, &temp, &destination, failure, true)?;
+    Ok(destination)
 }
 
 #[cfg(test)]

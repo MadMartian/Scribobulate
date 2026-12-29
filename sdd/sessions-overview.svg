@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 742" width="1000" height="742" role="img" aria-label="Sessions architecture: every launch goes to one Manager process, which starts or brings forward one editor process for each open session and exchanges messages with it; the Manager uses the updater and sessions crates, the editor uses the sessions and fetch crates, and the updater uses fetch. All of them use the support crate.">
+  <title>Sessions architecture</title>
+  <style>
+    .group  { fill: #f4f6f8; stroke: #9aa4b2; }
+    .box    { fill: #ffffff; stroke: #8f9aa9; }
+    .new    { fill: #e3f4e6; stroke: #6fa87b; }
+    .moved  { fill: #e7effc; stroke: #7d97c4; }
+    .store  { fill: #fdf3e3; stroke: #cfa95f; }
+    .page   { fill: #ffffff; stroke: #c9d1db; }
+    .t      { fill: #1c2230; font-family: "DejaVu Sans", "Segoe UI", system-ui, sans-serif; }
+    .lbl    { fill: #5a6472; font-family: "DejaVu Sans", "Segoe UI", system-ui, sans-serif; }
+    .flow   { stroke: #7c8798; fill: none; }
+    .arrow  { fill: #7c8798; }
+
+    @media (prefers-color-scheme: dark) {
+      .group  { fill: #1f242c; stroke: #4a5563; }
+      .box    { fill: #262c36; stroke: #56616f; }
+      .new    { fill: #213a29; stroke: #5c9169; }
+      .moved  { fill: #26364f; stroke: #5b7bb0; }
+      .store  { fill: #3a3223; stroke: #8a7440; }
+      .page   { fill: #171a20; stroke: #333b47; }
+      .t      { fill: #e8ebf0; }
+      .lbl    { fill: #a3acba; }
+      .flow   { stroke: #8b95a5; }
+      .arrow  { fill: #8b95a5; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" class="arrow"/>
+    </marker>
+  </defs>
+  <rect class="page" x="1" y="1" width="998" height="740" rx="8"/>
+  <text class="t" x="14" y="24" font-size="15" font-weight="bold">Sessions: what is new and what changes</text>
+  <rect class="new" x="545" y="12" width="14" height="14" rx="3" stroke-width="1"/>
+  <text class="lbl" x="565" y="23" font-size="11">New</text>
+  <rect class="moved" x="618" y="12" width="14" height="14" rx="3" stroke-width="1"/>
+  <text class="lbl" x="638" y="23" font-size="11">Changed or moved</text>
+  <rect class="box" x="765" y="12" width="14" height="14" rx="3" stroke-width="1"/>
+  <text class="lbl" x="785" y="23" font-size="11">As today</text>
+  <rect class="store" x="865" y="12" width="14" height="14" rx="3" stroke-width="1"/>
+  <text class="lbl" x="885" y="23" font-size="11">Outside / on disk</text>
+  <rect class="store" x="14" y="44" width="446" height="46" rx="5" stroke-width="1"/>
+  <text class="t" x="24" y="63" font-size="12" font-weight="bold">A launch</text>
+  <text class="lbl" x="24" y="80" font-size="11">command line, launcher, file manager, Finder</text>
+  <rect class="store" x="540" y="44" width="446" height="46" rx="5" stroke-width="1"/>
+  <text class="t" x="550" y="63" font-size="12" font-weight="bold">A launch with --new-instance</text>
+  <text class="lbl" x="550" y="80" font-size="11">goes straight to an editor, without the Manager</text>
+  <path class="flow" d="M 237 90 V 120" stroke-width="1.6" marker-end="url(#a)"/>
+  <path class="flow" d="M 763 90 V 120" stroke-width="1.6" marker-end="url(#a)"/>
+  <rect class="group" x="14" y="122" width="446" height="300" rx="6" stroke-width="1.5"/>
+  <text class="t" x="26" y="144" font-size="14" font-weight="bold">Manager</text>
+  <text class="lbl" x="100" y="144" font-size="11">program scribobulate, crate manager</text>
+  <text class="lbl" x="26" y="160" font-size="11">One process. Ends with the last session.</text>
+  <rect class="new" x="26" y="172" width="422" height="50" rx="5" stroke-width="1"/>
+  <text class="t" x="36" y="190" font-size="12" font-weight="bold">Launches</text>
+  <text class="lbl" x="438" y="190" font-size="10" text-anchor="end">stage 2</text>
+  <text class="lbl" x="36" y="206" font-size="11">finds or starts the right editor, and brings it to the front</text>
+  <rect class="new" x="26" y="232" width="422" height="50" rx="5" stroke-width="1"/>
+  <text class="t" x="36" y="250" font-size="12" font-weight="bold">Open sessions</text>
+  <text class="lbl" x="438" y="250" font-size="10" text-anchor="end">stage 2</text>
+  <text class="lbl" x="36" y="266" font-size="11">knows which are open; asks them to rename or close</text>
+  <rect class="moved" x="26" y="292" width="422" height="50" rx="5" stroke-width="1"/>
+  <text class="t" x="36" y="310" font-size="12" font-weight="bold">Updates</text>
+  <text class="lbl" x="438" y="310" font-size="10" text-anchor="end">stage 3</text>
+  <text class="lbl" x="36" y="326" font-size="11">when to check, the user's answer, restarting every session</text>
+  <rect class="new" x="26" y="352" width="422" height="58" rx="5" stroke-width="1"/>
+  <text class="t" x="36" y="370" font-size="12" font-weight="bold">Manager's window</text>
+  <text class="lbl" x="438" y="370" font-size="10" text-anchor="end">stage 5</text>
+  <text class="lbl" x="36" y="386" font-size="11">list, add, rename and delete sessions</text>
+  <text class="lbl" x="36" y="400" font-size="11">(the only part that needs GTK)</text>
+  <rect class="group" x="552" y="134" width="434" height="300" rx="6" stroke-width="1"/>
+  <rect class="group" x="546" y="128" width="434" height="300" rx="6" stroke-width="1"/>
+  <rect class="group" x="540" y="122" width="434" height="300" rx="6" stroke-width="1.5"/>
+  <text class="t" x="552" y="144" font-size="14" font-weight="bold">Editor</text>
+  <text class="lbl" x="608" y="144" font-size="11">program scribobulate-editor</text>
+  <text class="lbl" x="552" y="160" font-size="11">One process for each open session.</text>
+  <rect class="new" x="552" y="172" width="410" height="50" rx="5" stroke-width="1"/>
+  <text class="t" x="562" y="190" font-size="12" font-weight="bold">Sessions menu</text>
+  <text class="lbl" x="952" y="190" font-size="10" text-anchor="end">stage 4</text>
+  <text class="lbl" x="562" y="206" font-size="11">New, Open, Save As… and Manage…</text>
+  <rect class="new" x="552" y="232" width="410" height="50" rx="5" stroke-width="1"/>
+  <text class="t" x="562" y="250" font-size="12" font-weight="bold">Rebind</text>
+  <text class="lbl" x="952" y="250" font-size="10" text-anchor="end">stage 4</text>
+  <text class="lbl" x="562" y="266" font-size="11">gives the running copy another name, and undoes it on failure</text>
+  <rect class="moved" x="552" y="292" width="410" height="50" rx="5" stroke-width="1"/>
+  <text class="t" x="562" y="310" font-size="12" font-weight="bold">What follows the name</text>
+  <text class="lbl" x="952" y="310" font-size="10" text-anchor="end">stage 4</text>
+  <text class="lbl" x="562" y="326" font-size="11">unsaved work, log, crash reports, ignored words, titles</text>
+  <rect class="moved" x="552" y="352" width="200" height="58" rx="5" stroke-width="1"/>
+  <text class="t" x="562" y="370" font-size="12" font-weight="bold">Update notice</text>
+  <text class="lbl" x="742" y="370" font-size="10" text-anchor="end">stage 3</text>
+  <text class="lbl" x="562" y="386" font-size="11">shown when the</text>
+  <text class="lbl" x="562" y="400" font-size="11">Manager asks</text>
+  <rect class="box" x="762" y="352" width="200" height="58" rx="5" stroke-width="1"/>
+  <text class="t" x="772" y="370" font-size="12" font-weight="bold">Windows and tabs</text>
+  <text class="lbl" x="772" y="386" font-size="11">editing, preview, export</text>
+  <path class="flow" d="M 462 262 H 538" stroke-width="1.6" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text class="lbl" x="500" y="250" font-size="11" text-anchor="middle">messages</text>
+  <text class="t" x="14" y="466" font-size="12" font-weight="bold">Shared crates, all without GTK</text>
+  <rect class="moved" x="14" y="480" width="300" height="112" rx="5" stroke-width="1"/>
+  <text class="t" x="24" y="499" font-size="13" font-weight="bold">updater</text>
+  <text class="lbl" x="304" y="499" font-size="10" text-anchor="end">stage 1</text>
+  <text class="lbl" x="24" y="517" font-size="11">checks and verifies the new version,</text>
+  <text class="lbl" x="24" y="531" font-size="11">downloads and installs it</text>
+  <text class="lbl" x="24" y="545" font-size="11">on Windows and macOS</text>
+  <rect class="new" x="346" y="480" width="308" height="112" rx="5" stroke-width="1"/>
+  <text class="t" x="356" y="499" font-size="13" font-weight="bold">sessions</text>
+  <text class="lbl" x="644" y="499" font-size="10" text-anchor="end">stage 1</text>
+  <text class="lbl" x="356" y="517" font-size="11">identity: claims and gives up names</text>
+  <text class="lbl" x="356" y="531" font-size="11">messages: what one program asks the other</text>
+  <text class="lbl" x="356" y="545" font-size="11">store: the list of sessions</text>
+  <rect class="store" x="356" y="556" width="288" height="26" rx="5" stroke-width="1"/>
+  <text class="lbl" x="366" y="573" font-size="10.5">one folder and one lock for each session</text>
+  <rect class="moved" x="686" y="480" width="300" height="112" rx="5" stroke-width="1"/>
+  <text class="t" x="696" y="499" font-size="13" font-weight="bold">fetch</text>
+  <text class="lbl" x="976" y="499" font-size="10" text-anchor="end">stage 1</text>
+  <text class="lbl" x="696" y="517" font-size="11">downloads over HTTPS, with limits;</text>
+  <text class="lbl" x="696" y="531" font-size="11">also fetches the images in a document</text>
+  <path class="flow" d="M 262 422 V 478" stroke-width="1.6" marker-end="url(#a)"/>
+  <path class="flow" d="M 420 422 V 478" stroke-width="1.6" marker-end="url(#a)"/>
+  <path class="flow" d="M 580 434 V 478" stroke-width="1.6" marker-end="url(#a)"/>
+  <path class="flow" d="M 836 434 V 478" stroke-width="1.6" marker-end="url(#a)"/>
+  <path class="flow" d="M 314 566 H 330 V 610 H 670 V 566 H 684" stroke-width="1.6" marker-end="url(#a)"/>
+  <rect class="store" x="14" y="630" width="300" height="34" rx="5" stroke-width="1"/>
+  <text class="lbl" x="164" y="651" font-size="11" text-anchor="middle">the installed application</text>
+  <rect class="store" x="686" y="630" width="300" height="34" rx="5" stroke-width="1"/>
+  <text class="lbl" x="836" y="651" font-size="11" text-anchor="middle">GitHub releases, image servers</text>
+  <path class="flow" d="M 164 592 V 628" stroke-width="1.6" marker-end="url(#a)"/>
+  <path class="flow" d="M 836 592 V 628" stroke-width="1.6" marker-end="url(#a)"/>
+  <text class="lbl" x="500" y="651" font-size="11" text-anchor="middle">An arrow between crates means “uses”.</text>
+  <rect class="moved" x="14" y="680" width="972" height="46" rx="5" stroke-width="1"/>
+  <text class="t" x="24" y="699" font-size="13" font-weight="bold">support</text>
+  <text class="lbl" x="976" y="699" font-size="10" text-anchor="end">stage 1</text>
+  <text class="lbl" x="24" y="716" font-size="11">logging, crash reports, writing files safely; used by both programs and by every crate above</text>
+</svg>

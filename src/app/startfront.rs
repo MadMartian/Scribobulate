@@ -1,0 +1,156 @@
+//! Which window a cold start ends with in front (TDD 7.2, 8.2).
+//!
+//! The saved session is read before its windows are built, so a launch naming a file can be
+//! answered first, and its window would end up behind them. Where macOS opens a file with the
+//! application, that is every such start: the file arrives as an `open` of its own, just
+//! after the `activate` that began the restore.
+
+use gtk::prelude::*;
+use gtk::{glib, Application, ApplicationWindow};
+use std::cell::RefCell;
+
+thread_local! {
+    /// Where the last launch that named a file was answered.
+    static ASKED: RefCell<glib::WeakRef<ApplicationWindow>> = RefCell::default();
+}
+
+/// A restore begins; what was asked for before it is its caller's to say.
+pub(super) fn forget() {
+    ASKED.take();
+}
+
+/// A launch that named a file was answered in `window`.
+pub(super) fn asked_for(window: &ApplicationWindow) {
+    ASKED.replace(window.downgrade());
+}
+
+/// The restore is over: bring the window that belongs there to the front.
+pub(super) fn settle(app: &Application) {
+    #[cfg(target_os = "macos")]
+    crate::platform::mac::stacking::once_drawn(app, front_first);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        if let Some(window) = ASKED.with_borrow(glib::WeakRef::upgrade) {
+            window.present();
+            crate::platform::raise_for_second_launch(&window);
+        }
+    }
+}
+
+/// The document windows from front to back: the one asked for, then the latest built first.
+/// The restore builds the one that was in front last.
+#[cfg(target_os = "macos")]
+fn front_first(app: &Application) -> Vec<ApplicationWindow> {
+    let asked = ASKED.with_borrow(glib::WeakRef::upgrade);
+    let mut windows: Vec<ApplicationWindow> = app
+        .windows()
+        .into_iter()
+        .filter_map(|w| w.downcast().ok())
+        .collect();
+    windows.sort_by_key(|w| std::cmp::Reverse((Some(w) == asked.as_ref(), w.id())));
+    windows
+}
+
+#[cfg(all(test, target_os = "macos", feature = "gtk-integration-tests"))]
+mod gtk_integration_tests {
+    use super::*;
+    use crate::platform::mac::stacking::titles_on_screen;
+    use crate::session::{Session, TabSession, WindowSession};
+    use crate::testpump::{drain_for, until, until_stable, Clock};
+    use std::time::Duration;
+
+    /// A cold start with a saved session of `front.md` over `back.md`, those of them in full
+    /// screen that `full` names, and `asked.md` opened just after it where `with_file`; the
+    /// windows in the Space on screen once they have settled.
+    fn start(suffix: &str, full: &[&str], with_file: bool) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            path
+        };
+        let saved = |name: &str| WindowSession {
+            tabs: vec![TabSession {
+                path: Some(file(name)),
+                ..Default::default()
+            }],
+            place: winplace::Place {
+                width: 700,
+                height: 500,
+                fullscreen: full.contains(&name),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let entered = || winplace::testing::full_screen_entries().expect("observed on macOS");
+        crate::session::with_state_home_for_test(dir.path(), || {
+            crate::session::save(&Session {
+                windows: vec![saved("front.md"), saved("back.md")],
+                ..Default::default()
+            });
+            let _teardown = crate::window::testkit::Teardown::new();
+            let _cold = crate::app::coldstart::force_for_test(true);
+            let app = crate::window::testkit::test_app_suffixed(suffix);
+            let before = entered();
+            super::super::setup::bare_launch(&app, crate::app::coldstart::claim(), |_| {});
+            if with_file {
+                let asked = gtk::gio::File::for_path(file("asked.md"));
+                super::super::openbatch::on_open(&app, &[asked], "");
+            }
+            let expected = 2 + usize::from(with_file);
+            let drawn = || app.windows().iter().filter(|w| w.is_mapped()).count();
+            until(Clock::Frame, "every window", || {
+                drawn() == expected && entered() == before + full.len() as u64
+            });
+            // The window server applies the last of a burst late, and a change of Space takes
+            // its time; neither is announced.
+            let settling = if full.is_empty() { 700 } else { 2500 };
+            drain_for(Clock::Frame, Duration::from_millis(settling));
+            let on_screen = titles_on_screen()
+                .iter()
+                .filter_map(|title| title.split(".md").next().filter(|name| *name != title))
+                .map(str::to_owned)
+                .collect();
+            // AppKit calls back into a window that is closed in full screen; see
+            // `destroy_settled` in `window/lifecycle.rs`.
+            for window in app.windows().iter().filter(|w| w.is_fullscreen()) {
+                window.unfullscreen();
+                let left = until_stable(
+                    Clock::Frame,
+                    Duration::from_secs(20),
+                    Duration::from_millis(2500),
+                    || window.is_fullscreen(),
+                );
+                assert!(left.converged, "leaving full screen never settled");
+            }
+            on_screen
+        })
+    }
+
+    /// TDD 8.2: macOS hands the file over just after the launch, while the saved session is
+    /// read. Mutations: `settle` does nothing; `front_first` does not look at `asked`.
+    #[gtktest::test]
+    fn a_file_opened_while_the_session_is_restored_ends_in_front_of_it() {
+        assert_eq!(start("startfile", &[], true), ["asked", "front", "back"]);
+    }
+
+    /// A restored full-screen window takes the screen when its transition ends. Mutation:
+    /// `once_drawn` without `after_full_screen`.
+    #[gtktest::test]
+    fn a_file_opened_beside_a_full_screen_window_ends_on_the_screen() {
+        assert_eq!(
+            start("startfilefull", &["front.md"], true),
+            ["asked", "back"]
+        );
+    }
+
+    /// TDD 7.2, by what is on screen, where the window behind is the full-screen one.
+    /// Mutation: as above.
+    #[gtktest::test]
+    fn the_window_that_was_in_front_is_on_the_screen() {
+        assert_eq!(start("startbare", &[], false), ["front", "back"]);
+        assert_eq!(start("startbareback", &["back.md"], false), ["front"]);
+        assert_eq!(start("startbarefront", &["front.md"], false), ["front"]);
+    }
+}

@@ -202,7 +202,7 @@ fn push_blocks(blocks: &[Block], out: &mut String) {
                 out.push('\n');
                 push_blocks(body, out);
             }
-            Block::Rule => {}
+            Block::Rule | Block::Comment { .. } => {}
         }
         out.push('\n');
     }

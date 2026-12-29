@@ -5,7 +5,7 @@
 //! this identically.
 
 use super::cells::attach_cell_sourcemaps;
-use super::waypoints::{finalize_waypoint_map, waypoint_src_offset};
+use super::waypoints::{finalize_waypoint_map, Waypoints};
 use crate::codeview::CodePreviewView;
 use crate::config::config;
 use crate::palette::Palette;
@@ -515,6 +515,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
     let md = prepared.cleaned();
     let md_owned = md.to_string();
     let mut waypoint_map: Vec<(i32, usize)> = Vec::new();
+    let mut waypoints = Waypoints::default();
     // Per-event records (cleaned src byte range + produced buffer char range) for
     // events that emit text, used after the loop to place the highlight tag over
     // each annotated claim's exact characters.
@@ -582,7 +583,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
         // closes the region.
         let alt_suppressed = r.alt_suppressed(&ev);
         if !collapsed {
-            waypoint_map.push((before, waypoint_src_offset(&ev, &src_range)));
+            waypoints.observe(&mut waypoint_map, before, &ev, &src_range);
         }
         let copy_kind = crate::sourcemap::classify(&ev);
         r.event_src = src_range.clone();
@@ -5401,16 +5402,10 @@ mod gtk_integration_tests {
     /// passes on a build that suppresses the anchor and still fetches — which is the
     /// worse half: the fold state is a privacy signal, and a tracking pixel behind a
     /// fold the reader deliberately did not open reports back anyway. The fetch half is
-    /// read off the shipped cache: a fetch that HAPPENED leaves a negative-cache
-    /// verdict for the URI, so a later probe would not call its own closure. The URI is
-    /// unique per run because that cache is process-wide.
+    /// read off what the render asked to have fetched. The URI is unique per run because
+    /// that queue is process-wide.
     #[gtktest::test]
     fn a_collapsed_body_neither_anchors_nor_fetches_its_raw_html_images() {
-        use std::cell::Cell;
-        use std::rc::Rc;
-
-        // Port 1 on loopback refuses instantly, so a build that DOES fetch fails this
-        // test quickly rather than hanging on a timeout.
         let uri = format!(
             "https://127.0.0.1:1/{}.png",
             std::time::SystemTime::now()
@@ -5446,16 +5441,10 @@ mod gtk_integration_tests {
             buffer_slice(&products.buf)
         );
 
-        let asked = Rc::new(Cell::new(false));
-        let probe = Rc::clone(&asked);
-        let _ = crate::imagecache::get_or_fetch_at(&uri, std::time::Instant::now(), move || {
-            probe.set(true);
-            None
-        });
         assert!(
-            asked.get(),
-            "the render left a cache verdict for {uri}, so it reached the network path \
-             for content the reader has closed"
+            !crate::imagecache::is_awaited(&uri),
+            "the render asked for {uri}, so it reached the network path for content the \
+             reader has closed"
         );
     }
 

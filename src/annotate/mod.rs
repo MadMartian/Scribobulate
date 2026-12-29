@@ -206,6 +206,7 @@ pub(crate) fn map_cleaned_highlight_to_local(
 ) -> Vec<(i32, i32)> {
     let mut out = Vec::new();
     for &(s, e, before, after) in content_evs {
+        htmlmark::work::charge(1);
         let ov_s = hs.max(s);
         let ov_e = he.min(e);
         if ov_s >= ov_e {

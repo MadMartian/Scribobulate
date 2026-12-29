@@ -224,18 +224,19 @@ fn leave_the_place(view: &TextView) {
 struct Followed {
     /// Which refill of the page this is for.
     render: u64,
-    /// The line it is being put on, until it has been.
-    coming: Option<i32>,
+    /// The place it is being put on, until it has been.
+    coming: Option<(LineAnchor, i32)>,
 }
 
 const FOLLOWED: QdataKey<Followed> = QdataKey::new("scrib-followed-place");
 
-/// `view`, just refilled, is being put on `line` by the pane it follows. Nothing holds it
+/// `view`, just refilled, is being put `below` pixels under the row of `at` by the pane it
+/// follows. Nothing holds it
 /// there but that pane, so a reader who scrolls `view` itself before it is measured needs
 /// the place restored from then on ([`hold_followed_place`]).
-pub(crate) fn note_followed_place(view: &CodePreviewView, line: i32) {
+pub(crate) fn note_followed_place(view: &CodePreviewView, at: LineAnchor, below: i32) {
     let render = crate::farscroll::render_generation(&view.buffer());
-    let coming = Some(line);
+    let coming = Some((at, below));
     FOLLOWED.set(view, Followed { render, coming });
     crate::farscroll::after_line_heights_validated(view.upcast_ref(), move |view| {
         if FOLLOWED.get(view).is_some_and(|f| f.render == render) {
@@ -266,13 +267,22 @@ pub(crate) fn hold_followed_place(view: &TextView) {
         return;
     }
     match followed.coming {
-        Some(line) => scroll::restore_textview_scroll_to_line_progressive(
-            &sw,
-            view,
-            LineAnchor::line_start(line),
-            scroll::Within::Pixels(0),
-            scroll::Until::Settled,
-        ),
+        Some((at, below)) => {
+            // As pixels down its line: only a restore that knows them adds the reader's
+            // scroll to the place.
+            // Safe right after a refill, as the buffer is the same one (GTK4Rs/AP-258;
+            // `window::splitplace::row_y`).
+            let start = LineAnchor::line_start(at.line());
+            let row = |at: LineAnchor| view.iter_location(&at.iter_in(&view.buffer())).y();
+            let into = row(at) - row(start) + below;
+            scroll::restore_textview_scroll_to_line_progressive(
+                &sw,
+                view,
+                if into == 0 { start } else { at },
+                scroll::Within::Pixels(into),
+                scroll::Until::Settled,
+            )
+        }
         None => scroll::hold_shown_place(&sw, view, view.visible_rect().y()),
     }
 }

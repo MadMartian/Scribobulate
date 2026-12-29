@@ -14,7 +14,9 @@
 //!
 //! Children keep their own natural size — never stretched, never shrunk. A
 //! child that would overflow the current row moves whole to the next one,
-//! never squeezed to fit. Invisible children (`set_visible(false)`) are
+//! never squeezed to fit. The one exception is asked for ([`ToolbarWrapBox::set_shrinks_children`]):
+//! a child wider than the whole box is then given the box's width, down to its own
+//! minimum, and the height it needs at that width. Invisible children (`set_visible(false)`) are
 //! skipped entirely and take no space, exactly like a plain `GtkBox`, so
 //! hiding a toolbar section still costs it nothing here.
 //! A popover parented here (the toolbar's right-click menu) is skipped the same way: it
@@ -31,6 +33,9 @@
 //! `Fill` — centred. `Fill` centres rather than stretching because this widget
 //! never stretches a child; that is the same rule as the width, stated for the
 //! other axis.
+//!
+//! Across a row, the one thing read from a child is an `End` `halign` on the last of it,
+//! which puts that child at the box's right edge.
 //!
 //! This is the widget's job rather than the caller's, and the reason is that
 //! `gtk_widget_set_valign` has nothing to work with here on its own: a child is
@@ -49,12 +54,14 @@ use gtk::{gdk, glib};
 mod imp {
     use super::*;
     use gtk::subclass::prelude::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     #[derive(Default)]
     pub(crate) struct ToolbarWrapBox {
         pub(crate) column_spacing: Cell<i32>,
         pub(crate) row_spacing: Cell<i32>,
+        pub(crate) shrinks_children: Cell<bool>,
+        pub(crate) stacks_when: RefCell<Option<Box<dyn Fn() -> bool>>>,
     }
 
     #[glib::object_subclass]
@@ -89,29 +96,40 @@ mod imp {
             let children = visible_children(&self.obj());
             let col_sp = self.column_spacing.get();
             let row_sp = self.row_spacing.get();
+            let shrinks = self.shrinks_children.get();
+            let stacked = self.stacked();
             match orientation {
                 gtk::Orientation::Horizontal => {
-                    // Minimum: the widest single child — with unlimited height,
+                    // Minimum: the widest single child, or the widest child's minimum in a
+                    // box that shrinks one — with unlimited height,
                     // every child could get its own row. Natural: every child on
                     // one row (what a wide-enough window shows), matching what a
                     // non-wrapping GtkBox would have reported.
                     let mut min_w = 0;
                     let mut sum_w = 0;
+                    let mut widest_nat = 0;
                     for (i, child) in children.iter().enumerate() {
-                        let (_, nat_w, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
-                        min_w = min_w.max(nat_w);
+                        let (child_min, nat_w, _, _) =
+                            child.measure(gtk::Orientation::Horizontal, -1);
+                        min_w = min_w.max(if shrinks { child_min } else { nat_w });
                         if i > 0 {
                             sum_w += col_sp;
                         }
                         sum_w += nat_w;
+                        widest_nat = widest_nat.max(nat_w);
+                    }
+                    // One to a row, the box is as wide as the widest, not the sum.
+                    if stacked {
+                        sum_w = widest_nat;
                     }
                     // Given a height, the minimum is the narrowest width whose rows fit
                     // in it, or the height-for-width answer contradicts this one. GTK
                     // 4.24 checks the pair and warns ("Widget reports min width of …
                     // for height of …, but min height of … for width of …").
                     if for_size > 0 {
-                        min_w =
-                            narrowest_fitting(&children, for_size, min_w, sum_w, col_sp, row_sp);
+                        min_w = narrowest_fitting(
+                            &children, for_size, min_w, sum_w, col_sp, row_sp, shrinks, stacked,
+                        );
                     }
                     (min_w, sum_w.max(min_w), -1, -1)
                 }
@@ -124,7 +142,7 @@ mod imp {
                             .max()
                             .unwrap_or(0)
                     } else {
-                        pack(&children, for_size, col_sp, row_sp).1
+                        pack(&children, for_size, col_sp, row_sp, shrinks, stacked).1
                     };
                     (h, h, -1, -1)
                 }
@@ -136,7 +154,9 @@ mod imp {
             let children = visible_children(&self.obj());
             let col_sp = self.column_spacing.get();
             let row_sp = self.row_spacing.get();
-            let (rects, _) = pack(&children, width.max(1), col_sp, row_sp);
+            let shrinks = self.shrinks_children.get();
+            let stacked = self.stacked();
+            let (rects, _) = pack(&children, width.max(1), col_sp, row_sp, shrinks, stacked);
             for (child, rect) in children.iter().zip(rects.iter()) {
                 child.size_allocate(rect, baseline);
             }
@@ -152,6 +172,15 @@ mod imp {
                 }
                 next = child.next_sibling();
             }
+        }
+    }
+
+    impl ToolbarWrapBox {
+        fn stacked(&self) -> bool {
+            self.stacks_when
+                .borrow()
+                .as_ref()
+                .is_some_and(|when| when())
         }
     }
 
@@ -172,6 +201,10 @@ mod imp {
     /// The narrowest width in `widest..=one_row` at which [`pack`] fits in `height`, or
     /// `one_row` when even a single row does not. [`row_ends`] never needs more height for
     /// more width, so a binary search finds the edge.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the two rules `pack` takes, passed on"
+    )]
     fn narrowest_fitting(
         children: &[gtk::Widget],
         height: i32,
@@ -179,8 +212,12 @@ mod imp {
         one_row: i32,
         col_spacing: i32,
         row_spacing: i32,
+        shrinks: bool,
+        stacked: bool,
     ) -> i32 {
-        let fits = |width: i32| pack(children, width, col_spacing, row_spacing).1 <= height;
+        let fits = |width: i32| {
+            pack(children, width, col_spacing, row_spacing, shrinks, stacked).1 <= height
+        };
         if fits(widest) || !fits(one_row) {
             return if fits(widest) { widest } else { one_row };
         }
@@ -256,11 +293,25 @@ mod imp {
         avail_width: i32,
         col_spacing: i32,
         row_spacing: i32,
+        shrinks: bool,
+        stacked: bool,
     ) -> (Vec<gdk::Rectangle>, i32) {
         // Place each child of a finished row within the row's height, by its own
         // `valign`. A child exactly as tall as its row does not move whatever it
         // asks for, which is every child of a row of uniform buttons.
-        fn place_row(rects: &mut [gdk::Rectangle], children: &[gtk::Widget], row_h: i32) {
+        fn place_row(
+            rects: &mut [gdk::Rectangle],
+            children: &[gtk::Widget],
+            row_h: i32,
+            width: i32,
+        ) {
+            // The last of a row, where it asks for the far edge.
+            let last = children.get(rects.len().saturating_sub(1));
+            if let (Some(rect), Some(child)) = (rects.last_mut(), last) {
+                if child.halign() == gtk::Align::End {
+                    rect.set_x(rect.x().max(width - rect.width()));
+                }
+            }
             for (rect, child) in rects.iter_mut().zip(children) {
                 let slack = row_h - rect.height();
                 let dy = match child.valign() {
@@ -278,16 +329,22 @@ mod imp {
         let sizes: Vec<(i32, i32)> = children
             .iter()
             .map(|child| {
-                (
-                    child.measure(gtk::Orientation::Horizontal, -1).1,
-                    child.measure(gtk::Orientation::Vertical, -1).1,
-                )
+                let (min_w, nat_w, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
+                if shrinks {
+                    // The height at the width the child gets: measured for none, wrapping
+                    // text answers for its narrowest.
+                    let width = nat_w.min(avail_width).max(min_w);
+                    return (width, child.measure(gtk::Orientation::Vertical, width).1);
+                }
+                (nat_w, child.measure(gtk::Orientation::Vertical, -1).1)
             })
             .collect();
         let mut rects: Vec<gdk::Rectangle> = Vec::with_capacity(children.len());
         let mut total_h = 0;
         let mut start = 0;
-        for end in row_ends(&sizes, avail_width, col_spacing, row_spacing) {
+        // No width at all for the breaks puts one child in each row.
+        let room = if stacked { 0 } else { avail_width };
+        for end in row_ends(&sizes, room, col_spacing, row_spacing) {
             let y = if start == 0 { 0 } else { total_h + row_spacing };
             let (mut x, mut row_h) = (0, 0);
             for &(w, h) in &sizes[start..end] {
@@ -297,7 +354,12 @@ mod imp {
                 row_h = row_h.max(h);
             }
             // Only now is the row's height known.
-            place_row(&mut rects[start..], &children[start..end], row_h);
+            place_row(
+                &mut rects[start..],
+                &children[start..end],
+                row_h,
+                avail_width,
+            );
             total_h = y + row_h;
             start = end;
         }
@@ -318,6 +380,23 @@ impl ToolbarWrapBox {
         obj.imp().column_spacing.set(column_spacing);
         obj.imp().row_spacing.set(row_spacing);
         obj
+    }
+
+    /// Give every child a row of its own for as long as `when` says so. It is asked at each
+    /// measure, so it must depend on nothing of the box's size, and whatever changes its
+    /// answer must queue a resize, as a child's own change does.
+    pub(crate) fn set_stacks_when(&self, when: impl Fn() -> bool + 'static) {
+        use gtk::subclass::prelude::*;
+        self.imp().stacks_when.replace(Some(Box::new(when)));
+        self.queue_resize();
+    }
+
+    /// Give a child wider than the whole box the box's width, rather than set the box's
+    /// minimum by it. For children whose text wraps.
+    pub(crate) fn set_shrinks_children(&self, shrinks: bool) {
+        use gtk::subclass::prelude::*;
+        self.imp().shrinks_children.set(shrinks);
+        self.queue_resize();
     }
 
     /// Append `child` as the next flow item, in order — parented directly
@@ -496,6 +575,54 @@ mod gtk_integration_tests {
             assert!(
                 min_w <= width,
                 "min height {min_h} for width {width}, but min width {min_w} for that height"
+            );
+        }
+    }
+
+    /// **The same in a box that shrinks a child wider than itself**, which then needs more
+    /// height the narrower it is. Mutation: measure either way as if nothing shrank.
+    #[gtktest::test]
+    fn the_two_measures_agree_in_a_box_that_shrinks_its_children() {
+        let wrap = ToolbarWrapBox::new(4, 4);
+        wrap.set_shrinks_children(true);
+        for text in [
+            "Check for new versions",
+            "Skip",
+            "Open the release notes now",
+        ] {
+            let label = gtk::Label::new(Some(text));
+            label.set_wrap(true);
+            wrap.append(&label);
+        }
+        let mut widest_natural = 0;
+        let mut child = wrap.first_child();
+        while let Some(label) = child {
+            let (_, natural, _, _) = label.measure(gtk::Orientation::Horizontal, -1);
+            widest_natural = widest_natural.max(natural);
+            child = label.next_sibling();
+        }
+        let (narrowest, one_row, _, _) = wrap.measure(gtk::Orientation::Horizontal, -1);
+        assert!(
+            narrowest < widest_natural,
+            "precondition: {narrowest} leaves a child less than its {widest_natural}"
+        );
+        let mut above = i32::MAX;
+        for width in narrowest..=one_row {
+            let (min_h, _, _, _) = wrap.measure(gtk::Orientation::Vertical, width);
+            assert!(
+                min_h <= above,
+                "height {min_h} at width {width}, but {above} one narrower"
+            );
+            above = min_h;
+            let (min_w, _, _, _) = wrap.measure(gtk::Orientation::Horizontal, min_h);
+            assert!(
+                min_w <= width,
+                "min height {min_h} for width {width}, but min width {min_w} for that height"
+            );
+            let (back, _, _, _) = wrap.measure(gtk::Orientation::Vertical, min_w);
+            assert!(
+                back <= min_h,
+                "min width {min_w} for height {min_h}, but min height {back} at that width"
             );
         }
     }

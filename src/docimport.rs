@@ -1,14 +1,14 @@
 //! File ▸ Import, as far as it can be decided without a display: the bytes of an HTML
 //! file, or of whatever a web address answered with, in; Markdown out. `window::import`
 //! does the asking and shows the result, [`crate::docio`] the reading, and
-//! [`crate::imagefetch`] the downloading; the conversion itself is `htmlmark`'s.
+//! [`crate::fetch`] the downloading; the conversion itself is `htmlmark`'s.
 //!
 //! **What is imported is untrusted.** Nothing it names is fetched and none of it is
 //! logged, nor the address it came from, which may hold a secret: its host is.
 
 mod whole;
 
-use crate::imagefetch::{FetchError, FetchedDocument};
+use crate::fetch::{FetchError, FetchedDocument};
 use crate::limits::{
     IMPORT_STACK_BYTES, MAX_CLIPBOARD_LINK_BYTES, MAX_DOCUMENT_BYTES, MAX_IMPORT_HTML_DEPTH,
     MAX_IMPORT_HTML_NODES,
@@ -351,6 +351,7 @@ fn percent_decoded(text: &str) -> Option<String> {
 pub(crate) fn describe_fetch_error(error: &FetchError) -> String {
     match error {
         FetchError::UnsupportedScheme => "only http and https addresses can be imported.".into(),
+        FetchError::Certificate(_) => "the site's security certificate was not accepted.".into(),
         FetchError::Status(404 | 410) => "there is no page at that address.".into(),
         FetchError::Status(401 | 403) => "that page is not public.".into(),
         FetchError::Status(code) => format!("the site answered with error {code}."),
@@ -556,6 +557,10 @@ mod tests {
             (FetchError::Status(500), "error 500"),
             (FetchError::TooLarge, "too large"),
             (FetchError::Transport("x".into()), "could not be reached"),
+            (
+                FetchError::Certificate("x".into()),
+                "certificate was not accepted",
+            ),
             (FetchError::UnsupportedScheme, "only http and https"),
         ] {
             assert!(describe_fetch_error(&error).contains(words), "{error}");

@@ -27,6 +27,7 @@
 
 use super::tags::{self, tag_end};
 use super::{recognise_html_element, RawHtmlElement};
+use crate::work::charge;
 use std::collections::HashMap;
 
 /// What a lexed tag does to the walks that read it.
@@ -177,6 +178,7 @@ impl<'a> RawHtml<'a> {
         let mut cut_short = false;
 
         while let Some(rel) = lower[cursor..].find('<') {
+            charge(rel + 1);
             let lt = cursor + rel;
             items.push(Item::Text {
                 at: cursor,
@@ -223,6 +225,7 @@ impl<'a> RawHtml<'a> {
                         // A close tag that matches nothing on the stack closes nothing.
                         if open_names.get(name).is_some_and(|open| *open > 0) {
                             while let Some(closed) = suppressors.pop() {
+                                charge(1);
                                 let matched = closed == name;
                                 if let Some(open) = open_names.get_mut(&closed) {
                                     *open -= 1;
@@ -263,6 +266,7 @@ impl<'a> RawHtml<'a> {
         }
 
         if !halted {
+            charge(src.len() - cursor);
             items.push(Item::Text {
                 at: cursor,
                 end: src.len(),
@@ -358,17 +362,19 @@ fn comment_family_end(lower: &str, lt: usize) -> Option<usize> {
         // would end the comment at the wrong place whenever both appear.
         // The rarer form is looked for only up to the common one: searched to the end of
         // the input for every comment, it made a run of comments quadratic.
-        let close_at = |hay: &str, close: &str| hay.find(close).map(|rel| body + rel + close.len());
+        let close_at = |hay: &str, close: &str| {
+            let found = hay.find(close);
+            charge(found.unwrap_or(hay.len()));
+            found.map(|rel| body + rel + close.len())
+        };
         let common = close_at(&lower[body..], "-->").unwrap_or(lower.len());
         return Some(close_at(&lower[body..common], "--!>").unwrap_or(common));
     }
     if rest.starts_with("<!") || rest.starts_with("<?") {
         // HTML's bogus-comment state ends at the first `>`, quotes and all.
-        return Some(
-            lower[lt..]
-                .find('>')
-                .map_or(lower.len(), |rel| lt + rel + 1),
-        );
+        let found = rest.find('>');
+        charge(found.unwrap_or(rest.len()));
+        return Some(found.map_or(lower.len(), |rel| lt + rel + 1));
     }
     None
 }
@@ -379,7 +385,9 @@ fn skip_raw_text(lower: &str, from: usize, name: &str) -> Option<usize> {
     let needle = format!("</{name}");
     let mut at = from;
     loop {
-        let lt = at + lower[at..].find(&needle)?;
+        let found = lower[at..].find(&needle);
+        charge(found.unwrap_or(lower.len() - at));
+        let lt = at + found?;
         // The name must END at the close tag's own boundary, or `</scriptx>` would do.
         let after = lt + needle.len();
         if lower[after..]

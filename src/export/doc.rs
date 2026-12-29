@@ -12,6 +12,7 @@
 //! TDD 25.2 (a never-rendered tab exports identically) be a unit test rather than a
 //! human opening a file.
 
+use super::walk::comments::{self, Unsited};
 use super::walk::{Builder, Destinations};
 use super::{Block, ExportAnnotation, ExportDoc, Inline, RenderOptions};
 use crate::renderer::frontmatter;
@@ -79,24 +80,28 @@ fn build_with(
     // claim mapper below reads the same table, so a fence split across events places
     // a claim the way the walk rendered it.
     let scripts = crate::renderer::BlockScripts::scan(cleaned);
-    let mut builder = Builder::new(
-        opts,
-        destinations,
-        scripts.clone(),
-        crate::renderer::disclosure::scan_document(cleaned, frontmatter::Show::Omitted),
-        depth,
-    );
-    // Front matter omitted: it is the document's metadata, not its content, and an
-    // exported page or PDF carries content (TDD 2.27).
-    for (ev, src) in frontmatter::events(cleaned, frontmatter::Show::Omitted) {
-        builder.event(ev, src);
-        if builder.too_deep() {
-            return None;
+    let disclosures =
+        crate::renderer::disclosure::scan_document(cleaned, frontmatter::Show::Omitted);
+    // The document, with each of `comments` put down where the walk passes it.
+    let walk = |comments: &[Unsited]| -> Option<ExportDoc> {
+        let mut builder = Builder::new(
+            opts,
+            destinations,
+            scripts.clone(),
+            disclosures.clone(),
+            depth,
+            comments::site(cleaned, comments),
+        );
+        // Front matter omitted: it is the document's metadata, not its content, and an
+        // exported page or PDF carries content (TDD 2.27).
+        for (ev, src) in frontmatter::events(cleaned, frontmatter::Show::Omitted) {
+            builder.event(ev, src);
+            if builder.too_deep() {
+                return None;
+            }
         }
-    }
-    let mut doc = builder.finish();
-    // Taken once: the records exist to place claims and are of no interest to a sink.
-    let content_evs = std::mem::take(&mut doc.content_evs);
+        Some(builder.finish())
+    };
 
     // Annotations: membership is `is_listed`'s — the same predicate the margin chips
     // and the annotations viewer use, so the export cannot hold a different opinion
@@ -107,59 +112,127 @@ fn build_with(
         .filter(|a| a.is_listed())
         .collect();
     if destinations == Destinations::AsWritten {
+        let mut doc = walk(&[])?;
+        let content_evs = std::mem::take(&mut doc.content_evs);
         mark_deletions(&mut doc.blocks, &listed, cleaned, &content_evs, &scripts)?;
         return Some(doc);
     }
-    for (idx, ann) in listed.iter().enumerate() {
-        let (hs, he) = (
-            ann.cleaned_content.start.raw(),
-            ann.cleaned_content.end.raw(),
-        );
-        if ann.kind == crate::annotate::AnnKind::Comment {
-            // A point comment has no claim to highlight, so the mapper below has nothing
-            // to map. It is placed where the preview puts its margin marker (the same
-            // anchor), as an EMPTY claim: no highlight, but the comment's aside or margin
-            // note and the anchor its back-link needs. It used to be dropped here, so it
-            // reached neither body nor (usefully) the summary.
-            let anchor = crate::annotate::chip_anchor(normalised.as_str(), ann);
-            place_point_comment(&mut doc.blocks, idx, cleaned, anchor, &content_evs);
-            doc.annotations.push(ExportAnnotation {
-                comment: ann.comment.clone().unwrap_or_default(),
-                claim: String::new(),
-            });
-            continue;
-        }
-        // The SAME mapper the preview places its claim highlight with, so the extent
-        // obligation (Document Rendering CAM row 3) is satisfied by one implementation
-        // rather than two that agree today.
-        // Each run in its own style — a replacement's old side struck in the deletion
-        // colours before its new side in the addition colours, as the page shows them
-        // (TDD 17.71; CAM Document Rendering row 17).
-        for (run, style) in ann.styled_runs() {
-            for range in crate::annotate::map_cleaned_highlight_to_local(
-                cleaned,
-                run.start,
-                run.end,
-                &content_evs,
-                &scripts,
-            ) {
-                mark_claim(&mut doc.blocks, idx, range, style);
+
+    let review = |comments: &[Unsited]| -> Option<ExportDoc> {
+        let mut doc = walk(comments)?;
+        // Taken once: the records exist to place claims and are of no interest to a sink.
+        let content_evs = std::mem::take(&mut doc.content_evs);
+        for (idx, ann) in listed.iter().enumerate() {
+            // The SAME mapper the preview places its claim highlight with, so the extent
+            // obligation (Document Rendering CAM row 3) is satisfied by one implementation
+            // rather than two that agree today.
+            // Each run in its own style — a replacement's old side struck in the deletion
+            // colours before its new side in the addition colours, as the page shows them
+            // (TDD 17.71; CAM Document Rendering row 17).
+            for (run, style) in ann.styled_runs() {
+                for range in crate::annotate::map_cleaned_highlight_to_local(
+                    cleaned,
+                    run.start,
+                    run.end,
+                    &content_evs,
+                    &scripts,
+                ) {
+                    mark_claim(&mut doc.blocks, idx, range, style);
+                }
+            }
+            // The LAST fragment of this claim, in document order, is the one that carries
+            // the comment. Only knowable after every range for `idx` has been marked, since
+            // the mapper may return several and each may split further (F-AP-B-204).
+            if ann.highlights_text() {
+                mark_tail(&mut doc.blocks, idx);
             }
         }
-        // The LAST fragment of this claim, in document order, is the one that carries
-        // the comment. Only knowable after every range for `idx` has been marked, since
-        // the mapper may return several and each may split further (F-AP-B-204).
-        mark_tail(&mut doc.blocks, idx);
-        doc.annotations.push(ExportAnnotation {
+        Some(doc)
+    };
+
+    let has_comment = |ann: &crate::annotate::Annotation| {
+        ann.comment.as_ref().is_some_and(|text| !text.is_empty())
+    };
+    let mut points: Vec<Unsited> = listed
+        .iter()
+        .enumerate()
+        .filter(|(_, ann)| !ann.highlights_text() && has_comment(ann))
+        .map(|(idx, ann)| Unsited {
+            idx,
+            at: ann.cleaned_content.start.raw(),
+            anchor: crate::annotate::chip_anchor(normalised.as_str(), ann),
+        })
+        .collect();
+    let mut doc = review(&points)?;
+    // A claim's comment follows the text it highlights. One over nothing the page draws as
+    // text (an image, or an edit with nothing left of it) highlights none, so its comment is
+    // placed as one with no claim is, where the claim ends.
+    let unmarked: Vec<Unsited> = missing(&doc, &listed, has_comment)
+        .filter(|(_, ann)| ann.highlights_text())
+        .map(|(idx, ann)| {
+            let at = ann.cleaned_content.end.raw();
+            Unsited {
+                idx,
+                at,
+                anchor: at,
+            }
+        })
+        .collect();
+    if !unmarked.is_empty() {
+        points.extend(unmarked);
+        points.sort_by_key(|point| (point.at, point.idx));
+        doc = review(&points)?;
+    }
+    let left_out: Vec<usize> = missing(&doc, &listed, has_comment)
+        .map(|(idx, _)| idx)
+        .collect();
+    append_lost(&mut doc.blocks, left_out);
+
+    doc.annotations = listed
+        .iter()
+        .map(|ann| ExportAnnotation {
             comment: ann.comment.clone().unwrap_or_default(),
-            // A suggested edit is quoted as its change, as the viewer's row quotes it.
+            // A suggested edit is quoted as its change, as the viewer's row quotes it, and a
+            // comment with no claim quotes nothing.
             claim: match crate::annotate::Suggestion::of(normalised.as_str(), ann) {
                 Some(s) => crate::sidebarfilter::suggestion_text(&s),
-                None => claim_text(cleaned, hs, he),
+                None if ann.highlights_text() => claim_text(
+                    cleaned,
+                    ann.cleaned_content.start.raw(),
+                    ann.cleaned_content.end.raw(),
+                ),
+                None => String::new(),
             },
-        });
-    }
+        })
+        .collect();
     Some(doc)
+}
+
+/// Put the comments of the annotations `lost` at the end of the page. None may be left out in
+/// silence (TDD 25.31), and every one was put into the model, so one that is not in it went
+/// with a block the walk lost: a reader would sooner find it at the end than not at all.
+///
+/// No document is known to lose one. This is here for the one that turns out to.
+fn append_lost(blocks: &mut Vec<Block>, lost: Vec<usize>) {
+    for idx in lost {
+        log::error!("export: annotation {idx} was lost from the page; its comment is at the end");
+        blocks.push(Block::Comment { idx });
+    }
+}
+
+/// Those of `listed` that have a comment which nothing in `doc` carries.
+fn missing<'a>(
+    doc: &ExportDoc,
+    listed: &'a [&'a crate::annotate::Annotation],
+    has_comment: impl Fn(&crate::annotate::Annotation) -> bool + 'a,
+) -> impl Iterator<Item = (usize, &'a crate::annotate::Annotation)> {
+    let carried: std::collections::HashSet<usize> =
+        comments::carried(&doc.blocks).into_iter().collect();
+    listed
+        .iter()
+        .enumerate()
+        .filter(move |(idx, ann)| has_comment(ann) && !carried.contains(idx))
+        .map(|(idx, ann)| (idx, *ann))
 }
 
 /// Mark the text that suggested edits would delete: the one thing about a review that a
@@ -195,132 +268,6 @@ fn mark_deletions(
     }
     for_each_line(blocks, &mut |line| mark_inlines(line, &marks));
     Some(())
-}
-
-/// Put an empty, tail [`Inline::Claim`] carrying annotation `idx` at the rendered
-/// position the cleaned byte `anchor` falls at: inside the content event holding it, else
-/// right after the nearest event before it, else before the first event after it.
-/// Left out (the annotation is still listed) only where no inline text is nearby, such as
-/// a comment inside a code block.
-fn place_point_comment(
-    blocks: &mut [Block],
-    idx: usize,
-    cleaned: &str,
-    anchor: usize,
-    evs: &[(usize, usize, i32, i32)],
-) {
-    let containing = evs.iter().find(|&&(s, e, _, _)| s <= anchor && anchor < e);
-    let (pos, after) = if let Some(&(s, e, before, after)) = containing {
-        let run = cleaned.get(s..e).unwrap_or("");
-        let head = cleaned.get(s..anchor).unwrap_or("");
-        // Char-precise only where the run rendered 1:1; otherwise the run's start.
-        let exact = run.chars().count() as i32 == after - before;
-        (
-            if exact {
-                before + head.chars().count() as i32
-            } else {
-                before
-            },
-            false,
-        )
-    } else if let Some(&(_, _, _, after)) = evs.iter().rev().find(|&&(_, e, _, _)| e <= anchor) {
-        (after, true)
-    } else if let Some(&(_, _, before, _)) = evs.first() {
-        (before, false)
-    } else {
-        return;
-    };
-    for block in blocks.iter_mut() {
-        if insert_point(block, idx, pos, after) {
-            return;
-        }
-    }
-}
-
-fn insert_point(block: &mut Block, idx: usize, pos: i32, after: bool) -> bool {
-    match block {
-        Block::Heading { inlines, .. } | Block::Paragraph(inlines) => {
-            insert_point_inlines(inlines, idx, pos, after)
-        }
-        Block::BlockQuote(inner) => inner.iter_mut().any(|b| insert_point(b, idx, pos, after)),
-        Block::Disclosure { body, .. } => body.iter_mut().any(|b| insert_point(b, idx, pos, after)),
-        Block::List { items, .. } => items.iter_mut().any(|i| {
-            i.blocks
-                .iter_mut()
-                .any(|b| insert_point(b, idx, pos, after))
-        }),
-        Block::Table { head, rows, .. } => {
-            head.iter_mut()
-                .any(|c| insert_point_inlines(c, idx, pos, after))
-                || rows.iter_mut().any(|r| {
-                    r.iter_mut()
-                        .any(|c| insert_point_inlines(c, idx, pos, after))
-                })
-        }
-        Block::CodeBlock { .. } | Block::Rule => false,
-    }
-}
-
-fn point_marker(idx: usize) -> Inline {
-    Inline::Claim {
-        idx,
-        // A point comment marks no text, so its style draws nothing.
-        style: crate::annotate::ClaimStyle::Highlight,
-        tail: true,
-        inner: Vec::new(),
-    }
-}
-
-/// Insert the marker at rendered position `pos` among a run of inlines (descending into
-/// nesting), splitting a text run when `pos` is inside it. At a boundary between two
-/// leaves `after` picks the earlier one's end, else the later one's start.
-fn insert_point_inlines(inlines: &mut Vec<Inline>, idx: usize, pos: i32, after: bool) -> bool {
-    let mut i = 0;
-    while i < inlines.len() {
-        let (ts, te) = match &inlines[i] {
-            Inline::Text { span, .. } | Inline::Code { span, .. } => *span,
-            _ => {
-                if let Some(nested) = inlines[i].nested_mut() {
-                    if insert_point_inlines(nested, idx, pos, after) {
-                        return true;
-                    }
-                }
-                i += 1;
-                continue;
-            }
-        };
-        if after && te == pos {
-            inlines.insert(i + 1, point_marker(idx));
-            return true;
-        }
-        if !after && ts == pos {
-            inlines.insert(i, point_marker(idx));
-            return true;
-        }
-        if ts < pos && pos < te {
-            if let Inline::Text { text, .. } = &inlines[i] {
-                let chars: Vec<char> = text.chars().collect();
-                let k = (pos - ts) as usize;
-                let (a, b): (String, String) =
-                    (chars[..k].iter().collect(), chars[k..].iter().collect());
-                inlines[i] = Inline::Text {
-                    text: a,
-                    span: (ts, pos),
-                };
-                inlines.insert(i + 1, point_marker(idx));
-                inlines.insert(
-                    i + 2,
-                    Inline::Text {
-                        text: b,
-                        span: (pos, te),
-                    },
-                );
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
 }
 
 /// The claim's own text as the page shows it ([`crate::annotate::plain_claim`], the
@@ -366,7 +313,7 @@ fn for_each_line(blocks: &mut [Block], f: &mut impl FnMut(&mut Vec<Inline>)) {
                 head.iter_mut().for_each(&mut *f);
                 rows.iter_mut().flatten().for_each(&mut *f);
             }
-            Block::CodeBlock { .. } | Block::Rule => {}
+            Block::CodeBlock { .. } | Block::Rule | Block::Comment { .. } => {}
         }
     }
 }
@@ -446,7 +393,7 @@ fn for_each_claim(blocks: &[Block], idx: usize, f: &mut impl FnMut(&Vec<Inline>)
                     }
                 }
             }
-            Block::CodeBlock { .. } | Block::Rule => {}
+            Block::CodeBlock { .. } | Block::Rule | Block::Comment { .. } => {}
         }
     }
 }
@@ -498,7 +445,7 @@ fn for_each_claim_mut(blocks: &mut [Block], idx: usize, f: &mut impl FnMut(&mut 
                     }
                 }
             }
-            Block::CodeBlock { .. } | Block::Rule => {}
+            Block::CodeBlock { .. } | Block::Rule | Block::Comment { .. } => {}
         }
     }
 }
@@ -514,6 +461,7 @@ struct Mark {
 fn mark_inlines(inlines: &mut Vec<Inline>, marks: &[Mark]) {
     let mut out: Vec<Inline> = Vec::with_capacity(inlines.len());
     for inline in std::mem::take(inlines) {
+        htmlmark::work::charge(1);
         match inline {
             Inline::Text { text, span } => {
                 let leaf = |text, span| Inline::Text { text, span };
@@ -573,6 +521,7 @@ fn mark_leaf(
     };
     let mut done = start;
     for mark in covering {
+        htmlmark::work::charge(1);
         let (from, to) = (mark.range.0.max(done), mark.range.1.min(end));
         if from >= to {
             continue;
@@ -702,6 +651,7 @@ mod export_doc_tests {
                         }
                     }
                     Block::Rule => out.push_str("---\n"),
+                    Block::Comment { .. } => {}
                 }
             }
         }
@@ -1118,7 +1068,7 @@ mod export_doc_tests {
         let html = crate::export::html::render(&doc, &palette, &theme);
         let tail = html.find("id=\"claim-1\"").expect("tail fragment");
         let after_tail = &html[tail..];
-        let aside = after_tail.find("<aside").expect("aside");
+        let aside = after_tail.find("class=\"comment\"").expect("comment");
         assert!(
             !after_tail[..aside].contains("must"),
             "the comment must follow `b`, not the prose after the fence: {after_tail:?}"
@@ -1666,7 +1616,7 @@ mod disclosure_export_tests {
         );
         let html = crate::export::html::render(&doc, &palette, &theme);
         assert_eq!(
-            html.matches("<aside class=\"comment\">").count(),
+            html.matches("class=\"comment\"").count(),
             1,
             "the comment is written once, not once per fragment"
         );
@@ -1729,6 +1679,15 @@ mod nesting_tests {
 mod annotation_placement_tests {
     use super::*;
 
+    /// TDD 25.31's last resort, which no document is known to need.
+    #[test]
+    fn a_comment_the_page_lost_is_added_at_its_end() {
+        let mut blocks = vec![Block::Comment { idx: 1 }, Block::Rule];
+        append_lost(&mut blocks, vec![0, 2]);
+        assert_eq!(comments::carried(&blocks), [1, 0, 2]);
+        assert!(matches!(blocks[1], Block::Rule));
+    }
+
     /// A line as text, with each annotation claim written `[idx:inner]`, or `[idx.inner]`
     /// for a fragment that is not the claim's last.
     fn line(inlines: &[Inline]) -> String {
@@ -1771,6 +1730,7 @@ mod annotation_placement_tests {
                 }
                 Block::CodeBlock { text, .. } => out.push(text.clone()),
                 Block::Rule => {}
+                Block::Comment { idx } => out.push(format!("({idx})")),
             }
         }
         out
@@ -1805,14 +1765,6 @@ mod annotation_placement_tests {
         ] {
             assert_eq!(marked(md), expected, "{md:?}");
         }
-    }
-
-    /// A comment with no inline text near it stays listed and marks nothing.
-    #[test]
-    fn a_point_comment_with_nowhere_to_go_is_still_listed() {
-        let doc = build("```\ncode\n```\n\n{>>n<<}\n", &RenderOptions::default());
-        assert_eq!(doc.annotations.len(), 1);
-        assert_eq!(lines(&doc.blocks), ["code\n"]);
     }
 
     /// A claim split by formatting is several fragments, of which only the last carries

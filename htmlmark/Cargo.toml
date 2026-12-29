@@ -8,6 +8,10 @@ license = "Apache-2.0"
 publish = false
 description = "GTK-free HTML to Markdown converter: untrusted HTML into a document model, and the model into Markdown"
 
+[features]
+# Count the work done, for a test that holds it to a bound (`work`). For dev-dependencies.
+work-count = []
+
 [dependencies]
 # The version the application reads Markdown with: the writer's escaping answers to that
 # parser, and the reader decodes character references through it.

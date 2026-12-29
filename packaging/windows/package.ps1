@@ -108,6 +108,15 @@ function Find-VCRedist {
 
 Push-Location $repo
 try {
+    # Built here, always, and never whatever is there: the memory gates (pipeline step 5b)
+    # leave a binary with the tests' features in the same place. It costs nothing when
+    # nothing changed. Through build.bat because this script may be run from a shell that
+    # has no GTK environment; the prefix goes with it, or the two could differ.
+    $env:SCRIB_GTK_PREFIX = $GtkPrefix
+    $global:LASTEXITCODE = 0
+    & "$PSScriptRoot\build.bat" release
+    if ($LASTEXITCODE -ne 0) { throw "FAILED: build the release binary (exit $LASTEXITCODE)" }
+
     Write-Host "staging to $StageDir" -ForegroundColor Cyan
     # SEEDED, and this is not defensive noise -- it is the bug this script shipped with.
     # $LASTEXITCODE is written ONLY by native commands, so in a fresh `powershell -File`
@@ -212,6 +221,13 @@ The staged tree at $StageDir is complete; only the installer step is missing.
 
     Write-Host "Inno Setup compiler: $script:IsccEngine" -ForegroundColor DarkGray
     Write-Host 'installer built.' -ForegroundColor Green
+
+    $version = [regex]::Match((Get-Content "$repo\Cargo.toml" -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+    $setup = Join-Path (Split-Path (Split-Path $StageDir)) "installer\Scribobulate-$version-x64-setup.exe"
+    $global:LASTEXITCODE = 0
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\verify-installer.ps1" -Setup $setup
+    if ($LASTEXITCODE -ne 0) { throw "FAILED: the installer does not behave (exit $LASTEXITCODE)" }
+
     # POLICY "Artefact signing": no artefact carries a trusted identity yet, and the
     # tool that BUILDS one announces that on success rather than leaving it to be
     # discovered by whoever runs it. Remove this in the same change that introduces

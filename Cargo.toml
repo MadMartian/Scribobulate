@@ -19,7 +19,7 @@ default-members = [".", "xtask", "richimg", "winplace", "htmlmark"]
 
 [package]
 name = "scribobulate"
-version = "1.3.5"
+version = "1.4.0"
 edition = "2021"
 description = "A native Linux Markdown viewer/editor that renders on the CPU with live reload"
 license = "Apache-2.0"
@@ -41,7 +41,7 @@ default-run = "scribobulate"
 # raise it. The binding gates each API behind the GTK version that introduced it, so
 # without this feature `GdkTexture::from_bytes` (gdk_texture_new_from_bytes, GTK 4.6)
 # is simply absent from the crate and reads as a type error rather than a version
-# one (GTK4Rs/AP-94). Remote images need it: their bytes arrive from `imagefetch`,
+# one (GTK4Rs/AP-94). Remote images need it: their bytes arrive from `fetch`,
 # not from a `GFile` (GTK4Rs/AP-292). Do NOT raise this past the floor in POLICY —
 # an above-floor wrapper compiles and then fails at link/runtime (GTK4Rs/AP-114).
 gtk = { package = "gtk4", version = "0.10", features = ["v4_6"] }
@@ -116,15 +116,21 @@ two-face = { version = "0.5.1", default-features = false, features = ["syntect-f
 # to connect the two. `platform-verifier` restores the system trust store on all three
 # (CryptoAPI / Security.framework / native certs) and `win-system-proxy` restores the
 # Windows per-user proxy settings. Note ureq still DEFAULTS to `RootCerts::WebPki` with
-# the feature enabled — `imagefetch` selects `PlatformVerifier` explicitly.
+# the feature enabled — `fetch` selects `PlatformVerifier` explicitly.
 ureq = { version = "3.4.0", default-features = false, features = [
     "rustls",
     "platform-verifier",
     "win-system-proxy",
 ] }
+# Named to tell a refused certificate from an unreachable site (`certificate.rs`), and for
+# the TLS servers its tests run. Already compiled in under `ureq`, so no new code.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # Decodes an imported HTML file, whose encoding is whatever its author used: the labels
 # and tables browsers use, and no failure case. GLib's iconv has neither.
 encoding_rs = "0.8"
+# Checks the signature on an update manifest (`update/manifest.rs`). Already compiled in,
+# as the cryptography under `rustls` above, so this adds no code to the binary's licences.
+ring = "0.17"
 # Checks spelling against Hunspell dictionaries (`src/spell/`). Pure Rust, so the ports
 # have nothing to build or bundle; libspelling needs GTK 4.8 and a C library beside it.
 # MPL-2.0, taken unmodified: its own files stay under that licence and the application's
@@ -193,6 +199,8 @@ opt-level = 1
 codegen-units = 16
 
 [dev-dependencies]
+# Guards against quadratic walks count their work rather than time it.
+htmlmark = { path = "htmlmark", features = ["work-count"] }
 tempfile = "3"
 
 [features]

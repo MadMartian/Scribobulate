@@ -15,7 +15,7 @@
 //! and a live [`Lookup::NegativeHit`] returns `None` directly — neither touches
 //! `fetch`. This is a property of the call site, not something every caller has
 //! to remember to check, which is the point: the defect this cache exists to
-//! remove is a synchronous, uncached fetch running again on every disclosure
+//! remove is an uncached fetch running again on every disclosure
 //! fold-toggle (GTK4Rs/AP-44 re-render), so "does a hit call fetch" is the single
 //! most load-bearing fact about this module and is proven directly by
 //! `a_hit_never_calls_fetch_again` below, by counting calls through the closure
@@ -120,7 +120,7 @@ impl<V: Clone> Cache<V> {
     /// budget. **A single entry larger than the whole budget is still admitted**
     /// after evicting everything else it can: refusing to cache it would leave
     /// exactly the pathological case this cache exists for — one large image —
-    /// re-fetched synchronously on every future toggle, which is worse than
+    /// re-fetched on every future toggle, which is worse than
     /// letting the cache run over budget for as long as that one image is the
     /// most recently used entry.
     pub(crate) fn record_success(&mut self, key: String, value: V, bytes: usize) {

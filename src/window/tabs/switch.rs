@@ -242,6 +242,11 @@ fn replay_background_notifications(window: &ApplicationWindow, st: &Rc<TabState>
     // being switched TO is replayed, which may re-show one of them for real.
     chrome.conflict_toast.set_visible(false);
     chrome.info_toast.hide();
+    // A passing message in the status bar may finish its few seconds, except over the report
+    // of a lost file, which stays in sight for as long as the file is lost (TDD 16.16).
+    if st.backing_loss.get().is_some() {
+        chrome.retract_timed_notices();
+    }
     chrome.recovery_toast.set_visible(false);
     chrome.backing_loss_toast.set_visible(false);
     // …then re-show the recovery prompt if the tab being switched TO is one that was
@@ -618,6 +623,56 @@ mod gtk_integration_tests {
     /// switching back restores the text typed there — never the previous tab's text.
     /// Mutation check: dropping the `replace_entry.set_text` line in
     /// `resync_find_bar_for_tab` fails the second assertion.
+    /// TDD 16.16: no passing message, whichever it is, covers the report of a lost file in
+    /// the tab switched to; over any other tab it finishes its time. Mutation: take the
+    /// messages down at no switch, or at every one.
+    #[gtktest::test]
+    fn a_passing_message_does_not_cover_a_lost_file_in_the_tab_switched_to() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = gtk::Application::new(
+            Some("com.extollit.scribobulate.integrationtest.lostswitch"),
+            gtk::gio::ApplicationFlags::NON_UNIQUE,
+        );
+        app.register(gtk::gio::Cancellable::NONE)
+            .expect("register (emits startup) before building any window");
+        let window = crate::window::new_window(&app, "IT", "# Lost\n", None);
+        let chrome = winstate::chrome(&window).expect("chrome registered");
+        let lost = state(&window).expect("state registered after new_window");
+        *lost.path.borrow_mut() = Some("/nowhere/lost.md".into());
+        lost.backing_loss
+            .set(Some(crate::winstate::BackingLoss::Deleted));
+        crate::window::refresh_dirty_status(&window);
+        let status = || chrome.status.borrow().label_text();
+        let report = status();
+        assert!(!report.is_empty(), "the control: the loss is reported");
+
+        crate::window::create_tab_in_window(&window, "# B\n", None, false, false).expect("tab B");
+        let other = state(&window).expect("tab B in front");
+        crate::window::create_tab_in_window(&window, "# C\n", None, false, false).expect("tab C");
+        let third = state(&window).expect("tab C in front");
+        let messages: [(&str, &dyn Fn()); 3] = [
+            ("503", &|| {
+                crate::window::mention_failed_check(&window, "503".to_owned());
+            }),
+            ("File saved", &|| {
+                crate::window::toast::show_info_toast(&window, "x", "File saved", "File saved");
+            }),
+            ("Link location copied", &|| {
+                let time = std::time::Duration::from_secs(4);
+                chrome.push_timed_notice("Link location copied", time);
+            }),
+        ];
+        for (words, say) in messages {
+            chrome.tabs.focus_page(&third.content_box);
+            say();
+            assert!(status().contains(words), "the control: {}", status());
+            chrome.tabs.focus_page(&other.content_box);
+            assert!(status().contains(words), "over another tab: {}", status());
+            chrome.tabs.focus_page(&lost.content_box);
+            assert_eq!(status(), report);
+        }
+    }
+
     #[gtktest::test]
     fn each_tab_keeps_its_own_replace_text() {
         let _teardown = crate::window::testkit::Teardown::new();

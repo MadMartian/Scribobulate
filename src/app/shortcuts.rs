@@ -287,7 +287,7 @@ fn interface_xml() -> String {
         .map(|c| (c.label, c.all_accels()))
         .collect();
     let path = crate::keymap::load::user_keymap_path()
-        .map(|p| crate::keymap::escape(&p.display().to_string()));
+        .map(|p| crate::quoted::escaped(&p.display().to_string()));
     let mut groups = String::new();
     for (title, rows) in group_rows(&file, &edit, &view, path.as_deref()) {
         groups += &group_xml(title, &rows.concat());
@@ -637,7 +637,7 @@ mod tests {
             .any(|(title, rows)| *title == KEYMAP_GROUP && rows.concat().contains("/k.toml")));
         // And the window actually built carries this machine's path, escaped.
         if let Some(path) = crate::keymap::load::user_keymap_path() {
-            let shown = xml_escape(&crate::keymap::escape(&path.display().to_string()));
+            let shown = xml_escape(&crate::quoted::escaped(&path.display().to_string()));
             assert!(interface_xml().contains(&shown), "{shown} missing");
         }
     }

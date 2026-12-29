@@ -57,6 +57,7 @@ pub(crate) fn scan_script_spans(text: &str) -> Vec<ScriptSpan> {
     let mut rest = text;
 
     while let Some(mpos) = rest.find(['^', '~', '=']) {
+        htmlmark::work::charge(mpos + 1);
         // `== … ==` highlight (mark) fence. Tight flanking — a marker abuts
         // non-whitespace on its INNER side — so ordinary prose (`a == b`, `x -= 1`)
         // stays literal; only `==marked==` (spaces allowed *between* the flanks, like
@@ -68,7 +69,9 @@ pub(crate) fn scan_script_spans(text: &str) -> Vec<ScriptSpan> {
                 let after = &rest[mpos + 2..];
                 // Opener valid only if immediately followed by non-whitespace.
                 if after.chars().next().is_some_and(|c| !c.is_whitespace()) {
-                    if let Some(cpos) = after.find("==") {
+                    let closer = after.find("==");
+                    htmlmark::work::charge(closer.unwrap_or(after.len()));
+                    if let Some(cpos) = closer {
                         let content = &after[..cpos];
                         // Closer valid only if immediately preceded by non-whitespace
                         // (`next_back()` is `None` for empty content, rejecting `====`).
@@ -100,7 +103,9 @@ pub(crate) fn scan_script_spans(text: &str) -> Vec<ScriptSpan> {
         // `~~ … ~~` strikethrough fence (content may contain spaces).
         if rest.as_bytes()[mpos] == b'~' && rest[mpos + 1..].starts_with('~') {
             let after = &rest[mpos + 2..];
-            if let Some(cpos) = after.find("~~") {
+            let closer = after.find("~~");
+            htmlmark::work::charge(closer.unwrap_or(after.len()));
+            if let Some(cpos) = closer {
                 if cpos > 0 {
                     let inner = base + mpos + 2;
                     spans.push(ScriptSpan {
@@ -130,6 +135,7 @@ pub(crate) fn scan_script_spans(text: &str) -> Vec<ScriptSpan> {
 
         // Find the closing marker, aborting if whitespace intervenes first.
         let close = after.char_indices().find_map(|(i, c)| {
+            htmlmark::work::charge(1);
             if c == marker {
                 Some(Some(i))
             } else if c.is_whitespace() {

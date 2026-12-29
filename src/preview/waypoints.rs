@@ -5,7 +5,7 @@
 //! finalize the forward map, and build the inverse index the split scroll-sync
 //! binary-searches.
 
-use pulldown_cmark::Event;
+use pulldown_cmark::{Event, Tag, TagEnd};
 use std::ops::Range;
 
 /// Source-offset waypoint to record for an event spanning `range`.
@@ -22,6 +22,48 @@ pub(super) fn waypoint_src_offset(ev: &Event, range: &Range<usize>) -> usize {
         range.end
     } else {
         range.start
+    }
+}
+
+/// The waypoint of each event of one render walk.
+///
+/// A code block writes all its text at its `End` event, so its `Text` events would all sit
+/// on the block's first buffer offset. Each of their lines is recorded as far past that
+/// offset as the text before it is long, which is where it will be written: without that,
+/// every line of the block maps to the block's start.
+#[derive(Default)]
+pub(super) struct Waypoints {
+    /// Characters of the open code block's text seen so far.
+    code: Option<i32>,
+}
+
+impl Waypoints {
+    pub(super) fn observe(
+        &mut self,
+        map: &mut Vec<(i32, usize)>,
+        before: i32,
+        ev: &Event,
+        range: &Range<usize>,
+    ) {
+        match (ev, self.code.as_mut()) {
+            (Event::Start(Tag::CodeBlock(_)), _) => {
+                self.code = Some(0);
+                map.push((before, waypoint_src_offset(ev, range)));
+            }
+            (Event::Text(text), Some(chars)) => {
+                // One event can hold many lines, verbatim from the source.
+                let mut byte = range.start;
+                for line in text.split_inclusive('\n') {
+                    map.push((before + *chars, byte));
+                    *chars += line.chars().count() as i32;
+                    byte += line.len();
+                }
+            }
+            // Its offset is the block's first, which the entries above have passed.
+            (Event::End(TagEnd::CodeBlock), Some(_)) => self.code = None,
+            // dispatch-selector: every other event records a position, whatever it renders
+            _ => map.push((before, waypoint_src_offset(ev, range))),
+        }
     }
 }
 
@@ -48,7 +90,19 @@ pub(super) fn finalize_waypoint_map(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pulldown_cmark::TagEnd;
+
+    #[test]
+    fn a_code_blocks_lines_are_recorded_where_they_will_be_written() {
+        let md = "```\nab\nc\n```\n";
+        let mut map = Vec::new();
+        let mut waypoints = Waypoints::default();
+        for (ev, range) in pulldown_cmark::Parser::new(md).into_offset_iter() {
+            waypoints.observe(&mut map, 5, &ev, &range);
+        }
+        // The second line is 3 characters into the block, at source byte 7.
+        assert!(map.contains(&(8, 7)), "{map:?}");
+        assert!(map.windows(2).all(|w| w[0].0 <= w[1].0), "{map:?}");
+    }
 
     #[test]
     fn waypoint_anchors_end_events_at_the_source_end() {

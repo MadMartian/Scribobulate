@@ -15,8 +15,7 @@ use gtk::cairo;
 /// window**. That is what puts the layout and drawing halves of this sink inside
 /// the coverage gate rather than resting on a human opening a viewer.
 fn ctx() -> gtk::pango::Context {
-    use gtk::pango::prelude::FontMapExt;
-    pangocairo::FontMap::default().create_context()
+    crate::testfonts::context()
 }
 
 fn theme() -> crate::theme::Theme {

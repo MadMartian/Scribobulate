@@ -17,4 +17,5 @@ pub mod model;
 pub mod rawhtml;
 pub mod read;
 pub mod table;
+pub mod work;
 pub mod write;

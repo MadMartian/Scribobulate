@@ -407,3 +407,33 @@ fn a_save_asked_for_after_discard_writes() {
         answer_prompt(&at.window, ResponseType::Cancel);
     });
 }
+
+/// **A chooser macOS does not show is one that was cancelled (TDD 7.4a, 7.4d)**: the quit is
+/// over and another can be asked for. Nothing answers for such a chooser, so it was waited
+/// for, and every later quit refused. Mutation: `show` without `cancel_if_missing`.
+#[cfg(target_os = "macos")]
+#[gtktest::test]
+fn a_chooser_that_never_appears_ends_the_quit_that_asked_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = Teardown::new();
+        let _failing = crate::saferizer::native_dialog::testkit::Failing::new();
+        let at = Closing::new("closenochooser", dir.path(), None);
+        at.close_and_save(Route::Quit);
+        assert!(
+            crate::docio::settle(|| a_prompt_is_up(&at.window)),
+            "the reader is told"
+        );
+        assert_eq!(at.asked_about(), "The file dialog could not be opened");
+        answer_prompt(&at.window, ResponseType::Close);
+        at.assert_open_and_unsaved(&at.closing, TYPED, "after the failure");
+        assert!(!crate::session::is_frozen(), "the quit is over");
+
+        Route::Quit.close(&at);
+        assert_eq!(
+            at.asked_about(),
+            super::super::tabs::tab_display_name(&at.closing)
+        );
+        answer_prompt(&at.window, ResponseType::Cancel);
+    });
+}

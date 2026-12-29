@@ -457,6 +457,10 @@ pub(crate) struct Session {
     /// A SUB-TABLE, so it must stay below every scalar above and above `windows`
     /// below — see [`WindowSession`]'s field-order note for what a misplacement costs.
     pub toolbar_sections: ToolbarSections,
+    /// What is remembered about updates. Additive, so no version bump. A SUB-TABLE, like
+    /// the one above.
+    #[serde(deserialize_with = "lenient_updates")]
+    pub updates: UpdateSession,
     /// One entry per window open when the session was last saved. Empty means
     /// "no saved session yet" (fresh install) — `window::restore::restore_session`
     /// treats that as "fall back to the default single blank window".
@@ -475,9 +479,42 @@ impl Default for Session {
             spell_language: None,
             last_dialog_dir: None,
             toolbar_sections: ToolbarSections::default(),
+            updates: UpdateSession::default(),
             windows: Vec::new(),
         }
     }
+}
+
+/// What is remembered about updates (TDD §32), app-wide: one application, one answer.
+/// Every field is written the moment it changes (`app::update`), through
+/// [`super::amend`].
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq, Clone, Debug, Default)]
+#[serde(default)]
+pub(crate) struct UpdateSession {
+    /// Whether the application may check by itself. Off until the reader says yes.
+    pub automatic: bool,
+    /// Whether the first-time question has been on screen, or answered on the Help menu.
+    pub asked: bool,
+    /// Whether a version that can ask has been launched before: the question waits for
+    /// the second launch.
+    pub launched: bool,
+    /// When a check last had an answer, in seconds since 1970.
+    pub last_check: Option<i64>,
+    /// The version the reader chose to skip.
+    pub skipped: Option<String>,
+    /// The newest version the project's own information ever named.
+    pub newest: Option<String>,
+}
+
+/// Reads the `updates` table leniently: one that does not read costs what it remembers,
+/// and with it any consent, but not the session every window and tab.
+fn lenient_updates<'de, D: serde::Deserializer<'de>>(d: D) -> Result<UpdateSession, D::Error> {
+    use serde::Deserialize;
+    let value = toml::Value::deserialize(d)?;
+    Ok(UpdateSession::deserialize(value).unwrap_or_else(|e| {
+        log::warn!("session: the update settings could not be read ({e}); they start again");
+        UpdateSession::default()
+    }))
 }
 
 /// A session with two windows whose chrome DIFFERS on every field — the shape a
@@ -506,6 +543,14 @@ pub(super) fn sample_session() -> Session {
             view: true,
             split: false,
             zoom: true,
+        },
+        updates: UpdateSession {
+            automatic: true,
+            asked: true,
+            launched: true,
+            last_check: Some(1_800_000_000),
+            skipped: Some("1.5.0".to_string()),
+            newest: Some("1.6.0".to_string()),
         },
         windows: vec![
             WindowSession {

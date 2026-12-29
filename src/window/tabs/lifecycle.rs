@@ -8,6 +8,17 @@
 use super::super::*;
 use super::*;
 
+/// [`winstate::TabState::release_outline_hold`] for the tab a buffer handler belongs to,
+/// which is not always the one in front.
+fn release_outline_hold(content_box: &gtk::glib::WeakRef<gtk::Box>) {
+    if let Some(tab) = content_box
+        .upgrade()
+        .and_then(|content_box| winstate::tab_by_content_box(content_box.upcast_ref()))
+    {
+        tab.release_outline_hold();
+    }
+}
+
 /// Resolve the `ApplicationWindow` currently hosting `content_box` (its live
 /// GTK root). QA round-1 H2: a closure that captures
 /// `window.downgrade()` at tab-creation time goes stale the moment this tab
@@ -46,28 +57,150 @@ pub(crate) fn window_of_content_box(content_box: &gtk::Box) -> Option<Applicatio
     host_window(content_box)
 }
 
-/// Connect the buffer signals every tab needs regardless of when it was
-/// created (the window's first tab, built inline in `new_window`, or a later
-/// tab added by File ▸ New Document): Cut/Delete selection tracking,
-/// Undo/Redo availability, the "Unsaved changes" indicator (+ tab-label dirty
-/// marker), and the Insert↔Edit format-surface relabel.
-///
-/// Takes `content_box` (this tab's own, stable across a cross-window move),
-/// not `window` — see [`resolve_tab_window`] (QA round-1 H2).
+/// What follows a change of the selection's extent.
+fn follow_selection(w: &ApplicationWindow) {
+    update_edit_action_state(w);
+    // An editor selection also gates `win.annotate` (the editor pane can be
+    // annotated too — its buffer IS the raw source). Same SSOT helper the
+    // preview driver and mode/tab switches call.
+    update_annotate_action_state(w);
+    // …and `win.find-in-selection`, which is the one find control whose
+    // availability depends on the document rather than on the query.
+    findbar::update_find_scope_sensitivity(w);
+}
+
+/// What follows an edit of the document. The work grows with the document, so an operation
+/// that makes many edits runs it once, under an [`EditRefreshHold`].
+fn follow_edit(w: &ApplicationWindow, content_box: &gtk::Box) {
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    refresh_passes::count();
+    refresh_dirty_status(w);
+    // An edit moves the caret without `mark-set`: GtkTextBuffer shifts the
+    // "insert" mark with the text it inserts or deletes and emits nothing for
+    // it, so typing and Enter left the Ln/Col indicator (TDD 9.21) stale.
+    refresh_position_indicator(w);
+    // An edit can add or destroy the link under a STATIONARY caret
+    // (an undo, a live external reload), which `mark-set` below never
+    // reports — recompute at this boundary too, not only on the
+    // caret-move delta (GTK4Rs/AP-47).
+    update_copy_link_action_state(w);
+    // Word count and line endings follow the buffer (TDD 16.11, 16.13).
+    if let Some(tab) = winstate::tab_by_content_box(content_box.upcast_ref()) {
+        crate::window::note_buffer_changed(w, &tab);
+    }
+}
+
+/// What follows a move of the caret or of the selection's other end.
+fn follow_caret(w: &ApplicationWindow) {
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    refresh_passes::count();
+    update_format_edit_surfaces(w);
+    // The footer's Ln/Col indicator (TDD 9.21) follows a caret that is
+    // SET (arrow keys, clicks, Go To Line). A caret an edit carries along
+    // emits no mark-set; `follow_edit` covers that half.
+    refresh_position_indicator(w);
+    // A selection is a pair of marks, so mark-set is also where an
+    // editor selection's word count is re-derived (TDD 16.11). It counts
+    // synchronously and attaches NO GLib source — see
+    // `window::statusbar::note_selection_changed` for why a timer armed
+    // from this handler wedges the main loop on Quartz.
+    crate::window::note_selection_changed(w);
+    // Copy Link Location tracks the caret the same way the Ln/Col
+    // indicator does — mark-set is the caret-move boundary.
+    update_copy_link_action_state(w);
+    // So does Ignore Word, which acts on the word at the caret (TDD 31.18).
+    // A tag lookup at one position, and nothing at all while spelling is off.
+    spelling::update_ignore_action_state(w);
+    // Same events drive the outline highlight in edit/split mode,
+    // where the caret (not the viewport) is the reading position
+    // `apply_scroll_spy` dispatches by mode, so it is a
+    // cheap no-op-equivalent in preview mode.
+    apply_scroll_spy(w);
+}
+
+/// Put off what follows each edit and caret move of one tab's editor until the holder is
+/// dropped, then do it once: one operation of thousands of edits (Replace All, and Undo or
+/// Redo of it) would otherwise do it thousands of times, each over the whole document.
+pub(crate) struct EditRefreshHold(Rc<TabState>);
+
+impl EditRefreshHold {
+    pub(crate) fn new(tab: &Rc<TabState>) -> Self {
+        tab.edit_refresh_holds.set(tab.edit_refresh_holds.get() + 1);
+        Self(Rc::clone(tab))
+    }
+}
+
+impl Drop for EditRefreshHold {
+    fn drop(&mut self) {
+        release_edit_refresh(&self.0);
+    }
+}
+
+fn release_edit_refresh(tab: &TabState) {
+    let holds = tab.edit_refresh_holds.get().saturating_sub(1);
+    tab.edit_refresh_holds.set(holds);
+    if holds > 0 {
+        return;
+    }
+    let content_box = &tab.content_box;
+    if let Some(w) = resolve_tab_window(&content_box.downgrade()) {
+        follow_selection(&w);
+        follow_edit(&w, content_box);
+        follow_caret(&w);
+    }
+}
+
+/// How many times the per-edit and per-caret refreshes have run, for tests to count.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) mod refresh_passes {
+    thread_local!(static PASSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+
+    pub(super) fn count() {
+        PASSES.with(|passes| passes.set(passes.get() + 1));
+    }
+
+    /// The number since it was last taken.
+    pub(crate) fn take() -> u32 {
+        PASSES.with(|passes| passes.take())
+    }
+}
+
+/// The window of `content_box`'s tab, unless its refreshes are [held](EditRefreshHold).
+fn window_to_refresh(cb: &glib::WeakRef<gtk::Box>) -> Option<(ApplicationWindow, gtk::Box)> {
+    let content_box = cb.upgrade()?;
+    let held = winstate::tab_by_content_box(content_box.upcast_ref())
+        .is_some_and(|tab| tab.edit_refresh_holds.get() > 0);
+    (!held).then_some(())?;
+    Some((resolve_tab_window(cb)?, content_box))
+}
+
 pub(crate) fn wire_tab_buffer_signals(content_box: &gtk::Box, buffer: &sourceview::Buffer) {
     let cb = content_box.downgrade();
+    // Undo and Redo replay a grouped operation one edit at a time, moving the selection to
+    // each.
+    for signal in ["undo", "redo"] {
+        for after in [false, true] {
+            let cb = cb.clone();
+            buffer.connect_local(signal, after, move |_| {
+                let tab = cb
+                    .upgrade()
+                    .and_then(|content_box| winstate::tab_by_content_box(content_box.upcast_ref()));
+                if let Some(tab) = tab {
+                    if after {
+                        release_edit_refresh(&tab);
+                    } else {
+                        tab.edit_refresh_holds.set(tab.edit_refresh_holds.get() + 1);
+                    }
+                }
+                None
+            });
+        }
+    }
     buffer.connect_notify_local(Some("has-selection"), {
         let cb = cb.clone();
         move |_, _| {
-            if let Some(w) = resolve_tab_window(&cb) {
-                update_edit_action_state(&w);
-                // An editor selection also gates `win.annotate` (the editor pane can be
-                // annotated too — its buffer IS the raw source). Same SSOT helper the
-                // preview driver and mode/tab switches call.
-                update_annotate_action_state(&w);
-                // …and `win.find-in-selection`, which is the one find control whose
-                // availability depends on the document rather than on the query.
-                findbar::update_find_scope_sensitivity(&w);
+            if let Some((w, _)) = window_to_refresh(&cb) {
+                follow_selection(&w);
             }
         }
     });
@@ -90,24 +223,10 @@ pub(crate) fn wire_tab_buffer_signals(content_box: &gtk::Box, buffer: &sourcevie
     buffer.connect_changed({
         let cb = cb.clone();
         move |_| {
-            if let Some(w) = resolve_tab_window(&cb) {
-                refresh_dirty_status(&w);
-                // An edit moves the caret without `mark-set`: GtkTextBuffer shifts the
-                // "insert" mark with the text it inserts or deletes and emits nothing for
-                // it, so typing and Enter left the Ln/Col indicator (TDD 9.21) stale.
-                refresh_position_indicator(&w);
-                // An edit can add or destroy the link under a STATIONARY caret
-                // (an undo, a live external reload), which `mark-set` below never
-                // reports — recompute at this boundary too, not only on the
-                // caret-move delta (GTK4Rs/AP-47).
-                update_copy_link_action_state(&w);
-                // Word count and line endings follow the buffer (TDD 16.11, 16.13).
-                if let Some(tab) = cb
-                    .upgrade()
-                    .and_then(|content_box| winstate::tab_by_content_box(content_box.upcast_ref()))
-                {
-                    crate::window::note_buffer_changed(&w, &tab);
-                }
+            // New text is a new place: an edit, or a reload (TDD 12.30).
+            release_outline_hold(&cb);
+            if let Some((w, content_box)) = window_to_refresh(&cb) {
+                follow_edit(&w, &content_box);
             }
         }
     });
@@ -123,29 +242,11 @@ pub(crate) fn wire_tab_buffer_signals(content_box: &gtk::Box, buffer: &sourcevie
             if mark != &buf.get_insert() && mark != &buf.selection_bound() {
                 return;
             }
-            if let Some(w) = resolve_tab_window(&cb) {
-                update_format_edit_surfaces(&w);
-                // The footer's Ln/Col indicator (TDD 9.21) follows a caret that is
-                // SET (arrow keys, clicks, Go To Line). A caret an edit carries along
-                // emits no mark-set; the `changed` handler above covers that half.
-                refresh_position_indicator(&w);
-                // A selection is a pair of marks, so mark-set is also where an
-                // editor selection's word count is re-derived (TDD 16.11). It counts
-                // synchronously and attaches NO GLib source — see
-                // `window::statusbar::note_selection_changed` for why a timer armed
-                // from this handler wedges the main loop on Quartz.
-                crate::window::note_selection_changed(&w);
-                // Copy Link Location tracks the caret the same way the Ln/Col
-                // indicator does — mark-set is the caret-move boundary.
-                update_copy_link_action_state(&w);
-                // So does Ignore Word, which acts on the word at the caret (TDD 31.18).
-                // A tag lookup at one position, and nothing at all while spelling is off.
-                spelling::update_ignore_action_state(&w);
-                // Same events drive the outline highlight in edit/split mode,
-                // where the caret (not the viewport) is the reading position
-                // `apply_scroll_spy` dispatches by mode, so it is a
-                // cheap no-op-equivalent in preview mode.
-                apply_scroll_spy(&w);
+            if mark == &buf.get_insert() {
+                release_outline_hold(&cb);
+            }
+            if let Some((w, _)) = window_to_refresh(&cb) {
+                follow_caret(&w);
             }
         }
     });
@@ -191,6 +292,9 @@ pub(crate) fn build_tab_editor(md: &str) -> (sourceview::Buffer, sourceview::Vie
     // Tab / Shift+Tab on a list item: Increase / Decrease Indent. Every other Tab is
     // left to the editor (see `wire_list_indent_keys`).
     wire_list_indent_keys(&sv_view);
+    // Deleting an item of a numbered list renumbers what follows it, whichever key or
+    // command deletes it (see `wire_item_deletions`).
+    wire_item_deletions(&sv_view);
 
     // What this editor puts ON a clipboard: plain text, never a rich `GtkTextBuffer`
     // (`crate::clipboard`). This is what keeps a same-application paste to a SINGLE

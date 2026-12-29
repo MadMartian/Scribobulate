@@ -184,55 +184,19 @@ pub(crate) fn is_exportable_href(href: &str) -> bool {
 
 /// Open `url` in the user's default handler, after the [`is_allowed_url`] gate.
 ///
-/// Goes through `gtk_show_uri_full` rather than `g_app_info_launch_default_for_uri`
-/// **because only the former supplies a `GdkAppLaunchContext`** — and it is that
-/// context's `get_startup_notify_id` vfunc that emits `DESKTOP_STARTUP_ID`. Called
-/// with a NULL context (as this did), GIO delivers the URI perfectly but with **no
-/// activation token**, so a window manager's focus-stealing prevention has nothing to
-/// justify raising an already-running browser: the tab opens silently *behind* us.
-/// Researcher-confirmed against GTK 4.6.9 (`gtkshow.c:120-121`,
-/// `gdkapplaunchcontext-x11.c:362-368`) and measured — the same call with a context
-/// yields a real `..._TIME<n>` token where the bare GIO call yields none.
-///
-/// **`timestamp` 0 is deliberate and correct — do NOT "fix" it by threading the click's
-/// event time through.** On the *launch* path GDK substitutes 0 (`GDK_CURRENT_TIME`)
-/// with `gdk_x11_display_get_user_time()` — the last **user-interaction** time, which
-/// the click that got us here already seeded via `XI_ButtonPress`
-/// (`gdkapplaunchcontext-x11.c:346-348`). This is the opposite of GTK4Rs/AP-54,
-/// whose *focus* path (`gdksurface-x11.c:2220`) passes the timestamp **raw** with no
-/// substitution — hence 0 failing there. Different code paths; GTK4Rs/AP-54 does not apply here.
-///
-/// **Parent is deliberately `None`.** It is not needed for the token (the launch
-/// context comes from `gdk_display_get_default()` when parent is NULL —
-/// `gtkshow.c:118`), and passing one would call `gtk_window_export_handle`, whose
-/// unexport half has no X11 branch on 4.6 — logging
-/// `Couldn't unexport handle for GdkX11Toplevel surface` on **every link click**, on
-/// real X11, not just headless (fixed upstream in GTK 4.8.0 by a1d03e69a4, never
-/// backported to 4.6). The only thing a parent buys is `PARENT_WINDOW_ID`, which
-/// parents a *portal* chooser dialog — and no chooser appears when a default handler
-/// is set, which is the case a link click is.
-///
-/// `show_uri_full` (not the simpler `show_uri`) because `show_uri` swallows failure
-/// into its own "Could not show link" modal; we want it in the log, not in the user's
-/// face. It is NOT deprecated on our target — the deprecation is `v4_10`-gated and we
-/// do not enable that feature (GTK4Rs/AP-114's version trap).
+/// A failure goes to the log, not in the reader's face. How it is handed over is
+/// [`crate::launch::show`]'s.
 pub(crate) fn open_url(url: &str) {
     if !is_allowed_url(url) {
         log::warn!("refusing to open URL with disallowed scheme: {url}");
         return;
     }
     let url_owned = url.to_string();
-    gtk::show_uri_full(
-        None::<&gtk::Window>,
-        url,
-        0,
-        None::<&gtk::gio::Cancellable>,
-        move |res| {
-            if let Err(e) = res {
-                log::warn!("failed to open URL {url_owned}: {e}");
-            }
-        },
-    );
+    crate::launch::show(url, move |res| {
+        if let Err(e) = res {
+            log::warn!("failed to open URL {url_owned}: {e}");
+        }
+    });
 }
 
 /// Resolve an image `src` to the absolute path to load, **only if it is contained
@@ -603,7 +567,7 @@ pub(crate) enum ImageResolution {
     /// is true and the path canonicalized successfully.
     Local(PathBuf),
     /// A remote http/https URI. Only produced when `allow_unsafe_images` is true.
-    /// Fetched by `crate::imagefetch` and decoded with `gdk::Texture::from_bytes`
+    /// Fetched by `crate::fetch` and decoded with `gdk::Texture::from_bytes`
     /// — *not* through `gio::File::for_uri`, which needs a GVfs http backend that
     /// only the Linux desktop has (GTK4Rs/AP-292).
     Remote(String),
@@ -653,7 +617,7 @@ pub(crate) enum ImageResolution {
 /// When `allow_unsafe_images` is **true**, the containment gate is lifted for
 /// local paths (still canonicalized so symlinks resolve to their real target)
 /// and remote http/https URLs are returned as `Remote` for the renderer to fetch
-/// over HTTP (`crate::imagefetch`). All other URL schemes remain `Refused`
+/// over HTTP (`crate::fetch`). All other URL schemes remain `Refused`
 /// regardless of the flag (no ftp://, file://, smb://, etc.).
 pub(crate) fn resolve_image(
     src: &str,

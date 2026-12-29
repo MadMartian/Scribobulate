@@ -40,6 +40,8 @@ mod htmlordertests;
 mod interactions;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod itemsplittests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod lateimagetests;
 pub(crate) mod lineanchor;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod linebreaks;
@@ -56,6 +58,8 @@ mod render;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod scripttests;
 mod scroll;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod sectionordertests;
 pub(crate) mod splice;
 pub(crate) mod waypoints;
 #[cfg(all(test, feature = "gtk-integration-tests"))]

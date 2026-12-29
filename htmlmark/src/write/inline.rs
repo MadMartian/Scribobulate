@@ -2,6 +2,7 @@
 
 use super::escape;
 use crate::model::{ImageRef, ImageSource, Inline};
+use crate::work::charge;
 
 /// Where a line stands, which decides what a break becomes and what its ends may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +46,7 @@ pub(super) fn line_between(
         closed: None,
     };
     line.inlines(inlines, after);
+    charge(line.out.len());
     match place {
         Place::Paragraph => line
             .out
@@ -106,6 +108,7 @@ impl Line {
     /// `next` is the character that follows the last of `inlines`, where it is known.
     fn inlines(&mut self, inlines: &[Inline], next: Option<char>) {
         for (index, inline) in inlines.iter().enumerate() {
+            charge(1);
             let next = first_char(&inlines[index + 1..]).or(next);
             self.inline(inline, next);
         }
@@ -130,6 +133,7 @@ impl Line {
                 self.out.push('[');
                 self.inlines(inner, Some(']'));
                 let opens_line = self.out[..start].trim().is_empty();
+                charge(self.out.len() - start);
                 if opens_line && defines_a_reference(&self.out[start + 1..]) {
                     self.out.truncate(start);
                     (self.run, self.code) = (run, code);
@@ -188,6 +192,7 @@ impl Line {
     }
 
     fn escape_dollars_from(&mut self, start: usize) {
+        charge(self.out.len() - start);
         if self.escapes_dollars && self.out[start..].contains('$') {
             let escaped = self.out[start..].replace('$', "\\$");
             self.out.truncate(start);
@@ -232,6 +237,7 @@ impl Line {
     }
 
     fn code_alone(&mut self, text: &str) {
+        charge(text.len());
         let start = self.out.len();
         let fence = "`".repeat(escape::longest_run(text, '`') + 1);
         // One space each side is taken off again, so one is added where the content needs
@@ -425,23 +431,26 @@ fn allows_only_marks(outside: Option<char>, inside: Option<char>) -> bool {
 
 /// The first character `inlines` will write, where that is simply known.
 fn first_char(inlines: &[Inline]) -> Option<char> {
-    inlines.iter().find_map(|inline| match inline {
-        Inline::Text { text, .. } => text.chars().next(),
-        Inline::Code { .. } => Some('`'),
-        Inline::Link { .. } => Some('['),
-        Inline::Image(_) => Some('!'),
-        Inline::Break => Some(' '),
-        Inline::Anchor(_) => Some('<'),
-        Inline::Emphasis(inner)
-        | Inline::Strong(inner)
-        | Inline::Strikethrough(inner)
-        | Inline::Superscript(inner)
-        | Inline::Subscript(inner)
-        | Inline::Highlight(inner)
-        | Inline::Claim { inner, .. } => {
-            // A space is written before the marks.
-            let first = first_char(inner);
-            Some(first.filter(|c| *c == ' ').unwrap_or(WORST_CASE))
+    inlines.iter().find_map(|inline| {
+        charge(1);
+        match inline {
+            Inline::Text { text, .. } => text.chars().next(),
+            Inline::Code { .. } => Some('`'),
+            Inline::Link { .. } => Some('['),
+            Inline::Image(_) => Some('!'),
+            Inline::Break => Some(' '),
+            Inline::Anchor(_) => Some('<'),
+            Inline::Emphasis(inner)
+            | Inline::Strong(inner)
+            | Inline::Strikethrough(inner)
+            | Inline::Superscript(inner)
+            | Inline::Subscript(inner)
+            | Inline::Highlight(inner)
+            | Inline::Claim { inner, .. } => {
+                // A space is written before the marks.
+                let first = first_char(inner);
+                Some(first.filter(|c| *c == ' ').unwrap_or(WORST_CASE))
+            }
         }
     })
 }

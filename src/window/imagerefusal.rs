@@ -69,7 +69,10 @@ fn report_to(front: Option<&gtk::ApplicationWindow>) {
     let mut placed = Vec::new();
     for (target, origin) in crate::imagedecode::take_unreported_refusals() {
         let Some((window, subject)) = place(target, front) else {
-            log::info!("blocked image {origin} not reported: no window to report it in");
+            log::info!(
+                "blocked image {origin} not reported: no window to report it in",
+                origin = crate::quoted::logged(&origin)
+            );
             continue;
         };
         placed.push(PlacedRefusal {

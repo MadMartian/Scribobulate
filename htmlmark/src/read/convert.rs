@@ -6,6 +6,7 @@ use super::tree::{Element, Node, NodeId, Tree, ROOT};
 use super::{Dropped, Options, Page, Stopped};
 use crate::destination::{clipboard_destination, is_allowed_url, resolve};
 use crate::model::{Block, ImageRef, ImageSource, Inline, ListItem, TASK_DONE, TASK_OPEN};
+use crate::work::charge;
 use std::rc::Rc;
 
 /// What an element becomes.
@@ -212,6 +213,7 @@ impl Reader<'_> {
     fn flow(&mut self, ids: &[NodeId], format: &Format, sink: &mut Sink) -> Result<(), Stopped> {
         let tree = self.tree;
         for &id in ids {
+            charge(1);
             match tree.node(id) {
                 Node::Text(text) => sink.runs.text(format, text),
                 Node::Element(element) if Tree::is_skipped(element) => {
@@ -413,6 +415,7 @@ impl Reader<'_> {
         };
         let tree = self.tree;
         // A `<head>` is skipped for its content, so its own `<meta>`s are looked at here.
+        charge(element.children.len());
         let within = element.children.iter().filter_map(|&c| match tree.node(c) {
             Node::Element(e) => Some(e),
             Node::Text(_) => None,
@@ -476,6 +479,7 @@ impl Reader<'_> {
     /// letter or a numeral in another script counts as one.
     fn drawn_start(&self, ids: &[NodeId]) -> Option<u64> {
         let tree = self.tree;
+        charge(ids.len());
         let marker = ids.iter().find_map(|&id| match tree.node(id) {
             Node::Element(e) if e.style().drawn_list == Some(DrawnList::Marker) => Some(e),
             _ => None,
@@ -631,6 +635,7 @@ fn language(element: &Element) -> Option<String> {
 /// one `<div>` per line.
 fn preformatted(tree: &Tree, ids: &[NodeId], out: &mut String) {
     for &id in ids {
+        charge(1);
         match tree.node(id) {
             Node::Text(text) => out.extend(code_chars(text)),
             Node::Element(e) if Tree::is_skipped(e) => {}

@@ -4,11 +4,11 @@
 //! runs it. Bodies go through `#[gtktest::test]` so they register with both
 //! harnesses; the pipeline step invokes `--test gtk_suite memgate`.
 
+use crate::imagecache::{load_texture, LoadedImage};
 use crate::links::ImageResolution;
 use crate::memgate::footprint::{
     assert_bounded, current, SAMPLE_COUNT, UNCACHED_SAMPLE_COUNT, WARMUP,
 };
-use crate::renderer::start::{load_texture, LoadedImage};
 use gtk::gdk::prelude::TextureExt;
 use gtk::glib::object::ObjectExt;
 use gtk::prelude::{GtkWindowExt, NativeExt, WidgetExt};

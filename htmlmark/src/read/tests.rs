@@ -421,11 +421,13 @@ fn an_empty_row_costs_nothing_for_the_wide_one_above() {
     assert!(read(&table, &FRAGMENT).is_ok());
 }
 
-/// Runs in time proportional to the input, whatever its shape. Each of these was chosen
-/// to make one search per tag run to the end of something.
+/// Looks at no more than a fixed number of positions for each byte of the input, whatever
+/// its shape. Each of these was chosen to make one search per tag run to the end of
+/// something. The work is counted, so that no load on the machine changes the verdict.
 #[test]
-fn hostile_shapes_are_read_in_linear_time() {
-    const CEILING: std::time::Duration = std::time::Duration::from_secs(5);
+fn hostile_shapes_are_read_in_linear_work() {
+    // The costliest shape below comes to about half of it.
+    const PER_BYTE: usize = 32;
     let options = Options {
         limits: Limits {
             bytes: usize::MAX,
@@ -475,14 +477,14 @@ fn hostile_shapes_are_read_in_linear_time() {
         ),
     ];
     for (shape, is_expected) in shapes {
-        let start = std::time::Instant::now();
-        let page = read(&shape, &options);
+        let (page, _) = crate::work::within(PER_BYTE * shape.len(), || {
+            let page = read(&shape, &options);
+            if let Ok(page) = &page {
+                let _ = written(&page.blocks);
+            }
+            page
+        });
         assert!(is_expected(&page), "{:?}…", &shape[..12]);
-        if let Ok(page) = page {
-            let _ = written(&page.blocks);
-        }
-        let took = start.elapsed();
-        assert!(took < CEILING, "{:?}… took {took:?}", &shape[..12]);
     }
 }
 

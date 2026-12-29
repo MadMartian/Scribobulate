@@ -35,9 +35,9 @@ pub(crate) mod owned_mark;
 pub(crate) mod click_activation;
 pub(crate) use click_activation::ClickActivation;
 
-pub(crate) mod scrollpos;
+pub(crate) mod regex_match;
 
-pub(crate) mod search_replace;
+pub(crate) mod scrollpos;
 
 pub(crate) mod viewport;
 

@@ -244,6 +244,60 @@ pub(crate) fn reading_to_preview_char(
     }
 }
 
+/// Where the split pane's follower goes for an editor whose top ROW begins inside a source
+/// line: the character `pos` itself, not the nearest waypoint before it. A paragraph on one
+/// long line is one run of text with a waypoint at each end, so the nearest waypoint is the
+/// paragraph's start however far into it the reader is.
+///
+/// The characters since that waypoint are counted in the source and stepped in the buffer,
+/// never past the next waypoint. That is exact for plain text and code, and off by no more
+/// than a run of markup where the two differ (an entity, say).
+///
+/// Cost: a binary search and one count bounded by the run.
+pub(crate) fn inside_run_to_preview_char(
+    waypoint_map_inv: &[(usize, i32)],
+    shifts: &[(usize, usize)],
+    cleaned: &str,
+    pos: DocPosition,
+) -> i32 {
+    let byte = crate::annotate::original_to_cleaned(shifts, pos.original()).raw();
+    let i = waypoint_map_inv.partition_point(|&(sb, _)| sb <= byte);
+    let Some(&(from_byte, from_char)) = i.checked_sub(1).and_then(|j| waypoint_map_inv.get(j))
+    else {
+        return 0;
+    };
+    let room = waypoint_map_inv
+        .get(i)
+        .map_or(0, |&(_, next_char)| (next_char - from_char).max(0));
+    let typed = cleaned
+        .get(from_byte..byte)
+        .map_or(0, |run| run.chars().take(room as usize).count());
+    from_char + typed as i32
+}
+
+/// [`from_preview_char`] for a character inside a run of text, the inverse of
+/// [`inside_run_to_preview_char`]. At a waypoint the two functions agree.
+pub(crate) fn inside_run_from_preview_char(
+    waypoint_map: &[(i32, usize)],
+    shifts: &[(usize, usize)],
+    cleaned: &str,
+    buf_char: i32,
+) -> DocPosition {
+    let i = waypoint_map.partition_point(|&(bc, _)| bc <= buf_char);
+    let Some(&(from_char, from_byte)) = i.checked_sub(1).and_then(|j| waypoint_map.get(j)) else {
+        return DocPosition::start();
+    };
+    let next_byte = waypoint_map.get(i).map_or(from_byte, |&(_, byte)| byte);
+    let steps = (buf_char - from_char).max(0) as usize;
+    let byte = cleaned.get(from_byte..next_byte).map_or(from_byte, |run| {
+        from_byte + run.char_indices().nth(steps).map_or(run.len(), |(b, _)| b)
+    });
+    DocPosition::new(crate::annotate::cleaned_to_original(
+        shifts,
+        CleanedByteOffset::new(byte),
+    ))
+}
+
 /// Carry byte range `span` of `old` into `new`, an edit of it, by the edit's shape: the
 /// common prefix stands still, the common suffix moves by the length change, and an end
 /// inside the edited stretch clamps to that stretch's edge (the start to its start, the
@@ -292,6 +346,25 @@ pub(crate) fn carry_span(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TDD 7.5h: a character inside a run has its own counterpart, both ways, and a
+    /// step past the run's end stops at the next waypoint.
+    #[test]
+    fn a_character_inside_a_run_maps_to_the_same_character() {
+        let md = "one two thr\u{e9}e four\n\nfive\n";
+        let tail = md.find("five").expect("the second paragraph");
+        // The second paragraph sits one newline further on in the buffer.
+        let map: Vec<(i32, usize)> = vec![(0, 0), (18, md.find('\n').unwrap()), (19, tail)];
+        let inv = invert(&map);
+        let shifts = [(0, 0)];
+        for buf_char in 0..18 {
+            let pos = inside_run_from_preview_char(&map, &shifts, md, buf_char);
+            assert_eq!(byte_to_char(md, pos.original().raw()), buf_char);
+            assert_eq!(inside_run_to_preview_char(&inv, &shifts, md, pos), buf_char);
+        }
+        let past = DocPosition::new(OriginalByteOffset::new(tail - 1));
+        assert_eq!(inside_run_to_preview_char(&inv, &shifts, md, past), 19);
+    }
 
     /// Focus Here's carry (TDD 9.41): before the edit stands still, after it moves by
     /// the length change, inside it clamps outward; multibyte text stays on boundaries.

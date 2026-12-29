@@ -72,6 +72,7 @@ pub(super) fn on_open(app: &Application, files: &[gtk::gio::File], hint: &str) {
             if let Some((win, tab)) = find_open_tab_for_path(app, &p) {
                 focus_tab(&win, &tab);
                 raise_if_forwarded(&win, hint, cold_start);
+                note_asked_for(&win, hint);
                 focused_any = true;
                 continue;
             }
@@ -191,6 +192,14 @@ fn raise_if_forwarded(window: &ApplicationWindow, hint: &str, cold_start: bool) 
     }
 }
 
+/// Say where a launch's file was answered, for a restore that is still under way. File ▸ Open
+/// is no launch.
+fn note_asked_for(window: &ApplicationWindow, hint: &str) {
+    if hint != INTERACTIVE_HINT {
+        super::startfront::asked_for(window);
+    }
+}
+
 /// Did a second launch hand this batch over? Not File ▸ Open, made from a window already
 /// in front, nor the launch that started this process, whose own first window the platform
 /// puts there.
@@ -290,6 +299,7 @@ async fn build_opened_batch(app: &Application, docs: Vec<LoadedDoc>, batch: Batc
         {
             focus_tab(&win, &tab);
             raise_if_forwarded(&win, hint, cold_start);
+            note_asked_for(&win, hint);
             continue;
         }
 
@@ -383,13 +393,12 @@ async fn build_opened_batch(app: &Application, docs: Vec<LoadedDoc>, batch: Batc
     }
     if let Some(window) = &target_window {
         raise_if_forwarded(window, hint, cold_start);
+        note_asked_for(window, hint);
     }
     if owes_windows {
         crate::window::restore_session(app).await;
         // The file that was asked for stays in front of them.
-        if let Some(window) = &target_window {
-            window.present();
-        }
+        super::startfront::settle(app);
     }
 
     // Crash recovery before the pump, exactly as the bare-launch path does — a launch

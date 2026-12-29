@@ -71,6 +71,20 @@ impl UndoGroup {
     }
 }
 
+/// Start the open user action of `buf` afresh, for a handler of `begin-user-action` whose
+/// edit GTK is about to make. Nothing may have been changed in it yet.
+///
+/// GTK opened the action, so no [`UndoGroup`] could go before it, and straight after a Redo
+/// it opened the redone step again rather than a new one. Closing it there gives that step
+/// its barrier. `begin-user-action` is emitted once more by this, inside the caller.
+pub(crate) fn part_from_last_step(buf: &gtk::TextBuffer) {
+    #[expect(clippy::disallowed_methods)]
+    {
+        buf.end_user_action();
+        buf.begin_user_action();
+    }
+}
+
 impl Drop for UndoGroup {
     fn drop(&mut self) {
         #[expect(clippy::disallowed_methods)]

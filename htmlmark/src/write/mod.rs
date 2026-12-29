@@ -22,6 +22,7 @@ mod inline;
 
 use crate::model::{Block, Inline, ListItem};
 use crate::table::Align;
+use crate::work::charge;
 pub use escape::parens_balanced;
 pub use inline::{Code, Place};
 
@@ -130,12 +131,15 @@ fn write_block(block: &Block, marker: Option<Marker>, limit: usize) -> Result<St
         // text it makes a heading. Nor `***`, which a list marker before it lengthens into a
         // rule of its own.
         Block::Rule => "___".to_owned(),
+        // Copied text carries no review, so there is none to write.
+        Block::Comment { .. } => String::new(),
     })
 }
 
 /// `text` with `first` before its first line and `rest` before each other one. A blank
 /// line takes the prefix without its trailing space.
 fn prefixed(text: &str, first: &str, rest: &str) -> String {
+    charge(text.len());
     let mut out = String::with_capacity(text.len() + first.len());
     for (index, line) in text.split('\n').enumerate() {
         if index > 0 {

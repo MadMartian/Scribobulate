@@ -306,6 +306,45 @@ impl ScribTableWidget {
         obj
     }
 
+    /// `(top, height)` of row `row` (the header is row 0) in the table's own coordinates.
+    /// `None` before the table has been laid out, and for a row without cells.
+    ///
+    /// A binary search, because the scroll sync asks on every tick: [`Self::new`] pushes
+    /// the cells row by row, so their rows never go down, nor do the tops of their rects.
+    pub(crate) fn row_band(&self, row: usize) -> Option<(i32, i32)> {
+        use gtk::subclass::prelude::*;
+        let imp = self.imp();
+        let cells = imp.cells.borrow();
+        let layout = imp.layout.borrow();
+        let first = cells.partition_point(|cell| {
+            htmlmark::work::charge(1);
+            cell.row < row
+        });
+        cells.get(first).filter(|cell| cell.row == row)?;
+        let rect = layout.rects.get(first).filter(|r| r.height() > 0)?;
+        Some((rect.y(), rect.height()))
+    }
+
+    /// The row at `y` in the table's own coordinates: the last one starting at or above
+    /// it, and the header before the table has been laid out.
+    pub(crate) fn row_at(&self, y: i32) -> usize {
+        use gtk::subclass::prelude::*;
+        let imp = self.imp();
+        let layout = imp.layout.borrow();
+        let after = layout.rects.partition_point(|rect| {
+            htmlmark::work::charge(1);
+            rect.y() <= y
+        });
+        let cells = imp.cells.borrow();
+        after.checked_sub(1).map_or(0, |last| cells[last].row)
+    }
+
+    /// The last row, the header when there is no other.
+    pub(crate) fn last_row(&self) -> usize {
+        use gtk::subclass::prelude::*;
+        self.imp().nrows.get().saturating_sub(1)
+    }
+
     /// Tell the table whether the preview's selection spans it — `Some` carrying the
     /// body's selection ink ([`body_selection_ink`], read once per selection change by
     /// the caller rather than once per cell) — so its cells ink their text as
@@ -816,5 +855,40 @@ mod gtk_integration_tests {
             "the inset must narrow the fit target: same bound of 400, inset 50 gave \
              w1 {w1} against w0 {w0} with no inset"
         );
+    }
+
+    /// The scroll sync asks for a row on every tick, so a lookup must not walk the table.
+    #[gtktest::test]
+    fn a_row_is_found_without_walking_the_table() {
+        const ROWS: usize = 2000;
+        let cell = || gtk::Label::new(Some("x")).upcast::<gtk::Widget>();
+        // Ragged: a short row, and one with no cell at all.
+        let rows = (0..ROWS)
+            .map(|r| match r {
+                7 => vec![cell()],
+                9 => Vec::new(),
+                _ => vec![cell(), cell()],
+            })
+            .collect();
+        let table = ScribTableWidget::new(rows);
+        assert_eq!(table.row_band(1), None, "not laid out");
+        assert_eq!(table.row_at(i32::MAX), 0, "not laid out");
+        assert_eq!(table.last_row(), ROWS - 1);
+
+        table.set_bound_width(400);
+        // Two searches of 4 000 cells, halving: well under 40 looks.
+        for row in [0, 7, 8, 10, ROWS / 2, ROWS - 1] {
+            let (band, _) = htmlmark::work::within(40, || table.row_band(row));
+            let (top, height) = band.expect("a laid-out row");
+            for y in [top, top + height - 1] {
+                let (at, _) = htmlmark::work::within(40, || table.row_at(y));
+                assert_eq!(at, row, "y {y}");
+            }
+        }
+        assert_eq!(table.row_band(9), None, "no cell, no band");
+        assert_eq!(table.row_at(-1), 0);
+        assert_eq!(table.row_at(i32::MAX), ROWS - 1);
+        let empty = ScribTableWidget::new(Vec::new());
+        assert_eq!((empty.row_at(5), empty.last_row()), (0, 0));
     }
 }

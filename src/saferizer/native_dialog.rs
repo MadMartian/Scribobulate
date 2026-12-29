@@ -50,8 +50,43 @@ impl NativeDialogHolder {
         if testkit::withhold(dialog.upcast_ref()) {
             return;
         }
-        dialog.show();
+        #[cfg(all(test, feature = "gtk-integration-tests"))]
+        let is_shown = !testkit::fails();
+        #[cfg(not(all(test, feature = "gtk-integration-tests")))]
+        let is_shown = true;
+        if is_shown {
+            dialog.show();
+        }
+        #[cfg(target_os = "macos")]
+        cancel_if_missing(dialog.upcast_ref());
     }
+}
+
+/// A panel macOS could not show gives no answer, and whoever asked would wait for it for
+/// good: a quit begun by a question would never end, and refuse every later one. It counts
+/// as cancelled, and the reader is told. Call it once `dialog` has been shown, which returns
+/// with the panel up or not at all (`platform::mac::filepanel`).
+#[cfg(target_os = "macos")]
+fn cancel_if_missing(dialog: &gtk::NativeDialog) {
+    use gtk::glib::translate::IntoGlib;
+    // GTK shows a chooser of its own for what it cannot express in a panel.
+    let is_gtk_chooser_up = gtk::Window::list_toplevels()
+        .iter()
+        .any(|w| w.is::<gtk::FileChooserDialog>() && w.is_visible());
+    if is_gtk_chooser_up || !crate::platform::mac::filepanel::is_missing() {
+        return;
+    }
+    log::error!("native dialog did not appear; taken as cancelled");
+    // Answered from the main loop, as every dialog is, and not from inside the request.
+    let dialog = dialog.clone();
+    gtk::glib::idle_add_local_once(move || {
+        let parent = dialog.transient_for();
+        let cancelled = gtk::ResponseType::Cancel.into_glib();
+        dialog.emit_by_name::<()>("response", &[&cancelled]);
+        if let Some(window) = parent.and_downcast::<gtk::ApplicationWindow>() {
+            crate::window::say_no_file_dialog(&window);
+        }
+    });
 }
 
 /// The path of the file the user chose in `chooser`.
@@ -72,6 +107,7 @@ pub(crate) mod testkit {
 
     thread_local! {
         static WITHHELD: RefCell<Option<Vec<gtk::NativeDialog>>> = const { RefCell::new(None) };
+        static FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static CHOSEN: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     }
 
@@ -87,6 +123,29 @@ pub(crate) mod testkit {
                 .map(|dialogs| dialogs.push(dialog.clone()))
                 .is_some()
         })
+    }
+
+    pub(super) fn fails() -> bool {
+        FAILS.get()
+    }
+
+    /// Native dialogs do not appear while this is alive, and nothing says so.
+    #[cfg(target_os = "macos")]
+    pub(crate) struct Failing(());
+
+    #[cfg(target_os = "macos")]
+    impl Failing {
+        pub(crate) fn new() -> Self {
+            FAILS.set(true);
+            Self(())
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    impl Drop for Failing {
+        fn drop(&mut self) {
+            FAILS.set(false);
+        }
     }
 
     /// Native dialogs are kept unshown while this is alive.

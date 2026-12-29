@@ -24,6 +24,10 @@ mod openselection;
 mod setup;
 mod shortcuts;
 pub(crate) mod spellmenu;
+mod startfront;
+mod update;
+mod updatefailed;
+mod updating;
 #[cfg(test)]
 pub(crate) use commands::command_names;
 
@@ -53,6 +57,12 @@ pub(crate) use setup::{re_render_all_windows, reload_theme_css};
 pub(crate) use shortcuts::make_shortcuts_window;
 
 pub(crate) use application::ScribobulateApplication;
+pub(crate) use updatefailed::{remember as remember_failed_update, update_failed_argv};
+#[cfg(target_os = "macos")]
+pub(crate) use updatefailed::{
+    report as report_failed_update, still_to_tell as failed_update_to_tell,
+};
+pub(crate) use updating::proceed_if_left;
 
 /// The `--new-instance` / `-n` decision, and the argv it leaves behind.
 ///
@@ -128,8 +138,8 @@ pub(crate) fn end_of_options_argv(args: Vec<String>) -> Vec<String> {
 }
 
 /// The argv GLib parses: `instance::instance_argv`'s strip, then
-/// [`new_instance_argv`]'s, then [`end_of_options_argv`], then the file patterns no
-/// shell expanded (`argglob`). The one owner of that
+/// [`new_instance_argv`]'s and [`update_failed_argv`]'s, then [`end_of_options_argv`], then
+/// the file patterns no shell expanded (`argglob`). The one owner of that
 /// shaping. `run()` applies it before `run_with_args`, and
 /// `ScribobulateApplication`'s `local_command_line` applies it again to what GLib
 /// actually parses, which on Windows is the real command line rather than what
@@ -145,6 +155,7 @@ pub(crate) fn shape_argv(args: Vec<String>) -> Vec<String> {
         Err(_) => args,
     };
     let (_, args) = new_instance_argv(args);
+    let (_, args) = update_failed_argv(args);
     argglob::expand_operands(end_of_options_argv(args)).0
 }
 
@@ -156,6 +167,7 @@ pub(crate) fn unmatched_file_patterns(args: &[String]) -> Vec<String> {
         Err(_) => args.to_vec(),
     };
     let (_, args) = new_instance_argv(args);
+    let (_, args) = update_failed_argv(args);
     argglob::expand_operands(end_of_options_argv(args)).1
 }
 
@@ -204,7 +216,7 @@ pub(crate) fn is_version_request(args: &[String]) -> bool {
 /// Pure so the format is asserted without running the binary, and taken from Cargo rather
 /// than restated, so it cannot drift from the package it describes.
 pub(crate) fn version_line() -> String {
-    format!("scribobulate {}", env!("CARGO_PKG_VERSION"))
+    format!("scribobulate {}", crate::update::VERSION_SHOWN)
 }
 
 /// Is this a `--help` / `-h` / `-?` invocation? GLib's other `--help-*` switches are not:
@@ -341,7 +353,8 @@ mod option_argument_tests {
     fn the_version_line_names_the_package_version() {
         let line = version_line();
         assert!(line.starts_with("scribobulate "), "{line}");
-        assert!(line.ends_with(env!("CARGO_PKG_VERSION")), "{line}");
+        assert!(line.contains(env!("CARGO_PKG_VERSION")), "{line}");
+        assert_eq!(line.contains("rehearsal"), cfg!(rehearsal_build));
     }
 
     /// Every option this binary answers itself must be option-shaped, or it would be routed
@@ -350,7 +363,14 @@ mod option_argument_tests {
     /// second copy of somebody else's table.
     #[test]
     fn every_own_option_is_option_shaped() {
-        for opt in ["--new-instance", "-n", "--probe-startup", "--version", "-V"] {
+        for opt in [
+            "--new-instance",
+            "-n",
+            "--probe-startup",
+            "--update-failed=failed",
+            "--version",
+            "-V",
+        ] {
             assert!(
                 carries_option_argument(&argv(&[opt])),
                 "{opt} would never reach the parser"
@@ -371,6 +391,9 @@ mod option_argument_tests {
 /// not a gate.
 pub(crate) const STARTUP_PROBE_MARKER: &str = "scribobulate: startup-probe ok";
 
+/// The switch that asks for [`STARTUP_PROBE_MARKER`].
+pub(crate) const STARTUP_PROBE_SWITCH: &str = "--probe-startup";
+
 /// Is this a `--probe-startup` invocation?
 ///
 /// WHAT REACHING THIS PROVES, which is the whole reason the flag exists: dyld binds every
@@ -388,7 +411,7 @@ pub(crate) const STARTUP_PROBE_MARKER: &str = "scribobulate: startup-probe ok";
 /// Pure, and unit-tested here rather than at the call site, for the reason
 /// `new_instance_argv` above is: the coverage gate cannot reach `lib.rs`.
 pub(crate) fn is_startup_probe(args: &[String]) -> bool {
-    args.iter().any(|a| a == "--probe-startup")
+    args.iter().any(|a| a == STARTUP_PROBE_SWITCH)
 }
 
 #[cfg(test)]

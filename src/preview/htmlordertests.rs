@@ -12,7 +12,7 @@ use gtk::prelude::*;
 
 /// `md` rendered with every block in `toggled` (document order) in the state the
 /// document did NOT ask for.
-fn render(md: &str, toggled: &[usize]) -> RenderProducts {
+pub(super) fn render(md: &str, toggled: &[usize]) -> RenderProducts {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures");
@@ -36,7 +36,7 @@ fn render(md: &str, toggled: &[usize]) -> RenderProducts {
 /// every capital letter of the text but a closed block's preview, which quotes the body it
 /// hides. The fixtures write a block's label and any text the order is asked about in
 /// capitals and everything else in small letters.
-fn shown(products: &RenderProducts) -> String {
+pub(super) fn shown(products: &RenderProducts) -> String {
     let buf = &products.buf;
     let is_toggle = |offset: i32| {
         products.disclosure_toggles.iter().any(|t| {
@@ -212,14 +212,13 @@ fn an_image_inside_a_closed_block_stays_hidden_whichever_event_holds_it() {
 }
 
 /// A hidden image is not asked for: the fold is the reader's, and a request from behind it
-/// would report back. Read off the cache, where a request leaves a verdict for its URI.
+/// would report back. Read off what the render asked for.
 #[gtktest::test]
 fn an_image_in_a_closed_blocks_own_opening_event_is_never_requested() {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or_default();
-    // Port 1 on loopback refuses at once, so a build that does ask fails quickly.
     let uri = |name: &str| format!("https://127.0.0.1:1/{stamp}-{name}.png");
     let (hidden, below) = (uri("hidden"), uri("below"));
     let md = format!(
@@ -227,15 +226,7 @@ fn an_image_in_a_closed_blocks_own_opening_event_is_never_requested() {
          <img src=\"{below}\">\n"
     );
     super::build::build_render_products(&md, None, 1.0, true);
-    let requested = |uri: &str| {
-        let asked = std::rc::Rc::new(std::cell::Cell::new(false));
-        let probe = std::rc::Rc::clone(&asked);
-        let _ = crate::imagecache::get_or_fetch_at(uri, std::time::Instant::now(), move || {
-            probe.set(true);
-            None
-        });
-        !asked.get()
-    };
+    let requested = crate::imagecache::is_awaited;
     assert!(!requested(&hidden), "the hidden image was requested");
     assert!(requested(&below), "control: the image on the page was not");
 }

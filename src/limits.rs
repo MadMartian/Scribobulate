@@ -101,14 +101,13 @@ pub(crate) const MAX_NEST_DEPTH: usize = 64;
 /// themselves.
 pub(crate) const MAX_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Maximum number of bytes [`crate::imagefetch`] will read from a remote image
+/// Maximum number of bytes [`crate::fetch`] will read from a remote image
 /// response before abandoning it.
 ///
 /// **Why a cap exists at all.** A remote image is fetched only on the opt-in
 /// "Show Unsafe Images" path, but the URL still comes out of an untrusted
-/// document, and the fetch runs on the GTK main thread (GTK4Rs/AP-44, its 34a half). Without a
-/// cap, a `Content-Length`-less response that never ends is an unbounded
-/// allocation *and* an unbounded freeze — the network's version of the character
+/// document. Without a cap, a `Content-Length`-less response that never ends is an unbounded
+/// allocation — the network's version of the character
 /// device [`MAX_DOCUMENT_BYTES`] cannot see. The limit is enforced against the
 /// bytes actually read, never against the advertised `Content-Length`, because
 /// that header is written by the same party as the body.
@@ -165,6 +164,16 @@ pub(crate) const MAX_CLIPBOARD_MARKDOWN_BYTES: usize = 2 * MAX_CLIPBOARD_HTML_BY
 /// unoptimised build (`htmlclip`'s tests). Twice [`MAX_NEST_DEPTH`] because most of a web
 /// page's nesting is `<div>`s that leave nothing in the document.
 pub(crate) const MAX_CLIPBOARD_HTML_DEPTH: usize = 128;
+
+/// The largest update manifest this application downloads, in bytes. One naming four
+/// installers is under 1 KiB, and its signature is checked only once all of it is here, so
+/// this is what an answer from anybody else can cost.
+pub(crate) const MAX_UPDATE_MANIFEST_BYTES: usize = 64 * 1024;
+
+/// The largest installer this application downloads to update itself, in bytes. The largest
+/// so far is 41 MB. The signed manifest gives each one's exact size, and no more than that
+/// is read; this is the most a manifest may ask for.
+pub(crate) const MAX_INSTALLER_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The largest document File ▸ Import ▸ From URL downloads, in bytes. Below
 /// [`MAX_DOCUMENT_BYTES`], because a server chooses how much it sends and no page of text

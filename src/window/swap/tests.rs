@@ -693,3 +693,307 @@ fn a_snapshot_under_a_new_name_supersedes_the_one_under_the_old_name() {
         discard_tab_swap(&tab);
     });
 }
+
+/// What each snapshot on disk holds, sorted.
+fn snapshot_texts(dir: &std::path::Path) -> Vec<String> {
+    let mut texts: Vec<String> = swap_files(dir)
+        .iter()
+        .map(|f| {
+            crate::swapfile::decode(&std::fs::read(f).unwrap())
+                .unwrap()
+                .1
+        })
+        .collect();
+    texts.sort();
+    texts
+}
+
+/// The system ends the session right after typing: every unsaved document of every window
+/// is on disk when the signal returns, a document that is not changed or was discarded
+/// leaves none, the session names them, and no file of the user's is written (TDD 22.21, 22.2).
+///
+/// No main loop turn may run between the edits and the assertions: the process is ended as
+/// soon as the handler returns. Mutation: `flush_window_swaps` in its place writes nothing.
+#[gtktest::test]
+fn the_end_of_the_session_puts_every_unsaved_document_on_disk_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapend");
+        super::super::wire_system_close(&app);
+        let doc = dir.path().join("mine.md");
+        std::fs::write(&doc, "as saved").unwrap();
+
+        let win = new_window(&app, "IT", "as saved", Some(&doc));
+        let (first, second) = closing_two(&win);
+        let other = new_window(&app, "Untitled", "", None);
+        let untitled = winstate::state(&other).expect("the window has a tab");
+        let given_up = new_window(&app, "Untitled", "", None);
+        let discarded = winstate::state(&given_up).expect("the window has a tab");
+        let clean = new_window(&app, "Untitled", "", None);
+        for tab in [&first, &second, &untitled, &discarded] {
+            cancel_pending(tab);
+            tab.swap.deadline.set(None);
+        }
+        first.editor_buf.set_text("first, just typed");
+        second.editor_buf.set_text("second, just typed");
+        untitled.editor_buf.set_text("untitled, just typed");
+        discarded.editor_buf.set_text("thrown away");
+        discarded.discard_text();
+
+        app.emit_by_name::<()>("query-end", &[]);
+
+        let expected = [
+            "first, just typed",
+            "second, just typed",
+            "untitled, just typed",
+        ];
+        assert_eq!(snapshot_texts(dir.path()), expected);
+        assert_eq!(
+            std::fs::read(&doc).unwrap(),
+            b"as saved",
+            "the user's own file"
+        );
+        assert!(first.is_dirty() && second.is_dirty() && untitled.is_dirty());
+        let named: Vec<String> = crate::session::load()
+            .windows
+            .iter()
+            .flat_map(|w| w.tabs.iter().filter_map(|t| t.doc_id.clone()))
+            .collect();
+        for tab in [&first, &second, &untitled] {
+            assert!(named.contains(&tab.doc_id().as_str().to_string()));
+        }
+        drop(clean);
+    });
+}
+
+/// One copy that cannot be written costs only itself (TDD 22.21), and once no window is
+/// left, as after an ordinary quit, nothing is written at all.
+/// Mutation: returning at the first failure loses the longer document.
+#[gtktest::test]
+fn one_copy_that_fails_at_the_end_of_the_session_does_not_cost_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapone");
+        super::super::wire_system_close(&app);
+        let blocked = new_window(&app, "Untitled", "", None);
+        let other = new_window(&app, "Untitled", "", None);
+        let short = winstate::state(&blocked).expect("the window has a tab");
+        let long = winstate::state(&other).expect("the window has a tab");
+        short.editor_buf.set_text("short");
+        long.editor_buf.set_text("the longer one, written second");
+        // A folder where the copy belongs: the rename over it is refused on every platform.
+        let in_the_way = swapfile::swap_path(None, &short.doc_id()).unwrap();
+        std::fs::create_dir_all(in_the_way.join("not empty")).unwrap();
+
+        app.emit_by_name::<()>("query-end", &[]);
+
+        assert!(
+            short.swap_fail_status.get().is_some(),
+            "the failure is reported"
+        );
+        std::fs::remove_dir_all(&in_the_way).unwrap();
+        assert_eq!(
+            snapshot_texts(dir.path()),
+            ["the longer one, written second"]
+        );
+
+        discard_tab_swap(&short);
+        discard_tab_swap(&long);
+        crate::window::testkit::teardown([blocked, other], (short, long));
+        let session = dir.path().join("scribobulate").join("session.toml");
+        std::fs::remove_file(&session).expect("the session was saved");
+        app.emit_by_name::<()>("shutdown", &[]);
+        assert!(!session.exists() && swap_files(dir.path()).is_empty());
+    });
+}
+
+/// A write already out when the session ends holds older text. It neither keeps the newer
+/// text from being written nor replaces it later, if the sign-out is called off (TDD 22.21).
+/// Mutation: without the new generation in `commit_now`, the older text comes back.
+#[gtktest::test]
+fn a_write_still_out_does_not_replace_what_the_end_of_the_session_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swaplate");
+        super::super::wire_system_close(&app);
+        let win = new_window(&app, "Untitled", "", None);
+        let tab = winstate::state(&win).expect("the window has a tab");
+        // The first snapshot settles the document's id, so that the next is a write only.
+        tab.editor_buf.set_text("earliest");
+        flush_now(&tab);
+        assert!(
+            pump_until(|| !tab.swap.in_flight.get()),
+            "first write lands"
+        );
+        tab.editor_buf.set_text("older");
+        flush_now(&tab);
+        assert!(tab.swap.in_flight.get(), "precondition: a write is out");
+        // Added, as typing does: replacing the text empties the buffer first, which alone
+        // withdraws the write that is out.
+        tab.editor_buf
+            .insert(&mut tab.editor_buf.end_iter(), " and newer");
+
+        app.emit_by_name::<()>("query-end", &[]);
+
+        assert_eq!(snapshot_texts(dir.path()), ["older and newer"]);
+        assert!(
+            pump_until(|| !tab.swap.in_flight.get()),
+            "the older write ends"
+        );
+        assert_eq!(snapshot_texts(dir.path()), ["older and newer"]);
+    });
+}
+
+/// An untitled tab with "earliest" on disk and "earliest older" handed to a worker.
+fn with_a_write_out(app: &gtk::Application) -> (ApplicationWindow, Rc<TabState>) {
+    let win = new_window(app, "Untitled", "", None);
+    let tab = winstate::state(&win).expect("the window has a tab");
+    // The first snapshot settles the document's id, so that the next is a write only.
+    tab.editor_buf.set_text("earliest");
+    flush_now(&tab);
+    assert!(
+        pump_until(|| !tab.swap.in_flight.get()),
+        "first write lands"
+    );
+    tab.editor_buf
+        .insert(&mut tab.editor_buf.end_iter(), " older");
+    flush_now(&tab);
+    assert!(tab.swap.in_flight.get(), "precondition: a write is out");
+    (win, tab)
+}
+
+/// Where only the blocking write puts its temp; a folder there makes that write fail.
+fn blocking_temp(tab: &TabState) -> std::ffi::OsString {
+    let mut temp = swapfile::swap_path(None, &tab.doc_id())
+        .unwrap()
+        .into_os_string();
+    temp.push(".last");
+    temp.push(swapfile::TEMP_SUFFIX);
+    temp
+}
+
+/// A copy handed to a worker is not on disk yet, though nothing was typed since and an
+/// earlier copy is there (TDD 22.21).
+/// Mutation: without `!in_flight` in `commit_now`, "earliest" is what stays on disk.
+#[gtktest::test]
+fn a_copy_still_with_a_worker_is_written_at_the_end_of_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapout");
+        super::super::wire_system_close(&app);
+        let (_win, _tab) = with_a_write_out(&app);
+
+        app.emit_by_name::<()>("query-end", &[]);
+
+        assert_eq!(snapshot_texts(dir.path()), ["earliest older"]);
+    });
+}
+
+/// The last write fails while an older one is out, and the older one then lands. The newer
+/// text is still owed, and the next chance writes it (TDD 22.21).
+/// Mutation: without `coalesced` in `commit_now`'s failure arm, "newest" is never written.
+#[gtktest::test]
+fn an_older_write_that_lands_late_does_not_hide_a_failed_last_one() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swaphide");
+        super::super::wire_system_close(&app);
+        let (_win, tab) = with_a_write_out(&app);
+        tab.editor_buf
+            .insert(&mut tab.editor_buf.end_iter(), " newest");
+        let in_the_way = blocking_temp(&tab);
+        std::fs::create_dir(&in_the_way).unwrap();
+
+        app.emit_by_name::<()>("query-end", &[]);
+        assert!(tab.swap_fail_status.get().is_some(), "the last write fails");
+        std::fs::remove_dir(&in_the_way).unwrap();
+        assert!(pump_until(|| !tab.swap.in_flight.get()), "the older lands");
+        assert_eq!(snapshot_texts(dir.path()), ["earliest older"]);
+
+        app.emit_by_name::<()>("query-end", &[]);
+        assert_eq!(snapshot_texts(dir.path()), ["earliest older newest"]);
+    });
+}
+
+/// Windows closing the application for an installer sends no `query-end`: `shutdown` alone,
+/// with the windows still open, writes the copies (TDD 22.21).
+/// Mutation: without `connect_shutdown` nothing is on disk.
+#[gtktest::test]
+fn a_shutdown_without_an_announcement_writes_the_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapshut");
+        super::super::wire_system_close(&app);
+        crate::window::testkit::keep_gtk_from_shutting_down(&app);
+        let win = new_window(&app, "Untitled", "", None);
+        let tab = winstate::state(&win).expect("the window has a tab");
+        tab.editor_buf.set_text("just typed");
+
+        app.emit_by_name::<()>("shutdown", &[]);
+
+        assert_eq!(snapshot_texts(dir.path()), ["just typed"]);
+    });
+}
+
+/// A copy that failed is owed until it is written, although an earlier one is on disk and
+/// nothing is armed (TDD 22.21).
+/// Mutation: without `swap_fail_status` in `commit_now`, "earliest" is what stays on disk.
+#[gtktest::test]
+fn a_failed_last_write_is_tried_again_at_the_next_signal() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapretry");
+        super::super::wire_system_close(&app);
+        let win = new_window(&app, "Untitled", "", None);
+        let tab = winstate::state(&win).expect("the window has a tab");
+        tab.editor_buf.set_text("earliest");
+        app.emit_by_name::<()>("query-end", &[]);
+        tab.editor_buf
+            .insert(&mut tab.editor_buf.end_iter(), " newest");
+        let in_the_way = blocking_temp(&tab);
+        std::fs::create_dir(&in_the_way).unwrap();
+        app.emit_by_name::<()>("query-end", &[]);
+        std::fs::remove_dir(&in_the_way).unwrap();
+        assert_eq!(snapshot_texts(dir.path()), ["earliest"], "precondition");
+
+        app.emit_by_name::<()>("query-end", &[]);
+
+        assert_eq!(snapshot_texts(dir.path()), ["earliest newest"]);
+    });
+}
+
+/// While the last session is still being restored, the end of this one writes the copies
+/// but not the session, which would keep only the windows restored so far (TDD 22.21).
+/// Mutation: without the `is_restoring_session` check the file is replaced.
+#[gtktest::test]
+fn a_half_restored_session_is_not_saved_over_the_whole_one() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swaphalf");
+        super::super::wire_system_close(&app);
+        let win = new_window(&app, "Untitled", "", None);
+        let tab = winstate::state(&win).expect("the window has a tab");
+        app.emit_by_name::<()>("query-end", &[]);
+        let session = dir.path().join("scribobulate").join("session.toml");
+        let whole = std::fs::read(&session).expect("the session was saved");
+        let _later = new_window(&app, "Untitled", "", None);
+        tab.editor_buf.set_text("just typed");
+
+        let restoring = crate::window::restore::Restoring::new();
+        app.emit_by_name::<()>("query-end", &[]);
+        assert_eq!(snapshot_texts(dir.path()), ["just typed"]);
+        assert!(std::fs::read(&session).unwrap() == whole, "left alone");
+
+        drop(restoring);
+        app.emit_by_name::<()>("query-end", &[]);
+        assert!(std::fs::read(&session).unwrap() != whole, "saved again");
+    });
+}

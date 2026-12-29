@@ -140,7 +140,7 @@ pub fn test(attr: TokenStream, item: TokenStream) -> TokenStream {
     let generated = format!(
         "{harness_attr_text}\
          #[gtk::test]\n\
-         fn {name}() {{ crate::gtk_log_harness::install_once(); crate::focusrelease::install(); let _motion = crate::testmotion::SuiteMotion::off(); {body}() }}\n\
+         fn {name}() {{ crate::gtk_log_harness::install_once(); crate::focusrelease::install(); let _fonts = crate::testfonts::scope(); let _motion = crate::testmotion::SuiteMotion::off(); {body}() }}\n\
          inventory::submit! {{\n\
          \x20   crate::suite_registry::Case {{\n\
          \x20       name: concat!(module_path!(), \"::\", \"{name}\"),\n\

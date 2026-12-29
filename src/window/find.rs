@@ -34,6 +34,8 @@ mod history;
 /// Where the find cursor's preview hit sits, held against the render's waypoint map so a
 /// fold splice or a re-render cannot move it. Pure.
 mod hitanchor;
+/// Searching and replacing where the lines end in `\r\n`.
+mod lineends;
 /// What a match looks like on the drawn page, in every theme (TDD 18.5, 18.6).
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod looktests;
@@ -62,6 +64,7 @@ mod replacetests;
 /// it. Pure; the marks and the buffer reads are here in the parent.
 mod scope;
 pub(crate) use editorhit::EditorHit;
+pub(crate) use lineends::Searched;
 /// Opening the bar must not cost the document its selection (TDD 11.24).
 pub(super) mod keepselection;
 /// The selection is the reader's: no find control moves it (TDD 11.24).
@@ -1020,20 +1023,38 @@ fn editor_scope_bounds(st: &Rc<TabState>) -> Option<(i32, i32)> {
 }
 
 /// Every editor match inside the active scope, ascending, or `None` when there is no
-/// scope in force.
+/// scope in force and the engine's own answers serve.
 ///
-/// **`GtkSourceSearchContext` has no bounded region**, and that is the whole reason
-/// this exists: `occurrences_count()` counts the whole buffer and `replace_all()`
-/// replaces in it, so "in selection" cannot be expressed as a property and has to be a
-/// bound this application enforces on stepping, counting and replacing alike. Enumerating
-/// is cheap here in a way it would not be for the whole document, because a selection is
-/// what a reader can drag over.
+/// **`GtkSourceSearchContext` has no bounded region**: `occurrences_count()` counts the
+/// whole buffer, so "in selection" cannot be expressed as a property and has to be a bound
+/// this application enforces on stepping, counting and replacing alike.
 ///
 /// A match that begins inside the passage and runs past its end is excluded
 /// (`scope::editor_match_is_inside`): replacing it would edit text the reader did not
 /// select.
-fn scoped_editor_matches(st: &Rc<TabState>) -> Option<Vec<(i32, i32)>> {
-    let (lo, hi) = editor_scope_bounds(st)?;
+///
+/// The same list answers with no scope in force wherever this application does the searching
+/// ([`lineends`]): `None` is "ask the engine".
+fn listed_editor_matches(st: &Rc<TabState>) -> Option<Rc<[(i32, i32)]>> {
+    let within = editor_scope_bounds(st);
+    match (lineends::search(st, within), within) {
+        (Some(found), _) => Some(found.matches.clone()),
+        (None, Some(bounds)) => Some(editor_matches_between(st, bounds).into()),
+        _ => None,
+    }
+}
+
+/// Whether the engine's own highlight shows the matches of `list`, the search's: the whole
+/// document is searched, and the engine finds the same there. It reads none of the engine's
+/// matches, only its count, which it gives when its scan is done.
+fn engine_lights(st: &Rc<TabState>, list: &[(i32, i32)]) -> bool {
+    editor_scope_bounds(st).is_none()
+        && lineends::search(st, None).is_some_and(|found| !found.engine_differs)
+        && occurrence_total(&st.search_context).is_none_or(|total| total as usize == list.len())
+}
+
+/// Every editor match inside `[lo, hi)`, ascending.
+fn editor_matches_between(st: &Rc<TabState>, (lo, hi): (i32, i32)) -> Vec<(i32, i32)> {
     let sc = &st.search_context;
     let buf = &st.editor_buf;
     let mut out = Vec::new();
@@ -1058,7 +1079,7 @@ fn scoped_editor_matches(st: &Rc<TabState>) -> Option<Vec<(i32, i32)>> {
         }
         it = me;
     }
-    Some(out)
+    out
 }
 
 /// Name of the editor's scoped find-highlight `GtkTextTag`.
@@ -1106,7 +1127,7 @@ fn editor_scope_hl_tag(buf: &sourceview::Buffer) -> gtk::TextTag {
 /// Paint the editor's match highlight to agree with the count beside it.
 ///
 /// **`GtkSourceSearchContext`'s `highlight` property is whole-buffer and cannot be
-/// bounded** — the same absence [`scoped_editor_matches`] exists for. Left on while a
+/// bounded** — the same absence [`listed_editor_matches`] exists for. Left on while a
 /// passage confines the search, it lights every occurrence in the document while the
 /// readout says five, and the reader is shown a contradiction in which the number is the
 /// part that looks broken. So the engine's highlight is turned OFF for the duration and
@@ -1116,20 +1137,23 @@ fn editor_scope_hl_tag(buf: &sourceview::Buffer) -> gtk::TextTag {
 /// which is the point: what is lit is *the same list* that was counted, by construction,
 /// so the two cannot drift.
 ///
-/// **It lowers the engine's highlight but never raises it.** Who may raise it is a
-/// lifecycle question — the bar opening, a tab becoming active — and this runs from
-/// `occurrences-count` as well, which settles asynchronously and can fire long after
-/// the bar has closed and deliberately turned it off. Restoring it is therefore
-/// `findbar::refresh_find`'s job, which is only ever reached with the bar open.
-fn apply_editor_scope_highlight(st: &Rc<TabState>, scoped: Option<&[(i32, i32)]>) {
+/// The engine's highlight is raised again when an edit makes its answers serve once more.
+/// **Only with the bar open and the editor the pane searched**, which is the caller's to have
+/// asked ([`update_editor_readout`]): this runs from `occurrences-count` as well, which can
+/// fire long after the bar has closed and turned the highlight off.
+fn apply_editor_scope_highlight(st: &Rc<TabState>, scoped: Option<&Rc<[(i32, i32)]>>) {
     let buf: gtk::TextBuffer = st.editor_buf.clone().upcast();
     let tag = editor_scope_hl_tag(&st.editor_buf);
+    st.search_context.set_highlight(scoped.is_none());
+    // The engine reports its count again and again while it scans.
+    if !st.find_searched.is_newly_lit(scoped) {
+        return;
+    }
     buf.remove_tag(&tag, &buf.start_iter(), &buf.end_iter());
     let Some(matches) = scoped else {
         return;
     };
-    st.search_context.set_highlight(false);
-    for (start, end) in matches {
+    for (start, end) in matches.iter() {
         buf.apply_tag(&tag, &buf.iter_at_offset(*start), &buf.iter_at_offset(*end));
     }
 }
@@ -1147,6 +1171,7 @@ fn apply_editor_scope_highlight(st: &Rc<TabState>, scoped: Option<&[(i32, i32)]>
 pub(super) fn clear_editor_highlights(st: &Rc<TabState>) {
     editorhit::unpaint(st);
     let buf: gtk::TextBuffer = st.editor_buf.clone().upcast();
+    st.find_searched.is_newly_lit(None);
     if let Some(tag) = buf.tag_table().lookup(EDITOR_SCOPE_HL_TAG) {
         buf.remove_tag(&tag, &buf.start_iter(), &buf.end_iter());
     }
@@ -1591,7 +1616,7 @@ fn adopt_editor_match(st: &Rc<TabState>, at: crate::readingpos::DocPosition) {
 /// match starts there.
 pub(super) fn adopt_editor_match_at(st: &Rc<TabState>, start: i32) {
     let buf = &st.editor_buf;
-    let found = match scoped_editor_matches(st) {
+    let found = match listed_editor_matches(st) {
         Some(matches) => matches
             .iter()
             .zip(1..)
@@ -1973,7 +1998,7 @@ enum ScopedStep {
 /// the mark, the scroll and the readout, which must move
 /// TOGETHER or the bar reports a position that is not the one highlighted.
 fn scoped_editor_step(st: &Rc<TabState>, dir: SearchDir) -> ScopedStep {
-    let Some(matches) = scoped_editor_matches(st) else {
+    let Some(matches) = listed_editor_matches(st) else {
         return ScopedStep::Unscoped;
     };
     let label = &st.chrome().match_count_label;
@@ -2010,27 +2035,33 @@ pub(super) fn find_bar_open(st: &TabState) -> bool {
 /// 47 are reachable, and reads as the navigation being broken rather than the number.
 pub(super) fn update_editor_readout(st: &Rc<TabState>, current: i32) {
     let label = &st.chrome().match_count_label;
-    let scoped = scoped_editor_matches(st);
+    let scoped = listed_editor_matches(st);
     // The highlight is painted from the SAME list the count is taken from, in the same
     // call, so "what is lit" and "what is counted" cannot disagree. Only while the bar
     // is open: this also runs from the engine's count notification after an edit, and
     // closing the bar took the scoped tag off on purpose.
     if find_bar_open(st) {
-        apply_editor_scope_highlight(st, scoped.as_deref());
+        let ours = scoped.as_ref().filter(|list| !engine_lights(st, list));
+        apply_editor_scope_highlight(st, ours);
         // After it, so the current match is over the rest; and here, so a bar that is
         // reopened shows the match its readout still names.
         editorhit::paint(st);
     }
+    if let Some(e) = editor_pattern_error(st) {
+        set_invalid_pattern_label(label, &e);
+        return;
+    }
     match scoped {
-        Some(matches) => {
-            if let Some(e) = st.search_context.regex_error() {
-                set_invalid_pattern_label(label, &e.message());
-                return;
-            }
-            set_match_label(label, current, matches.len() as i32);
-        }
+        Some(matches) => set_match_label(label, current, matches.len() as i32),
         None => update_match_count_label(&st.search_context, label, current),
     }
+}
+
+/// Why the editor's query is no usable pattern: refused here, or by the engine.
+fn editor_pattern_error(st: &TabState) -> Option<String> {
+    matcher::refusal(&st.find_query.borrow(), st.find_options.get())
+        .map(str::to_string)
+        .or_else(|| (st.search_context.regex_error()).map(|error| error.message().to_string()))
 }
 
 /// Whether buffer chars `[start, end)` are exactly a match, asked of the engine.
@@ -2038,6 +2069,9 @@ pub(super) fn update_editor_readout(st: &Rc<TabState>, current: i32) {
 /// Inside the passage too, when there is one: a match outside the bound the reader asked
 /// for is not one of this search's, and replacing it would edit text they excluded.
 fn is_editor_match(st: &Rc<TabState>, start: i32, end: i32) -> bool {
+    if let Some(found) = lineends::search(st, editor_scope_bounds(st)) {
+        return found.matches.binary_search(&(start, end)).is_ok();
+    }
     st.search_context
         .forward(&st.editor_buf.iter_at_offset(start))
         .is_some_and(|(ms, me, _)| ms.offset() == start && me.offset() == end)
@@ -2059,11 +2093,17 @@ fn match_to_replace(st: &Rc<TabState>) -> Option<(i32, i32)> {
 /// The engine's count has settled after an edit: say which match the current one now is.
 /// Edits move it and add or remove others before it, so the number it was given goes
 /// stale; and a match landed on mid-scan had no number to be given (TDD 11.3).
+///
+/// Not with the bar closed where the answer may take a search of the whole text
+/// ([`lineends`]): nobody sees it, and every key press would pay. Opening the bar asks again.
 pub(super) fn renumber_editor_match(st: &Rc<TabState>) {
+    if !find_bar_open(st) && lineends::may_search(st) {
+        return;
+    }
     // Still scanning: the number is not known, and the next notification asks again.
     if occurrence_total(&st.search_context).is_some() {
         if let Some((start, end)) = editorhit::range(st) {
-            let ordinal = match scoped_editor_matches(st) {
+            let ordinal = match listed_editor_matches(st) {
                 Some(matches) => matches
                     .iter()
                     .position(|&m| m == (start, end))
@@ -2100,7 +2140,6 @@ pub(super) fn replace_current_match(
     replacement: &str,
 ) {
     let sc = &st.search_context;
-    let buf = &st.editor_buf;
     let Some((start, end)) = match_to_replace(st) else {
         do_find_next(window, sc, SearchDir::Forward);
         return;
@@ -2108,16 +2147,15 @@ pub(super) fn replace_current_match(
     // Held by the marks across the edit, so the step below leaves from the far side of
     // the replacement and cannot find the term inside it.
     editorhit::set(st, start, end);
-    let (mut ms, mut me) = (buf.iter_at_offset(start), buf.iter_at_offset(end));
-    // `Ok(false)` — the engine no longer reads the selection as a match — changes
-    // nothing, and the step below shows the reader the next one, as for a caret on no
-    // match at all.
-    if let Err(e) = crate::saferizer::search_replace::replace(sc, &mut ms, &mut me, replacement) {
-        // With a regular expression this is where a malformed REPLACEMENT lands — a
-        // backreference to a group the pattern does not have. Reported rather than
-        // swallowed, because the reader pressed a button and nothing happened.
+    // A match that is one no longer changes nothing, and the step below shows the reader
+    // the next one, as for a caret on no match at all.
+    let bounds = editor_scope_bounds(st);
+    let outcome = lineends::replace(st, bounds, Some((start, end)), replacement);
+    if let Some(e) = outcome.error {
+        // With a regular expression this is where a malformed REPLACEMENT lands. Reported
+        // rather than swallowed, because the reader pressed a button and nothing happened.
         log::error!("find/replace: single replace failed: {e}");
-        set_invalid_pattern_label(&st.chrome().match_count_label, &e.message());
+        set_invalid_pattern_label(&st.chrome().match_count_label, &e);
         return;
     }
     do_find_next(window, sc, SearchDir::Forward);
@@ -2126,86 +2164,25 @@ pub(super) fn replace_current_match(
 
 /// Replace every match — **bounded by the captured passage when there is one** — and
 /// report how many were replaced.
-///
-/// `GtkSourceSearchContext::replace_all` is whole-buffer with no way to bound it, so
-/// the scoped arm walks this application's own enumeration. It walks it **backwards**:
-/// a replacement changes every offset after it, and going from the end means the
-/// offsets still to be used are all before the edit and therefore still valid.
 pub(super) fn replace_all_matches(
     window: &ApplicationWindow,
     st: &Rc<TabState>,
     replacement: &str,
 ) {
-    let sc = &st.search_context;
     let label = &st.chrome().match_count_label;
-    let replaced = match scoped_editor_matches(st) {
-        Some(matches) => {
-            let buf = &st.editor_buf;
-            let mut done = 0u32;
-            // **One undo step, like the unscoped arm.** Each `replace` opens its own
-            // user action; nested inside this one they record as a single group, so
-            // the checkbox does not change how many Undos the command takes.
-            let failure = {
-                let _grp = super::undo::UndoGroup::new(buf);
-                let mut failure = None;
-                for (start, end) in matches.iter().rev() {
-                    let (mut ms, mut me) = (buf.iter_at_offset(*start), buf.iter_at_offset(*end));
-                    match crate::saferizer::search_replace::replace(
-                        sc,
-                        &mut ms,
-                        &mut me,
-                        replacement,
-                    ) {
-                        Ok(true) => done += 1,
-                        // A replacement after it changed this one's context (a
-                        // lookahead into the text it replaced): no longer a match, so
-                        // left alone and not counted.
-                        Ok(false) => {}
-                        Err(e) => {
-                            failure = Some(e);
-                            break;
-                        }
-                    }
-                }
-                failure
-            };
-            // A replacement can fail part-way (a backreference that only some matches
-            // fill). The ones already made stay, so their count is still reported in
-            // the footer next to the error, rather than leaving an edit the reader was
-            // not told about.
-            if let Some(e) = failure {
-                log::error!(
-                    "find/replace: replace all failed inside the selection after {done} \
-                     replacements: {e}"
-                );
-                set_invalid_pattern_label(label, &e.message());
-                if done == 0 {
-                    return;
-                }
-            }
-            done
+    let bounds = editor_scope_bounds(st);
+    let outcome = lineends::replace(st, bounds, None, replacement);
+    // A replacement can fail part-way (a backreference that only some matches fill). The
+    // ones already made stay, so their count is still reported in the footer next to the
+    // error, rather than leaving an edit the reader was not told about.
+    let replaced = outcome.replaced;
+    if let Some(e) = outcome.error {
+        log::error!("find/replace: replace all failed after {replaced} replacements: {e}");
+        set_invalid_pattern_label(label, &e);
+        if replaced == 0 {
+            return;
         }
-        None => {
-            // GtkSourceView's own count, through the seam: the `sourceview5` binding
-            // drops it, and asserts that a count of 0 comes with an error, so nothing
-            // to replace aborted the application. Nothing to replace is an ordinary
-            // outcome here, reported as "0 replacements made" like any other count.
-            let outcome = crate::saferizer::search_replace::replace_all(sc, replacement);
-            // A replacement can fail part-way, as in the scoped arm: the ones made
-            // stay, and are reported next to the error.
-            if let Some(e) = outcome.error {
-                log::error!(
-                    "find/replace: replace all failed after {} replacements: {e}",
-                    outcome.replaced
-                );
-                set_invalid_pattern_label(label, &e.message());
-                if outcome.replaced == 0 {
-                    return;
-                }
-            }
-            outcome.replaced
-        }
-    };
+    }
     st.find_cursor.set(FindCursor::None);
     editorhit::clear(st);
     // **A timed status notice, NOT the find bar's readout.**
@@ -2302,14 +2279,6 @@ pub(super) fn update_match_count_label(
     label: &gtk::Label,
     current: i32,
 ) {
-    // The editor's own compile failure, read from the engine that compiled it —
-    // `GtkSourceSearchContext` reports the GRegex error rather than counting zero, and
-    // surfacing it is what makes the two panes say the same thing about one bad
-    // pattern (rubric 11.15).
-    if let Some(e) = sc.regex_error() {
-        set_invalid_pattern_label(label, &e.message());
-        return;
-    }
     crate::a11y::describe(label, None);
     // `occurrence_total` has already turned the scanning sentinel into a state, so
     // nothing negative can reach `set_match_label` from here.

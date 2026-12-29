@@ -7,6 +7,7 @@ use super::entities::References;
 use super::style::{self, Style};
 use super::{Limits, Stopped};
 use crate::rawhtml::{self, RawHtml, RawItem, TagKind};
+use crate::work::charge;
 use std::borrow::Cow;
 
 /// An index into [`Tree::nodes`].
@@ -30,6 +31,7 @@ impl Element {
 
     /// The value of attribute `name`, empty for one written without a value.
     pub(super) fn attr(&self, name: &str) -> Option<&str> {
+        charge(self.attributes.len());
         let is_named = |(n, _): &&(String, String)| n == name;
         self.attributes
             .iter()
@@ -87,6 +89,7 @@ const HEADINGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
 /// Parse `html`. Malformed nesting is repaired the way a browser repairs it, as far as the
 /// elements this reader maps are concerned.
 pub(super) fn parse(html: &str, limits: &Limits) -> Result<Tree, Stopped> {
+    charge(html.len());
     let html = with_bare_brackets_escaped(html);
     let lexed = RawHtml::lex(&html);
     if lexed.ends_inside_a_tag() {
@@ -170,6 +173,7 @@ fn with_bare_brackets_escaped(html: &str) -> Cow<'_, str> {
 /// The title's text: everything up to its close tag, which the lexer stepped over.
 fn title(after: &str, references: &mut References) -> Option<String> {
     let end = after.find("</").unwrap_or(after.len());
+    charge(end);
     let text = super::convert::one_line(&references.decode(&after[..end]));
     (!text.is_empty()).then_some(text)
 }
@@ -267,6 +271,7 @@ impl Builder<'_> {
             return;
         };
         let is_block = |id: &NodeId| super::convert::ends_a_paragraph(self.name_of(*id));
+        charge(self.open.len() - at);
         if !is_block(&self.open[at]) && self.open[at + 1..].iter().any(is_block) {
             self.open.remove(at);
         } else {
@@ -310,6 +315,7 @@ impl Builder<'_> {
 
     fn innermost(&self, targets: &[&str], bounds: &[&str]) -> Option<usize> {
         for at in (1..self.open.len()).rev() {
+            charge(1);
             let name = self.name_of(self.open[at]);
             if targets.contains(&name) {
                 return Some(at);

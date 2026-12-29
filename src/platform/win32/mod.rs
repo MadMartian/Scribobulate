@@ -29,6 +29,7 @@
 //! | [`handoff`] | GLib's session bus on Windows ends three seconds after its last client, and a launch landing in that instant became an unreachable primary with no error; and a launch whose running instance is frozen exited without opening its file. |
 //! | [`unc_monitor`] | GIO's Win32 file monitor spells a UNC folder in a form `CreateFileW` refuses, and returns a monitor that never fires, so a document opened from a share would never live-reload. |
 //! | [`device_name`] | Whether a filename names a device **depends on the Windows release** (Windows 10 reserves `nul.md`; newer releases reportedly do not), so only Windows can say which names are devices on the host it is running on. |
+//! | [`update`] | Windows will not replace a program file that is running, so an update is installed by Setup after this copy quits, and the two processes must agree on when that is. |
 //! | [`script_fallback`] | Pango's Win32 font map falls back only through its own alias table, whose generic families name no Korean face a stock Windows installs, so the PDF export drew Hangul as tofu where the preview did not; and Segoe UI's table reaches MS UI Gothic's bitmap `▶` (a speck) before any symbol face, so a themed disclosure glyph drew as one; and `serif`'s table takes a combining mark its lead face Georgia lacks to MS Gothic in a run of its own, so `n` + U+0303 drew its tilde detached. |
 //!
 //! Note that `frame` and `appearance` are two causes and not one, though they meet at
@@ -65,6 +66,7 @@ pub(crate) mod process;
 pub(crate) mod reduced_motion;
 pub(crate) mod script_fallback;
 pub(crate) mod unc_monitor;
+pub(crate) mod update;
 
 // Re-exported so the split is invisible to callers: every one of these was
 // `platform::win32::X` before the decomposition and still is. Moving a function between

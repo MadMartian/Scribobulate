@@ -89,7 +89,12 @@
 //! private to this module, so no caller can create a buffer, populate it, and arm the
 //! repair afterwards. That ordering is not stylistic — the whole soundness argument for
 //! repairing during an **undo replay** rests on it, and ScrAP-316 records the decision.
+//!
+//! The same call keeps the caret and the selection out of the middle of a `\r\n`, where a
+//! character typed would make the lone `\r` this module is about.
 
+use gtk::glib;
+use gtk::glib::translate::{from_glib_borrow, from_glib_none, ToGlibPtr};
 use gtk::prelude::*;
 use std::borrow::Cow;
 
@@ -247,7 +252,57 @@ pub(crate) fn normalize_lone_cr_bytes(mut bytes: Vec<u8>) -> Vec<u8> {
 pub(crate) fn new_editor_buffer() -> sourceview::Buffer {
     let buffer = sourceview::Buffer::new(None);
     wire_paste_normalization(&buffer);
+    keep_ends_out_of_a_crlf(&buffer);
     buffer
+}
+
+/// Keep the caret and the selection's other end from resting between a CRLF's two halves,
+/// whoever put them there: one set there goes back in front of the `\r`.
+///
+/// A line ends at its `\n` for whatever counts characters in the document's text, so the end
+/// of a CRLF line is, by that count, the place between the two. There GTK draws no caret,
+/// failing an assertion in Pango, and a character typed splits the ending in two.
+///
+/// Here, and not in each command that selects: undo and redo set a selection too, and no code
+/// of ours stands between them and the buffer. Connected at the buffer's birth, so that
+/// every later handler, the view's among them, is told of the corrected place only.
+///
+/// An edit moves both without `mark-set`. A deletion can bring a `\r` and a `\n` together with
+/// them in between, so they are looked at after each one. An insertion cannot: one put before
+/// a `\n` pushes them past what it inserts, the `\n` included when it completes a pair
+/// ([`absorb_following_lf`]), and there is no lone `\r` for one to be put after.
+fn keep_ends_out_of_a_crlf(buffer: &sourceview::Buffer) {
+    buffer.connect_mark_set(|buf, at, mark| {
+        // The hot path: the highlighter sets marks of its own by the thousand.
+        if mark != &buf.get_insert() && mark != &buf.selection_bound() {
+            return;
+        }
+        if let Some(before) = before_the_crlf_around(at) {
+            // The move tells every handler itself, so this telling ends here.
+            glib::signal::signal_stop_emission_by_name(buf, "mark-set");
+            buf.move_mark(mark, &before);
+        }
+    });
+    let after_the_deletion = true;
+    buffer.connect_closure(
+        "delete-range",
+        after_the_deletion,
+        glib::closure_local!(
+            |buf: &sourceview::Buffer, _: &gtk::TextIter, _: &gtk::TextIter| {
+                for mark in [buf.get_insert(), buf.selection_bound()] {
+                    if let Some(before) = before_the_crlf_around(&buf.iter_at_mark(&mark)) {
+                        buf.move_mark(&mark, &before);
+                    }
+                }
+            }
+        ),
+    );
+}
+
+/// The place in front of the CRLF that `at` is in the middle of, or `None` when it is in none.
+fn before_the_crlf_around(at: &gtk::TextIter) -> Option<gtk::TextIter> {
+    let mut before = *at;
+    (at.char() == '\n' && before.backward_char() && before.char() == '\r').then_some(before)
 }
 
 /// Install the clipboard-side half of the no-lone-carriage-return rule on a tab's
@@ -257,90 +312,20 @@ pub(crate) fn new_editor_buffer() -> sourceview::Buffer {
 /// can arm a buffer that has already been populated. See that function for what rests
 /// on it.
 ///
-/// # This fix is a fence around the hole, not a filled-in hole — and the fence is marked
+/// # The caller's iterator is kept valid
 ///
-/// The distinction matters enough to spell out, because it decides what a future editor of
-/// unrelated code can break. A fix that is correct **by construction** makes the wrong
-/// behaviour impossible: nothing anyone writes later can reintroduce it. This one is
-/// correct **by invariant** — the wrong behaviour is entirely possible, and two facts about
-/// the rest of the codebase are all that prevent it. Break either, somewhere else, and this
-/// silently starts scrambling pasted text with nothing failing.
+/// GTK's contract for `insert-text` is that the emitter's `GtkTextIter` comes back
+/// pointing at the end of what was inserted, and callers rely on it: GtkSourceView's
+/// Replace All goes on searching from it, and never returns from a stale one. gtk-rs's
+/// `connect_insert_text` hands its closure a COPY and writes nothing back, so this is
+/// connected through [`connect_insert_text_moving`], which does. Without that, stopping
+/// the emission to insert the repaired text leaves the emitter's iterator invalid.
 ///
-/// Specifically: gtk4-rs's `connect_insert_text` hands this closure a COPY of the caller's
-/// `GtkTextIter` and never writes it back, so after the re-insertion below GTK's own
-/// iterator IS stale. That is a live defect sitting right here. It does not hurt us only
-/// because of the two conditions listed next.
-///
-/// The mechanism that would be correct by construction is the `insert_text` **vfunc**
-/// (gtk4-rs's subclass trampoline writes the caller's iterator back, where
-/// `connect_insert_text`'s hands you a COPY and never does). That route is blocked:
-/// instantiating **any** `sourceview::Buffer` subclass — even with a completely empty
-/// `TextBufferImpl` — corrupts the heap and SIGSEGVs our test harness. Isolated to five
-/// arms; ScrAP-314 records them, and the four theories already eliminated. Until that is
-/// resolved this hook is the shipping shape, and
-/// it is sound **only** while both of the following hold:
-///
-/// 1. **Every insertion arrives as ONE emission.** The stale-iterator defect bites only
-///    when the emission's *caller* dereferences its iterator afterwards, which on the
-///    single-emission routes none does — `set_text` and `history_insert` drop their
-///    locals, and `insert_range_not_inside_self` touches its iter after the insert only
-///    when the source and destination share a tag table, which a plain-text paste never
-///    does (it deserialises into `gtk_text_buffer_new(NULL)`). This is why
-///    [`crate::clipboard`] had to land FIRST, and why its
-///    `a_same_application_paste_arrives_as_a_single_emission` test is load-bearing for
-///    this module rather than only for its own.
-///
-///    **The preview pane is the case that looks like a hole and is not, so it is named
-///    here rather than left to be re-derived.** `CodePreviewView` is an ordinary
-///    `GtkTextView` for PRIMARY: nothing removes GTK's own `add_selection_clipboard`
-///    registration, so a preview selection really does publish a rich
-///    `GtkTextBufferContent` (MEASURED —
-///    `clipboard::a_preview_selection_still_publishes_gtks_default_rich_content_to_primary`).
-///    That does not reach this invariant, because the editor's middle-click paste is a
-///    **consumer**-side route: it reads PRIMARY with `read_text_async`, never as
-///    `GTK_TYPE_TEXT_BUFFER`, and GDK satisfies a text read from any publisher's content
-///    whether tagged or not. So `insert_range_not_inside_self`'s per-tag-toggle chunking
-///    is never entered, whichever pane the selection came from (MEASURED —
-///    `clipboard::a_preview_selection_pastes_into_the_editor_as_one_plain_text_emission`,
-///    which selects a CRLF-bearing document in the preview and asserts exactly one
-///    `insert-text` emission with every `\r\n` byte-exact). A review raised this as a live
-///    gap on the strength of a publisher-side takeover that no longer exists; the
-///    protection is real, it simply sits at the other end.
-/// 2. **No code reuses a `TextIter` across a `buffer.insert*()` on a repair-wired
-///    buffer.** MEASURED: doing so raises `gtk_text_buffer_insert: assertion
-///    'gtk_text_iter_get_buffer (iter) == buffer' failed` and leaves the iterator at
-///    offset 0. Use a `TextMark` if you need a position to survive an insertion.
-///
-///    **CONVENTION-ONLY, declared as such under POLICY § Typed GTK seams — there is no
-///    gate, and this comment used to imply there was.** It said the invariant "is
-///    greppable, which is the only reason it is acceptable", which named an enforcement
-///    that does not exist: nothing greps for it, and a reader was entitled to assume
-///    something did. POLICY requires a promotion to carry its mechanism in the same
-///    change, and permits an explicit convention-only note where neither a ban nor
-///    encapsulation fits. Both were assessed and both were rejected:
-///
-///    - A `clippy.toml` ban cannot express it. The property is "this iterator is used
-///      AFTER that insertion", which is dataflow; the only bannable thing is
-///      `TextBufferExt::insert` itself, and POLICY forbids a ban whose true-positive rate
-///      does not justify it — that one would fire on every legitimate call in the tree.
-///    - Encapsulation would work and is not proportionate here: it means a newtype around
-///      the repair-wired buffer whose insertion methods take and return `TextMark`s, and
-///      routing every caller through it. That is a real seam and it is written down here
-///      rather than left implicit, so whoever next pays for this defect can reach for it
-///      with the reasoning already done.
-///
-///    Until then: this is a rule someone has to remember, and saying so is the point. A
-///    seam whose mechanism is "remember to call it" is a latent regression; a seam that
-///    ADMITS its mechanism is memory at least tells the next reader what they are
-///    relying on.
-///
-/// Every single-emission route was driven in the real binding with a log handler
-/// counting diagnostics — `set_text`, `insert_at_cursor`, `insert_interactive_at_cursor`,
-/// undo replay, and a real foreign plain-text paste — all **zero** criticals, all
-/// repairing the lone `\r` while leaving `\r\n` intact.
+/// The `insert_text` vfunc would do the same, but instantiating any `sourceview::Buffer`
+/// subclass corrupts the heap (ScrAP-314).
 fn wire_paste_normalization(buffer: &sourceview::Buffer) {
     let in_repair = std::cell::Cell::new(false);
-    buffer.connect_insert_text(move |buf, iter, text| {
+    connect_insert_text_moving(buffer, move |buf, iter, text| {
         // Our own re-insertion arriving back through the signal. The flag is STRUCTURAL,
         // not an optimisation: mutation-testing an earlier version by neutering the
         // repair produced `fatal runtime error: stack overflow` rather than a failed
@@ -359,11 +344,59 @@ fn wire_paste_normalization(buffer: &sourceview::Buffer) {
         in_repair.set(true);
         if completes_crlf {
             absorb_following_lf(buf, iter, &repaired);
+            // The caller asked for its text to end in front of the `\n` it was put before.
+            iter.backward_char();
         } else {
             buf.insert(iter, &repaired);
         }
         in_repair.set(false);
     });
+}
+
+/// [`TextBufferExt::connect_insert_text`], for a handler that moves `iter`: what it leaves
+/// there is what the emitter, and every later handler, gets.
+fn connect_insert_text_moving<F>(buffer: &sourceview::Buffer, handler: F)
+where
+    F: Fn(&sourceview::Buffer, &mut gtk::TextIter, &str) + 'static,
+{
+    unsafe extern "C" fn trampoline<F>(
+        buffer: *mut sourceview::ffi::GtkSourceBuffer,
+        location: *mut gtk::ffi::GtkTextIter,
+        text: *const std::ffi::c_char,
+        length: std::ffi::c_int,
+        handler: glib::ffi::gpointer,
+    ) where
+        F: Fn(&sourceview::Buffer, &mut gtk::TextIter, &str) + 'static,
+    {
+        // SAFETY: `handler` is the box `connect_raw` was given, alive while connected;
+        // `location` is the emitter's iterator, valid and writable for the emission; and
+        // `insert-text` passes `length` bytes of UTF-8.
+        unsafe {
+            let handler = &*(handler as *const F);
+            let mut iter: gtk::TextIter = from_glib_none(location);
+            let text = std::slice::from_raw_parts(text.cast::<u8>(), length as usize);
+            handler(
+                &from_glib_borrow(buffer),
+                &mut iter,
+                std::str::from_utf8_unchecked(text),
+            );
+            let moved: *const gtk::ffi::GtkTextIter = iter.to_glib_none().0;
+            std::ptr::copy(moved, location, 1);
+        }
+    }
+    // SAFETY: the trampoline has `insert-text`'s C signature, and the box it reads is
+    // owned by the connection.
+    unsafe {
+        let handler: Box<F> = Box::new(handler);
+        glib::signal::connect_raw(
+            buffer.as_ptr().cast(),
+            c"insert-text".as_ptr(),
+            Some(std::mem::transmute::<*const (), unsafe extern "C" fn()>(
+                trampoline::<F> as *const (),
+            )),
+            Box::into_raw(handler),
+        );
+    }
 }
 
 /// Insert `text`, which ends in the `\r` of a CRLF whose `\n` is the buffer character
@@ -594,6 +627,70 @@ mod gtk_integration_tests {
         );
     }
 
+    /// TDD 10.5: no caret and no end of a selection rests between a CRLF's two halves, and
+    /// what listens for a caret move hears of the corrected place only, once.
+    #[gtktest::test]
+    fn no_caret_or_selection_end_rests_inside_a_crlf() {
+        // Both halves of each pair, a lone LF, and an empty CRLF line.
+        const DOC: &str = "a\r\n\r\nb\nc\r\n";
+        let want = [0, 1, 1, 3, 3, 5, 6, 7, 8, 8, 10];
+        let buffer = new_editor_buffer();
+        baseline(&buffer, DOC);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        buffer.connect_mark_set({
+            let heard = heard.clone();
+            move |buf, at, mark| {
+                if mark == &buf.get_insert() {
+                    heard.borrow_mut().push(at.offset());
+                }
+            }
+        });
+        for (at, &place) in want.iter().enumerate() {
+            heard.borrow_mut().clear();
+            buffer.place_cursor(&buffer.iter_at_offset(at as i32));
+            assert_eq!(buffer.cursor_position(), place, "caret put at {at}");
+            assert_eq!(*heard.borrow(), [place], "told of a caret put at {at}");
+            for (other, &other_place) in want.iter().enumerate() {
+                buffer.select_range(
+                    &buffer.iter_at_offset(at as i32),
+                    &buffer.iter_at_offset(other as i32),
+                );
+                let ends = [buffer.get_insert(), buffer.selection_bound()]
+                    .map(|mark| buffer.iter_at_mark(&mark).offset());
+                assert_eq!(ends, [place, other_place], "selected {at} to {other}");
+            }
+        }
+    }
+
+    /// TDD 10.5: a deletion that brings a `\r` and a `\n` together around the caret or the
+    /// selection's other end, telling nobody that it moved them.
+    #[gtktest::test]
+    fn a_deletion_leaves_no_end_inside_the_crlf_it_makes() {
+        const DOC: &str = "a\r\nfoo bar\r\nb\r\n";
+        for ends in [[6, 6], [6, 0], [13, 6], [4, 9]] {
+            let buffer = new_editor_buffer();
+            baseline(&buffer, DOC);
+            let [insert, bound] = ends.map(|at| buffer.iter_at_offset(at));
+            buffer.select_range(&insert, &bound);
+            // From the first `\n` to just before the second.
+            buffer.delete(
+                &mut buffer.iter_at_offset(2),
+                &mut buffer.iter_at_offset(11),
+            );
+            assert_eq!(BufferText::of(&buffer).as_str(), "a\r\nb\r\n");
+            let left = [buffer.get_insert(), buffer.selection_bound()]
+                .map(|mark| buffer.iter_at_mark(&mark).offset());
+            let want = ends.map(|at| match at {
+                0 => 0,
+                13 => 4,
+                _ => 1,
+            });
+            assert_eq!(left, want, "selected {ends:?}");
+            buffer.undo();
+            assert_eq!(BufferText::of(&buffer).as_str(), DOC, "undone");
+        }
+    }
+
     /// **Undo restores the exact bytes a delete removed, on every reachable document.**
     ///
     /// `gtk_text_buffer_history_insert` replays through the PUBLIC
@@ -648,5 +745,29 @@ mod gtk_integration_tests {
             "a\nb",
             "the repair fires during the replay, and the invariant wins over the bytes"
         );
+    }
+
+    /// TDD 11.27: an insertion the repair makes over again leaves the iterator its caller
+    /// gave valid, at the end of what was asked for: GtkSourceView's replace goes on from it,
+    /// and with a stale one never returns.
+    #[gtktest::test]
+    fn a_repaired_insertion_leaves_the_callers_iterator_usable() {
+        for (before, at, text, want, after) in [
+            // A lone CR, made a LF.
+            ("ab", 1, "x\r", "ax\nb", 3),
+            // Half of a CRLF, completed by the LF already there.
+            ("a\nb", 1, "x\r", "ax\r\nb", 3),
+        ] {
+            let buffer = new_editor_buffer();
+            buffer.set_text(before);
+            let mut iter = buffer.iter_at_offset(at);
+            buffer.insert(&mut iter, text);
+            assert_eq!(
+                BufferText::of(&buffer).as_str(),
+                want,
+                "{text:?} in {before:?}"
+            );
+            assert_eq!(iter.offset(), after, "{text:?} in {before:?}");
+        }
     }
 }

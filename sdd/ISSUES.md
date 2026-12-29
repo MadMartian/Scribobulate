@@ -61,12 +61,14 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
-| [D](#d-in-side-by-side-an-arrow-key-in-the-outline-can-jump-back) | Any | Production | In Side by Side, pressing Down or Up in the outline moves only every other time: the mark snaps back to the section holding the caret | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
+| [H](#h-the-words-of-a-section-label-that-is-never-closed-are-shown-nowhere) | Any | Production | The words of a `<summary>` that is never closed appear in neither the preview nor an export, and the preview also hides a second or stray label | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
+| [R](#r-a-tab-indented-list-with-two-code-fences-in-a-row-can-stay-unnumbered) | Any | Production | In a deeply nested list indented with tabs, two code fences in a row can keep an edit from renumbering the list | Low |
+| [O](#o-a-crafted-list-can-make-one-enter-take-seconds) | Any | Production | In a list with thousands of markers on one line above thousands of blank lines, pressing Enter takes about 2 s | Low |
 
 ## Monitored issues
 
@@ -275,16 +277,6 @@ here because this entry exists in order to be deleted when the defect is fixed, 
 evidence must outlive it. Do not restate its figures here; several carry caveats that do not
 survive summarising, and the transferable lessons already have permanent homes in
 `sdd/ANTI-PATTERNS.md`.
-
-## D. In Side by Side, an arrow key in the outline can jump back
-
-**Severity**: Low (a click on the heading works).
-
-**Observed** (2026-12-27, macOS, 1.3.3 and 1.3.4 alike, 3 fresh starts each): with the caret under the first
-heading, Down in the outline takes both panes to the second heading, then the mark snaps back to the caret's
-section, so only every other press moves on. Up is off the same way.
-
-**Not checked**: Linux and Windows.
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -526,6 +518,24 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 51883953186 (`chore/bump-1.3.4`): pass (all three jobs green)
 - run 51895750217 (`bug/issue-batch-8`): pass (all three jobs failed on other tests)
 - run 51903798998 (`bug/issue-batch-8`): pass (all three jobs green; the first Linux attempt hung)
+- run 52192272957 (`feature/auto-update`): pass
+- run 52225077589 (`fix/export-comment-placement`): pass
+- run 52245944375 (`feature/open-exported`, packaging): pass (Linux and Windows green; no macOS runner)
+- run 52255552919 (`integration/1.4.0`, packaging): pass (Linux and Windows green; no macOS runner for the tests)
+- run 52282252083 (`ci/update-restart`, packaging): pass (Linux and Windows green; no macOS runner for the tests)
+- run 52293382400 (`ci/update-restart`, packaging): pass (all three platforms green)
+- run 52318390550 (`ci/update-restart`, packaging): pass (Linux green; Windows red on another test, which is being fixed; no macOS runner)
+
+## H. The words of a section label that is never closed are shown nowhere
+
+**Severity**: Low (needs malformed markup, and the words stay in the source; but nothing says they are missing).
+
+**Observed** (2026-12-27, by the agent that fixed badly nested sections; not reproduced separately): text in a
+`<summary>` with no closing tag is missing from the preview, from both exports and from a rich-text copy. A second
+`<summary>` in a section, or one outside any section, is missing from the preview but exported as ordinary text.
+
+**Cause**: the shared section scanner leaves an unclosed label out by a rule an existing test pins, so the fix
+changes that rule and not only the export.
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -670,6 +680,13 @@ run since 50603901797):
 - run 51883953186 (`chore/bump-1.3.4`): pass (all three jobs green)
 - run 51895750217 (`bug/issue-batch-8`): pass (all three jobs failed on other tests)
 - run 51903798998 (`bug/issue-batch-8`): pass (all three jobs green; the first Linux attempt hung)
+- run 52192272957 (`feature/auto-update`): pass
+- run 52225077589 (`fix/export-comment-placement`): pass
+- run 52245944375 (`feature/open-exported`, packaging): pass (Linux and Windows green; no macOS runner)
+- run 52255552919 (`integration/1.4.0`, packaging): pass (Linux and Windows green; no macOS runner for the tests)
+- run 52282252083 (`ci/update-restart`, packaging): pass (Linux and Windows green; no macOS runner for the tests)
+- run 52293382400 (`ci/update-restart`, packaging): pass (all three platforms green)
+- run 52318390550 (`ci/update-restart`, packaging): pass (Linux green; Windows red on another test, which is being fixed; no macOS runner)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -728,6 +745,11 @@ effects still work. Read the grab holder with a debugger before killing the proc
   4.6.9) since 2026-12-18. On 2026-12-20 the operator tried several times to bring the freeze on
   and could not; nothing logged. Not recorded which running copy was tried: a 1.1.1 without the
   fix was open beside it.
+- 2026-12-27, operator's machine: **two occurrences**, 00:17:12.651Z and 00:17:12.816Z on 2026-12-28 UTC, each
+  `popover closed while it was opening: GtkPopoverMenu on GtkPopoverMenuBarItem (child 0), keyboard focus on
+  GtkModelButton; releasing any input grab it kept`. The same process took input afterwards: an Export as PDF
+  chooser opened 4.5 s later, was accepted, and the export finished. So the first menu (File, by its position) was
+  probably being opened for that export; the operator has not been asked. The installed build was 1.3.4.
 
 ## C. A page key pressed straight after Ctrl+Home or Ctrl+End could land in the wrong place
 
@@ -756,6 +778,13 @@ a hold while the page is measured again, passed its test and not the running app
 - macOS, 2026-12-27: pass (MANUAL-TEST 7.15f, 24 of 24 without a zoom; the Ctrl+End mirror not run).
 - Linux, 2026-12-26: **one failure** in the automated test, during a full run under coverage instrumentation: a zoom
   and then no gap left the page at the top. It passed 3 of 3 alone and in the next full run.
+- Linux, 2026-12-27: **failures in the automated test under load** (reported by the agent that ran it):
+  `a_page_down_just_after_ctrl_home_in_a_rezoomed_page_moves_a_whole_page` failed 1 of 15 and 2 of 16 with 16
+  copies running at once, the first on code without the change under test, and twice more in ordinary runs. Not
+  seen in the running app. Whether the fault is the test's wait or the fix is not known.
+- Linux, 2026-12-28: **one failure** of the same automated test (reported by the QA agent), at a zoom of 1.25 and
+  0 ms: the page was at 0 and due at 420.3. A full run on a loaded machine, in a copy with unrelated code broken on
+  purpose; then 3 of 3 passes with those breaks and 3 of 3 without.
 
 ## L. Going from Preview to Edit and back can return to another place
 
@@ -824,6 +853,26 @@ outside presses ourselves (more code, loses the popover's grab).
 
 **Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
 
+
+## R. A tab-indented list with two code fences in a row can stay unnumbered
+
+**Severity**: Low (rare, and no text is lost or changed: the edit is made as asked, and only the numbers stay).
+
+**Observed** (2026-12-28, by the renumbering's random test, in at most 1 round in 5,000): in a deeply nested list
+indented with tabs, where a number gains a digit and one code fence follows another, the list is not renumbered. The
+same text indented with spaces is.
+
+**Cause**: the Markdown parser reads the second fence differently once the items around it move by a column. The
+renumbering then sees a document that would change its structure and leaves it alone, as it should. The random
+test allows this case only when the version with spaces is numbered correctly.
+
+## O. A crafted list can make one Enter take seconds
+
+**Severity**: Low (it takes a document made on purpose; an ordinary long list is unaffected).
+
+**Observed** (2026-12-28, in the renumbering planner alone): the cost is the number of list markers written on one
+line times the number of lines below it. 20,000 of each took 4 s for one Enter, and about 2 s after a first
+improvement.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 

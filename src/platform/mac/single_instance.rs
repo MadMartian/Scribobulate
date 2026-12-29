@@ -55,7 +55,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod held;
 mod reception;
+
+use held::Held;
 use reception::{listen, Reception};
 
 /// Wire-format tag. A version suffix is cheap now and the only thing that lets a
@@ -66,6 +69,10 @@ const PROTOCOL_TAG: &str = "scribobulate-open-v1";
 /// The tag of a message whose sender waits to hear [`TAKEN`]. Sent only to a primary that
 /// said [`READY`]: an older one would refuse the message.
 const CONFIRMED_TAG: &str = "scribobulate-open-v2";
+
+/// Begins the word of a message that says what `--update-failed` said to its sender (TDD
+/// 32.18). It is no file, so a primary that does not know it leaves it alone.
+const FAILED_UPDATE: &str = "update-failed:";
 
 /// The primary's answer to the question, a connection that ends without a message. An older
 /// primary only hangs up; an older launch takes either for an answer.
@@ -115,7 +122,7 @@ pub(crate) enum Launch {
 /// refusing to launch — a broken `$TMPDIR` must not make the app unstartable.
 #[derive(Default)]
 pub(crate) struct Guard {
-    lock: Option<File>,
+    lock: Option<Held>,
     reception: Option<Rc<Reception>>,
     socket: Option<PathBuf>,
 }
@@ -128,7 +135,6 @@ impl Drop for Guard {
         if let Some(path) = self.socket.take() {
             let _ = std::fs::remove_file(path);
         }
-        // `lock` closes with the struct; the kernel drops the flock with it.
         // The rendezvous directory itself, and the now-unlocked lock file
         // inside it, are deliberately left behind for the next launch to
         // reuse via `ensure_private_dir`'s "already exists" branch.
@@ -140,14 +146,14 @@ impl Drop for Guard {
 /// `app::handoff::start_separate_copy`, with lock files in place of bus names. When any
 /// other copy is running, frozen or not, the saved session is left to it.
 ///
-/// The file returned tells the next separate copy that this one runs; the caller keeps it.
-pub(crate) fn start_separate_copy() -> Option<File> {
+/// What is returned tells the next separate copy that this one runs; the caller keeps it.
+pub(crate) fn start_separate_copy() -> Option<Held> {
     let (lock_path, _) = paths()?;
     start_separate_copy_beside(&lock_path)
 }
 
 /// [`start_separate_copy`], where an instance later launches join would hold `lock_path`.
-fn start_separate_copy_beside(lock_path: &Path) -> Option<File> {
+fn start_separate_copy_beside(lock_path: &Path) -> Option<Held> {
     let joinable = is_locked(lock_path);
     let (beside_separate, held) = hold_separate(&lock_path.with_extension("separate"));
     if joinable || beside_separate {
@@ -165,19 +171,25 @@ fn is_locked(lock_path: &Path) -> bool {
     File::options()
         .write(true)
         .open(lock_path)
-        .is_ok_and(|lock| matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+        .is_ok_and(|lock| match lock.try_lock() {
+            Ok(()) => {
+                drop(Held(lock));
+                false
+            }
+            Err(e) => matches!(e, std::fs::TryLockError::WouldBlock),
+        })
 }
 
 /// Whether another separate copy holds `path`, and this one's own hold on it. The holds are
 /// shared, so the file stays locked until the last separate copy ends.
-fn hold_separate(path: &Path) -> (bool, Option<File>) {
+fn hold_separate(path: &Path) -> (bool, Option<Held>) {
     let others = is_locked(path);
     let held = File::options()
         .write(true)
         .create(true)
         .truncate(false)
         .open(path)
-        .and_then(|file| file.lock_shared().map(|()| file))
+        .and_then(|file| file.lock_shared().map(|()| Held(file)))
         .inspect_err(|e| log::warn!("single-instance: cannot hold {}: {e}", path.display()))
         .ok();
     (others, held)
@@ -484,7 +496,7 @@ fn become_primary(app: &Application, lock: File, sock_path: PathBuf) -> Launch {
         );
     }
     Launch::Primary(Guard {
-        lock: Some(lock),
+        lock: Some(Held(lock)),
         socket: reception.is_some().then_some(sock_path),
         reception,
     })
@@ -619,6 +631,11 @@ fn forward(
     } else {
         PROTOCOL_TAG
     });
+    if let Some(failure) = crate::app::failed_update_to_tell() {
+        line.push(' ');
+        line.push_str(FAILED_UPDATE);
+        line.push_str(failure.word());
+    }
     for arg in args {
         // `for_commandline_arg` resolves a relative path against THIS process's
         // cwd — the user's shell, which is the correct anchor and the reason the
@@ -659,6 +676,35 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
     use std::sync::{Arc, Barrier};
+
+    /// TDD 32.18. What is forwarded says it; what is told stays with this launch, which has
+    /// to say it itself if nobody takes the message.
+    #[test]
+    fn a_launch_that_was_told_of_a_failed_update_passes_it_on() {
+        use crate::platform::update::Failure;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s");
+        let listener = UnixListener::bind(&path).unwrap();
+        let primary = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            (&stream).write_all(TAKEN).unwrap();
+            line
+        });
+        crate::app::remember_failed_update(Some(Failure::Approval));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let receipt = forward(&path, &["/nowhere/a.md".to_owned()], true, deadline);
+        let kept = crate::app::failed_update_to_tell();
+        crate::app::remember_failed_update(None);
+
+        assert_eq!(receipt, Ok(Receipt::Confirmed));
+        assert_eq!(kept, Some(Failure::Approval));
+        assert_eq!(
+            primary.join().unwrap(),
+            format!("{CONFIRMED_TAG} update-failed:approval file:///nowhere/a.md\n")
+        );
+    }
 
     /// Two launches at once with no rendezvous directory yet (the default instance and a
     /// named one, say) both try to create it. The one that loses must still accept the
@@ -720,6 +766,13 @@ mod tests {
         assert!(!is_locked(&path));
     }
 
+    /// Hang up. Closing alone is not enough: macOS cannot accept a connection closed on exec, so
+    /// a child that another test starts can inherit it. Nor is `Both`: refused after a question.
+    fn hang_up(connection: UnixStream) {
+        let _ = connection.shutdown(std::net::Shutdown::Write);
+        let _ = connection.shutdown(std::net::Shutdown::Read);
+    }
+
     fn within(time: Duration) -> Instant {
         Instant::now() + time
     }
@@ -745,31 +798,40 @@ mod tests {
             "never accepts, as a stopped process does not"
         );
 
+        // Seen to fail under load, rarely and unexplained: so it says how far the primary got.
+        let (did, done) = std::sync::mpsc::channel();
         let primary = std::thread::spawn(move || {
-            // The connection asked above is still queued; both are closed unanswered to.
+            // The one asked above is still queued.
             for _ in 0..2 {
                 let (mut connection, _) = listener.accept().unwrap();
+                did.send("accepted").unwrap();
                 assert_eq!(connection.read(&mut [0]).unwrap(), 0, "nothing was sent");
+                did.send("read").unwrap();
+                hang_up(connection);
+                did.send("hung up").unwrap();
             }
             listener
         });
-        assert_eq!(
-            ask(&path, within(long)),
-            Ok(false),
-            "an older build hangs up"
-        );
-        let listener = primary.join().unwrap();
+        let heard = ask(&path, within(long));
+        let done: Vec<_> = done.try_iter().collect();
+        assert_eq!(heard, Ok(false), "an older build hangs up: it {done:?}");
+        let mut listener = primary.join().unwrap();
 
-        let ends = std::thread::spawn(move || {
-            std::thread::sleep(short);
-            drop(listener);
-        });
-        assert_ne!(
-            ask(&path, within(long)),
-            Err(Unserved::Withheld),
-            "ends while asked"
-        );
-        ends.join().unwrap();
+        // Again if a child of another test inherited the listener: nothing can end it then.
+        loop {
+            let ends = std::thread::spawn(move || {
+                std::thread::sleep(short);
+                drop(listener);
+            });
+            let heard = ask(&path, within(long));
+            ends.join().unwrap();
+            if UnixStream::connect(&path).is_err() {
+                assert_ne!(heard, Err(Unserved::Withheld), "ends while asked");
+                break;
+            }
+            std::fs::remove_file(&path).unwrap();
+            listener = UnixListener::bind(&path).unwrap();
+        }
         assert_eq!(
             ask(&path, within(long)),
             Err(Unserved::Leaving),
@@ -788,7 +850,7 @@ mod tests {
                 stream.shutdown(std::net::Shutdown::Write).unwrap();
             }
             primary.write_all(TAKEN).unwrap();
-            drop(primary);
+            hang_up(primary);
             let deadline = within(Duration::from_secs(20));
             let mut launch = Primary { stream, deadline };
             assert_eq!(hear_reply(&mut launch), Ok(TAKEN.to_vec()));
@@ -801,11 +863,11 @@ mod tests {
     }
 
     /// A lock as another process holds it: an open file description of its own.
-    fn held_and_asking(dir: &Path) -> (File, File) {
+    fn held_and_asking(dir: &Path) -> (Held, File) {
         let path = dir.join("handoff.lock");
         let held = File::create(&path).unwrap();
         held.try_lock().unwrap();
-        (held, File::options().write(true).open(&path).unwrap())
+        (Held(held), File::options().write(true).open(&path).unwrap())
     }
 
     /// Everything the next connection sends, up to its newline or its end.
@@ -835,7 +897,7 @@ mod tests {
             let (message, said) = heard(&listener);
             assert!(said.starts_with(CONFIRMED_TAG), "{said}");
             drop(listener);
-            drop(message);
+            hang_up(message);
             std::thread::sleep(slow_ending);
             drop(held);
         });
@@ -960,9 +1022,10 @@ mod tests {
             let (held, asking) = held_and_asking(dir.path());
             let listener = UnixListener::bind(&path).unwrap();
             let primary = std::thread::spawn(move || {
-                heard(&listener);
-                let (_, said) = heard(&listener);
+                hang_up(heard(&listener).0);
+                let (message, said) = heard(&listener);
                 assert!(said.starts_with(PROTOCOL_TAG), "the only tag it knows");
+                hang_up(message);
                 (!ends).then_some(held)
             });
             let joined = join(&asking, &path, &[], Duration::from_secs(20));
@@ -976,8 +1039,7 @@ mod tests {
         }
     }
 
-    /// A holder of the lock that has no socket at all is not waited for as one that is
-    /// ending is.
+    /// A holder of the lock without any socket is not waited for as one that is ending is.
     #[test]
     fn a_holder_that_never_listened_is_not_waited_for() {
         let dir = tempfile::tempdir().unwrap();
@@ -1015,7 +1077,7 @@ mod tests {
             |lock, _| {
                 leads = is_locked(&lock_path);
                 Launch::Primary(Guard {
-                    lock: Some(lock),
+                    lock: Some(Held(lock)),
                     reception: None,
                     socket: None,
                 })

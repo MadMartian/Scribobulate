@@ -11,6 +11,12 @@
 //! ([`super::panestay::note_navigation_then`]), which ends a hold on the old place, and the
 //! scroll is made again once the lines are measured and the editor has come to rest, unless
 //! the reader has scrolled.
+//!
+//! A paste is followed the same way (TDD 7.15g). GTK scrolls to the caret once the text is
+//! in, by animating, and measuring the new lines ends that early, which left the caret far
+//! below the page after a long paste. No key is seen for one: Ctrl+V is the window's
+//! accelerator. So it is the buffer's `paste-done` that counts, which a paste made by the
+//! app emits too (`clipboard::paste`).
 
 use super::*;
 use crate::saferizer::viewport::has_viewport;
@@ -48,6 +54,31 @@ pub(super) fn wire(split: &SplitView) {
         }
     ));
     view.add_controller(key);
+
+    view.buffer().connect_paste_done(glib::clone!(
+        #[weak]
+        split,
+        move |_, _| {
+            // Not now: GTK's own scroll to the caret is made by a later handler. And not
+            // `follow`'s first look, as a line not yet measured has no height, which
+            // makes a caret far below look shown.
+            glib::idle_add_local_full(
+                glib::Priority::HIGH_IDLE,
+                glib::clone!(
+                    #[weak]
+                    split,
+                    #[upgrade_or]
+                    glib::ControlFlow::Break,
+                    move || {
+                        if let Some(st) = super::scrollsync::tab_of_split(&split) {
+                            show_caret_at_rest(&st, None, REST_CHECKS);
+                        }
+                        glib::ControlFlow::Break
+                    }
+                ),
+            );
+        }
+    ));
 
     let queued = Rc::new(Cell::new(false));
     view.buffer().connect_cursor_position_notify(glib::clone!(

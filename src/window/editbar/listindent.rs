@@ -20,7 +20,7 @@
 //! it answers first.
 
 use super::super::*;
-use super::edit::{apply_edit, selection_range_and_text};
+use super::edit::{apply_indent, selection_range_and_text};
 
 /// The controller's name, so a test can find it among the view's controllers.
 const LIST_INDENT_KEYS_NAME: &str = "scribobulate-list-indent-keys";
@@ -100,7 +100,7 @@ pub(crate) fn wire_list_indent_keys(view: &sourceview::View) {
             if let format::ListIndent::Changed(edit) =
                 format::list_indent(&text, sel_start, sel_end, dir)
             {
-                apply_edit(&buf, &edit);
+                apply_indent(&view, &edit);
                 view.scroll_mark_onscreen(&buf.get_insert());
             }
             glib::Propagation::Stop

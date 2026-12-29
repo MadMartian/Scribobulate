@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::icons::Icon;
+use crate::widgets::wrapbox::ToolbarWrapBox;
 use std::time::Duration;
 
 /// The toast shell's designed margin from the bottom-right corner of the content
@@ -19,6 +20,18 @@ use std::time::Duration;
 /// normal-width display would shift the toast. Shared with `reload.rs`, which applies
 /// the same clamp when it shows the conflict toast.
 pub(super) const TOAST_MARGIN_END: i32 = 20;
+
+/// The toast shell's margin from the bottom edge of the content overlay.
+pub(super) const TOAST_MARGIN_BOTTOM: i32 = 20;
+
+/// The most characters a line of a prompt holds before it wraps.
+const PROMPT_LINE_CHARS: i32 = 44;
+/// The fewest characters wide a prompt's text is. Beside an open sidebar in a narrow window
+/// the document has room for about one word a line; at this width the prompt covers part of
+/// the sidebar instead, until answered.
+const PROMPT_LEAST_CHARS: i32 = 16;
+/// Space between a prompt's parts.
+const PROMPT_SPACING: i32 = 10;
 
 /// How long an info notice stays up before auto-dismissing (TDD 5.4: "~2.5 s").
 const INFO_TOAST_TIME: Duration = Duration::from_millis(2500);
@@ -31,17 +44,85 @@ const INFO_TOAST_MAX_CHARS: i32 = 60;
 /// the status line is what a screen reader announces, and that wants a wider window.
 pub(crate) const INFO_STATUS_TIME: Duration = Duration::from_secs(4);
 
-/// Build the floating toast shell shared by the conflict and info toasts: a hidden,
+/// Put `message` and a row of answers in `card`. The answers are to the right of the
+/// message where `text`, the message's text, stands on one line and the message and every
+/// answer in one row fit the width the card may have. In every other case, a text of more
+/// than one line or too little room, they are under it, at its right edge.
+///
+/// A text is of one line by its own breaks and its label's widest, not by what the answers
+/// leave it. All of it follows from measuring, so it holds as the text, its size or the
+/// width change, and cannot alternate at the boundary. The message narrows, and the answers
+/// take further rows, so that neither sets a least width of more than itself (TDD 9.38).
+/// The message stays first in focus and reading order.
+pub(super) fn message_with_answers(
+    card: &gtk::Box,
+    message: &impl IsA<gtk::Widget>,
+    text: &Label,
+    spacing: i32,
+) -> ToolbarWrapBox {
+    let flow = ToolbarWrapBox::new(spacing, spacing);
+    flow.set_shrinks_children(true);
+    flow.set_hexpand(true);
+    let text = text.downgrade();
+    flow.set_stacks_when(move || text.upgrade().is_some_and(|t| !stands_on_one_line(&t)));
+    let answers = ToolbarWrapBox::new(spacing, spacing);
+    answers.set_shrinks_children(true);
+    answers.set_halign(gtk::Align::End);
+    flow.append(message);
+    flow.append(&answers);
+    card.append(&flow);
+    answers
+}
+
+/// Whether all of `label`'s text is on one line at the widest the label asks to be.
+fn stands_on_one_line(label: &Label) -> bool {
+    let whole = label.create_pango_layout(Some(&label.text()));
+    let widest = label.measure(gtk::Orientation::Horizontal, -1).1;
+    whole.line_count() == 1 && whole.pixel_size().0 <= widest
+}
+
+/// Build a prompt: the toast shell with its icon and wrapping text, and a row for its
+/// buttons beside or under them ([`message_with_answers`]). Callers append their buttons to
+/// the row.
+fn build_prompt(icon_name: &str, text: &str) -> (gtk::Box, Label, ToolbarWrapBox) {
+    let (toast, icon, label) = build_toast_shell(icon_name, text);
+    // Felt only where the prompt would otherwise reach the left edge.
+    toast.set_margin_start(PROMPT_SPACING);
+    icon.set_valign(gtk::Align::Start);
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    label.set_width_chars(PROMPT_LEAST_CHARS);
+    label.set_max_width_chars(PROMPT_LINE_CHARS);
+    toast.remove(&icon);
+    toast.remove(&label);
+    let message = gtk::Box::new(gtk::Orientation::Horizontal, PROMPT_SPACING);
+    message.append(&icon);
+    message.append(&label);
+    let buttons = message_with_answers(&toast, &message, &label, PROMPT_SPACING);
+    (toast, label, buttons)
+}
+
+/// Test-only: the row holding `prompt`'s buttons.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(super) fn answers_of(prompt: &gtk::Box) -> gtk::Widget {
+    prompt
+        .first_child()
+        .and_then(|flow| flow.last_child())
+        .expect("a prompt has a row of buttons")
+}
+
+/// Build the floating toast shell shared by the prompts and the info toast: a hidden,
 /// bottom-right-anchored `GtkBox` with an icon and a label already appended. The icon
 /// and label are handed back as well as parented, so the info toast can retarget them
-/// per notice; callers append any additional buttons themselves.
+/// per notice.
 fn build_toast_shell(icon_name: &str, text: &str) -> (gtk::Box, gtk::Image, Label) {
-    let toast = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let toast = gtk::Box::new(gtk::Orientation::Horizontal, PROMPT_SPACING);
     toast.add_css_class("conflict-toast");
     toast.set_halign(gtk::Align::End);
     toast.set_valign(gtk::Align::End);
     toast.set_margin_end(TOAST_MARGIN_END);
-    toast.set_margin_bottom(20);
+    toast.set_margin_bottom(TOAST_MARGIN_BOTTOM);
     toast.set_visible(false);
     let icon = gtk::Image::from_icon_name(icon_name);
     let label = Label::new(Some(text));
@@ -54,14 +135,14 @@ fn build_toast_shell(icon_name: &str, text: &str) -> (gtk::Box, gtk::Image, Labe
 /// discards local edits for the on-disk version; "Dismiss" keeps editing and
 /// suppresses further conflict prompts until the next save/reload.
 pub(super) fn make_conflict_toast(window: &ApplicationWindow) -> gtk::Box {
-    let (toast, _icon, _label) =
-        build_toast_shell(Icon::DialogWarning.name(), "File changed on disk.");
+    let (toast, _label, buttons) =
+        build_prompt(Icon::DialogWarning.name(), "File changed on disk.");
 
     let reload = gtk::Button::with_label("Reload");
     reload.add_css_class("suggested-action");
     let dismiss = gtk::Button::with_label("Dismiss");
-    toast.append(&reload);
-    toast.append(&dismiss);
+    buttons.append(&reload);
+    buttons.append(&dismiss);
 
     reload.connect_clicked(glib::clone!(
         #[weak(rename_to = w)]
@@ -106,14 +187,14 @@ pub(super) fn make_conflict_toast(window: &ApplicationWindow) -> gtk::Box {
 /// and the recovery data then goes away on its own because the tab is clean and the
 /// governing invariant says a clean document has none. One rule, not a special case.
 pub(super) fn make_recovery_toast(window: &ApplicationWindow) -> (gtk::Box, Label) {
-    let (toast, _icon, label) =
-        build_toast_shell(Icon::ViewRefresh.name(), "Recovered unsaved changes.");
+    let (toast, label, buttons) =
+        build_prompt(Icon::ViewRefresh.name(), "Recovered unsaved changes.");
 
     let keep = gtk::Button::with_label("Keep");
     keep.add_css_class("suggested-action");
     let discard = gtk::Button::with_label("Discard recovery");
-    toast.append(&keep);
-    toast.append(&discard);
+    buttons.append(&keep);
+    buttons.append(&discard);
 
     keep.connect_clicked(glib::clone!(
         #[weak(rename_to = w)]
@@ -156,14 +237,14 @@ pub(super) fn make_recovery_toast(window: &ApplicationWindow) -> (gtk::Box, Labe
 /// Contrast the recovery prompt above, whose Keep/Discard are genuinely not actions
 /// and so are hand-wired correctly.
 pub(super) fn make_backing_loss_toast(window: &ApplicationWindow) -> (gtk::Box, Label) {
-    let (toast, _icon, label) = build_toast_shell(Icon::DialogWarning.name(), "");
+    let (toast, label, buttons) = build_prompt(Icon::DialogWarning.name(), "");
 
     let save = gtk::Button::with_label("Save");
     save.add_css_class("suggested-action");
     save.set_action_name(Some("win.save"));
     let dismiss = gtk::Button::with_label("Dismiss");
-    toast.append(&save);
-    toast.append(&dismiss);
+    buttons.append(&save);
+    buttons.append(&dismiss);
 
     dismiss.connect_clicked(glib::clone!(
         #[weak(rename_to = w)]
@@ -300,7 +381,7 @@ pub(super) fn make_info_toast() -> winstate::InfoToast {
 /// (aria-live=polite) — TDD 16.3. The push is ephemeral (a timed
 /// self-pop by `ctx`), leaving the persistent base message ("Unsaved changes" / "")
 /// untouched underneath.
-fn show_info_toast(
+pub(super) fn show_info_toast(
     window: &ApplicationWindow,
     icon_name: &str,
     toast_text: &str,
@@ -389,7 +470,8 @@ pub(super) fn show_saved_toast(window: &ApplicationWindow) {
     );
 }
 
-/// Report an export's outcome — success **and** failure (TDD 25.14).
+/// Report why an export, or an import, produced nothing (TDD 25.14). One that worked is
+/// `exporttoast`'s to report.
 ///
 /// Takes the chrome rather than the window, because an export's completion lands
 /// later and the notice must be retracted from the stack that issued it. Re-resolving

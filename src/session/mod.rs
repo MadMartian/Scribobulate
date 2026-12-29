@@ -45,7 +45,7 @@ mod statedir;
 
 pub(crate) use schema::{
     sidebar_divider_position, sidebar_split_fraction, ChromeSession, Session, TabSession,
-    ToolbarSections, WindowSession,
+    ToolbarSections, UpdateSession, WindowSession,
 };
 #[cfg(test)]
 pub(crate) use statedir::with_state_home_for_test;
@@ -516,6 +516,7 @@ mod tests {
                 spell_language: full.spell_language.clone(),
                 last_dialog_dir: full.last_dialog_dir.clone(),
                 toolbar_sections: full.toolbar_sections,
+                updates: full.updates.clone(),
                 windows: vec![full.windows[0].clone()],
             };
             save(&shrunk);

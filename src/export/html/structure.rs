@@ -93,13 +93,19 @@ pub(super) trait Presentation {
         }
     }
 
-    /// Closes what [`Self::claim_open`] opened, and follows the last run with whatever
-    /// the look shows of the comment.
-    fn claim_close(&self, _idx: usize, style: ClaimStyle, _tail: bool, out: &mut String) {
+    /// Closes what [`Self::claim_open`] opened.
+    fn claim_close(&self, style: ClaimStyle, out: &mut String) {
         if style == ClaimStyle::Deletion {
             out.push_str("</del>");
         }
     }
+
+    /// What the look shows of a comment, within a line and after the last run of its claim.
+    /// Plain output carries no review.
+    fn comment_in_line(&self, _idx: usize, _out: &mut String) {}
+
+    /// What the look shows of a comment that is a block of its own.
+    fn comment_block(&self, _idx: usize, _out: &mut String) {}
 
     /// An image. Plain output refers to it and never carries its bytes; one with no
     /// destination it may name leaves its alternative text.
@@ -194,6 +200,7 @@ fn block_html(block: &Block, look: &dyn Presentation, out: &mut String) {
             out.push_str("</details>\n");
         }
         Block::Rule => out.push_str("<hr>\n"),
+        Block::Comment { idx } => look.comment_block(*idx, out),
     }
 }
 
@@ -314,18 +321,61 @@ fn cell_html(cell: &[Inline], look: &dyn Presentation, out: &mut String) {
 }
 
 fn inlines_html(inlines: &[Inline], look: &dyn Presentation, out: &mut String) {
+    write_inlines(inlines, look, &mut Around::default(), out);
+}
+
+/// What the point being written is inside, of what a comment stands outside of.
+#[derive(Default)]
+struct Around {
+    /// The elements that set text in a look of their own, outermost first.
+    styles: Vec<&'static str>,
+    /// Inside a link, the comments due after it: a comment links back to its claim, and HTML
+    /// ends a link where another begins.
+    after_link: Option<Vec<usize>>,
+}
+
+impl Around {
+    /// The comment `idx` is due here. Written as `look` shows it, with the elements around it
+    /// ended for it and begun again after: it is not about their text, and is set as every
+    /// other comment is (TDD 25.36).
+    fn comment(&mut self, idx: usize, look: &dyn Presentation, out: &mut String) {
+        if let Some(due) = &mut self.after_link {
+            due.push(idx);
+            return;
+        }
+        let mut comment = String::new();
+        look.comment_in_line(idx, &mut comment);
+        if comment.is_empty() {
+            return;
+        }
+        for tag in self.styles.iter().rev() {
+            let _ = write!(out, "</{tag}>");
+        }
+        out.push_str(&comment);
+        for tag in &self.styles {
+            let _ = write!(out, "<{tag}>");
+        }
+    }
+}
+
+fn write_inlines(
+    inlines: &[Inline],
+    look: &dyn Presentation,
+    around: &mut Around,
+    out: &mut String,
+) {
     for inline in inlines {
         match inline {
             Inline::Text { text, .. } => out.push_str(&escape(text)),
             Inline::Code { text: c, .. } => {
                 let _ = write!(out, "<code>{}</code>", escape(c));
             }
-            Inline::Emphasis(v) => wrap(out, "em", v, look),
-            Inline::Strong(v) => wrap(out, "strong", v, look),
-            Inline::Strikethrough(v) => wrap(out, "del", v, look),
-            Inline::Superscript(v) => wrap(out, "sup", v, look),
-            Inline::Subscript(v) => wrap(out, "sub", v, look),
-            Inline::Highlight(v) => wrap(out, "mark", v, look),
+            Inline::Emphasis(v) => wrap(out, "em", v, look, around),
+            Inline::Strong(v) => wrap(out, "strong", v, look, around),
+            Inline::Strikethrough(v) => wrap(out, "del", v, look, around),
+            Inline::Superscript(v) => wrap(out, "sup", v, look, around),
+            Inline::Subscript(v) => wrap(out, "sub", v, look, around),
+            Inline::Highlight(v) => wrap(out, "mark", v, look, around),
             Inline::Break => out.push_str(BREAK),
             Inline::Anchor(name) => look.anchor(name, out),
             Inline::Link { href, title, inner } => {
@@ -334,8 +384,13 @@ fn inlines_html(inlines: &[Inline], look: &dyn Presentation, out: &mut String) {
                     .map(|t| format!(" title=\"{}\"", escape_attr(t)))
                     .unwrap_or_default();
                 let _ = write!(out, "<a href=\"{}\"{t}>", escape_attr(href));
-                inlines_html(inner, look, out);
+                let outer = around.after_link.replace(Vec::new());
+                write_inlines(inner, look, around, out);
                 out.push_str("</a>");
+                let due = std::mem::replace(&mut around.after_link, outer);
+                for idx in due.unwrap_or_default() {
+                    around.comment(idx, look, out);
+                }
             }
             Inline::Image(img) => look.image(img, out),
             Inline::Claim {
@@ -345,16 +400,27 @@ fn inlines_html(inlines: &[Inline], look: &dyn Presentation, out: &mut String) {
                 inner: v,
             } => {
                 look.claim_open(*idx, *style, *tail, out);
-                inlines_html(v, look, out);
-                look.claim_close(*idx, *style, *tail, out);
+                write_inlines(v, look, around, out);
+                look.claim_close(*style, out);
+                if *tail {
+                    around.comment(*idx, look, out);
+                }
             }
         }
     }
 }
 
-fn wrap(out: &mut String, tag: &str, v: &[Inline], look: &dyn Presentation) {
+fn wrap(
+    out: &mut String,
+    tag: &'static str,
+    v: &[Inline],
+    look: &dyn Presentation,
+    around: &mut Around,
+) {
     let _ = write!(out, "<{tag}>");
-    inlines_html(v, look, out);
+    around.styles.push(tag);
+    write_inlines(v, look, around, out);
+    around.styles.pop();
     let _ = write!(out, "</{tag}>");
 }
 

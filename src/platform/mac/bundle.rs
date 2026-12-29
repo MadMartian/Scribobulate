@@ -28,6 +28,14 @@ use std::path::{Path, PathBuf};
 /// launched in between, puts its own loader paths there.
 const LOADER_CACHE_PREFIX: &str = "scribobulate-loaders-";
 
+/// Have GLib read the settings schemas now, once and for good, and not at the first file
+/// dialog: by then the bundle may be gone, and GTK ends the process when it finds none.
+pub(crate) fn load_schemas() {
+    if gtk::gio::SettingsSchemaSource::default().is_none() {
+        log::warn!("no settings schemas are installed; a file dialog will end the process");
+    }
+}
+
 /// The loader cache [`configure_paths`] wrote for this process, if it wrote one.
 static INSTALLED_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
@@ -48,7 +56,7 @@ static INSTALLED_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new(
 /// so image decodes return NULL and GTK walks on with it — the startup slough of
 /// `GDK_IS_PIXBUF`/`GDK_IS_TEXTURE` assertion failures. A terminal launch through the link
 /// is the normal way to run this app, so the failing spelling is the common one.
-fn contents_dir() -> Option<PathBuf> {
+pub(super) fn contents_dir() -> Option<PathBuf> {
     contents_for_exe(&std::env::current_exe().ok()?)
 }
 

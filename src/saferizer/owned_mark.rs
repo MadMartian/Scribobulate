@@ -1,5 +1,9 @@
 //! A `GtkTextMark` that deletes itself from its buffer when its owner goes away.
 
+use gtk::glib;
+use gtk::prelude::*;
+use std::cell::RefCell;
+
 /// A `GtkTextMark` this program created, which deletes itself from its buffer when the
 /// owner goes away. A region render's write mark and a find bar's captured passage both
 /// hold one.
@@ -21,6 +25,7 @@ pub(crate) struct OwnedMark(gtk::TextMark);
 impl OwnedMark {
     /// Take ownership of `mark`, which the caller has just created.
     pub(crate) fn new(mark: gtk::TextMark) -> Self {
+        keep_in_place(&mark);
         Self(mark)
     }
 
@@ -32,7 +37,6 @@ impl OwnedMark {
 
 impl Drop for OwnedMark {
     fn drop(&mut self) {
-        use gtk::prelude::{TextBufferExt, TextMarkExt};
         if self.0.is_deleted() {
             return;
         }
@@ -40,4 +44,33 @@ impl Drop for OwnedMark {
             buffer.delete_mark(&self.0);
         }
     }
+}
+
+thread_local! {
+    /// The marks of [`keep_in_place`].
+    static HELD: RefCell<Vec<glib::WeakRef<gtk::TextMark>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Have an edit that rewrites text wholesale leave `mark` on its character. GTK would leave
+/// it where the text was taken out, and has no way to ask what marks there are.
+///
+/// Every mark this program holds in an editor across an edit goes through here, an
+/// [`OwnedMark`] by itself.
+pub(crate) fn keep_in_place(mark: &gtk::TextMark) {
+    HELD.with_borrow_mut(|held| {
+        held.retain(|held| {
+            (held.upgrade()).is_some_and(|held| !held.is_deleted() && held != *mark)
+        });
+        held.push(mark.downgrade());
+    });
+}
+
+/// Where the marks of [`keep_in_place`] in `buffer` are.
+pub(crate) fn places_held(buffer: &gtk::TextBuffer) -> Vec<i32> {
+    HELD.with_borrow(|held| {
+        (held.iter().filter_map(glib::WeakRef::upgrade))
+            .filter(|mark| !mark.is_deleted() && mark.buffer().as_ref() == Some(buffer))
+            .map(|mark| buffer.iter_at_mark(&mark).offset())
+            .collect()
+    })
 }

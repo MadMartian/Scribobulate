@@ -7,7 +7,6 @@ builds from source into `~/.local` and needs both.
 ```bash
 packaging/linux/build-deb.sh          # -> target/deb/scribobulate_<version>_<arch>.deb
 packaging/linux/build-rpm.sh          # -> target/rpm/RPMS/<arch>/scribobulate-<version>-1.<arch>.rpm
-packaging/linux/build-deb.sh --build  # cargo build --release first
 
 packaging/linux/install.sh            # build from source -> ~/.local, no root
 packaging/linux/install.sh --no-build # install an existing release binary
@@ -21,6 +20,10 @@ An instance launcher is a desktop entry named after the instance's application I
 a running window against; it registers no MIME types, so a double-clicked `.md` still
 opens in the default instance. It needs the normal install first and builds nothing.
 `instance.sh` writes it; the installed binary decides whether the name is valid.
+
+The two builders always run `cargo build --release` first, because the binary the
+pipeline's memory gates leave behind carries the tests' features. Each clears its own
+output directory, so copy a package out of it before building another version.
 
 The two builders are also step 9 of the build pipeline (`scripts/pipeline.sh
 --package`), which is opt-in — see `scripts/pipeline.steps`. `install.sh` is not part

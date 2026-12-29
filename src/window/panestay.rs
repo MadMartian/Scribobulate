@@ -191,6 +191,49 @@ pub(super) fn keep_over_render(st: &TabState, tops: PaneTops, leader: ScrollDriv
     reloadplace::release_when_landed(st, generation);
 }
 
+/// The tab whose split `preview` is a pane of, `None` when it is shown on its own.
+fn split_showing(preview: &crate::codeview::CodePreviewView) -> Option<Rc<TabState>> {
+    let split = preview.ancestor(SplitView::static_type())?;
+    let tab = scrollsync::tab_of_split(split.downcast_ref()?)?;
+    (tab.view_mode.get() == ViewMode::Split).then_some(tab)
+}
+
+/// Whether `preview` is shown side by side with the editor.
+pub(crate) fn is_in_split(preview: &crate::codeview::CodePreviewView) -> bool {
+    split_showing(preview).is_some()
+}
+
+/// Make `change`, which gives text above the reader's place in `preview` another height,
+/// and leave what each pane shows where it is.
+pub(crate) fn keep_place_over(preview: &crate::codeview::CodePreviewView, change: impl FnOnce()) {
+    let Some(scroller) = preview.parent().and_downcast::<gtk::ScrolledWindow>() else {
+        change();
+        return;
+    };
+    let split = split_showing(preview).map(|tab| (tab.scroll.driver.get(), capture(&tab), tab));
+    if let Some((_, None, _)) = split {
+        // It has no place of its own: it follows the editor, over this change too.
+        change();
+        return;
+    }
+    let top = crate::preview::PageTop::of(preview);
+    change();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a reading-position restore: the page grew above the reader's place, which must not lead (Reading-Position Preservation CAM)"
+    )]
+    crate::preview::restore_reloaded_preview(&scroller, top);
+    match split {
+        Some((leader, Some(HeldPlace::SameText(tops)), tab)) => {
+            keep_over_render(&tab, tops, leader)
+        }
+        Some((leader, Some(HeldPlace::Reload(place)), tab)) => {
+            reloadplace::restore(&tab, place, leader)
+        }
+        _ => {}
+    }
+}
+
 /// `split` is about to give its panes other sizes: keep their text where it is. Called
 /// from `size_allocate`, so it looks nothing up and scrolls nothing yet.
 pub(super) fn panes_resize(split: &SplitView) {

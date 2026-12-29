@@ -34,6 +34,7 @@
 //! `gtk-enable-animations` off, or GTK ≥ 4.22's `gtk-interface-reduced-motion` asking to
 //! reduce, nothing plays and the selection alone marks the span.
 
+use crate::saferizer::owned_mark::keep_in_place;
 use gtk::glib;
 use gtk::graphene;
 use gtk::prelude::*;
@@ -232,6 +233,8 @@ impl Spotlight {
         let buf = view.buffer();
         let ma = buf.create_mark(None, &buf.iter_at_offset(start.min(end)), true);
         let mb = buf.create_mark(None, &buf.iter_at_offset(start.max(end)), false);
+        keep_in_place(&ma);
+        keep_in_place(&mb);
         self.imp().marks.replace(Some((ma, mb)));
     }
 

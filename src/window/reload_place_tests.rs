@@ -270,6 +270,36 @@ fn stand(st: &Rc<TabState>) -> (f64, f64) {
     )
 }
 
+/// The hold and each restore wait apart, so the hold's wait can end while a restore still
+/// puts back every other write to its pane. A sync let loose then would be undone, and the
+/// reader's scroll would move one pane only.
+#[gtktest::test]
+fn a_scroll_still_takes_both_panes_when_the_hold_ends_before_a_restore() {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let o = open("early", "split", 0);
+    let preview_pane = o.st.split.preview_scroller().expect("a preview");
+    wheel_to(&o.st, ScrollDriver::Preview, furthest(&preview_pane));
+    let before = stand(&o.st);
+    super::reload::apply_external_reload(&o.window, &document());
+    until(
+        Clock::Frame,
+        "both panes back, the editor's restore on",
+        || {
+            same_place(stand(&o.st), before)
+                && crate::preview::is_place_being_measured(&o.st.editor)
+        },
+    );
+
+    super::reloadplace::end_hold_wait(&o.st);
+    turn_wheel(&o.st, ScrollDriver::Preview, -40.0);
+    settle_panes(&o.st);
+    let now = stand(&o.st);
+    assert!(
+        now.0 < before.0 - 600.0 && now.1 < before.1 - 600.0,
+        "from {before:?} to {now:?}"
+    );
+}
+
 /// Less than one line of either pane.
 fn same_place(a: (f64, f64), b: (f64, f64)) -> bool {
     (a.0 - b.0).abs() < 16.0 && (a.1 - b.1).abs() < 16.0

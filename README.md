@@ -397,8 +397,8 @@ Detailed documentation lives in the `sdd/` directory:
 Scribobulate is built with AI agents working under human direction, and
 [AI-DILIGENCE.md](AI-DILIGENCE.md) is the full accounting: what tooling is used,
 what is disclosed, and what has to pass before a change reaches you. Short
-version: the application itself ships no AI features, no telemetry, and one
-opt-in outbound connection.
+version: the application itself has no AI features and no telemetry, and connects to
+nothing until you ask it to.
 
 ## License
 

@@ -11,6 +11,9 @@
 //!     GTK4Rs/AP-73)
 //!   - [`listindent`] — Tab / Shift+Tab on a list item (`wire_list_indent_keys`), the
 //!     keyboard face of Increase / Decrease Indent
+//!   - [`renumber`]  — a numbered list keeps counting when an item joins or leaves it:
+//!     what Enter and the indent commands ask before they edit, and every deletion
+//!     (`wire_item_deletions`)
 //!   - [`dialog`]    — the modal `input_form` + file-chooser Browse (`BrowseSpec`)
 //!   - [`insert`]    — the Tier-2 commands (`insert_link`/`insert_image`/
 //!     `insert_table`) and `go_to_line`
@@ -32,6 +35,7 @@ mod listindent;
 mod newline;
 mod overlay;
 mod relabel;
+mod renumber;
 mod section;
 
 // Intra-subsystem sibling resolution: a submodule's `use super::*` (super = this
@@ -59,3 +63,4 @@ pub(crate) use listindent::wire_list_indent_keys;
 pub(crate) use newline::wire_newline_edits;
 pub(crate) use overlay::{build_format_overlay, wire_editor_format_overlay};
 pub(crate) use relabel::{resync_format_edit_surfaces, update_format_edit_surfaces};
+pub(crate) use renumber::{is_by_a_numbered_list, paste_counted, wire_item_deletions, Shows};

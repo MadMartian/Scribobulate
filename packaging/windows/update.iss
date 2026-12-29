@@ -1,0 +1,585 @@
+; Scribobulate -- the installer's update mode, included by scribobulate.iss.
+;
+; "Update and Restart": the running copy starts Setup, Setup waits for that copy to quit,
+; installs with only a progress window, and starts Scribobulate again. The other half is
+; src/platform/win32/update.rs, which builds the command line and the three events.
+;
+; OFF UNLESS /SCRIBUPDATE IS GIVEN. Every function here returns at once without it, so an
+; ordinary install is unchanged.
+;
+; FOR ALL USERS it is started with /ALLUSERS by the ordinary copy, and Inno Setup itself
+; then asks for approval and starts a second, elevated Setup, which runs everything here.
+; The first one stays, as the user who asked, and starts Scribobulate when told to
+; (ExecAsOriginalUser). So the approval comes before the ready event, and is the only one:
+; the runtime's installer is started from a Setup that is elevated already.
+;
+; EVERY SWITCH IS HOSTILE: anyone can start Setup. What holds, whatever is passed:
+;   - only {app}\bin\scribobulate.exe is ever started, where {app} is the folder the
+;     uninstall entry names, never one a switch names; for all users that entry is one
+;     only an administrator can write;
+;   - an elevated Setup never starts it elevated: it refuses before anything else unless
+;     it installs for all users and there is a first Setup to ask;
+;   - the only text passed on is an instance name of ASCII letters and digits;
+;   - nothing changes unless the process named was that same program, created at the exact
+;     time given (a reused pid has another), and it ended with exit code 0 uncancelled.
+;
+;   /SCRIBUPDATE=1         update mode
+;   /SCRIBPID=n            the copy to wait for
+;   /SCRIBSTARTED=n        its creation FILETIME, in decimal
+;   /SCRIBWAIT=seconds     how long to wait for it, 1 to 3600
+;   /SCRIBINSTANCE=name    the instance to start again; absent for the default one
+
+[UninstallDelete]
+; Copies an update set aside while another copy had them open.
+Type: filesandordirs; Name: "{app}\replaced"
+
+[Code]
+const
+  UPD_SYNCHRONIZE = $00100000;
+  UPD_QUERY_LIMITED = $00001000;
+  UPD_EVENT_MODIFY = $0002;
+  UPD_GENERIC_READ = $80000000;
+  UPD_GENERIC_WRITE = $40000000;
+  UPD_SHARE_READ = 1;
+  UPD_SHARE_ALL = 7;
+  UPD_OPEN_EXISTING = 3;
+  UPD_SHARING_VIOLATION = 32;
+  UPD_REPARSE_POINT = $400;
+  UPD_INVALID_HANDLE = -1;
+  UPD_ACCESS_DENIED = 5;
+  UPD_TOKEN_ADJUST = $0020;
+  UPD_ANY_PROCESS = $FFFFFFFF;
+  UPD_PRIVILEGE_ENABLED = 2;
+  { How long a file may stay in use before it is swapped: GLib's session bus, started from
+    our folder, ends by itself about three seconds after its last client. }
+  UPD_SETTLE_MS = 10000;
+
+type
+  TUpdHandles = array[0..1] of THandle;
+  { TOKEN_PRIVILEGES holding one. }
+  TUpdPrivilege = record
+    Count, LuidLow, LuidHigh, Attributes: Cardinal;
+  end;
+
+var
+  UpdMode: Boolean;      { /SCRIBUPDATE was given }
+  UpdOwesStart: Boolean; { the old copy has quit for us, so one must be started }
+  UpdInstalling: Boolean;
+  UpdDir: String;        { the installation, from the registry }
+  UpdInstance: String;
+  UpdReason: String;     { why it failed, one of the words update.rs lists }
+  UpdMutex: THandle;
+
+function UpdOpenProcess(Access: Cardinal; Inherit: BOOL; Pid: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function UpdOpenToken(Process: THandle; Access: Cardinal; var Token: THandle): BOOL;
+  external 'OpenProcessToken@advapi32.dll stdcall';
+function UpdAllowForeground(Pid: Cardinal): BOOL;
+  external 'AllowSetForegroundWindow@user32.dll stdcall';
+function UpdForegroundWindow: HWND;
+  external 'GetForegroundWindow@user32.dll stdcall';
+function UpdIsWindow(Wnd: Longint): BOOL;
+  external 'IsWindow@user32.dll stdcall';
+function UpdWindowProcess(Wnd: HWND; var Pid: Cardinal): Cardinal;
+  external 'GetWindowThreadProcessId@user32.dll stdcall';
+function UpdCurrentProcessId: Cardinal;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
+function UpdCurrentProcess: THandle;
+  external 'GetCurrentProcess@kernel32.dll stdcall';
+function UpdLookupPrivilege(System: Cardinal; Name: String; var Privilege: Int64): BOOL;
+  external 'LookupPrivilegeValueW@advapi32.dll stdcall';
+function UpdAdjustPrivileges(Token: THandle; DisableAll: BOOL; var New: TUpdPrivilege;
+  Size, Old, OldSize: Cardinal): BOOL;
+  external 'AdjustTokenPrivileges@advapi32.dll stdcall';
+function UpdGetProcessTimes(H: THandle; var Created, Ended, Kernel, User: TFileTime): BOOL;
+  external 'GetProcessTimes@kernel32.dll stdcall';
+function UpdImageName(H: THandle; Flags: Cardinal; Name: String; var Size: Cardinal): BOOL;
+  external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+function UpdGetExitCode(H: THandle; var Code: Cardinal): BOOL;
+  external 'GetExitCodeProcess@kernel32.dll stdcall';
+function UpdOpenEvent(Access: Cardinal; Inherit: BOOL; Name: String): THandle;
+  external 'OpenEventW@kernel32.dll stdcall';
+function UpdSetEvent(H: THandle): BOOL;
+  external 'SetEvent@kernel32.dll stdcall';
+function UpdWaitTwo(Count: Cardinal; var Handles: TUpdHandles; All: BOOL; Ms: Cardinal): Cardinal;
+  external 'WaitForMultipleObjects@kernel32.dll stdcall';
+function UpdWaitOne(H: THandle; Ms: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function UpdCreateMutex(Attributes: Cardinal; Own: BOOL; Name: String): THandle;
+  external 'CreateMutexW@kernel32.dll stdcall';
+function UpdReleaseMutex(H: THandle): BOOL;
+  external 'ReleaseMutex@kernel32.dll stdcall';
+function UpdCreateFile(Name: String; Access, Share, Attributes, Disposition, Flags: Cardinal;
+  Template: THandle): THandle;
+  external 'CreateFileW@kernel32.dll stdcall';
+function UpdCloseHandle(H: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+function UpdReplaceFile(Target, NewFile, Backup: String; Flags, Exclude, Reserved: Cardinal): BOOL;
+  external 'ReplaceFileW@kernel32.dll stdcall';
+
+{ Record why an update failed; the first reason stands. Harmless in an ordinary install. }
+procedure UpdFail(const Reason: String);
+begin
+  if UpdReason = '' then UpdReason := Reason;
+end;
+
+{ A switch's value as a whole number from 1 to Max in its one canonical spelling, or 0. }
+function UpdNumber(const Switch: String; Max: Integer): Integer;
+var
+  Raw: String;
+begin
+  Raw := ExpandConstant('{param:' + Switch + '|}');
+  Result := StrToIntDef(Raw, 0);
+  if (Result < 1) or (Result > Max) or (IntToStr(Result) <> Raw) then Result := 0;
+end;
+
+{ The rule of src/instance.rs: 1 to 32 ASCII letters and digits, a letter first. }
+function UpdInstanceIsValid(const Name: String): Boolean;
+var
+  I: Integer;
+  C: Char;
+begin
+  Result := False;
+  if (Length(Name) < 1) or (Length(Name) > 32) then exit;
+  for I := 1 to Length(Name) do begin
+    C := Name[I];
+    if not (((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z')) or
+            ((I > 1) and (C >= '0') and (C <= '9'))) then exit;
+  end;
+  Result := True;
+end;
+
+function UpdKey: String;
+begin
+  Result := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
+            '{7C4B9F2E-3A61-4D58-9E17-6B0D2F8A5C43}_is1';
+end;
+
+function UpdExe: String;
+begin
+  Result := UpdDir + '\bin\{#AppExeName}';
+end;
+
+{ Turn this process's debug privilege on or off. }
+procedure UpdDebugPrivilege(const Enable: Boolean);
+var
+  Token: THandle;
+  Luid: Int64;
+  New: TUpdPrivilege;
+begin
+  if not UpdOpenToken(UpdCurrentProcess, UPD_TOKEN_ADJUST, Token) then exit;
+  if UpdLookupPrivilege(0, 'SeDebugPrivilege', Luid) then begin
+    New.Count := 1;
+    New.LuidLow := Luid and $FFFFFFFF;
+    New.LuidHigh := (Luid div 65536) div 65536;
+    if Enable then New.Attributes := UPD_PRIVILEGE_ENABLED else New.Attributes := 0;
+    UpdAdjustPrivileges(Token, False, New, 16, 0, 0);
+  end;
+  UpdCloseHandle(Token);
+end;
+
+{ Open the process to wait for, with the least that needs. A standard user may have
+  approved with an administrator's account, and that account may not open another user's
+  process; only then is the privilege that allows it used, for this one call. }
+function UpdOpenCopy(Pid: Integer): THandle;
+begin
+  Result := UpdOpenProcess(UPD_SYNCHRONIZE or UPD_QUERY_LIMITED, False, Pid);
+  if (Result = 0) and (DLLGetLastError = UPD_ACCESS_DENIED) and IsAdminInstallMode then begin
+    UpdDebugPrivilege(True);
+    Result := UpdOpenProcess(UPD_SYNCHRONIZE or UPD_QUERY_LIMITED, False, Pid);
+    UpdDebugPrivilege(False);
+  end;
+end;
+
+{ Is process H the copy we were told of: our program, created at Started? }
+function UpdIsOurCopy(H: THandle; const Started: String): Boolean;
+var
+  Created, Ended, Kernel, User: TFileTime;
+  Ticks: Int64;
+  Image: String;
+  Size: Cardinal;
+begin
+  Result := False;
+  if not UpdGetProcessTimes(H, Created, Ended, Kernel, User) then exit;
+  Ticks := Created.dwHighDateTime;
+  Ticks := Ticks * 65536 * 65536 + Created.dwLowDateTime;
+  if IntToStr(Ticks) <> Started then exit;
+  Size := 32767;
+  SetLength(Image, Size);
+  if not UpdImageName(H, 0, Image, Size) then exit;
+  SetLength(Image, Size);
+  { A copy that stayed open through another copy's update runs from where that put it. }
+  Result := (CompareText(Image, UpdExe) = 0) or
+            (Pos(Lowercase(UpdDir + '\replaced\'), Lowercase(Image)) = 1);
+end;
+
+{ Is this version, or a newer one, already completely installed? The program file and the
+  uninstall entry must both say so: Setup writes the entry last, so after an install cut
+  short they disagree. }
+function UpdAlreadyInstalled: Boolean;
+var
+  Mine, OnDisk, Entry: Int64;
+  Shown: String;
+begin
+  Result := StrToVersion('{#AppVersion}', Mine) and
+            GetPackedVersion(UpdExe, OnDisk) and
+            RegQueryStringValue(HKEY_AUTO, UpdKey, 'DisplayVersion', Shown) and
+            StrToVersion(Shown, Entry) and
+            (ComparePackedVersion(OnDisk, Mine) >= 0) and
+            (ComparePackedVersion(Entry, Mine) >= 0);
+end;
+
+{ Stay until the new copy's window has come to the front. With this window gone first,
+  nothing of ours would be in front for the half second the copy takes to open one, and
+  what then comes forward (the desktop, another program) could keep it. }
+procedure UpdHandOverFront;
+var
+  Tries: Integer;
+  Pid: Cardinal;
+begin
+  UpdAllowForeground(UPD_ANY_PROCESS);
+  for Tries := 1 to 200 do begin
+    UpdWindowProcess(UpdForegroundWindow, Pid);
+    if (Pid <> 0) and (Pid <> UpdCurrentProcessId) then break;
+    Sleep(50);
+  end;
+  Log('Update: the front went to process ' + IntToStr(Pid) + ' after ' + IntToStr(Tries * 50) + ' ms');
+end;
+
+{ Start the copy that is there. The arguments are built only from a validated instance name
+  and one of our own fixed words. }
+procedure UpdStart(const Reason: String);
+var
+  Args: String;
+  Code: Integer;
+begin
+  UpdOwesStart := False;
+  if UpdMutex <> 0 then begin
+    UpdReleaseMutex(UpdMutex);
+    UpdCloseHandle(UpdMutex);
+    UpdMutex := 0;
+  end;
+  if UpdInstance <> '' then Args := '--instance ' + UpdInstance;
+  if Reason <> '' then Args := Trim(Args + ' --update-failed=' + Reason);
+  Log('Update: starting ' + UpdExe + ' ' + Args);
+  if not ExecAsOriginalUser(UpdExe, Args, UpdDir + '\bin', SW_SHOWNORMAL, ewNoWait, Code) then
+    Log('Update: it did not start: ' + SysErrorMessage(Code))
+  else
+    UpdHandOverFront;
+end;
+
+{ Would the new copy be started as the user who asked, not elevated? An elevated Setup
+  needs the first, ordinary one for that, whose window /SPAWNWND names; without it Inno
+  Setup starts programs itself. In an installation for one user nothing elevated belongs:
+  its folder is named by a key that user can write. A forged window gains nothing, since
+  the program behind it is only asked to start something as itself. More than one of the
+  switch is refused: the one checked here need not be the one Inno Setup goes by. They are
+  counted in GetCmdTail, since Inno Setup leaves this switch out of ParamStr. }
+function UpdStartsAsTheUser: Boolean;
+var
+  Switches: String;
+  First: Integer;
+  Wnd: Longint;
+begin
+  Result := IsAdmin = IsAdminInstallMode;
+  if Result and IsAdmin then begin
+    Switches := Uppercase(GetCmdTail);
+    First := Pos('SPAWNWND', Switches);
+    Delete(Switches, 1, First);
+    Wnd := StrToIntDef(ExpandConstant('{param:SPAWNWND|}'), 0);
+    Result := False;
+    if (First > 0) and (Pos('SPAWNWND', Switches) = 0) and (Wnd <> 0) then
+      Result := UpdIsWindow(Wnd);
+  end;
+end;
+
+{ Become the only update of this installation, or say at once that there is another. For
+  all users the name is seen from every session. Any program could take it first and so
+  prevent updates, but not delay one: this never waits. Windows frees the name when Setup
+  ends, however it does. }
+function UpdTakeTurn: Boolean;
+var
+  Name: String;
+  Outcome: Cardinal;
+begin
+  Name := 'com.extollit.scribobulate.update.installing';
+  if IsAdminInstallMode then Name := 'Global\' + Name else Name := 'Local\' + Name;
+  UpdMutex := UpdCreateMutex(0, False, Name);
+  Result := False;
+  if UpdMutex = 0 then exit;
+  Outcome := UpdWaitOne(UpdMutex, 0);
+  Result := (Outcome = 0) or (Outcome = $80); { ours, or abandoned to us }
+  if not Result then begin
+    UpdCloseHandle(UpdMutex);
+    UpdMutex := 0;
+  end;
+end;
+
+{ Wait for the copy that started us. True only when it quit normally and was not cancelled;
+  until then nothing has been changed and nothing is shown. }
+function UpdWaitForQuit: Boolean;
+var
+  Pid, Limit: Integer;
+  Started, Names: String;
+  Handles: TUpdHandles;
+  Ready, Busy, Self: THandle;
+  Outcome, Code: Cardinal;
+begin
+  Result := False;
+  Pid := UpdNumber('SCRIBPID', 2147483647);
+  Limit := UpdNumber('SCRIBWAIT', 3600);
+  Started := ExpandConstant('{param:SCRIBSTARTED|}');
+  UpdInstance := ExpandConstant('{param:SCRIBINSTANCE|}');
+  if (Pid = 0) or (Limit = 0) or
+     ((UpdInstance <> '') and not UpdInstanceIsValid(UpdInstance)) then begin
+    Log('Update: refused, a switch is malformed');
+    exit;
+  end;
+  if not WizardSilent then begin
+    Log('Update: refused, not a silent run');
+    exit;
+  end;
+  if not UpdStartsAsTheUser then begin
+    Log('Update: refused, this Setup could only start Scribobulate elevated');
+    exit;
+  end;
+  if not RegQueryStringValue(HKEY_AUTO, UpdKey, 'InstallLocation', UpdDir) or
+     (UpdDir = '') then begin
+    Log('Update: refused, there is no such installation');
+    exit;
+  end;
+  UpdDir := RemoveBackslashUnlessRoot(UpdDir);
+
+  Handles[1] := UpdOpenCopy(Pid);
+  if Handles[1] = 0 then begin
+    Log('Update: refused, no such process');
+    exit;
+  end;
+  if not UpdIsOurCopy(Handles[1], Started) then begin
+    Log('Update: refused, the process is not the installed copy');
+    exit;
+  end;
+  { Started is now known to be the decimal number we formatted ourselves. }
+  Names := 'Local\com.extollit.scribobulate.update.' + IntToStr(Pid) + '.' + Started;
+  Handles[0] := UpdOpenEvent(UPD_SYNCHRONIZE, False, Names + '.cancel');
+  Ready := UpdOpenEvent(UPD_EVENT_MODIFY, False, Names + '.ready');
+  if (Handles[0] = 0) or (Ready = 0) then begin
+    Log('Update: refused, that copy is not waiting for an update');
+    exit;
+  end;
+  { Setup goes on reading its own file while it installs. The old copy holds it against
+    replacement; take that over before saying we are ready. Released when Setup exits. }
+  Self := UpdCreateFile(ExpandConstant('{srcexe}'), UPD_GENERIC_READ, UPD_SHARE_READ, 0,
+                        UPD_OPEN_EXISTING, 0, 0);
+  if Self = THandle(UPD_INVALID_HANDLE) then begin
+    Log('Update: refused, the installer file could not be held');
+    exit;
+  end;
+  if not UpdTakeTurn then begin
+    Log('Update: refused, another update of this installation is under way');
+    Busy := UpdOpenEvent(UPD_EVENT_MODIFY, False, Names + '.busy');
+    UpdSetEvent(Busy);
+    exit;
+  end;
+  UpdSetEvent(Ready);
+  UpdCloseHandle(Ready);
+  Log('Update: waiting for the running copy to quit');
+
+  { Cancel is first, so it wins when both are signalled. }
+  Outcome := UpdWaitTwo(2, Handles, False, Limit * 1000);
+  if Outcome <> 1 then begin
+    Log('Update: not installing, cancelled or not quit in time (' + IntToStr(Outcome) + ')');
+    exit;
+  end;
+  if not UpdGetExitCode(Handles[1], Code) then Code := 1;
+  if Code <> 0 then begin
+    Log('Update: not installing, that copy did not quit normally');
+    exit;
+  end;
+  { Kept open, so the pid cannot be reused while Setup runs. }
+  Result := True;
+end;
+
+<event('InitializeSetup')>
+function UpdInitializeSetup: Boolean;
+begin
+  Result := True;
+  if ExpandConstant('{param:SCRIBUPDATE|}') = '' then exit;
+  Result := False;
+  if ExpandConstant('{param:SCRIBUPDATE|}') <> '1' then exit;
+  UpdMode := True;
+  if not UpdWaitForQuit then exit;
+  UpdOwesStart := True;
+
+  if UpdAlreadyInstalled then begin
+    Log('Update: this version is already installed');
+    UpdStart('');
+    exit;
+  end;
+  Result := True;
+end;
+
+{ Is Path held open so that Setup could not replace it? }
+function UpdInUse(const Path: String): Boolean;
+var
+  H: THandle;
+begin
+  H := UpdCreateFile(Path, UPD_GENERIC_WRITE, UPD_SHARE_ALL, 0, UPD_OPEN_EXISTING, 0, 0);
+  Result := (H = THandle(UPD_INVALID_HANDLE)) and (DLLGetLastError = UPD_SHARING_VIOLATION);
+  if H <> THandle(UPD_INVALID_HANDLE) then UpdCloseHandle(H);
+end;
+
+{ Add to Found every file under Dir in use, but for the set-aside ones. Links to other
+  folders are not followed. }
+procedure UpdFindInUse(const Dir: String; Found: TStringList);
+var
+  F: TFindRec;
+begin
+  if not FindFirst(Dir + '\*', F) then exit;
+  try
+    repeat
+      if (F.Name = '.') or (F.Name = '..') or
+         (F.Attributes and UPD_REPARSE_POINT <> 0) or
+         (Dir + '\' + F.Name = UpdDir + '\replaced') then continue;
+      if F.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
+        UpdFindInUse(Dir + '\' + F.Name, Found)
+      else if UpdInUse(Dir + '\' + F.Name) then
+        Found.Add(Dir + '\' + F.Name);
+    until not FindNext(F);
+  finally
+    FindClose(F);
+  end;
+end;
+
+{ `is-XXXXXXXXXX.tmp`, capitals and digits: Setup's name for a file it is still writing. Ten
+  of them, read off files that Inno Setup 6.7.3 left behind; five in older releases. }
+function UpdIsSetupTemp(const Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (Length(Name) < 12) or (Length(Name) > 17) then exit;
+  if (Copy(Name, 1, 3) <> 'is-') or (Copy(Name, Length(Name) - 3, 4) <> '.tmp') then exit;
+  for I := 4 to Length(Name) - 4 do
+    if not (((Name[I] >= 'A') and (Name[I] <= 'Z')) or
+            ((Name[I] >= '0') and (Name[I] <= '9'))) then exit;
+  Result := True;
+end;
+
+procedure UpdRemoveTemps(const Dir: String);
+var
+  F: TFindRec;
+begin
+  if not FindFirst(Dir + '\*', F) then exit;
+  try
+    repeat
+      if (F.Name = '.') or (F.Name = '..') or
+         (F.Attributes and UPD_REPARSE_POINT <> 0) then continue;
+      if F.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
+        UpdRemoveTemps(Dir + '\' + F.Name)
+      else if UpdIsSetupTemp(F.Name) then
+        DeleteFile(Dir + '\' + F.Name);
+    until not FindNext(F);
+  finally
+    FindClose(F);
+  end;
+end;
+
+{ Remove what earlier updates left. A file still open in some copy stays for a later run. }
+procedure UpdTidy;
+begin
+  DelTree(UpdDir + '\replaced', True, True, True);
+  UpdRemoveTemps(UpdDir);
+end;
+
+{ Free Path's name, leaving a working file under it: copies share the old file with the
+  copy that has it open, and Setup then replaces the copy. Copied first and swapped in one
+  call, so being cut off part way leaves a whole file behind but for an instant. }
+function UpdSwap(const Path, Aside: String): Boolean;
+begin
+  Result := False;
+  if not CopyFile(Path, Aside + '.new', True) then
+    Log('Update: could not read ' + Path)
+  else if UpdReplaceFile(Path, Aside + '.new', Aside + '.old', 0, 0, 0) then
+    Result := True
+  else
+    Log('Update: could not swap ' + Path + ', error ' + IntToStr(DLLGetLastError));
+  if not Result then begin
+    if not FileExists(Path) then RenameFile(Aside + '.old', Path);
+  end;
+end;
+
+{ Leave nothing in use under a name Setup will write: wait for it, or swap it when another
+  copy of Scribobulate is open. The whole folder is looked at BEFORE anything is installed:
+  a file found in use half way stops Setup with some files new and some old. }
+function UpdFreeFiles: Boolean;
+var
+  Found: TStringList;
+  Waited, I, N: Integer;
+  Aside: String;
+begin
+  Result := True;
+  Found := TStringList.Create;
+  try
+    Waited := 0;
+    while True do begin
+      Found.Clear;
+      UpdFindInUse(UpdDir, Found);
+      if Found.Count = 0 then exit;
+      if UpdInUse(UpdExe) or (Waited >= UPD_SETTLE_MS) then break;
+      Sleep(200);
+      Waited := Waited + 200;
+    end;
+    N := 0;
+    repeat
+      N := N + 1;
+      Aside := UpdDir + '\replaced\' + IntToStr(N);
+    until not DirExists(Aside);
+    if not ForceDirectories(Aside) then begin
+      Result := False;
+      exit;
+    end;
+    Log('Update: swapping ' + IntToStr(Found.Count) + ' files in use');
+    for I := 0 to Found.Count - 1 do
+      if not UpdSwap(Found[I], Aside + '\' + IntToStr(I)) then Result := False;
+  finally
+    Found.Free;
+  end;
+end;
+
+{ Called by PrepareToInstall in scribobulate.iss, after the runtime check. }
+function UpdPrepare: String;
+begin
+  Result := '';
+  if not UpdMode then exit;
+  if CompareText(RemoveBackslashUnlessRoot(ExpandConstant('{app}')), UpdDir) <> 0 then begin
+    UpdFail('failed');
+    Result := 'The update was started for another folder.';
+    exit;
+  end;
+  UpdTidy;
+  if not UpdFreeFiles then begin
+    UpdFail('in-use');
+    Result := 'Files of Scribobulate are in use.';
+  end;
+end;
+
+<event('CurStepChanged')>
+procedure UpdCurStepChanged(CurStep: TSetupStep);
+begin
+  if not UpdMode then exit;
+  if CurStep = ssInstall then UpdInstalling := True;
+  if CurStep = ssPostInstall then begin
+    UpdTidy;
+    { Here and not at the end: the progress window is still up, and in front. }
+    UpdStart('');
+  end;
+end;
+
+<event('DeinitializeSetup')>
+procedure UpdDeinitializeSetup;
+begin
+  if not UpdOwesStart then exit;
+  if UpdInstalling then UpdFail('in-use') else UpdFail('failed');
+  UpdStart(UpdReason);
+end;

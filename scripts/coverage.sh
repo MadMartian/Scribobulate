@@ -332,7 +332,7 @@ cd "$(dirname "$0")/.."
 # floor. Widening IGNORE to cover those files would have "fixed" it by hiding them;
 # moving the decidable half into scope fixed it by testing more code.
 # gate: replacing a one-line GIO call with a module the unit run could not reach added
-# uncovered lines in both `imagefetch.rs` and the renderer's loader. What recovered it —
+# uncovered lines in both `fetch.rs` and the renderer's loader. What recovered it —
 # and then some — was making the fetch testable OFFLINE rather than declaring it
 # untestable: the cap became a parameter so a refusal could be driven over a real
 # response, and the tests serve their own canned HTTP from a loopback socket. The rule
@@ -683,7 +683,7 @@ leg_b_targets() {
 # GObject/wiring half is excluded, the pure half beside it is gated, which is why
 # extracting a decision core out of an excluded file is what raises the floor:
 #
-#   app/            appactions, menubar, open, openbatch, setup are GTK-wired →
+#   app/            appactions, menubar, open, openbatch, setup, startfront are GTK-wired →
 #                   excluded; mnemonics (access-key logic) and commands (const
 #                   descriptor tables) are pure → gated. `openbatch.rs` was carved
 #                   out of the already-excluded `setup.rs` and is the same window/tab
@@ -882,6 +882,11 @@ leg_b_targets() {
 # only `std::fs::metadata` and `format!`. That is now `imagecache/keys.rs`, IN scope and
 # unit-tested, which is the remedy the paragraph below prescribes rather than the
 # widening it warns against.
+# `imagecache/remote` is the wiring that hands an address to GLib's pool and the bytes back:
+# a `spawn_local`, a `spawn_blocking` and the calls between them, run in leg B by
+# `preview/lateimagetests`. Which address is next and who waits for it is
+# `imagecache/queue`'s, IN scope and unit-tested. `imagecache/shown` is a table of weak
+# references to textures: it decides nothing, and leg B runs it from the same tests.
 # `widgets/sprite_icon` is a widget that draws one theme sprite at a fixed size:
 # `measure`, `snapshot`, a constructor and `dispose`, every body a GTK call. It decides
 # nothing — which rung of the decoration applies is `theme::decor`'s, and when a frame is
@@ -900,7 +905,7 @@ leg_b_targets() {
 # what is excluded is the WIRING, and every decision any of them takes was extracted into
 # a file that stayed in scope. If a future change puts logic back into one of these, the
 # answer is to extract it again, not to widen this term.
-IGNORE='src[/\\](window[/\\](tabs[/\\]|editbar[/\\]|navhistory[/\\])?[a-z_]+|window[/\\]find[/\\](show|editorhit|keepselection)|app[/\\](appactions|application|menubar|openbatch|open|setup)|clipboard([/\\]paste)?|main|lib|gtk_suite|suite_registry|logging|tags|codeview[/\\][a-z_]+|outline_view|preview[/\\]annotate[/\\]overlay|animation[/\\](tick|sprites[/\\]mod|paintable[/\\](mod|drive)|visibility[/\\]watch)|imagecache[/\\]loader|saferizer[/\\]owned_mark|popoverrelease|widgets[/\\](sprite_icon|table[/\\]mod|tab[/\\](imp|bar|ops|view|mod)))\.rs'
+IGNORE='src[/\\](window[/\\](tabs[/\\]|editbar[/\\]|navhistory[/\\])?[a-z_]+|window[/\\]find[/\\](show|editorhit|keepselection)|app[/\\](appactions|application|menubar|openbatch|open|setup|startfront)|clipboard([/\\]paste)?|main|lib|gtk_suite|suite_registry|logging|tags|codeview[/\\][a-z_]+|outline_view|preview[/\\]annotate[/\\]overlay|animation[/\\](tick|sprites[/\\]mod|paintable[/\\](mod|drive)|visibility[/\\]watch)|imagecache[/\\](loader|remote|shown)|saferizer[/\\]owned_mark|popoverrelease|widgets[/\\](sprite_icon|table[/\\]mod|tab[/\\](imp|bar|ops|view|mod)))\.rs'
 
 # IGNORE_TESTONLY — leg B's extra filter, and ONLY leg B's.
 #
@@ -975,7 +980,10 @@ IGNORE='src[/\\](window[/\\](tabs[/\\]|editbar[/\\]|navhistory[/\\])?[a-z_]+|win
 # paragraph too long for one Pango item, laid out in a presented view.
 # `window/find/looktests.rs` is the same kind as `parity`: the `#[gtktest::test]` bodies that
 # read a match's drawn colours in every theme.
-IGNORE_TESTONLY='src[/\\](testpump|testmotion|animation[/\\]sprites[/\\]testkit|preview[/\\]markertests|preview[/\\]cellmarkertests|preview[/\\]linebreaks|preview[/\\]longpara|preview[/\\]itemsplittests|preview[/\\]altsuppression|preview[/\\]adjacenttests|preview[/\\]htmlordertests|preview[/\\]refusalnotice|preview[/\\]scripttests|preview[/\\]splice[/\\]excursion([/\\][a-z_]+)*|animation[/\\]visibility[/\\]gtk_tests([/\\][a-z_]+)*|window[/\\]tabs[/\\]documents[/\\]gtk_integration_tests|window[/\\]filter_escape_tests|window[/\\]frontmost_tests|window[/\\]find[/\\](parity|bartests|replacetests|splittests|foldtests|foldlandtests|navtests|navcelltests|annotatetests|showtests|selectiontests|looktests|testkit)|widgets[/\\]spritetests|gtk_log_harness|logrepeat_reproduce)\.rs'
+# `window/editbar/renumber/gtk_integration_tests/page.rs` is the same kind again: the
+# `#[gtktest::test]` bodies for where the page rests once a list is renumbered, a child of
+# the test module that `IGNORE` already names and split from it for size.
+IGNORE_TESTONLY='src[/\\](testpump|window[/\\]editbar[/\\]renumber[/\\]gtk_integration_tests[/\\]page|testmotion|animation[/\\]sprites[/\\]testkit|preview[/\\]markertests|preview[/\\]cellmarkertests|preview[/\\]linebreaks|preview[/\\]longpara|preview[/\\]itemsplittests|preview[/\\]altsuppression|preview[/\\]adjacenttests|preview[/\\]htmlordertests|preview[/\\]lateimagetests|preview[/\\]sectionordertests|preview[/\\]refusalnotice|preview[/\\]scripttests|preview[/\\]splice[/\\]excursion([/\\][a-z_]+)*|animation[/\\]visibility[/\\]gtk_tests([/\\][a-z_]+)*|window[/\\]tabs[/\\]documents[/\\]gtk_integration_tests|window[/\\]filter_escape_tests|window[/\\]frontmost_tests|window[/\\]find[/\\](parity|bartests|replacetests|splittests|foldtests|foldlandtests|navtests|navcelltests|annotatetests|showtests|selectiontests|looktests|testkit)|widgets[/\\]spritetests|gtk_log_harness|logrepeat_reproduce)\.rs'
 
 # SCOPE_FILE — the measured set, recorded. Its own header states its role; the one thing
 # worth repeating HERE, where the enforcement lives, is what keeps the two files from

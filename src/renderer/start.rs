@@ -5,12 +5,10 @@
 use super::blockspacing;
 use super::disclosure::DetailsTag;
 use super::htmlblock::HtmlItem;
-use super::image::image_placeholder_tooltip;
+use super::lateimage::{self, ImageSlot, Shown};
 use super::picture::ImgTag;
 use super::{Renderer, TableState, DEFAULT_SUMMARY_LABEL};
 use crate::anchors::HtmlMark;
-pub(crate) use crate::imagecache::{load_texture, LoadedImage};
-use crate::links::resolve_image;
 use gtk::prelude::*;
 use pulldown_cmark::{CodeBlockKind, Tag};
 use std::ops::ControlFlow;
@@ -257,27 +255,15 @@ impl Renderer {
                 if self.image_alt_depth > 1 {
                     return;
                 }
-                let resolution = resolve_image(
-                    dest_url.as_ref(),
-                    self.doc_dir.as_deref(),
-                    self.allow_unsafe_images,
-                );
-                let loaded = load_texture(&resolution, self.zoom);
                 // Decide what stands in for the image. If it loaded, the picture is
-                // shown; otherwise a broken-image placeholder carries a reason in its
+                // shown; if it is still to be fetched, a placeholder it will replace;
+                // otherwise a broken-image placeholder carries a reason in its
                 // tooltip (blocked by policy / not found / failed to decode). One of the
-                // two ALWAYS lands, which is what earns the unconditional suppression
+                // three ALWAYS lands, which is what earns the unconditional suppression
                 // above: the picture or the placeholder icon IS the visual signal, so an
                 // unresolvable image never silently collapses to a bare alt string (the
                 // "Show Unsafe Images left only alt text" report).
-                let placeholder_tooltip =
-                    image_placeholder_tooltip(&resolution, loaded.is_some(), dest_url.as_ref());
-                if let Some(image) = loaded {
-                    self.anchor_image(&image, None);
-                } else if let Some(tooltip) = placeholder_tooltip {
-                    self.anchor_broken(&tooltip);
-                    self.report_refused_image(&resolution);
-                }
+                self.anchor_slot(vec![dest_url.to_string()], None);
             }
             Tag::HtmlBlock => {
                 // Begin accumulating a raw HTML block. pulldown-cmark emits its body
@@ -787,7 +773,8 @@ impl Renderer {
     }
 
     /// Render one image slot: the FIRST candidate that decodes wins (reusing the
-    /// Markdown-image path); if none decode, a broken-image marker stands in for the
+    /// Markdown-image path, which waits for one that is still to be fetched); if none
+    /// decode, a broken-image marker stands in for the
     /// last (most meaningful — the `<img>` fallback) candidate. Every candidate goes
     /// through the SAME `resolve_image` safety gate as a Markdown image, so a
     /// remote/escaping/other-scheme src is Refused unless "Show Unsafe Images" —
@@ -817,145 +804,75 @@ impl Renderer {
         if self.inside_collapsed_body() {
             return;
         }
-        for src in candidates {
-            let resolution = resolve_image(src, self.doc_dir.as_deref(), self.allow_unsafe_images);
-            if let Some(image) = load_texture(&resolution, self.zoom) {
-                self.anchor_image(&image, declared);
-                return;
-            }
-        }
-        // Total rather than `expect("a slot is never empty")` (QA round 3, P-7).
-        // The invariant does hold today — both call sites check `!is_empty()`
-        // first — but it is enforced 30 lines away in two places, and this runs
-        // in the render walk where a panic is a PROCESS ABORT, not an error.
-        // An empty slot means there was nothing to draw, so returning is also
-        // the right answer on its own terms.
-        let Some(fallback) = candidates.last() else {
-            return;
-        };
-        let resolution = resolve_image(fallback, self.doc_dir.as_deref(), self.allow_unsafe_images);
-        if let Some(tooltip) = image_placeholder_tooltip(&resolution, false, fallback) {
-            self.anchor_broken(&tooltip);
-            self.report_refused_image(&resolution);
-        }
+        self.anchor_slot(candidates.to_vec(), declared);
     }
 
-    /// Anchor a loaded texture as a `GtkPicture` (with the selection-tint overlay)
-    /// in the buffer — the shared build for a Markdown image and a `<picture>`.
-    fn anchor_image(
+    /// Anchor what stands in the page for the image `candidates` name, best first.
+    fn anchor_slot(
         &mut self,
-        image: &LoadedImage,
+        candidates: Vec<String>,
         declared: Option<super::picture::DeclaredSize>,
     ) {
-        self.block_sep();
-        let mut iter = self.tip();
-        let anchor = self.buf().create_child_anchor(&mut iter);
-        // GTK4Rs/AP-58 (researcher-sourced, 4.6 source-verified): an anchored GtkPicture
-        // defaults to `can_shrink` → `min_width` 0, so the GtkTextView measures its
-        // HEIGHT at for-width 0, which gtk_picture_measure short-circuits to height 0 →
-        // the picture blanks (the rest of the doc renders). A definite size_request
-        // (w AND h) lifts the minimum off 0 so it paints.
-        //
-        // Display policy (`max-width: 100%`): the image is shown at min(zoomed, pane)
-        // — scaled down to fit a narrow pane, never upscaled past the size zoom asks
-        // for. The ZOOMED size is registered in `image_bounded`;
-        // `CodePreviewView::size_allocate` clamps it to the live column each width
-        // change (aspect preserved), so a too-wide image fits instead of forcing an
-        // over-wide line → GTK4Rs/AP-22/23 blank. The initial `set_size_request` is only a
-        // first-frame SEED: it must be nonzero (GTK4Rs/AP-58) but not absurdly over-wide, or
-        // the pre-allocate frame flashes the GTK4Rs/AP-22/23 transient; size_allocate then
-        // scales it up (to the pane) or down (to fit) as needed.
-        //
-        // The zoom term is applied HERE, once, rather than in the allocation path: a
-        // zoom step re-renders the whole preview (`window/zoom.rs`), so a render-time
-        // value is always current, and `size_allocate` is the last place this project
-        // wants a second consumer of anything (GTK4Rs/AP-22/GTK4Rs/AP-29). TDD 13.11.
-        let extent = super::image::declared_extent(
-            image.intrinsic.w,
-            image.intrinsic.h,
+        // Both callers have at least one. Nothing to draw is the right answer to none, and
+        // a panic in the render walk would abort the process.
+        if candidates.is_empty() {
+            return;
+        }
+        let slot = ImageSlot {
+            candidates,
+            doc_dir: self.doc_dir.clone(),
+            allow_unsafe_images: self.allow_unsafe_images,
+            zoom: self.zoom,
             declared,
-            self.zoom,
-        );
-        const INIT_SEED_W: i32 = 640;
-        let seed = super::image::fit_within(extent, extent.w.min(INIT_SEED_W));
-        let pic = gtk::Picture::for_paintable(&image.texture);
-        pic.set_halign(gtk::Align::Start);
-        pic.set_size_request(seed.w, seed.h);
-        pic.set_can_shrink(true);
-        // An animated richimg-owned format gets an `AnimatedPaintable` instead of
-        // the plain still texture above — everything else about this anchor
-        // (sizing, the selection-tint overlay, the buffer insert below) is
-        // UNCHANGED for both cases: a still image behaves exactly as before. The encoded bytes are deduped
-        // against any other picture currently showing the same file
-        // (`animation::source::shared`) before the paintable opens its own
-        // decoder — decoder state itself is never shared (TDD "Animation state").
-        if let Some(bytes) = image.animation.clone() {
-            if let Some(animated) =
-                crate::animation::paintable::AnimatedPaintable::new(pic.upcast_ref(), bytes)
-            {
-                pic.set_paintable(Some(&animated));
+            notice_tab: self.notice_tab,
+        };
+        match slot.show_from(0) {
+            Shown::Image(image) => {
+                let (pic, extent) = lateimage::picture(&image, slot.declared, slot.zoom);
+                self.image_bounded
+                    .push((pic.clone().upcast(), extent.w, extent.h));
+                self.anchor_under_tint(&pic);
+            }
+            Shown::Awaited { candidate, uri } => {
+                let icon = lateimage::placeholder(
+                    lateimage::AWAITED,
+                    &slot.awaited_name(candidate),
+                    slot.zoom,
+                );
+                let (anchor, overlay) = self.anchor_under_tint(&icon);
+                lateimage::await_image(slot, candidate, &uri, &overlay, &anchor);
+            }
+            Shown::Broken(resolution) => {
+                let icon = lateimage::placeholder(
+                    lateimage::BROKEN,
+                    &slot.broken_name(&resolution),
+                    slot.zoom,
+                );
+                self.anchor_block(icon.upcast());
+                slot.report_refused(&resolution);
             }
         }
-        self.image_bounded
-            .push((pic.clone().upcast(), extent.w, extent.h));
-        // Wrap in an overlay so a selection tint can be drawn OVER the image when it
-        // falls inside the buffer selection — the GtkTextView highlights surrounding
-        // text but never an anchored widget. The tint is a click-through box (toggled
-        // by the preview's connect_selection_marks); the overlay's size is the picture's
-        // (constant), so it still paints.
-        let tint = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        tint.add_css_class("scrib-image-sel");
-        tint.set_can_target(false);
-        tint.set_visible(false);
-        let overlay = gtk::Overlay::new();
-        overlay.set_halign(gtk::Align::Start);
-        overlay.set_child(Some(&pic));
-        overlay.add_overlay(&tint);
-        self.push_anchored(anchor.clone(), overlay.upcast());
-        self.image_tints.push((anchor, tint.upcast()));
-        self.inter.trailing_newlines = 0;
-        self.inter.at_start = false;
     }
 
-    /// If the placeholder just anchored stands in for an image the XInclude screen
-    /// refused, tell the screen which document is showing it, so the notice reaches
-    /// that document's window (TDD 2.23c; Status-notice CAM row 9). A render no reader
-    /// sees (`notice_tab` `None`) reports nothing.
-    fn report_refused_image(&self, resolution: &crate::links::ImageResolution) {
-        let Some(tab) = self.notice_tab else { return };
-        if let Some(origin) = super::image::xinclude_refused_origin(resolution) {
-            crate::imagedecode::report_shown_refusal(
-                crate::imagedecode::RefusalTarget::Document(tab),
-                &origin,
-            );
-        }
-    }
-
-    /// Anchor a broken-image placeholder icon with `tooltip` — shown for any image
-    /// (Markdown or `<picture>`) that is blocked / not found / undecodable, so the
-    /// reader always sees that an image was expected and why it isn't there.
-    fn anchor_broken(&mut self, tooltip: &str) {
-        // GtkImage with "image-missing" is a GTK built-in fallback icon available on
-        // every GTK4 installation; set_pixel_size sets both its natural width and
-        // height (no GTK4Rs/AP-58 issue — GtkImage reports a definite size, unlike GtkPicture
-        // with can_shrink).
+    /// Anchor `widget` as a block of its own, at the end of what is rendered so far.
+    fn anchor_block(&mut self, widget: gtk::Widget) -> gtk::TextChildAnchor {
         self.block_sep();
         let mut iter = self.tip();
         let anchor = self.buf().create_child_anchor(&mut iter);
-        let icon = gtk::Image::from_icon_name(crate::icons::Icon::ImageMissing.name());
-        // A design-time metric at zoom 1.0, scaled explicitly like every other pixel
-        // metric — otherwise a document of blocked images is the one document whose
-        // zoom control does nothing at all (TDD 13.11).
-        const BROKEN_IMAGE_PX: i32 = 32;
-        icon.set_pixel_size(crate::theme::px(BROKEN_IMAGE_PX, self.zoom).max(1));
-        icon.set_halign(gtk::Align::Start);
-        // TDD 18.20: reachable by the generated theme sheet (`preview/css.rs`), where
-        // it was previously invisible to mechanism C — no class meant no theme could
-        // reach it, so it sat on desktop colours under every reading theme.
-        icon.add_css_class("scrib-broken-image");
-        crate::a11y::name(&icon, tooltip);
-        self.push_anchored(anchor, icon.upcast());
+        self.push_anchored(anchor.clone(), widget);
         self.inter.trailing_newlines = 0;
         self.inter.at_start = false;
+        anchor
+    }
+
+    /// [`Self::anchor_block`] for an image, or the placeholder one will replace.
+    fn anchor_under_tint(
+        &mut self,
+        child: &impl IsA<gtk::Widget>,
+    ) -> (gtk::TextChildAnchor, gtk::Overlay) {
+        let (overlay, tint) = lateimage::under_tint(child);
+        let anchor = self.anchor_block(overlay.clone().upcast());
+        self.image_tints.push((anchor.clone(), tint));
+        (anchor, overlay)
     }
 }

@@ -244,6 +244,12 @@ pub enum Block {
         body: Vec<Block>,
     },
     Rule,
+    /// A comment on a line of its own, about no text in particular: the index into the
+    /// application's list of annotations. Only an exported artefact has one; a comment
+    /// within a line is an empty [`Inline::Claim`] there.
+    Comment {
+        idx: usize,
+    },
 }
 
 /// The character for a finished task, where a checkbox cannot be drawn.

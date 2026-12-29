@@ -52,6 +52,44 @@ thread_local! {
     static IGNORE_EPOCH: Cell<u64> = const { Cell::new(1) };
 }
 
+/// The name of the underline's tag.
+pub(super) const UNDERLINE: &str = "scrib-misspelled";
+
+/// Where the underlines between `from` and `to` start and end, in order and in turn.
+pub(super) fn underlines_between(
+    buffer: &gtk::TextBuffer,
+    from: &gtk::TextIter,
+    to: &gtk::TextIter,
+) -> Vec<i32> {
+    let Some(tag) = buffer.tag_table().lookup(UNDERLINE) else {
+        return Vec::new();
+    };
+    let mut places = Vec::new();
+    let mut at = *from;
+    if at.has_tag(&tag) {
+        places.push(at.offset());
+    }
+    while at.forward_to_tag_toggle(Some(&tag)) && at < *to {
+        places.push(at.offset());
+    }
+    if places.len() % 2 == 1 {
+        places.push(to.offset());
+    }
+    places
+}
+
+/// Put underlines back at `places`, as [`underlines_between`] gives them, after an edit that
+/// rewrote the text around the words and not the words.
+pub(super) fn put_back_underlines(buffer: &gtk::TextBuffer, places: &[i32]) {
+    let Some(tag) = buffer.tag_table().lookup(UNDERLINE) else {
+        return;
+    };
+    for ends in places.chunks_exact(2) {
+        let [start, end] = [ends[0], ends[1]].map(|at| buffer.iter_at_offset(at));
+        buffer.apply_tag(&tag, &start, &end);
+    }
+}
+
 /// One tab's spell checking.
 #[derive(Default)]
 pub(crate) struct TabSpelling {
@@ -85,9 +123,10 @@ pub(crate) struct Word {
 }
 
 impl TabSpelling {
-    fn tag(&self, buffer: &sourceview::Buffer) -> &gtk::TextTag {
+    pub(super) fn tag(&self, buffer: &sourceview::Buffer) -> &gtk::TextTag {
         self.tag.get_or_init(|| {
             let tag = gtk::TextTag::builder()
+                .name(UNDERLINE)
                 .underline(gtk::pango::Underline::Error)
                 .build();
             buffer.tag_table().add(&tag);

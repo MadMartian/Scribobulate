@@ -83,10 +83,13 @@ pub(super) fn wire_find_bar(window: &ApplicationWindow, chrome: &Chrome) {
                 // the engine's count notification silent (TDD 11.19).
                 if let Some(st) = state(&w) {
                     if !fe.text().is_empty() && matches!(find_target(&w), FindTarget::Editor) {
+                        // Nor does it speak to a closed bar, and edits made meanwhile
+                        // move the match the readout names.
                         crate::window::find::update_editor_readout(
                             &st,
                             st.find_cursor.get().editor_index(),
                         );
+                        crate::window::find::renumber_editor_match(&st);
                     }
                 }
                 // Select all text in the entry so the next keystroke replaces it.
@@ -793,6 +796,10 @@ pub(super) fn refresh_find(window: &ApplicationWindow, st: &Rc<TabState>) {
     let editor_searched = matches!(find_target(window), FindTarget::Editor);
     st.search_context
         .set_highlight(unscoped && open && editor_searched);
+    // And the application's own, when the preview is the pane searched now.
+    if !editor_searched {
+        crate::window::find::clear_editor_highlights(st);
+    }
     // **The query the editor's engine is given is not always the query the reader
     // typed.** For a whole-word REGULAR EXPRESSION the application wraps it — see
     // `matcher::editor_pattern` — because GtkSourceView's own wrapper is ungrouped and

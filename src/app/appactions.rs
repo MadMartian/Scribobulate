@@ -115,6 +115,11 @@ pub(super) fn add_quit_action(app: &Application) {
         #[weak(rename_to = a)]
         app,
         move |_, _| {
+            // Asking would hold the sign-out up; what is unsaved is kept instead.
+            if crate::platform::quit_ends_the_session() {
+                crate::window::close_for_the_system(&a);
+                return;
+            }
             // Snapshot ALL windows once (while every one is still alive) and
             // freeze session writes, THEN close each window via its
             // close-request so the unsaved-changes confirmation still fires
@@ -175,7 +180,7 @@ pub(super) fn add_about_action(app: &Application) {
             // type — there is no License button to look for (TDD 9.18).
             let dialog = AboutDialog::builder()
                 .program_name("Scribobulate")
-                .version(env!("CARGO_PKG_VERSION"))
+                .version(crate::update::VERSION_SHOWN)
                 // No platform names here, deliberately. A dialog that lists the
                 // platforms it runs on is a claim that goes stale the moment another
                 // one is supported, and it is the copy nobody remembers to revisit —
@@ -455,6 +460,46 @@ pub(super) fn add_play_animations_action(app: &Application) {
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod tests {
     use super::*;
+
+    /// TDD 22.21, where the system ends the session by a quit (macOS): nothing is asked, what
+    /// was just typed is on disk when the action returns, and the user's file is as it was. An
+    /// ordinary quit goes on asking. Mutation: the branch in `add_quit_action` left out.
+    #[gtktest::test]
+    fn a_quit_that_ends_the_session_keeps_the_text_and_asks_nothing() {
+        use crate::platform::ENDS_THE_SESSION;
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
+            let app = crate::window::testkit::test_app_suffixed("appactions.systemclose");
+            add_quit_action(&app);
+            let doc = dir.path().join("mine.md");
+            std::fs::write(&doc, "as saved").unwrap();
+            let window = new_window(&app, "IT", "as saved", Some(&doc));
+            window.present();
+            let tab = state(&window).expect("the window has a tab");
+            tab.editor_buf.set_text("just typed");
+            let kept = || {
+                let copies = std::fs::read_dir(crate::swapfile::swap_directory().unwrap());
+                copies.into_iter().flatten().flatten().any(|copy| {
+                    std::fs::read_to_string(copy.path()).is_ok_and(|t| t.contains("just typed"))
+                })
+            };
+            let asks = || !crate::window::testkit::dialogs_over(&window).is_empty();
+            assert!(!kept(), "precondition: nothing is written yet");
+
+            ENDS_THE_SESSION.set(true);
+            app.activate_action("quit", None);
+            ENDS_THE_SESSION.set(false);
+            assert!(kept() && !asks());
+            assert_eq!(std::fs::read(&doc).unwrap(), b"as saved");
+
+            app.activate_action("quit", None);
+            assert!(crate::docio::settle(asks), "an ordinary quit asks");
+            for question in crate::window::testkit::dialogs_over(&window) {
+                question.destroy();
+            }
+        });
+    }
 
     /// TDD 27.5/27.6: `app.play-animations` is a bare boolean toggle (no parameter
     /// type), stays sensitive (the toggle is never disabled — only its EFFECT

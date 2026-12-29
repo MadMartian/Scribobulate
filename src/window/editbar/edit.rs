@@ -27,6 +27,17 @@ pub(super) fn apply_edit(buf: &sourceview::Buffer, edit: &format::Edit) {
     buf.select_range(&a, &b);
 }
 
+/// [`apply_edit`] for an edit that moved list items: the lists they left and joined are
+/// renumbered in the same undo step (TDD 10.29).
+pub(super) fn apply_indent(view: &sourceview::View, edit: &format::Edit) {
+    let buf = view.buffer();
+    let range = edit.start as i32..edit.end as i32;
+    let done = super::renumber::replace_counted(view.upcast_ref(), range, &edit.replacement, false);
+    let [a, b] = [edit.sel_start, edit.sel_end]
+        .map(|at| buf.iter_at_offset(format::moved(&done.splices, at) as i32));
+    buf.select_range(&a, &b);
+}
+
 /// The editor's selection as `(start, end, text)` char offsets + the selected text,
 /// or the caret offset (empty text) when nothing is selected.
 pub(super) fn selection_range_and_text(buf: &sourceview::Buffer) -> (usize, usize, String) {
@@ -50,8 +61,10 @@ pub(crate) fn apply_format(st: &crate::winstate::TabState, cmd: FormatCmd) {
     let edit = format::apply(cmd, &text, sel_start, sel_end);
     // Indent/Dedent off a list item changes nothing; an empty user action would
     // still cut an undo step and mark the tab modified.
-    if !edit.is_noop() {
-        apply_edit(buf, &edit);
+    match cmd {
+        _ if edit.is_noop() => {}
+        FormatCmd::Indent | FormatCmd::Dedent => apply_indent(&st.editor, &edit),
+        _ => apply_edit(buf, &edit),
     }
 }
 
@@ -266,8 +279,9 @@ mod line_ending_tests {
         crate::saferizer::BufferText::of(b).into_string()
     }
 
-    /// Apply `cmd` over the selection of `line` (0-based), `extend` lines further.
-    fn run(doc: &str, cmd: FormatCmd, line: usize, extend: usize) -> String {
+    /// Apply `cmd` over the selection of `line` (0-based), `extend` lines further: the
+    /// text, and where the caret and the selection's other end are left.
+    fn run(doc: &str, cmd: FormatCmd, line: usize, extend: usize) -> (String, [usize; 2]) {
         // One character into line `l`, or its start when it is empty — never between
         // a CRLF's two halves, where no caret can sit.
         let offset = |l: usize| -> usize {
@@ -279,7 +293,14 @@ mod line_ending_tests {
         let buf = armed_buf(doc);
         let edit = format::apply(cmd, doc, offset(line), offset(line + extend));
         apply_edit(&buf, &edit);
-        text_of(&buf)
+        let ends = [buf.get_insert(), buf.selection_bound()]
+            .map(|mark| buf.iter_at_mark(&mark).offset() as usize);
+        (text_of(&buf), ends)
+    }
+
+    /// `offset` of the LF text `lf`, in that text with every line ending CRLF.
+    fn in_crlf(lf: &str, offset: usize) -> usize {
+        offset + lf.chars().take(offset).filter(|&c| c == '\n').count()
     }
 
     #[gtktest::test]
@@ -289,7 +310,11 @@ mod line_ending_tests {
             let crlf = lf.replace('\n', "\r\n");
             for cmd in BLOCK_CMDS {
                 for extend in [0, 1] {
-                    let want = run(lf, cmd, 1, extend).replace('\n', "\r\n");
+                    let (text, ends) = run(lf, cmd, 1, extend);
+                    let want = (
+                        text.replace('\n', "\r\n"),
+                        ends.map(|at| in_crlf(&text, at)),
+                    );
                     let got = run(&crlf, cmd, 1, extend);
                     assert_eq!(got, want, "{cmd:?} (+{extend} lines) on {crlf:?}");
                 }
@@ -304,7 +329,7 @@ mod line_ending_tests {
         let _teardown = crate::window::testkit::Teardown::new();
         let doc = "first line\r\nsecond line here\r\nthird\r\nfourth\r\n";
         let want = "first line\r\n# second line here\r\nthird\r\nfourth\r\n";
-        assert_eq!(run(doc, FormatCmd::Heading(1), 1, 0), want);
+        assert_eq!(run(doc, FormatCmd::Heading(1), 1, 0).0, want);
 
         let buf = armed_buf(doc);
         apply_edit(&buf, &format::apply(FormatCmd::Heading(1), doc, 12, 12));
@@ -314,6 +339,114 @@ mod line_ending_tests {
         assert_eq!(text_of(&buf), want, "redo");
     }
 
+    /// What is typed after a block command's selection is collapsed to its end goes on the
+    /// line the command changed, not between its CR and LF.
+    #[gtktest::test]
+    fn typing_after_a_heading_on_a_crlf_line_stays_on_that_line() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let doc = "line\r\nnext\r\n";
+        let buf = armed_buf(doc);
+        apply_edit(&buf, &format::apply(FormatCmd::Heading(1), doc, 2, 2));
+        let (_, end) = buf.selection_bounds().expect("the heading is selected");
+        buf.place_cursor(&end);
+        buf.insert_interactive_at_cursor("y", true);
+        assert_eq!(text_of(&buf), "# liney\r\nnext\r\n");
+    }
+
+    /// Every way the editor changes its text, over every selection of a CRLF document, then
+    /// undone and redone, leaves the caret and the selection where a caret can sit and no
+    /// CRLF split. An edit carries the marks along and tells nobody, which is the case that
+    /// what keeps them out of a CRLF (`lineendings`) is likeliest to miss.
+    #[gtktest::test]
+    fn no_edit_of_a_crlf_document_leaves_an_end_inside_a_crlf() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        const DOC: &str = "1. a\r\n2. b\r\n\r\n";
+        const INLINE: [FormatCmd; 3] = [FormatCmd::Bold, FormatCmd::CodeSpan, FormatCmd::Highlight];
+        type Way = Box<dyn Fn(&sourceview::View, &sourceview::Buffer)>;
+        let format = |cmd: FormatCmd| -> Way {
+            Box::new(move |view, buf| {
+                let (start, end, _) = selection_range_and_text(buf);
+                let edit = format::apply(cmd, &text_of(buf), start, end);
+                match cmd {
+                    FormatCmd::Indent | FormatCmd::Dedent => apply_indent(view, &edit),
+                    _ => apply_edit(buf, &edit),
+                }
+            })
+        };
+        let mut ways: Vec<(String, Way)> = (BLOCK_CMDS.into_iter().chain(INLINE))
+            .map(|cmd| (format!("{cmd:?}"), format(cmd)))
+            .collect();
+        // Insert Link, Image and Table.
+        for markup in ["[a](b)", "\r\n| a |\r\n| - |\r\n", "| a |\r"] {
+            let way: Way = Box::new(move |_, buf| {
+                let (start, end, _) = selection_range_and_text(buf);
+                let caret = start + markup.chars().count();
+                let edit = format::Edit {
+                    start,
+                    end,
+                    replacement: markup.to_string(),
+                    sel_start: caret,
+                    sel_end: caret,
+                };
+                apply_edit(buf, &edit);
+            });
+            ways.push((format!("insert {markup:?}"), way));
+        }
+        for down in [true, false] {
+            let way: Way = Box::new(move |view, _| view.emit_by_name("move-lines", &[&down]));
+            ways.push((format!("move lines, down: {down}"), way));
+        }
+        ways.push((
+            "backspace".into(),
+            Box::new(|view, _| view.emit_by_name("backspace", &[])),
+        ));
+        for kind in [gtk::DeleteType::Chars, gtk::DeleteType::ParagraphEnds] {
+            let way: Way =
+                Box::new(move |view, _| view.emit_by_name("delete-from-cursor", &[&kind, &1i32]));
+            ways.push((format!("delete {kind:?}"), way));
+        }
+        ways.push((
+            "type".into(),
+            Box::new(|view, _| view.emit_by_name("insert-at-cursor", &[&"y"])),
+        ));
+
+        let sound = |buf: &sourceview::Buffer, what: &str| {
+            for mark in [buf.get_insert(), buf.selection_bound()] {
+                let at = buf.iter_at_mark(&mark);
+                let mut before = at;
+                assert!(
+                    !(at.char() == '\n' && before.backward_char() && before.char() == '\r'),
+                    "{what}: an end at {} in {:?}",
+                    at.offset(),
+                    text_of(buf)
+                );
+            }
+            assert!(
+                !crate::lineendings::has_lone_cr(&text_of(buf)),
+                "{what}: a split CRLF in {:?}",
+                text_of(buf)
+            );
+            assert_lines_agree(buf, what);
+        };
+        let len = DOC.chars().count() as i32;
+        for (name, way) in &ways {
+            for caret in 0..=len {
+                for bound in caret..=len {
+                    let (buf, view) = crate::window::build_tab_editor(DOC);
+                    buf.select_range(&buf.iter_at_offset(caret), &buf.iter_at_offset(bound));
+                    let what = format!("{name} over [{caret}, {bound}]");
+                    way(&view, &buf);
+                    sound(&buf, &what);
+                    buf.undo();
+                    assert_eq!(text_of(&buf), DOC, "{what}, undone");
+                    sound(&buf, &format!("{what}, undone"));
+                    buf.redo();
+                    sound(&buf, &format!("{what}, redone"));
+                }
+            }
+        }
+    }
+
     /// A mixed document keeps every line's own ending under each in-place command: the
     /// CRLF line stays CRLF and the LF lines stay LF.
     #[gtktest::test]
@@ -321,7 +454,7 @@ mod line_ending_tests {
         let _teardown = crate::window::testkit::Teardown::new();
         let doc = "one\ntwo\r\nthree\n";
         for cmd in &BLOCK_CMDS[..6] {
-            let out = run(doc, *cmd, 1, 0);
+            let (out, _) = run(doc, *cmd, 1, 0);
             assert_eq!(
                 out.matches("\r\n").count(),
                 1,

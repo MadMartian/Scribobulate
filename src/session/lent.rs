@@ -18,7 +18,20 @@ use std::path::PathBuf;
 
 thread_local! {
     /// The lock, in the process the session is lent to.
-    static LENT_TO_US: RefCell<Option<File>> = const { RefCell::new(None) };
+    static LENT_TO_US: RefCell<Option<Locked>> = const { RefCell::new(None) };
+}
+
+/// The lock file while it is locked here, unlocked rather than only closed: the lock is the
+/// open file's, so another descriptor of it, such as a child's between fork and exec, would
+/// keep it held.
+struct Locked(File);
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        if let Err(e) = self.0.unlock() {
+            log::warn!("cannot release the session's lock: {e}");
+        }
+    }
 }
 
 fn lock_path() -> Option<PathBuf> {
@@ -45,7 +58,7 @@ pub(crate) fn borrow_unless_beside_another<T>(look_for_others: impl FnOnce() -> 
 
 /// The lock, with what an earlier loan left removed; `None` when another process has it or
 /// it cannot be had, and then this process saves as if nobody could take the session back.
-fn take_lock() -> Option<File> {
+fn take_lock() -> Option<Locked> {
     super::create_state_dir(&super::state_directory()?)
         .inspect_err(|e| log::warn!("no state directory to lock the session in: {e}"))
         .ok()?;
@@ -57,6 +70,7 @@ fn take_lock() -> Option<File> {
         .inspect_err(|e| log::warn!("cannot open the session's lock: {e}"))
         .ok()?;
     lock.try_lock().ok()?;
+    let lock = Locked(lock);
     if let Err(e) = std::fs::remove_file(returned_path()?) {
         if e.kind() != std::io::ErrorKind::NotFound {
             log::warn!("cannot clear the mark of an earlier loan: {e}");
@@ -75,7 +89,13 @@ pub(crate) fn is_lent() -> bool {
         File::options()
             .write(true)
             .open(path)
-            .is_ok_and(|lock| matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+            .is_ok_and(|lock| match lock.try_lock() {
+                Ok(()) => {
+                    drop(Locked(lock));
+                    false
+                }
+                Err(e) => matches!(e, std::fs::TryLockError::WouldBlock),
+            })
     })
 }
 
@@ -180,6 +200,23 @@ mod tests {
             borrow_unless_beside_another(|| {});
             save(&themed("second loan"));
             assert_eq!(load().preview_theme, "second loan");
+        });
+    }
+
+    /// TDD 8.5: a loan is over once its owner is done with it, though a child that is still
+    /// starting holds another descriptor of the same open file.
+    #[test]
+    fn a_loan_ends_while_a_copy_of_its_descriptor_is_still_open() {
+        let home = tempfile::tempdir().unwrap();
+        with_state_home_for_test(home.path(), || {
+            let end = EndLoan;
+            borrow_unless_beside_another(|| {});
+            let copy = LENT_TO_US.with(|l| l.borrow().as_ref().map(|lock| lock.0.try_clone()));
+            let copy = copy.expect("lent").expect("a second descriptor");
+            assert!(elsewhere(is_lent), "precondition: the loan stands");
+            drop(end);
+            assert!(!is_lent(), "its owner is done with it");
+            drop(copy);
         });
     }
 }

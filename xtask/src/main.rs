@@ -1,6 +1,8 @@
-//! `cargo xtask <gate>` — the build-pipeline gates that are not a `cargo` subcommand.
+//! `cargo xtask <command>` — the build-pipeline gates and release steps that are not a
+//! `cargo` subcommand.
 //!
-//! Today there is one: `lint-references`, build-pipeline step 8. It replaced a bash
+//! The release steps are `update`'s. The one gate is `lint-references`, build-pipeline
+//! step 8. It replaced a bash
 //! script and a PowerShell script that implemented the same checks, ~3,400 lines
 //! kept in step by hand — an arrangement that produced seven defects in a single QA
 //! round, every one of them a divergence between the two ports rather than a bug in the
@@ -13,10 +15,27 @@
 //! on PATH on all three platforms without a locate-it step.
 
 mod lint;
+mod update;
 
 use std::process::ExitCode;
+use update::rehearsal;
 
-const USAGE: &str = "usage: cargo xtask lint-references [--list-scan]";
+fn usage() -> String {
+    format!(
+        "usage: cargo xtask lint-references [--list-scan]\n       \
+         cargo xtask check-update-keys\n       {}",
+        [
+            update::TAG_USAGE,
+            update::PUBLISHED_USAGE,
+            update::CHECK_SIGNING_USAGE,
+            update::SIGN_USAGE,
+            rehearsal::KEY_USAGE,
+            rehearsal::VERSION_USAGE,
+            rehearsal::SERVE_USAGE,
+        ]
+        .join("\n       ")
+    )
+}
 
 fn main() -> ExitCode {
     // `skip(1)` drops the binary path; the alias in `.cargo/config.toml` passes everything
@@ -54,8 +73,45 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("check-update-keys") if args.len() == 1 => {
+            report("check-update-keys", update::check_keys())
+        }
+        Some("check-release-tag") => report("check-release-tag", update::check_tag(&args[1..])),
+        Some("check-published") => report("check-published", update::check_published(&args[1..])),
+        Some("check-signing") => report("check-signing", update::check_signing(&args[1..])),
+        Some("sign-update-manifest") => report("sign-update-manifest", update::sign(&args[1..])),
+        Some("check-rehearsal") => report("check-rehearsal", update::check_rehearsal(&args[1..])),
+        Some("rehearsal-key") => match rehearsal::make_key(&args[1..]) {
+            // Alone on stdout, to be passed on to a build or the workflow.
+            Ok(public) => {
+                println!("{public}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => report("rehearsal-key", Err(why)),
+        },
+        Some("rehearsal-version") => {
+            report("rehearsal-version", rehearsal::set_version(&args[1..]))
+        }
+        Some("rehearse") => report(
+            "rehearse",
+            rehearsal::serve(&args[1..]).map(|()| "stopped".to_owned()),
+        ),
         _ => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", usage());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Print what `command` found, or why it failed.
+fn report(command: &str, result: Result<String, String>) -> ExitCode {
+    match result {
+        Ok(found) => {
+            println!("{command}: {found}");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("{command}: {why}");
             ExitCode::FAILURE
         }
     }

@@ -136,11 +136,11 @@ fn the_conflict_prompt_is_not_hidden_behind_the_recovery_notice() {
         );
 
         // Answer the conflict the way a reader does: its own Dismiss button.
-        let dismiss =
-            std::iter::successors(chrome.conflict_toast.first_child(), |w| w.next_sibling())
-                .filter_map(|w| w.downcast::<gtk::Button>().ok())
-                .find(|b| b.label().as_deref() == Some("Dismiss"))
-                .expect("the conflict prompt has a Dismiss button");
+        let buttons = crate::window::toast::answers_of(&chrome.conflict_toast);
+        let dismiss = std::iter::successors(buttons.first_child(), |w| w.next_sibling())
+            .filter_map(|w| w.downcast::<gtk::Button>().ok())
+            .find(|b| b.label().as_deref() == Some("Dismiss"))
+            .expect("the conflict prompt has a Dismiss button");
         dismiss.emit_clicked();
 
         assert!(

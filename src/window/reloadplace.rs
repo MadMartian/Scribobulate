@@ -141,13 +141,26 @@ pub(super) fn release_when_landed(st: &TabState, generation: u64) {
     // Released when the last of them lets go of it, or is dropped with its view.
     let tab = st.id;
     let landed = Rc::new(OnSettled::new(move || release(tab, generation)));
+    for pane in &landing_panes(st) {
+        let landed = Rc::clone(&landed);
+        crate::farscroll::after_scroll_settles(pane, move |_| drop(landed));
+    }
+}
+
+/// The panes a hold waits for.
+fn landing_panes(st: &TabState) -> Vec<gtk::TextView> {
     let preview = preview_view(st).map(|view| view.upcast::<gtk::TextView>());
     // Not a hidden editor: it settles only at the wait's deadline, seconds later.
     let editor = st.view_mode.get().is_editor_visible();
-    let editor = editor.then(|| st.editor.upcast_ref());
-    for pane in preview.iter().chain(editor) {
-        let landed = Rc::clone(&landed);
-        crate::farscroll::after_scroll_settles(pane, move |_| drop(landed));
+    let editor = editor.then(|| st.editor.clone().upcast::<gtk::TextView>());
+    preview.into_iter().chain(editor).collect()
+}
+
+/// Test-only: the hold's wait ends now, in whatever order the restores' own waits do.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(super) fn end_hold_wait(st: &TabState) {
+    if let Some(generation) = st.scroll.held.get() {
+        release(st.id, generation);
     }
 }
 
@@ -165,6 +178,14 @@ fn release(tab: crate::winstate::TabId, generation: u64) {
         return;
     };
     if st.scroll.held.get() != Some(generation) {
+        return;
+    }
+    // A restore puts back every other write to its pane until its own wait ends, so a sync
+    // let loose before then is undone there. The two waits tick apart, and either can end
+    // first, so this one asks rather than waits longer (GEP-117).
+    let restoring = |view: &gtk::TextView| crate::preview::restore_under_way(view);
+    if landing_panes(&st).iter().any(restoring) {
+        release_when_landed(&st, generation);
         return;
     }
     if let Some(HeldPlace::SameText(tops)) = current_hold(&st).map(|hold| hold.place) {

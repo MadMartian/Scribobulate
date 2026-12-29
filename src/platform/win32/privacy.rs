@@ -232,10 +232,10 @@ extern "system" {
     fn LocalFree(mem: *mut c_void) -> *mut c_void;
 }
 
-/// `SECURITY_ATTRIBUTES`. Only `CreateDirectoryW` sees it, and only for the duration of
-/// that call, so it never needs to outlive the descriptor it points at.
+/// `SECURITY_ATTRIBUTES`. Only the call creating an object sees it, and only for its
+/// duration, so it never needs to outlive the descriptor it points at.
 #[repr(C)]
-struct SecurityAttributes {
+pub(super) struct SecurityAttributes {
     length: u32,
     descriptor: *mut c_void,
     inherit_handle: i32,
@@ -337,6 +337,22 @@ fn private_descriptor() -> Result<(*mut c_void, String), String> {
         ));
     }
     Ok((descriptor, sddl))
+}
+
+/// Run `create` with the security attributes of an object only this user, the system and
+/// administrators may open: the same principals as a private directory's.
+pub(super) fn with_private_security<R>(
+    create: impl FnOnce(&SecurityAttributes) -> R,
+) -> std::io::Result<R> {
+    let (descriptor, _) = private_descriptor().map_err(std::io::Error::other)?;
+    let result = create(&SecurityAttributes {
+        length: std::mem::size_of::<SecurityAttributes>() as u32,
+        descriptor,
+        inherit_handle: 0,
+    });
+    // SAFETY: allocated with LocalAlloc by `private_descriptor`; `create` only borrowed it.
+    unsafe { LocalFree(descriptor) };
+    Ok(result)
 }
 
 /// Create `dir` with an owner-only protected DACL, or tighten it if it already exists.

@@ -1,9 +1,10 @@
 //! The event walk: pulldown-cmark's stream → the [`ExportDoc`] tree.
 //!
 //! Display-free. Nesting — a list inside a block quote inside a list — falls out of
-//! the two stacks rather than needing a case per combination, which is what makes
-//! Document Rendering CAM row 2 (every container context) a property of the shape
-//! rather than a checklist walked by hand.
+//! the stack of open frames rather than needing a case per combination, which is what
+//! makes Document Rendering CAM row 2 (every container context) a property of the shape
+//! rather than a checklist walked by hand. A frame that holds blocks holds them itself,
+//! so nothing that ends one, in whatever order, can leave its content behind.
 
 use super::{align_of, heading_level, plain_text};
 use super::{Align, Block, ExportDoc, ImageRef, ImageSource, Inline, ListItem, RenderOptions};
@@ -12,17 +13,22 @@ use crate::renderer::disclosure::DetailsTag;
 use crate::renderer::htmlblock::{label_ahead, scan_html_block, HtmlItem};
 use crate::renderer::{is_inline_tag, BlockScripts, ImgTag, Script};
 use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
+
+pub(super) mod comments;
+pub(crate) mod sections;
 
 pub(super) struct Builder<'a> {
     opts: &'a RenderOptions,
     destinations: Destinations,
-    /// Completed blocks at each nesting depth, innermost last. Never empty.
-    block_stack: Vec<Vec<Block>>,
+    /// The document's own blocks. Those of a container are in its frame.
+    blocks: Vec<Block>,
     /// Open inline containers, innermost last.
     inline_stack: Vec<Vec<Inline>>,
-    /// What each open frame closes into, innermost last.
+    /// What is open, innermost last.
     open: Vec<Open>,
+    /// The sections whose `</details>` is still to come, innermost last.
+    awaited: Vec<sections::Awaited>,
     /// Running rendered-char counter — the coordinate `Inline::Text::span` and the
     /// claim mapper both count in.
     rendered: i32,
@@ -34,10 +40,6 @@ pub(super) struct Builder<'a> {
     title: Option<String>,
     table: Option<TableBuild>,
     in_table_head: bool,
-    /// Items collected for each open list, innermost last.
-    list_items: Vec<Vec<ListItem>>,
-    /// A task-list marker seen inside the item currently open, if any.
-    pending_task: Vec<Option<bool>>,
     /// Fenced code text accumulates here between the block's start and end events.
     code: Option<(Option<String>, String)>,
     /// `<picture>` grouping carried ACROSS events, because a single-line
@@ -75,6 +77,12 @@ pub(super) struct Builder<'a> {
     /// (F-AP-B-201). All three walks now scan byte-identical input.
     in_html_block: bool,
     html_acc: String,
+    /// Where each piece of `html_acc` came from: its offset there, and in the source. A block
+    /// in a quote is not one run of the source, for each line has the quote's mark before it.
+    html_from: Vec<(usize, usize)>,
+    /// The comments with nothing highlighted that the walk has yet to pass, in document
+    /// order.
+    comments: VecDeque<comments::Pending>,
     has_unembedded_remote: bool,
     /// The block-scope tight-construct table for the document being walked, so a
     /// `~~ … ~~` fence wrapping other inline markup exports struck rather than as
@@ -94,7 +102,7 @@ pub(super) enum Destinations {
     AsWritten,
 }
 
-/// A construct whose end event closes a frame.
+/// An open construct, with the blocks it holds so far if it is one that holds blocks.
 enum Open {
     Heading(u8),
     Paragraph,
@@ -107,9 +115,17 @@ enum Open {
     /// paragraph per token. Opened lazily by [`Builder::push_inline`] and closed by
     /// [`Builder::flush_implicit`] at the next block boundary.
     ImplicitParagraph,
-    BlockQuote,
-    List(Option<u64>),
-    Item,
+    BlockQuote(Vec<Block>),
+    List {
+        start: Option<u64>,
+        items: Vec<ListItem>,
+    },
+    Item {
+        task: Option<bool>,
+        blocks: Vec<Block>,
+        /// It is what is left of an item that a section ended in.
+        is_rest: bool,
+    },
     Emphasis,
     Strong,
     Strikethrough,
@@ -122,12 +138,17 @@ enum Open {
         title: Option<String>,
     },
     TableCell,
-    /// An HTML `<details>` whose `</details>` is what closes it. Carries the summary
-    /// label and the `open` attribute, both of which arrive at the OPENING tag while
-    /// the body arrives as ordinary Markdown events in between.
+    /// An HTML `<details>` ([`sections`]). Carries the summary label and the `open`
+    /// attribute, both of which arrive at the OPENING tag while the body arrives as
+    /// ordinary Markdown events in between.
     Disclosure {
-        summary: String,
+        summary: Vec<Inline>,
         open: bool,
+        body: Vec<Block>,
+        /// Its `<summary>` is being read.
+        in_summary: bool,
+        /// Its place in [`Builder::awaited`].
+        awaited: usize,
     },
     /// Collected but emitting nothing of its own.
     Transparent,
@@ -147,22 +168,22 @@ impl<'a> Builder<'a> {
         scripts: BlockScripts,
         disclosures: Vec<crate::renderer::disclosure::DisclosureSpan>,
         limit: usize,
+        comments: Vec<comments::Pending>,
     ) -> Self {
         Self {
             opts,
             destinations,
             scripts,
-            block_stack: vec![Vec::new()],
+            blocks: Vec::new(),
             inline_stack: Vec::new(),
             open: Vec::new(),
+            awaited: Vec::new(),
             rendered: 0,
             content_evs: Vec::new(),
             slugger: crate::anchors::HeadingSlugger::default(),
             title: None,
             table: None,
             in_table_head: false,
-            list_items: Vec::new(),
-            pending_task: Vec::new(),
             code: None,
             picture_open: false,
             picture_taken: false,
@@ -174,6 +195,8 @@ impl<'a> Builder<'a> {
             event_src: 0..0,
             in_html_block: false,
             html_acc: String::new(),
+            html_from: Vec::new(),
+            comments: comments.into(),
             has_unembedded_remote: false,
         }
     }
@@ -182,7 +205,11 @@ impl<'a> Builder<'a> {
         // Pulldown wraps top-level content in a paragraph, so this is normally a no-op
         // — but a document that ends mid-frame must not silently lose its last run.
         self.flush_implicit();
-        let mut blocks = self.block_stack.pop().unwrap_or_default();
+        while !self.open.is_empty() {
+            self.close_top();
+        }
+        self.place_remaining_comments();
+        let mut blocks = std::mem::take(&mut self.blocks);
         settle_named_positions(&mut blocks, &self.slugger);
         ExportDoc {
             title: self.title.take(),
@@ -190,12 +217,6 @@ impl<'a> Builder<'a> {
             annotations: Vec::new(),
             has_unembedded_remote_images: self.has_unembedded_remote,
             content_evs: self.content_evs,
-        }
-    }
-
-    fn push_block(&mut self, block: Block) {
-        if let Some(top) = self.block_stack.last_mut() {
-            top.push(block);
         }
     }
 
@@ -235,6 +256,7 @@ impl<'a> Builder<'a> {
 
     pub(super) fn event(&mut self, ev: Event<'_>, src: std::ops::Range<usize>) {
         self.event_src = src.clone();
+        self.place_comments(&ev, &src);
         match ev {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
@@ -274,8 +296,12 @@ impl<'a> Builder<'a> {
             // until that item closes rather than emitted, because a task marker is
             // a property of the item and not content inside it.
             Event::TaskListMarker(checked) => {
-                if let Some(top) = self.pending_task.last_mut() {
-                    *top = Some(checked);
+                let item = self.open.iter_mut().rev().find_map(|open| match open {
+                    Open::Item { task, .. } => Some(task),
+                    _ => None,
+                });
+                if let Some(task) = item {
+                    *task = Some(checked);
                 }
             }
             // Raw HTML is DROPPED, exactly as the preview drops it — except the image
@@ -285,6 +311,7 @@ impl<'a> Builder<'a> {
             // send). TDD 25.4.
             Event::Html(h) => {
                 if self.in_html_block {
+                    self.html_from.push((self.html_acc.len(), src.start));
                     self.html_acc.push_str(&h);
                 }
             }
@@ -314,32 +341,46 @@ impl<'a> Builder<'a> {
         // (ScrAP-66, ScrAP-195).
         let before = self.rendered;
         for seg in self.scripts.segments(src.start, t) {
+            while self.comment_in_text(t, &src, seg.range.start).is_some() {
+                self.place_comment_in_text();
+            }
             // A delimiter is source, not content: it owns no rendered char, so it
             // must not advance the counter `Inline::Text::span` and the claim
             // mapper both count in.
             if seg.marker {
                 continue;
             }
-            let text = seg.text(t);
-            if text.is_empty() {
-                continue;
+            // Cut where a comment stands in it, each piece in the segment's own style.
+            let mut from = seg.range.start;
+            while let Some(at) = self.comment_in_text(t, &src, seg.range.end.saturating_sub(1)) {
+                self.push_run(t.get(from..at).unwrap_or_default(), seg.script);
+                self.place_comment_in_text();
+                from = at;
             }
-            let start = self.rendered;
-            self.rendered += text.chars().count() as i32;
-            let run = Inline::Text {
-                text: text.to_string(),
-                span: (start, self.rendered),
-            };
-            self.push_inline(match seg.script {
-                Script::None => run,
-                Script::Superscript => Inline::Superscript(vec![run]),
-                Script::Subscript => Inline::Subscript(vec![run]),
-                Script::Strikethrough => Inline::Strikethrough(vec![run]),
-                Script::Highlight => Inline::Highlight(vec![run]),
-            });
+            self.push_run(t.get(from..seg.range.end).unwrap_or_default(), seg.script);
         }
         self.content_evs
             .push((src.start, src.end, before, self.rendered));
+    }
+
+    /// One run of rendered text, in the style of the tight construct it is in.
+    fn push_run(&mut self, text: &str, script: Script) {
+        if text.is_empty() {
+            return;
+        }
+        let start = self.rendered;
+        self.rendered += text.chars().count() as i32;
+        let run = Inline::Text {
+            text: text.to_string(),
+            span: (start, self.rendered),
+        };
+        self.push_inline(match script {
+            Script::None => run,
+            Script::Superscript => Inline::Superscript(vec![run]),
+            Script::Subscript => Inline::Subscript(vec![run]),
+            Script::Strikethrough => Inline::Strikethrough(vec![run]),
+            Script::Highlight => Inline::Highlight(vec![run]),
+        });
     }
 
     fn start(&mut self, tag: Tag<'_>) {
@@ -359,21 +400,16 @@ impl<'a> Builder<'a> {
                 self.inline_stack.push(Vec::new());
                 self.open.push(Open::Paragraph);
             }
-            Tag::BlockQuote(_) => {
-                self.block_stack.push(Vec::new());
-                self.open.push(Open::BlockQuote);
-            }
-            Tag::List(start) => {
-                self.open.push(Open::List(start));
-                self.list_items.push(Vec::new());
-            }
-            Tag::Item => {
-                self.block_stack.push(Vec::new());
-                self.open.push(Open::Item);
-                // One slot per open item: a nested item opening must not clear the
-                // marker its parent already read.
-                self.pending_task.push(None);
-            }
+            Tag::BlockQuote(_) => self.open.push(Open::BlockQuote(Vec::new())),
+            Tag::List(start) => self.open.push(Open::List {
+                start,
+                items: Vec::new(),
+            }),
+            Tag::Item => self.open.push(Open::Item {
+                task: None,
+                blocks: Vec::new(),
+                is_rest: false,
+            }),
             Tag::CodeBlock(kind) => {
                 let lang = match kind {
                     CodeBlockKind::Fenced(info) => {
@@ -448,6 +484,7 @@ impl<'a> Builder<'a> {
             Tag::HtmlBlock => {
                 self.in_html_block = true;
                 self.html_acc.clear();
+                self.html_from.clear();
                 self.open.push(Open::Transparent);
             }
 
@@ -472,17 +509,30 @@ impl<'a> Builder<'a> {
         // lands inside the item that owned it rather than beside it.
         if is_block_end(&tag) {
             self.flush_implicit();
+            self.end_sections();
         }
-        let popped = self.open.pop();
         // A raw-HTML block is complete only NOW, so this is where it is scanned — and its
         // own frame is off the stack, so what it opens, closes or draws nests against the
         // document's blocks rather than against the block that spelled it.
         if tag == TagEnd::HtmlBlock {
+            self.open.pop();
             self.in_html_block = false;
             let html = std::mem::take(&mut self.html_acc);
             self.html_block(self.event_src.start, &html);
+            return;
         }
-        let Some(open) = popped else { return };
+        self.close_top();
+    }
+
+    /// Close the innermost open construct.
+    fn close_top(&mut self) {
+        if let Some(open) = self.open.pop() {
+            self.close(open);
+        }
+    }
+
+    /// Put a construct that has ended, already off the stack, into what it was in.
+    fn close(&mut self, open: Open) {
         match open {
             Open::Heading(level) => {
                 let inlines = self.close_inlines();
@@ -509,27 +559,25 @@ impl<'a> Builder<'a> {
                     self.push_block(Block::Paragraph(inlines));
                 }
             }
-            Open::BlockQuote => {
-                let inner = self.block_stack.pop().unwrap_or_default();
-                self.push_block(Block::BlockQuote(inner));
-            }
-            // Opened and closed by `html_block`, from the raw-HTML tags that
-            // delimit it, never by a `TagEnd` — so reaching here means a Markdown
-            // construct closed while a disclosure frame was on top, which the
-            // interleaving above prevents. Closed rather than dropped: losing the
-            // body would be silent.
-            Open::Disclosure { summary, open } => self.close_disclosure(summary, open),
-            Open::List(start) => {
-                let items = self.list_items.pop().unwrap_or_default();
-                self.push_block(Block::List { start, items });
-            }
-            Open::Item => {
-                let blocks = self.block_stack.pop().unwrap_or_default();
-                let task = self.pending_task.pop().flatten();
-                if let Some(items) = self.list_items.last_mut() {
-                    items.push(ListItem { task, blocks });
+            Open::BlockQuote(blocks) => self.push_block(Block::BlockQuote(blocks)),
+            Open::Disclosure {
+                summary,
+                open,
+                body,
+                in_summary: _,
+                awaited: _,
+            } => self.push_section(summary, open, body),
+            Open::List { start, items } => {
+                // One ended for a block after its last item has nothing left to write.
+                if !items.is_empty() {
+                    self.push_block(Block::List { start, items });
                 }
             }
+            Open::Item {
+                task,
+                blocks,
+                is_rest,
+            } => self.push_item(task, blocks, is_rest),
             Open::Emphasis => {
                 let v = self.close_inlines();
                 self.push_inline(Inline::Emphasis(v));
@@ -623,12 +671,22 @@ impl<'a> Builder<'a> {
         let items = scan_html_block(html);
         // An unclosed block's `<summary>`, whose label is already on the page.
         let mut label_used = false;
-        // The body of the block whose `<summary>` this is. What a summary holds beside its
-        // label stands above the block, as in the preview, so the body steps aside for it.
-        let mut body_aside: Option<Vec<Block>> = None;
         let mut rest = items.as_slice();
+        // Where the tag or text before the one being read ended, in the source.
+        let mut read_to = block_start;
+        let mut is_in_label = false;
         while let Some((placed, after)) = rest.split_first() {
             rest = after;
+            let end = self.html_source_offset(placed.end);
+            // A comment before a tag is put down before it. One within a text has no place in
+            // it, for its spaces are not the source's, and follows it.
+            let is_text = matches!(
+                placed.item,
+                HtmlItem::Disclosure(DetailsTag::Text { .. } | DetailsTag::SummaryText(_))
+            );
+            let passed = if is_text { read_to + 1 } else { end };
+            self.place_comments_in_html(passed, is_in_label);
+            read_to = end;
             let tag = match &placed.item {
                 HtmlItem::Anchor(name) => {
                     self.push_inline(Inline::Anchor(name.clone()));
@@ -644,7 +702,7 @@ impl<'a> Builder<'a> {
             // A `<picture>` belongs to one side of a tag, as in the preview.
             if !matches!(tag, DetailsTag::Text { .. }) {
                 self.end_picture();
-                self.block_stack.extend(body_aside.take());
+                self.leave_summary();
             }
             match tag {
                 DetailsTag::DetailsOpen { open, .. } => {
@@ -661,11 +719,7 @@ impl<'a> Builder<'a> {
                             label_ahead(rest).unwrap_or(crate::renderer::DEFAULT_SUMMARY_LABEL),
                         );
                     } else {
-                        self.block_stack.push(Vec::new());
-                        self.open.push(Open::Disclosure {
-                            summary: String::new(),
-                            open: *open,
-                        });
+                        self.open_section(*open);
                         // One block can open and close any number of them, so the
                         // caller's check between events would come after the tree.
                         if self.open.len() > self.limit {
@@ -680,34 +734,38 @@ impl<'a> Builder<'a> {
                 // document order, so it lands in the frame it belongs to.
                 DetailsTag::Text { text, .. } => self.push_literal(text),
                 DetailsTag::SummaryOpen => {
-                    if !label_used && matches!(self.open.last(), Some(Open::Disclosure { .. })) {
-                        body_aside = self.block_stack.pop();
-                    }
+                    is_in_label = !label_used && self.enter_summary();
                 }
-                // The label arrives inside the same raw-HTML block as the tag that
-                // opened the frame, so it is written onto the frame already on the stack.
+                // One that labels nothing, for its section has a label or there is no
+                // section around it, is words like any others.
                 DetailsTag::SummaryText(text) => {
-                    if let (false, Some(Open::Disclosure { summary, .. })) =
-                        (label_used, self.open.last_mut())
-                    {
-                        summary.clone_from(text);
+                    if !label_used && !self.label_section(text) {
+                        self.push_literal(text);
                     }
                 }
-                DetailsTag::SummaryClose => label_used = false,
+                DetailsTag::SummaryClose => {
+                    label_used = false;
+                    is_in_label = false;
+                }
                 DetailsTag::DetailsClose => {
                     label_used = false;
-                    if matches!(self.open.last(), Some(Open::Disclosure { .. })) {
-                        let frame = self.open.pop();
-                        if let Some(Open::Disclosure { summary, open }) = frame {
-                            self.close_disclosure(summary, open);
-                        }
-                    }
+                    self.close_section();
                 }
             }
         }
         self.flush_implicit();
         self.end_picture();
-        self.block_stack.extend(body_aside);
+        self.leave_summary();
+        self.place_comments_in_html(self.event_src.end, false);
+    }
+
+    /// Where the byte `at` of the raw-HTML block being read stands in the source.
+    fn html_source_offset(&self, at: usize) -> usize {
+        let piece = self.html_from.partition_point(|&(from, _)| from < at);
+        match piece.checked_sub(1).and_then(|i| self.html_from.get(i)) {
+            Some((from, source)) => source + (at - from),
+            None => at,
+        }
     }
 
     /// A paragraph of a raw-HTML block's own text.
@@ -718,29 +776,6 @@ impl<'a> Builder<'a> {
             text: text.to_owned(),
             span: (start, self.rendered),
         }]));
-    }
-
-    /// Pop a disclosure's collected body and emit the block.
-    fn close_disclosure(&mut self, summary: String, open: bool) {
-        let body = self.block_stack.pop().unwrap_or_default();
-        let span = (self.rendered, self.rendered);
-        let summary = if summary.is_empty() {
-            crate::renderer::DEFAULT_SUMMARY_LABEL.to_string()
-        } else {
-            summary
-        };
-        self.push_block(Block::Disclosure {
-            // A zero-width span at the current position: the label lives inside raw
-            // HTML, so no annotation can cover it and no claim is ever mapped onto it.
-            // A span it cannot be asked about beats a fabricated extent the claim
-            // mapper might land inside.
-            summary: vec![Inline::Text {
-                text: summary,
-                span,
-            }],
-            open,
-            body,
-        });
     }
 
     /// One INLINE raw-HTML tag: images and named anchors only. See the
@@ -846,7 +881,7 @@ impl<'a> Builder<'a> {
             },
             // Referenced, never fetched at export time. Reaching the network here
             // would be a second network path with its own timeouts, trust store and
-            // proxy rule, which POLICY routes through `imagefetch` alone — and the
+            // proxy rule, which POLICY routes through `fetch` alone — and the
             // reader consented to these images being *shown*, not to this application
             // downloading them while a save dialog is open.
             ImageResolution::Remote(url) => {
@@ -902,7 +937,7 @@ fn keep_first_anchors(
                     keep_first_inline_anchors(cell, slugger, kept);
                 }
             }
-            Block::CodeBlock { .. } | Block::Rule => {}
+            Block::CodeBlock { .. } | Block::Rule | Block::Comment { .. } => {}
         }
     }
 }
@@ -946,7 +981,11 @@ fn drop_shadowed_aliases(
                     drop_shadowed_aliases(&mut item.blocks, slugger, anchors);
                 }
             }
-            Block::Paragraph(_) | Block::CodeBlock { .. } | Block::Table { .. } | Block::Rule => {}
+            Block::Paragraph(_)
+            | Block::CodeBlock { .. }
+            | Block::Table { .. }
+            | Block::Rule
+            | Block::Comment { .. } => {}
         }
     }
 }

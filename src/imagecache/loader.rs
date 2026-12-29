@@ -6,9 +6,7 @@
 //! is fundamentally cache-client code — every function here exists to decide what to
 //! hand [`super::get_or_fetch`] and what to do with what comes back — and because that
 //! file was already well past POLICY's soft file-size limit; this module is a better
-//! home for logic that grows with the cache's own contract. `renderer::start`
-//! re-exports [`load_texture`] and [`LoadedImage`] at their old path so nothing
-//! outside this crate's image-loading code needed to change.
+//! home for logic that grows with the cache's own contract.
 //!
 //! **Local images** go through [`load_local`]: a path+mtime+length+size cache so a
 //! re-render does not decode again. A local file is always admitted first
@@ -23,18 +21,18 @@
 //! outright and was never a fallback — ScrAP-351 / ScrAP-352, now superseded by
 //! this route for every format it claims).
 //!
-//! **Remote images** are fetched by [`crate::imagefetch`], not by GIO — a
+//! **Remote images** are fetched by [`crate::fetch`], not by GIO — a
 //! `gio::File::for_uri("https://…")` needs a GVfs http backend that claims the scheme,
 //! which exists on the Linux desktop and nowhere else, so that route rendered
 //! nothing at all on macOS (GTK4Rs/AP-292). The bytes then go through the same
 //! [`crate::imagedecode`] choke point as a local file. `Refused`/`Missing` never
-//! load. Remote fetches block the main thread for the request (accepted for the
-//! opt-in "Show Unsafe Images" path, GTK4Rs/AP-44, its 34a half).
+//! load. The request is [`super::remote`]'s, off the main thread; here a remote image is
+//! only looked up ([`load_texture`]) and, once fetched, kept ([`keep_remote_image`]).
 //!
 //! ## Animation on a cache hit (TDD 27.1)
 //!
 //! A cache MISS always resolves its own animation bytes directly (see
-//! [`decode_local_raster`] and [`load_remote_texture`]). A cache HIT answers from
+//! [`decode_local_raster`] and [`keep_remote_image`]). A cache HIT answers from
 //! [`super::CachedTexture::animation`]'s hint: [`super::AnimationHint::Remote`]
 //! already carries the retained bytes, no further work needed; a local
 //! [`super::AnimationHint::Local`] carries none (see `imagecache`'s module doc), so
@@ -49,10 +47,13 @@ use gtk::prelude::TextureExt;
 use std::cell::RefCell;
 use std::sync::Arc;
 
+/// The image, if it can be shown now: a local one is read and decoded here, a remote one
+/// has to be in the cache. [`address_to_fetch`] tells a remote one that is still to come
+/// from one that is not.
 pub(crate) fn load_texture(resolution: &ImageResolution, zoom: f64) -> Option<LoadedImage> {
     match resolution {
         ImageResolution::Local(path) => load_local(path, zoom),
-        ImageResolution::Remote(uri) => load_remote_texture(uri),
+        ImageResolution::Remote(uri) => remote_at_hand(uri),
         ImageResolution::Refused | ImageResolution::NetworkShare | ImageResolution::Missing => None,
     }
 }
@@ -297,6 +298,7 @@ fn pixbuf_format_for_path(path: &std::path::Path) -> Option<gtk::gdk_pixbuf::Pix
 /// so reading the size back off it and scaling again would compound the factor — a
 /// 3× render laid out at 9×. The renderer needs the size at zoom 1.0 and the loader is
 /// the only party that still knows it.
+#[derive(Clone)]
 pub(crate) struct LoadedImage {
     pub(crate) texture: gtk::gdk::Texture,
     pub(crate) intrinsic: Extent,
@@ -309,6 +311,14 @@ pub(crate) struct LoadedImage {
 }
 
 impl LoadedImage {
+    fn remote(cached: super::CachedTexture) -> Self {
+        let animation = match cached.animation {
+            super::AnimationHint::Remote(bytes) => Some(bytes),
+            super::AnimationHint::Still | super::AnimationHint::Local => None,
+        };
+        Self::at_natural_size(cached.texture, animation)
+    }
+
     /// For every source whose texture IS its design-time size — i.e. everything except a
     /// re-rendered vector (which never animates, so it always passes `None` here).
     fn at_natural_size(texture: gtk::gdk::Texture, animation: Option<Arc<[u8]>>) -> Self {
@@ -386,27 +396,66 @@ fn rasterize_vector(
     imagedecode::rasterize_vector_bytes(bytes, target.w, &path.display().to_string())
 }
 
-/// Fetch and decode a remote image, logging why it did not appear.
+/// The address `resolution` has yet to be fetched from: a remote image that
+/// [`load_texture`] had nothing to show for because nobody has asked for it, or not
+/// lately. `None` for every other image, one whose last fetch failed a moment ago
+/// included; for those there is nothing to wait for.
+pub(crate) fn address_to_fetch(resolution: &ImageResolution) -> Option<&str> {
+    match resolution {
+        ImageResolution::Remote(uri) => {
+            matches!(super::look_up(uri), super::policy::Lookup::Miss).then_some(uri.as_str())
+        }
+        _ => None,
+    }
+}
+
+/// The remote image `uri`, if it is in the cache or on a page.
+fn remote_at_hand(uri: &str) -> Option<LoadedImage> {
+    match super::look_up(uri) {
+        super::policy::Lookup::Hit(cached) => Some(LoadedImage::remote(cached)),
+        super::policy::Lookup::NegativeHit => None,
+        super::policy::Lookup::Miss => remote_on_a_page(uri),
+    }
+}
+
+/// The remote image `uri` from a page that shows it, though the cache has let it go: images
+/// that do not fit the cache together would else be fetched again at every render.
 ///
-/// Split from [`load_texture`] because it has two distinct failure stages — the
-/// fetch and the decode — and collapsing them into one `.ok()` is what made the
-/// GVfs gap above invisible for as long as it was: the placeholder tooltip said
-/// "Could not load image", which reads as *the bytes were not an image* when in
+/// An animation's page keeps its encoded bytes and not always a texture (TDD 27.3), so its
+/// first frame is decoded from those.
+fn remote_on_a_page(uri: &str) -> Option<LoadedImage> {
+    if let Some(texture) = super::shown::texture(uri) {
+        return Some(LoadedImage::at_natural_size(texture, None));
+    }
+    let bytes = source::shared_or_else(&remote_animation_key(uri), || None)?;
+    decode_remote(uri, &bytes).map(LoadedImage::remote)
+}
+
+/// Whether anything holds the texture or the encoded animation of the image at `uri`.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) fn is_alive(uri: &str) -> bool {
+    super::shown::texture(uri).is_some()
+        || source::shared_or_else(&remote_animation_key(uri), || None).is_some()
+}
+
+fn remote_animation_key(uri: &str) -> String {
+    format!("anim:remote:{uri}")
+}
+
+/// Decode what was fetched from `uri` and record it in the cache, or record that there is
+/// no image to be had there, logging why.
+///
+/// The fetch and the decode are told apart because collapsing them into one `.ok()` is
+/// what made the GVfs gap above invisible for as long as it was: the placeholder tooltip
+/// said "Could not load image", which reads as *the bytes were not an image* when in
 /// fact no request had been made (GTK4Rs/AP-292).
-///
-/// **Routed through [`super`].** A disclosure fold-toggle re-renders its document
-/// into a scratch buffer to rebuild its offset maps, which walks every image tag
-/// again — without a cache every toggle would re-run the fetch below for every
-/// remote image in the document, freezing the UI each time.
-/// [`super::get_or_fetch`] calls this closure only on an outright cache miss; a
-/// hit or a live cached failure returns with no network access at all.
 ///
 /// **A remote VECTOR image is deliberately NOT re-rendered for zoom**, though a local one
 /// is ([`rasterize_vector`]), so it softens as it grows where a local SVG stays sharp.
 /// The asymmetry is the cache's doing rather than an oversight: it is keyed by URL and
 /// stores decoded textures, so making the target size part of the key turns every zoom
-/// step into a cache miss — and a miss here is a synchronous network fetch on the main
-/// thread. Trading a soft image for a per-zoom-step network round trip, on a path the
+/// step into a cache miss — and a miss here is a network fetch, with a placeholder on the
+/// page until it ends. Trading a soft image for a per-zoom-step round trip, on a path the
 /// reader has to opt into via "Show Unsafe Images", is the worse bargain. Revisit only
 /// with a size-aware cache that still fetches once (TDD 13.11).
 ///
@@ -414,38 +463,47 @@ fn rasterize_vector(
 /// (`super::AnimationHint::Remote`), unlike a local one: the only alternative on a
 /// HIT would be a second network fetch, which is worse than the bytes staying
 /// resident (bounded by `limits::MAX_REMOTE_IMAGE_BYTES` per entry, and counted in
-/// the cache's own byte budget — see `imagecache`'s module doc). So this function
-/// resolves `animation` identically whether the call was a hit or a miss, unlike
-/// [`load_local`], which only recovers local bytes on the hit branch.
-fn load_remote_texture(uri: &str) -> Option<LoadedImage> {
-    let cached = super::get_or_fetch(uri, || {
-        let bytes = match crate::imagefetch::fetch_image_bytes(uri) {
-            Ok(bytes) => bytes,
-            Err(err) => {
+/// the cache's own byte budget — see `imagecache`'s module doc).
+pub(super) fn keep_remote_image(
+    uri: &str,
+    fetched: Result<Vec<u8>, crate::fetch::FetchError>,
+) -> Option<LoadedImage> {
+    let bytes = match fetched {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            super::get_or_fetch(uri, || {
+                let uri = crate::quoted::logged(uri);
                 log::warn!("remote image not fetched: {uri} ({err})");
-                return None;
-            }
-        };
+                None
+            });
+            return None;
+        }
+    };
+    let cached = decode_remote(uri, &bytes)?;
+    if matches!(cached.animation, super::AnimationHint::Still) {
+        super::shown::note(uri, &cached.texture);
+    }
+    Some(LoadedImage::remote(cached))
+}
+
+/// Decode `bytes`, the image at `uri`, into the cache.
+fn decode_remote(uri: &str, bytes: &[u8]) -> Option<super::CachedTexture> {
+    super::get_or_fetch(uri, || {
         // Through the same choke point local images go through: the dimension probe
-        // runs BEFORE any decode (`imagefetch`'s byte cap bounds the transfer and says
+        // runs BEFORE any decode (`crate::fetch`'s byte cap bounds the transfer and says
         // nothing about what it expands to, F-SEC-206), and content sniffing routes
         // WebP/GIF/APNG to `richimg` — a remote animated image animates like a local
         // one.
-        let decoded = imagedecode::decode(&bytes, uri)?;
+        let decoded = imagedecode::decode(bytes, uri)?;
         let hint = match decoded.animation {
             Some(anim_source) => {
-                let key = format!("anim:remote:{uri}");
+                let key = remote_animation_key(uri);
                 super::AnimationHint::Remote(source::shared(&key, anim_source.bytes))
             }
             None => super::AnimationHint::Still,
         };
         Some((decoded.texture, hint))
-    })?;
-    let animation = match cached.animation {
-        super::AnimationHint::Remote(bytes) => Some(bytes),
-        super::AnimationHint::Still | super::AnimationHint::Local => None,
-    };
-    Some(LoadedImage::at_natural_size(cached.texture, animation))
+    })
 }
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -521,6 +579,24 @@ mod tests {
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sdd/system-overview.svg");
         let loaded = load_texture(&ImageResolution::Local(path), 2.0).expect("SVG decode");
         assert!(loaded.animation.is_none());
+    }
+
+    /// TDD 21.15. The address is one no client would ask, so nothing is sent. Mutation: log
+    /// it as the document has it.
+    #[gtktest::test]
+    fn a_remote_images_address_is_logged_in_a_short_excerpt() {
+        let hostile = format!("http://127.0.0.1/{}", "\u{202E}\n".repeat(1_000));
+        let cap = crate::testlog::capture();
+        assert!(keep_remote_image(&hostile, crate::fetch::fetch_image_bytes(&hostile)).is_none());
+        assert!(cap.logged(
+            log::Level::Warn,
+            "remote image not fetched: http://127.0.0.1/"
+        ));
+        for record in cap.records() {
+            let line = record.message;
+            assert!(!line.contains(['\u{202E}', '\n']), "{line}");
+            assert!(line.chars().count() < 10_000, "{}", line.len());
+        }
     }
 
     /// TDD 13.11 / Finding 1's positive control: a real SVG must still re-render at

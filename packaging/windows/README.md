@@ -106,7 +106,8 @@ on the Start menu than in `target\release`.
 .\packaging\windows\package.ps1
 ```
 
-Output: `build\installer\Scribobulate-<version>-x64-setup.exe`. It stages the
+Output: `build\installer\Scribobulate-<version>-x64-setup.exe`. It builds the
+release binary and stages the
 runtime tree itself, so there is no separate step to run first, and it finds
 both Inno Setup and the Visual C++ redistributable without being told where they
 are. Run it and you get:
@@ -124,6 +125,12 @@ runtime travels inside it. Two tick-boxes, both **off** by default: a desktop
 shortcut, and making Scribobulate the default app for `.md`/`.markdown`. It
 appears under *Open with* either way.
 
+Setup asks whether to install for you or for all users. For all users it needs an
+administrator's approval, and the application goes to `%ProgramFiles%\Scribobulate`
+and its registry entries to `HKEY_LOCAL_MACHINE`. Versions before 1.4.0 made the file
+associations in `HKEY_CURRENT_USER` there too; a newer Setup removes those, unless they
+belong to a copy installed for that user alone.
+
 It refuses to build an installer whose librsvg is below the security floor
 written in `packaging\librsvg-floor` (CVE-2026-96889): after staging,
 `verify-librsvg.ps1` loads the **staged** `rsvg-2-2.dll`, reads the version it
@@ -139,6 +146,20 @@ Two things to expect:
   because everything we ship imports `VCRUNTIME140.dll` and Windows does not
   include it. Declining the prompt stops the install with **nothing written** —
   better than an application that cannot start.
+
+### The installer's update mode
+
+**Update and Restart** starts the downloaded installer from the running copy. The
+installer waits for that copy to quit, installs with only a progress window, and
+starts Scribobulate again under the same instance name. `update.iss` holds this
+half and `src/platform/win32/update.rs` the application's; the header of each
+says what they agree on. It is off unless `/SCRIBUPDATE` is given, so a normal
+install is unaffected, and the installer refuses the switch unless the copy named
+is really the installed one. For all users it also refuses unless an ordinary, not
+elevated, copy started it, because that is who the new copy is started as.
+
+An update of a copy installed for you writes a log, `Setup Log <date> #<n>.txt`, in `%TEMP%`. Its `Update:`
+lines say what it waited for and why it stopped.
 
 ### Uninstalling
 

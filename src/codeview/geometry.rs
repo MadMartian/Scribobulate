@@ -521,7 +521,7 @@ impl CodePreviewView {
     }
 
     /// Whether a jump or a restore has yet to come to rest, or to begin.
-    fn is_travelling(&self) -> bool {
+    pub(super) fn is_travelling(&self) -> bool {
         use gtk::subclass::prelude::*;
         let imp = self.imp();
         imp.travelling.get().is_some()
