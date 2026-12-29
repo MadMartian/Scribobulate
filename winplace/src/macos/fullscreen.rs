@@ -96,8 +96,15 @@ pub(super) fn entered() -> u64 {
 
 /// How long a started transition may run before the next window is asked anyway.
 const TRANSITION_WATCHDOG: std::time::Duration = std::time::Duration::from_secs(3);
+/// How much longer it may when no window waits for its turn, only [`after_all`]: what that
+/// runs is undone by a transition that ends after it.
+const LAST_TRANSITION_WATCHDOG: std::time::Duration = std::time::Duration::from_secs(10);
 /// How long a request may go without its transition starting.
 const START_WATCHDOG: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What [`TRANSITION_WATCHDOG`] and [`LAST_TRANSITION_WATCHDOG`] wait for, in the log.
+const END: &str = "end";
+const LATE_END: &str = "late end";
 
 /// Put `window` in full screen on `monitor` once no other window's transition is
 /// running. With none running it is asked at once, before it is presented, as before.
@@ -175,6 +182,10 @@ fn arm_watchdog(turn: u64, after: std::time::Duration, what: &'static str) {
         if std::time::Instant::now() > due + LATE {
             log::debug!("macOS full screen: main loop was held; the {what} watchdog waits again");
             arm_watchdog(turn, after, what);
+            return;
+        }
+        if what == END && FULLSCREEN_QUEUE.with_borrow(|q| q.is_empty()) {
+            arm_watchdog(turn, LAST_TRANSITION_WATCHDOG, LATE_END);
             return;
         }
         let title = IN_FLIGHT
@@ -277,7 +288,7 @@ extern "C" fn on_will_enter(
 ) {
     let _ = std::panic::catch_unwind(|| {
         if is_in_flight_native(object) {
-            arm_watchdog(TURN.with(|t| t.get()), TRANSITION_WATCHDOG, "end");
+            arm_watchdog(TURN.with(|t| t.get()), TRANSITION_WATCHDOG, END);
         }
     });
 }

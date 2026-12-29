@@ -20,6 +20,9 @@
 //! One ordering after the last first frame: the front window presented, and each of the others
 //! placed directly behind the one before it, which makes no other window key and leaves other
 //! applications' windows where they are.
+//!
+//! Then a look at what came of it, as long as a full-screen window of ours has the screen:
+//! ordered while macOS still changes Spaces, the front window does not get it.
 
 use gtk::prelude::*;
 use gtk::{glib, Application, ApplicationWindow};
@@ -28,8 +31,11 @@ use std::ffi::{c_char, c_void};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// Past this the reader may have chosen a window, which is not to be taken from in front.
-const WITHIN: Duration = Duration::from_secs(3);
+/// Past this the reader may have chosen a window, which is not to be taken from in front. Long
+/// enough for a slow machine to draw them all: until then there is little to choose from.
+const WITHIN: Duration = Duration::from_secs(10);
+/// How long macOS is given to show what was ordered before it is ordered again.
+const SHOWN_WITHIN: Duration = Duration::from_millis(500);
 
 type Id = *mut c_void;
 type Sel = *const c_void;
@@ -78,6 +84,7 @@ fn next(settling: &Rc<Settling>) {
     let waits = |w: &&ApplicationWindow| w.is_mapped() && !settling.drawn.borrow().contains(w);
     let Some(window) = windows.iter().find(waits) else {
         order(&windows);
+        see_to_it(settling);
         return;
     };
     let Some(clock) = window.frame_clock() else {
@@ -98,6 +105,29 @@ fn next(settling: &Rc<Settling>) {
         }
     });
     handler.replace(Some(id));
+}
+
+/// Order the windows again for as long as the front one is kept off the screen by a
+/// full-screen window of ours. Not by anything else: the reader may be in another application.
+fn see_to_it(settling: &Rc<Settling>) {
+    let settling = Rc::clone(settling);
+    glib::timeout_add_local_once(SHOWN_WITHIN, move || {
+        if Instant::now() > settling.until {
+            return;
+        }
+        let windows = (settling.front_first)(&settling.app);
+        let on_screen = numbers_on_screen();
+        let is_shown = |w: &ApplicationWindow| {
+            native(w).is_some_and(|native| on_screen.contains(&number(native)))
+        };
+        let mut shown = windows.iter().filter(|w| w.is_mapped());
+        let Some(front) = shown.next() else { return };
+        if !is_shown(front) && shown.any(|w| w.is_fullscreen() && is_shown(w)) {
+            log::debug!("macOS: the front window is not on the screen; ordering again");
+            order(&windows);
+            see_to_it(&settling);
+        }
+    });
 }
 
 fn order(front_first: &[ApplicationWindow]) {
@@ -153,11 +183,10 @@ fn place_behind(window: Id, before: Id) {
     }
 }
 
-/// The titles of this application's windows that are on screen, front first: the window
-/// server's list, because `-[NSWindow isOnActiveSpace]` also said so of a window on the desktop
-/// while another one's full-screen Space was showing.
-#[cfg(all(test, feature = "gtk-integration-tests"))]
-pub(crate) fn titles_on_screen() -> Vec<String> {
+/// The numbers of the windows on screen, any application's, front first: the window server's
+/// list, because `-[NSWindow isOnActiveSpace]` also said so of a window on the desktop while
+/// another one's full-screen Space was showing.
+fn numbers_on_screen() -> Vec<isize> {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         /// The window numbers themselves are the array's values.
@@ -170,22 +199,30 @@ pub(crate) fn titles_on_screen() -> Vec<String> {
         fn CFRelease(object: *const c_void);
     }
     const ON_SCREEN_ONLY: u32 = 1;
-    let ours: Vec<(isize, String)> = gtk::Window::list_toplevels()
-        .into_iter()
-        .filter_map(|w| w.downcast::<ApplicationWindow>().ok())
-        .filter_map(|w| Some((number(native(&w)?), w.title()?.to_string())))
-        .collect();
-    // SAFETY: the array is ours to release, and is read within its count before that.
-    let on_screen: Vec<isize> = unsafe {
+    // SAFETY: the array is ours to release, and is read within its count before that. It is
+    // null without a window server session.
+    unsafe {
         let list = CGWindowListCreate(ON_SCREEN_ONLY, 0);
-        assert!(!list.is_null(), "no window server session");
+        if list.is_null() {
+            return Vec::new();
+        }
         let numbers = (0..CFArrayGetCount(list))
             .map(|i| CFArrayGetValueAtIndex(list, i) as isize)
             .collect();
         CFRelease(list);
         numbers
-    };
-    on_screen
+    }
+}
+
+/// The titles of this application's windows that are on screen, front first.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) fn titles_on_screen() -> Vec<String> {
+    let ours: Vec<(isize, String)> = gtk::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|w| w.downcast::<ApplicationWindow>().ok())
+        .filter_map(|w| Some((number(native(&w)?), w.title()?.to_string())))
+        .collect();
+    numbers_on_screen()
         .iter()
         .filter_map(|n| ours.iter().find(|(ours, _)| ours == n))
         .map(|(_, title)| title.clone())

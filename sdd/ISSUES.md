@@ -69,7 +69,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [R](#r-a-tab-indented-list-with-two-code-fences-in-a-row-can-stay-unnumbered) | Any | Production | In a deeply nested list indented with tabs, two code fences in a row can keep an edit from renumbering the list | Low |
 | [O](#o-a-crafted-list-can-make-one-enter-take-seconds) | Any | Production | In a list with thousands of markers on one line above thousands of blank lines, pressing Enter takes about 2 s | Low |
-| [AI](#ai-a-file-opened-at-a-macos-start-can-end-behind-a-restored-full-screen-window) | Mac | Production | On a slow Mac, a file opened together with the app can end up behind a restored full-screen window | Medium |
 | [AJ](#aj-the-macos-hand-over-test-sometimes-hears-no-answer) | Mac | Test | The hand-over test `only_a_primary_that_stays_silent_is_taken_for_frozen` failed once by waiting out its 20 s; unexplained | Low |
 | [AK](#ak-some-update-situations-have-never-been-tried) | Windows, Mac | Production | Updating beside an open copy across a change of GTK, and a first update on a clean or older Mac, have never been tried | Medium |
 
@@ -882,22 +881,6 @@ test allows this case only when the version with spaces is numbered correctly.
 **Observed** (2026-12-28, in the renumbering planner alone): the cost is the number of list markers written on one
 line times the number of lines below it. 20,000 of each took 4 s for one Enter, and about 2 s after a first
 improvement.
-
-## AI. A file opened at a macOS start can end behind a restored full-screen window
-
-**Severity**: Medium (only on a slow or busy Mac, with a window saved in full screen).
-
-**Observed** (2026-12-28, macOS CI, run 52425694691 attempt 2, one time): in
-`app::startfront::a_file_opened_beside_a_full_screen_window_ends_on_the_screen` the restored full-screen window had
-the screen, where TDD 8.2 wants the opened file.
-
-**Cause** (`mac` seat, by delays put into the code, each giving CI's result): `platform::mac::stacking::once_drawn`
-gives up after 3 s, and an order made while macOS still changes Spaces is undone and never made again. The test also
-read too early. Which of these CI met is not known.
-
-**Fix**: written and tested on the `mac` seat (longer limits, and ordering again while a full-screen window of ours
-keeps the opened file off the screen), not merged. Its cost: at a start that takes over 3 s to draw, a window the reader
-chooses within 10 s may be put behind the opened file.
 
 ## AJ. The macOS hand-over test sometimes hears no answer
 
