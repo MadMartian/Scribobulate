@@ -501,18 +501,26 @@ end;
 
 { Free Path's name, leaving a working file under it: copies share the old file with the
   copy that has it open, and Setup then replaces the copy. Copied first and swapped in one
-  call, so being cut off part way leaves a whole file behind but for an instant. }
+  call, so being cut off part way leaves a whole file behind but for an instant.
+
+  Set aside in the folder Aside UNDER ITS OWN NAME: a program that runs from there goes by
+  the name of that file, and one that no longer looked like Scribobulate would count as
+  ended, so that the next copy to start took up its unsaved text (TDD 22.14; ScrAP-379).
+  The check is owner_is_live in src/window/swaprecovery.rs. }
 function UpdSwap(const Path, Aside: String): Boolean;
+var
+  Old: String;
 begin
   Result := False;
-  if not CopyFile(Path, Aside + '.new', True) then
+  Old := Aside + '\' + ExtractFileName(Path);
+  if not ForceDirectories(Aside) or not CopyFile(Path, Aside + '.new', True) then
     Log('Update: could not read ' + Path)
-  else if UpdReplaceFile(Path, Aside + '.new', Aside + '.old', 0, 0, 0) then
+  else if UpdReplaceFile(Path, Aside + '.new', Old, 0, 0, 0) then
     Result := True
   else
     Log('Update: could not swap ' + Path + ', error ' + IntToStr(DLLGetLastError));
   if not Result then begin
-    if not FileExists(Path) then RenameFile(Aside + '.old', Path);
+    if not FileExists(Path) then RenameFile(Old, Path);
   end;
 end;
 

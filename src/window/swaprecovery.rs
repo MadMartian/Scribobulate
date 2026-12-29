@@ -652,10 +652,11 @@ pub(crate) fn owner_is_live(pid: u32) -> bool {
 
 /// Whether a Windows image basename names *this* application.
 ///
-/// **A separate function purely so it can be tested**, and that is not ceremony: this is
-/// the one hazard on the Windows arm that no end-to-end test can reach, because reaching
-/// it would mean a test that runs a second real Scribobulate and crashes it. Two ways to
-/// get it wrong, both of which leave every other test green:
+/// **A separate function purely so it can be tested**, and that is not ceremony: the
+/// end-to-end test below runs a stand-in under this name, so it does not reach the casing.
+/// Setup's `UpdSwap` (`packaging/windows/update.iss`) sets a running copy's program aside
+/// under the same name, so that it still matches here. Two ways to get the comparison
+/// wrong:
 ///
 /// * The basename carries `.exe`, so comparing against the bare `CARGO_PKG_NAME` that the
 ///   Linux and macOS arms use never matches. The arm would compile, run, and be a
@@ -693,6 +694,99 @@ mod owner_is_live_tests {
         );
         assert!(!windows_image_is_this_app("notepad.exe"));
         assert!(!windows_image_is_this_app("scribobulate-helper.exe"));
+    }
+
+    /// TDD 22.14: a copy left open while another one updated runs from where Setup set its
+    /// file aside, and goes on owning its unsaved text. Mutation: set aside under a number.
+    #[test]
+    fn a_copy_whose_file_an_update_set_aside_is_live() {
+        // The one place that says where: Path is the installed file, Aside a new folder.
+        let setup = include_str!("../../packaging/windows/update.iss");
+        assert!(setup.contains("  Old := Aside + '\\' + ExtractFileName(Path);"));
+        assert!(setup.contains("UpdReplaceFile(Path, Aside + '.new', Old, 0, 0, 0)"));
+        assert!(setup.contains("if not UpdSwap(Found[I], Aside + "));
+        let installer = include_str!("../../packaging/windows/scribobulate.iss");
+        let name = concat!("\"", env!("CARGO_PKG_NAME"), ".exe\"");
+        assert!(installer.lines().any(|line| line.split_whitespace().eq([
+            "#define",
+            "AppExeName",
+            name
+        ])));
+        if cfg!(not(windows)) {
+            eprintln!("SKIPPED [TDD 22.14]: Setup replaces files on Windows alone");
+            return;
+        }
+
+        let installed = tempfile::tempdir().unwrap();
+        let aside = installed.path().join("replaced").join("1").join("7");
+        std::fs::create_dir_all(&aside).unwrap();
+        // Any program that runs for a while will do: its name is what is looked at.
+        let program = aside.join("scribobulate.exe");
+        let system = std::env::var_os("SystemRoot").unwrap();
+        std::fs::copy(
+            std::path::Path::new(&system).join("System32\\ping.exe"),
+            &program,
+        )
+        .unwrap();
+        let mut copy = std::process::Command::new(&program)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let live = owner_is_live(copy.id());
+        copy.kill().unwrap();
+        copy.wait().unwrap();
+        assert!(live);
+        assert!(!owner_is_live(copy.id()), "and no longer once it ended");
+    }
+
+    /// Not a test of anything: the program [`a_copy_whose_file_is_deleted_is_live`] runs.
+    /// macOS kills a copy of one of its own programs, so this test program is the stand-in.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn stand_in_for_a_copy() {
+        if std::env::var_os("SCRIB_TEST_OPEN_COPY").is_some() {
+            println!("stand-in is ready");
+            let _ = std::io::Read::read(&mut std::io::stdin(), &mut [0]);
+        }
+    }
+
+    /// TDD 22.14: macOS clears the temporary folder a copy left open during an update runs
+    /// from, and the copy goes on owning its unsaved text. Mutation: the path alone.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_copy_whose_file_is_deleted_is_live() {
+        use std::io::BufRead;
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join(env!("CARGO_PKG_NAME"));
+        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        let mut copy = std::process::Command::new(&program)
+            .args(["--nocapture", "stand_in_for_a_copy"])
+            .env("SCRIB_TEST_OPEN_COPY", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let said = std::io::BufReader::new(copy.stdout.take().unwrap()).lines();
+        let ready = said
+            .map_while(Result::ok)
+            .any(|line| line.contains("ready"));
+        let with_its_file = owner_is_live(copy.id());
+        std::fs::remove_file(&program).unwrap();
+        let without = owner_is_live(copy.id());
+        copy.kill().unwrap();
+        // Ended, and still in the process table until it is waited for.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while owner_is_live(copy.id()) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let ended = owner_is_live(copy.id());
+        copy.wait().unwrap();
+        assert!(
+            ready && with_its_file && without,
+            "{with_its_file} {without}"
+        );
+        assert!(!ended && !owner_is_live(copy.id()));
     }
 
     /// Spawn a process that outlives the check by `secs`, or `None` where this platform

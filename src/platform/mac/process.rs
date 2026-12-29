@@ -18,11 +18,46 @@ use support::platform::mac::process::executable_path;
 
 /// The running `pid`'s executable basename, or `None` if `pid` does not exist, or
 /// this process cannot inspect it. Both fold into "unknown" at every call site.
+///
+/// A process goes on running when its file is deleted, and `proc_pidpath` then fails with
+/// `ENOENT` (measured; `ESRCH` once the process is gone). That is a copy left open while
+/// another updated the application: its bundle is in the temporary folder, which macOS
+/// clears. The name the kernel kept from its start is taken then.
 pub(crate) fn executable_name(pid: u32) -> Option<String> {
-    executable_path(pid as libc::pid_t)?
-        .file_name()
-        .and_then(|n| n.to_str())
-        .map(str::to_string)
+    let pid = pid as libc::pid_t;
+    if let Some(path) = executable_path(pid) {
+        return path.file_name()?.to_str().map(str::to_string);
+    }
+    let file_is_gone = std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT);
+    file_is_gone.then(|| name_at_start(pid)).flatten()
+}
+
+/// The file name `pid` was started from, of which the kernel keeps 32 bytes; `None` for a
+/// process that has ended, reaped or not.
+fn name_at_start(pid: libc::pid_t) -> Option<String> {
+    // SAFETY: every field is a number or an array of them, for which zero is valid.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of_val(&info) as libc::c_int;
+    // SAFETY: the buffer is `info`, of the size given, and is what this flavour fills.
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            std::ptr::addr_of_mut!(info).cast(),
+            size,
+        )
+    };
+    if got != size || info.pbi_status == libc::SZOMB {
+        return None;
+    }
+    let name: Vec<u8> = info
+        .pbi_name
+        .iter()
+        .map(|c| *c as u8)
+        .take_while(|c| *c != 0)
+        .collect();
+    String::from_utf8(name).ok()
 }
 
 /// This process's physical footprint in bytes, via `proc_pid_rusage(RUSAGE_INFO_V2)`,

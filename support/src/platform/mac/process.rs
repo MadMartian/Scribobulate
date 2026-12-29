@@ -5,7 +5,8 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 
 /// The running `pid`'s executable, where the file is now, or `None` if there is no
-/// such process or this account may not ask about it.
+/// such process or this account may not ask about it. On `None` the system's reason is
+/// still the thread's last error (`std::io::Error::last_os_error`): callers read it.
 pub fn executable_path(pid: libc::pid_t) -> Option<std::path::PathBuf> {
     // `libproc.h`'s own cap: `PROC_PIDPATHINFO_MAXSIZE` = 4 * `MAXPATHLEN`.
     const PROC_PIDPATHINFO_MAXSIZE: usize = 4 * 1024;

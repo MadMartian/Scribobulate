@@ -4893,6 +4893,7 @@ buffer holds the only copy.
 - **Given** two instances running, each with dirty documents
 - **When** one of them starts up and scans for recoverable documents
 - **Then** it leaves alone anything a confirmed live instance owns
+- **And** an instance left open while another one was updated is as live as any other: it goes on with its documents and unsaved changes, and the updated copy opens none of them as recovered
 - **And** where liveness cannot be confirmed, it recovers rather than skipping — a duplicated tab is recoverable, silently abandoned work is not
 
 ### 22.15 A failed snapshot is reported on both surfaces
