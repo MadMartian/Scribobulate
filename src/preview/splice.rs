@@ -245,7 +245,8 @@ pub(super) enum SpliceRefusal {
 ///
 /// [`SpliceRefusal::Untouched`] when `key` has no recorded extent in `old_extents`
 /// (nothing was drawn for it last render — an ancestor was collapsed, or it was never
-/// emitted), when its opening event wrote part of its body, when the recorded extent is
+/// emitted), when its opening event wrote part of its body or its body leaves a
+/// container open ([`crate::renderer::DisclosureExtent::spliceable`]), when the recorded extent is
 /// not a range inside `buf`, or when PASS A's own walk does not draw it either — every
 /// one of those decided BEFORE the delete at [`SpliceRefusal::Untouched`]'s promise.
 ///
@@ -277,9 +278,9 @@ pub(super) fn splice(
     // full re-render renders it correctly.
     if !old_extent.spliceable {
         log::debug!(
-            "preview::splice: refusing key {key:?} — part of its body was written by its \
-             opening raw-HTML block, which a region render cannot reproduce; falling back \
-             to a full re-render"
+            "preview::splice: refusing key {key:?} — a region render cannot reproduce its \
+             body (written by its opening raw-HTML block, or leaving a quote, list or item \
+             open); falling back to a full re-render"
         );
         return Err(SpliceRefusal::Untouched);
     }

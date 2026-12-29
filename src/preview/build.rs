@@ -667,6 +667,7 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
         }
         let is_heading_end = matches!(ev, Event::End(TagEnd::Heading(_)));
         let is_html_block_end = matches!(ev, Event::End(TagEnd::HtmlBlock));
+        let is_container = crate::renderer::is_container(&ev);
         // Outside a collapsed body only, like the headings themselves: a `#fragment`
         // names a position, and hidden text has none until the reader expands it.
         // A raw-HTML block is asked about after it is processed, below: one can arrive
@@ -760,13 +761,16 @@ pub(super) fn build_products(buf: &TextBuffer, prepared: &Prepared<'_>) -> Rende
                     }
                 }
             }
-        } else if let (false, Some(kind)) = (collapsed, copy_kind) {
-            // Every other event: a node of its own, unless it reached no buffer.
-            raw_evs.push(crate::sourcemap::RawEv {
+        } else if let Some(kind) = copy_kind.filter(|_| !collapsed || is_container) {
+            // Every other event: a node of its own, unless it reached no buffer. A
+            // container is recorded even there (`renderer::is_container`), or the tree
+            // keeps one open around the rest of the document.
+            let ev = crate::sourcemap::RawEv {
                 buf: crate::sourcemap::BufSpan::new(before, after),
                 src: src_range,
                 kind,
-            });
+            };
+            crate::sourcemap::record(&mut raw_evs, ev, collapsed);
         }
     }
     // Every margin and scale tag is on now, so a paragraph's real width is readable:

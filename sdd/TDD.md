@@ -534,6 +534,7 @@
 - **When** the user toggles one of them
 - **Then** its siblings are unaffected, an inner disclosure toggles independently of its outer, and re-expanding an outer disclosure restores the inner one's **own** prior state rather than resetting it
 - **And** that holds for siblings that share one raw-HTML block — two adjacent `<details>` with no blank line between them, or a compact one-line `<details><summary>…</summary>…</details>`, which CommonMark makes a single type-6 block. A disclosure's identity is its own `<details>` tag's source offset, not its block's, so siblings in one block are two blocks to the reader in every respect: two folds, two bodies, two hidden-match records
+- **And** what stands outside a block looks and copies the same whether the block is open or closed, also where its two tags stand in different quotes, lists or items (`- <details>` with its `</details>` below the list), and opening it in place gives the page a full redraw would
 
 ### 2.26f A collapsed body claims no space in the pane
 - **Given** a collapsed disclosure whose body contains a table or image wider than the preview pane
@@ -1726,6 +1727,11 @@
 - **Given** the user has quit, a question about unsaved changes or its Save As chooser is still open, and another launch has opened a file in a new window
 - **When** the user quits again before answering
 - **Then** the second quit does nothing: the new window stays open, as in 8.20, and closes at a quit made after the first has finished
+
+### 8.20b A window being closed takes no document
+- **Given** a window is being closed: a question about its unsaved changes, or the Save As chooser that question led to, is still open, or it waits for an export to stop
+- **When** a document arrives that would go into it: another launch opens a file, or File ▸ Open, a link followed in that window, a tab dragged from another window or a recovered document would add it there
+- **Then** it does not go there, not even into an untouched empty tab. An opened file or link gets a window of its own, a dragged tab is not taken, and a recovered document goes to another window or waits for the next start. A close that is called off leaves the window taking documents as before
 
 ### 8.21 Whether a session is open can be told
 - **Given** the everyday session or a named one
@@ -5960,6 +5966,7 @@ that each release carries to say which version it is.
 - **When** they launch the application for the second time, whether bare or with files
 - **Then** a notice in the window in front asks whether to check automatically, saying who would be asked and how often, failed checks included, and nothing asks on the first launch
 - **And** once it has been on screen it is never put again, whether it was answered, ignored or answered on the Help menu first; unanswered, automatic checks stay off
+- **And** the status bar says the question only once it is on screen, and never over a message already up, such as the count of recovered documents (22.8)
 
 ### 32.3 Consent can be changed at any time
 - **Given** a reader who has answered the question either way

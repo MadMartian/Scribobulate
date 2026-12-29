@@ -13,6 +13,9 @@ mod boundary;
 /// Blocks whose tags share one raw-HTML event.
 mod adjacent;
 
+/// Small documents put together from pieces, containers that split a block included.
+mod generated;
+
 use crate::fold::{FoldKey, FoldState};
 use crate::span::BufferSpan;
 
@@ -377,6 +380,24 @@ fn splicing_inside_a_container_matches_a_full_render() {
         opened.toggle(spans[0].fold_key());
         assert_splice_matches_full_render(md, &FoldState::default(), &opened);
     }
+}
+
+/// A section whose `<details>` is in a list item and whose `</details>` is outside the
+/// list. A closed one that skipped the list's end left the rest of the page inside it,
+/// and the toggle, which writes only the section's region, kept that layout.
+#[gtktest::test]
+fn splicing_a_section_that_ends_outside_its_list_matches_a_full_render() {
+    const MD: &str = "- <details>\n</details>\n<details>Q1</details>\n\nQ2\n";
+    let mut opened = FoldState::default();
+    opened.toggle(
+        crate::renderer::disclosure::scan_document(
+            MD,
+            crate::renderer::frontmatter::Show::AsDisclosure,
+        )[0]
+        .fold_key(),
+    );
+    assert_splice_matches_full_render(MD, &FoldState::default(), &opened);
+    assert_splice_matches_full_render(MD, &opened, &FoldState::default());
 }
 
 /// The merge half of the splice — widgets, not text. A table BEFORE the

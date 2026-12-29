@@ -384,6 +384,43 @@ fn a_snapshot_no_restored_tab_claims_is_still_recovered() {
     });
 }
 
+/// **A window being closed is not given a recovered document (TDD 8.20b)**: with no other,
+/// its snapshot waits. Mutation: without the `is_on_its_way_out` filter in
+/// `reopen_recovered` the closing window gains a tab.
+#[gtktest::test]
+fn a_closing_window_is_not_given_a_recovered_document() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::super::gtk_integration_tests::test_app(
+            "com.extollit.scribobulate.it.recclosing",
+        );
+        let win = new_window(&app, "IT", "", None);
+        winstate::state(&win)
+            .expect("a tab")
+            .editor_buf
+            .set_text("typed\n");
+        win.close();
+        seed_swap(
+            dir.path(),
+            &header(DocId::generate(), None, b""),
+            "orphaned but unsaved",
+        );
+
+        gtk::glib::MainContext::default().block_on(recover_after_restore(&app));
+
+        assert_eq!(winstate::tabs_for_window(&win).len(), 1);
+        assert!(!swaps_left(dir.path(), "untitled").is_empty());
+        gtk::Window::toplevels()
+            .iter::<glib::Object>()
+            .filter_map(Result::ok)
+            .filter_map(|o| o.downcast::<gtk::MessageDialog>().ok())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .for_each(|d| d.response(gtk::ResponseType::Cancel));
+    });
+}
+
 /// TDD 23.9: with no saved session the window holds only its blank Untitled tab, and
 /// revealing a recovered document is not a navigation — Back must stay disabled rather
 /// than lead onto the blank tab.

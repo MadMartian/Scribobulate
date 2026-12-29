@@ -512,6 +512,25 @@ impl SourceMap {
     }
 }
 
+/// Add `ev` to the stream [`build`] reads. `hidden` says a collapsed body kept its
+/// content off the page, which only a container's two ends can still arrive from.
+///
+/// A container opened and closed with nothing recorded between the two is taken out
+/// again: all of it is inside the body, whose source the disclosure's own node holds,
+/// and a second node over the same bytes would copy them twice.
+pub(crate) fn record(evs: &mut Vec<RawEv>, ev: RawEv, hidden: bool) {
+    let closes_unseen = hidden
+        && matches!(
+            (&ev.kind, evs.last().map(|last| &last.kind)),
+            (RawKind::End(end), Some(RawKind::Start(start))) if start == end
+        );
+    if closes_unseen {
+        evs.pop();
+    } else {
+        evs.push(ev);
+    }
+}
+
 /// Build the source map from the classified render-event stream. `char_count` is
 /// the finished buffer's char count. Pure: no GTK, fully unit-testable.
 pub(crate) fn build(
@@ -736,7 +755,7 @@ impl Builder<'_> {
                 RawKind::Start(c) => {
                     let c = *c;
                     self.depth += 1;
-                    let node = self.construct(c);
+                    let node = self.construct(c, out.last().map_or(0, Node::src_end));
                     self.depth -= 1;
                     if let Some(node) = node {
                         out.push(node);
@@ -780,7 +799,12 @@ impl Builder<'_> {
     /// was not written by a person. Degrading is deliberate rather than
     /// erroring: refusing to render a document because one construct is deeply
     /// nested would be a worse answer than rendering it with coarser copy.
-    fn construct(&mut self, c: Construct) -> Option<Node> {
+    ///
+    /// `floor` is where the source already claimed ahead of this construct ends. A
+    /// collapsed section's node holds its source through `</details>`, which can lie
+    /// inside a container that starts in the hidden body or ends before the tag does;
+    /// the container claims none of those bytes a second time.
+    fn construct(&mut self, c: Construct, floor: usize) -> Option<Node> {
         let start = self.evs[self.i].clone();
         self.i += 1;
 
@@ -817,7 +841,8 @@ impl Builder<'_> {
                 RawKind::Start(cc) => {
                     let cc = *cc;
                     self.depth += 1;
-                    let node = self.construct(cc);
+                    let floor = children.last().map_or(floor, Node::src_end);
+                    let node = self.construct(cc, floor);
                     self.depth -= 1;
                     if let Some(node) = node {
                         children.push(node);
@@ -863,7 +888,7 @@ impl Builder<'_> {
         // markers land before this) up to before the End's processing (a
         // heading's trailing newline lands after this).
         let content_buf = start.buf.between(end_ev.buf);
-        let full = start.src.start..end_ev.src.end;
+        let full = start.src.start.max(floor)..end_ev.src.end.max(floor);
 
         // A construct with no interior (rare/degenerate) falls back to opaque.
         let Some(content_src) = children_span(&children) else {
@@ -873,8 +898,15 @@ impl Builder<'_> {
             });
         };
 
-        let open = full.start..content_src.start.min(full.end);
-        let close = content_src.end.max(full.start)..full.end;
+        // A content span can lie outside the construct's own: a task's box is ahead of
+        // the paragraph that holds it, and a collapsed section's node reaches past the
+        // item its `<details>` was written in. The closing delimiter is empty there
+        // rather than inverted, and so is an opening one the floor pushed past.
+        let mut open = full.start..content_src.start.min(full.end);
+        if floor > start.src.start {
+            open.end = open.end.max(open.start);
+        }
+        let close = content_src.end.max(full.start)..full.end.max(content_src.end);
         Some(Node::Branch {
             buf: content_buf,
             open,

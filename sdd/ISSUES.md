@@ -65,14 +65,10 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
-| [R](#r-a-list-indented-with-tabs-can-very-rarely-stay-unnumbered) | Any | Production | In a deeply nested list indented with tabs, an edit very rarely leaves the numbers as they were | Low |
-| [H](#h-an-edit-in-a-list-indented-with-tabs-can-very-rarely-change-what-it-should-not) | Any | Production | In a deeply nested list indented with tabs, an edit very rarely changes correct numbers elsewhere, or turns text into a list item | Low |
 | [D](#d-an-update-that-fails-half-way-can-leave-a-windows-copy-that-does-not-start) | Windows | Production | If Setup fails while copying a version with a newer GTK, it does not put the old files back and the app does not start until it is reinstalled; no documents or settings are lost | Medium |
 | [P](#p-windows-refuses-every-bmp-image) | Windows | Production | A valid BMP image is not shown on Windows; Linux and macOS show it | Low |
-| [M](#m-folding-a-section-can-leave-the-preview-out-of-step-with-its-source) | Any | Production | Opening or closing an empty section in a list that another section follows leaves the text after it one place off for copying | Low |
 | [O](#o-a-file-opened-with-open--n-while-the-app-runs-is-lost) | Mac | Production | `open -n` on a file while a copy runs gives an empty window in that copy, and the file is not opened | Medium |
 | [Q](#q-a-file-handed-to-a-running-copy-opens-behind-the-window-in-front) | Mac | Production | On macOS a second launch's file opens in the running copy, which stays behind the application in front | Low |
-| [S](#s-a-file-opened-while-the-application-is-quitting-can-be-closed-with-it) | Any | Production | With an untouched empty tab in the quitting window, a file opened from outside while Save As is up takes that tab and is closed with the window | Low |
 
 ## Monitored issues
 
@@ -87,6 +83,7 @@ and record each qualifying observation in its tally.
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286) | Medium |
 | [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back could return to a different section on a busy machine; a cause that fits is fixed | Low |
 | [N](#n-a-menu-that-goes-away-can-leave-every-window-deaf-to-clicks-on-linux) | Linux | Upstream | A menu that closes while it is still opening, or whose window is closed under it, leaves every window of the process ignoring clicks while hover effects still work. GTK before 4.10.3 (GNOME/gtk#5730, closed); worked around. What closed the menu in the reported freeze is unknown | High |
+| [V](#v-the-right-click-menus-annotate-raised-no-comment-card-in-one-test-run) | Any | Project | In one test run, Annotate in the preview's right-click menu left no comment card on the page. | Low |
 
 ## Closed issues
 
@@ -109,6 +106,7 @@ reused, and run in a series of their own apart from the IDs above.
 | [CLSD-12](#clsd-12-wheel-turns-made-while-the-app-is-busy-are-partly-lost-on-macos) | Mac | Upstream | macOS merges waiting wheel events into one, and GTK counts it as one turn |
 | [CLSD-13](#clsd-13-gtksourceview-puts-in-the-wrong-text-when-regular-expression-matches-touch) | Any | Upstream | GtkSourceView's own Replace and Replace All go wrong when regular-expression matches touch; the app makes every replacement itself |
 | [CLSD-14](#clsd-14-enter-is-slow-in-a-crafted-list-above-thousands-of-unindented-lines) | Any | Upstream | With thousands of list markers on one line above thousands of unindented lines, every parse, so every Enter, takes about 2 s: `pulldown-cmark` walks every open list for each of those lines |
+| [CLSD-15](#clsd-15-a-list-indented-with-tabs-can-very-rarely-stay-unnumbered) | Any | Production | In a deeply nested list indented with tabs that holds code blocks, about 1 random edit in 10 million leaves the numbers as they were |
 
 ## CLSD-01. Tables are selection islands
 
@@ -532,6 +530,8 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 52293382400 (`ci/update-restart`, packaging): pass (all three platforms green)
 - run 52318390550 (`ci/update-restart`, packaging): pass (Linux green; Windows red on another test, which is being fixed; no macOS runner)
 - run 52425694691 (`land/1.4.0-b`, packaging, macOS attempt 2): pass (the macOS job failed on another test)
+- run 52490310659 (`bug/issue-batch-9`, macOS attempt 3): pass (all three platforms green)
+- run 52587549248 (`feature/sessions-stage1`): pass (all three platforms green)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -687,6 +687,8 @@ run since 50603901797):
 - run 52402562739 (`land/1.4.0`, packaging): pass (Linux green; Windows red on other tests; no macOS runner)
 - run 52411603250 (`land/1.4.0`, packaging): pass (Linux and Windows green; macOS red before the GTK suite)
 - run 52425694691 (`land/1.4.0-b`, packaging, macOS attempt 2): pass (the macOS job failed on another test)
+- run 52490310659 (`bug/issue-batch-9`, macOS attempt 3): pass (all three platforms green)
+- run 52587549248 (`feature/sessions-stage1`): pass (all three platforms green)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -812,49 +814,31 @@ of 9 before, 0 of 6 after, on a 2.6 MB document. Inferred, not known: that the o
 **Tally**:
 - none yet.
 
-## R. A list indented with tabs can very rarely stay unnumbered
+## V. The right-click menu's Annotate raised no comment card in one test run
 
-**Severity**: Low (very rare, and no text is lost or changed: the edit is made as asked, and only the numbers stay).
+**Severity**: Low (one test run; a reader would have to choose Annotate again).
 
-**Observed** (2026-12-29, by the renumbering's random test over 10 million random edits): 2 edits left a list
-unnumbered, and 3 left some of its numbers stale. All were in lists indented with tabs. The smallest found, with
-`⇥` for a tab and `|` for the caret, is Enter in
+**Symptom** (2026-12-29, Linux): `the_context_menu_annotate_raises_the_preview_card` in `src/window/contextmenu.rs` failed
+once in a whole library run. It passed in every other whole run, and in some 170 targeted runs of the same code, quiet
+and under load.
 
-```
-9. 1.
-⇥⇥5. a|
-⇥⇥6. b
-⇥⇥49.⇥   ⇥⇥c
-```
+**Cause**: not found for that failure. Inferred: the test judged after a fixed span of time, which one long turn of a
+busy main loop outlasts while the card still waits to be raised; holding the loop for 1.2 s gives the same failure.
+Two other orders end without a card (a second focus restore, a selection cleared first), but no route to them was found
+in the application's code.
 
-which leaves `6. b` and `49.` as they are. They should become `7.` and `8.`
+**Fix**: "Keep documents, messages and list numbers right in four rare cases" (2026-12-29): the test waits for the card's
+turn and the menu's release, and its failure says "never up", "up without the keyboard" or "up and gone".
 
-**Cause**: not established for this text. In general the parser reads a tab after a marker as one space, or as going
-to a column where an earlier reading had the line in a code block, and a wider number can turn one into the other.
-`counted` in `src/format/renumber.rs` tries four ways to make room and leaves the list alone when each would change
-the document.
+**Trigger**: any whole GTK run on Linux, local or CI.
 
-## H. An edit in a list indented with tabs can very rarely change what it should not
+**Counts**: one line per failure, with its text; clean whole runs as a total.
 
-**Severity**: Low (6 in 10 million random edits, all in deeply nested lists indented with tabs that mix in code
-fences or numbered prose; Undo takes it back).
+**Fixed when**: 20 whole runs without it. **Review by**: 2027-03-31.
 
-**Observed** (2026-12-29, same run): in 5 of the 6 the preview's structure changed, text such as `2. decoy` becoming
-a list item or two items merging. In the other, six numbers that were right were rewritten. That one reduces, with
-`⇥` for a tab and `|` for the caret, to Enter in
+**Falsified when**: it fails with the fix in place. "Up and gone" means that a reader can meet it: fix the application.
 
-```
-  97.⇥a
-⇥⇥- a|
-⇥⇥  4. ```
-⇥  4.⇥a
-
-⇥⇥ 3.
-```
-
-which makes the last line `5.` where it should stay `3.` Indented with spaces, or without the fence, it stays.
-
-**Cause**: not established. The five are not reduced; all of them happened before the tab handling was improved too.
+**Tally**: 1 clean whole run.
 
 ## D. An update that fails half way can leave a Windows copy that does not start
 
@@ -869,8 +853,9 @@ same; that is inferred. It needs a new version that adds a library, which a chan
 **Repair**: running the full installer by hand worked, once every copy of the app and the error boxes were closed. Until
 then it refuses with exit code 7.
 
-**Mitigation options**: have Setup put the replaced files back when it fails; or lay the new version down beside the old
-one and switch only when it is complete. Either changes how an update is installed, so it needs its own security review.
+**Next step** (decided): Setup keeps every file it replaces until it is done and puts them back if it fails, for updates
+and for installs by hand. A power cut or a killed Setup half way stays unrepaired, as does a disk that is not NTFS. It
+changes how an update is installed, so it needs its own security review.
 
 ## P. Windows refuses every BMP image
 
@@ -880,21 +865,9 @@ one and switch only when it is complete. Either changes how an update is install
 by .NET, were refused with "its dimensions could not be read". The same kind of file is measured correctly by
 gdk-pixbuf 2.42.8 on Linux, and a BMP was shown on macOS.
 
-**Cause**: inferred, not checked: the gdk-pixbuf that the Windows build bundles is built without its BMP loader.
+**Cause** (confirmed): the gdk-pixbuf that the Windows build bundles is built without its BMP loader.
 
-**Mitigation options**: build that loader into the bundled gdk-pixbuf; or decode BMP in the app's own image crate.
-
-## M. Folding a section can leave the preview out of step with its source
-
-**Severity**: Low (the page looks right or nearly so; copying near the section may be a character off).
-
-**Observed** (2026-12-29, by a reviewer's random test; the same on the release before this change): toggling the first
-section of `- <details>\n</details>\n<details>Q1</details>\n\nQ2\n`, from either state, makes the source map's own
-check fail: the map says `Q2` where the page has a line break and `Q`. A full render of the same text is right, so
-the next edit or reload repairs it. Test builds stop there, a debug build logs "sourcemap drift", and a release build
-does not check. What a reader sees was not looked at.
-
-**Cause**: not established. It is in the partial redraw of a fold (`src/preview/splice.rs`), not in the full render.
+**Next step** (decided): decode BMP in the app's own image crate, `richimg`, on every platform.
 
 ## O. A file opened with `open -n` while the app runs is lost
 
@@ -916,17 +889,6 @@ does not check. What a reader sees was not looked at.
 in the running copy, which stays behind. This is not the order of the application's own windows at a start.
 
 **Cause**: not established.
-
-## S. A file opened while the application is quitting can be closed with it
-
-**Severity**: Low (rare, and the file itself is unharmed; it has to be opened again).
-
-**Observed** (2026-12-29, Linux, by script, 2 of 2; Windows and macOS not checked; TDD 8.20 is broken): the quitting
-window holds an unsaved untitled document and an untouched empty tab. Quit, choose Save, and while Save As is up open
-another file from outside. It takes the empty tab, not a window of its own. Finishing Save As ends the application,
-and the next start does not bring that file back. Without the empty tab TDD 8.20 and 8.20a hold.
-
-**Cause**: not established beyond that: the empty tab is reused although its window is on its way out.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
@@ -1293,3 +1255,18 @@ continuation" and "scan_containers"). Not filed, by the operator's decision (202
 **What walls each exit**: the loop is inside the parser, and skipping it outright was a measurement, not a correct
 change, so a fix here would mean keeping a patched copy of the library for a document nobody writes. Every surface
 needs the parse, so it cannot be left out either. **Reopen** if a later `pulldown-cmark` changes that loop.
+
+## CLSD-15. A list indented with tabs can very rarely stay unnumbered
+
+**Status**: Closed (no sound fix found; the operator's decision, 2026-12-29)
+
+No text is lost or changed: the edit is made as asked, and only the numbers stay. An edit elsewhere in the list
+usually puts them right.
+
+**Observed** (2026-12-29, the renumbering's random test, 30 million random edits): 3 left a list unnumbered, all with
+code blocks under items indented with tabs. No edit changed a number that was right, or the preview's structure.
+
+**What walls each exit**: a wider number moves what is under it, and `counted` in `src/format/renumber.rs` has four
+ways to do that beside tabs. In these three each would change what the preview shows, so the list is left alone, as
+TDD 10.29 asks. Why all four fail there is not established. A fifth way for three edits in 30 million is not worth
+its risk to ordinary lists. **Reopen** if one is met in a real document.

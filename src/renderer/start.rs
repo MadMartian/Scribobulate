@@ -41,6 +41,9 @@ impl Renderer {
     }
 
     pub(super) fn start_tag(&mut self, tag: Tag) {
+        // A container is opened even inside a collapsed body (`events::is_container`),
+        // where it keeps its place in the nesting and puts nothing on the page.
+        let hidden = self.inside_collapsed_body();
         match tag {
             Tag::Heading { level, .. } => {
                 self.block_sep();
@@ -55,7 +58,7 @@ impl Renderer {
                 self.apply_lead_in(blockspacing::BlockKind::Paragraph);
             }
             Tag::BlockQuote(_) => {
-                if self.inter.blockquote_depth == 0 {
+                if self.inter.blockquote_depth == 0 && !hidden {
                     self.block_sep();
                 }
                 // Blockquote content flows into the buffer as normal text + tags
@@ -71,7 +74,9 @@ impl Renderer {
                 self.inter.blockquote_depth += 1;
             }
             Tag::List(start) => {
-                self.apply_lead_in(blockspacing::BlockKind::List);
+                if !hidden {
+                    self.apply_lead_in(blockspacing::BlockKind::List);
+                }
                 // The first item's number is the list's; `TagEnd::Item` counts up from
                 // it, whatever the later items say.
                 self.inter.lists.push(start);
@@ -81,7 +86,9 @@ impl Renderer {
                 // Tag::List already separated the first item; `blockspacing` holds that
                 // rule. Clearing the flag unconditionally is equivalent to clearing it for
                 // the first item only: for every later one it is already false.
-                self.apply_lead_in(blockspacing::BlockKind::Item);
+                if !hidden {
+                    self.apply_lead_in(blockspacing::BlockKind::Item);
+                }
                 self.inter.list_first_item = false;
                 // Record where this item starts (after the leading newline) so
                 // that TagEnd::Item can apply the hanging-indent tag over the full
@@ -102,12 +109,15 @@ impl Renderer {
                     ),
                     _ => crate::renderer::ListMarkerKind::Bullet,
                 };
-                self.list_markers.push(crate::renderer::ListMarker {
-                    depth: self.inter.lists.len(),
-                    kind,
-                    first_line: item_start,
-                    quote: self.quote_place(),
-                });
+                // An item whose first line is hidden has no line to mark.
+                if !hidden {
+                    self.list_markers.push(crate::renderer::ListMarker {
+                        depth: self.inter.lists.len(),
+                        kind,
+                        first_line: item_start,
+                        quote: self.quote_place(),
+                    });
+                }
                 // NO inline marker text is inserted: a bullet /
                 // number / task checkbox is drawn in a left gutter in Phase 2 and occupies
                 // ZERO buffer chars, so an item's content starts immediately with its text.
@@ -484,6 +494,9 @@ impl Renderer {
                 if let Some(closed) = self.inter.disclosure_stack.pop() {
                     self.inter.closed_line_end = closed.collapsed.then_some(closed.body_start);
                     cuts.closes(end, self.end_offset(), self.hidden_by());
+                    if closed.collapsed && !self.inside_collapsed_body() {
+                        self.lead_in_hidden_containers();
+                    }
                     // A region render ends here even when the event does not: what
                     // follows is the next block's, already in the live buffer.
                     if self.region_key == Some(closed.key) {
@@ -493,6 +506,26 @@ impl Renderer {
             }
         }
         ControlFlow::Continue(())
+    }
+
+    /// A closed section has just ended. A quote or item that opened inside its body and is
+    /// still open goes on the page from here, so it gets the blank line its opening left
+    /// out, and starts after it: what follows is then placed, tagged and spaced as it is
+    /// beside the open section (TDD 2.26e).
+    fn lead_in_hidden_containers(&mut self) {
+        let at = self.end_offset();
+        // Nothing was written since they opened, so those are the ones that start here.
+        // Only an outermost quote has a lead-in of its own, and a list holds only items.
+        let quote = (self.inter.blockquote_starts.first()).is_some_and(|q| q.start == at);
+        if !quote && !self.inter.item_starts.contains(&at) {
+            return;
+        }
+        self.newline();
+        self.inter.closed_line_end = None;
+        let now = self.end_offset();
+        for start in self.inter.item_starts.iter_mut().filter(|s| **s == at) {
+            *start = now;
+        }
     }
 
     /// Write `text`, which a raw-HTML block shows as it stands.
@@ -557,13 +590,17 @@ impl Renderer {
             frame.label_end,
             frame.body_in_opening_event,
         );
+        // Every container still open here was already open at the `<details>`: the
+        // innermost is the last to have been opened.
+        let opened_outside =
+            (self.inter.containers.last()).is_none_or(|&opened| opened <= frame.block_start);
         let body_end = self.end_offset();
         self.disclosure_extents.push(super::DisclosureExtent {
             key,
             summary: crate::span::BufferSpan::new(summary_offset, summary_end),
             body: crate::span::BufferSpan::new(body_start, body_end),
             volatile: crate::span::BufferSpan::new(label_end, body_end),
-            spliceable: !body_in_opening_event,
+            spliceable: !body_in_opening_event && opened_outside,
         });
     }
 

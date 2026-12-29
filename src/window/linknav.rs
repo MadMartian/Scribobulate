@@ -184,16 +184,32 @@ pub(super) fn open_doc_link_target(
         if show_if_open(&app, &path, fragment.as_deref()) {
             return;
         }
-        // `doc.title` unused directly — `create_tab_in_window` already relabels the
-        // window via `update_window_title` (every tab's filename in the strip,
-        // active tab's in the titlebar), same as every other tab-adding call site.
-        let Some(tab_id) = crate::window::create_tab_in_window(
-            &window,
-            &doc.source,
-            doc.backing.as_deref(),
-            allow_unsafe_images,
-            false,
-        ) else {
+        // A window being closed would take the document with it (TDD 8.20b).
+        let (window, tab_id) = if crate::window::is_on_its_way_out(&window) {
+            let new = super::new_window_for_opened(
+                &app,
+                &doc.title,
+                &doc.source,
+                doc.backing.as_deref(),
+                Some(&window),
+                allow_unsafe_images,
+            );
+            let tab_id = crate::winstate::state(&new).map(|tab| tab.id);
+            (new, tab_id)
+        } else {
+            // `doc.title` unused here — `create_tab_in_window` already relabels the
+            // window via `update_window_title` (every tab's filename in the strip,
+            // active tab's in the titlebar), same as every other tab-adding call site.
+            let tab_id = crate::window::create_tab_in_window(
+                &window,
+                &doc.source,
+                doc.backing.as_deref(),
+                allow_unsafe_images,
+                false,
+            );
+            (window, tab_id)
+        };
+        let Some(tab_id) = tab_id else {
             return;
         };
         let new_tab = crate::winstate::tab_by_id(tab_id);
@@ -835,5 +851,47 @@ mod gtk_integration_tests {
             on_screen,
         );
         drain_pending_idle();
+    }
+
+    /// **A link followed while its window is being closed opens its document in a window of
+    /// its own (TDD 8.20b)**. Mutation: without `is_on_its_way_out` in
+    /// `open_doc_link_target` the document becomes a tab of the closing window.
+    #[gtktest::test]
+    fn a_link_followed_in_a_closing_window_opens_elsewhere() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let (_dir, path) = canonical_tempdir();
+        let target = path.join("target.md");
+        std::fs::write(&target, "target\n").unwrap();
+        let app = make_app("com.extollit.scribobulate.integrationtest.linkclosing");
+        let window = new_window(&app, "IT", "", None);
+        state(&window)
+            .expect("state")
+            .editor_buf
+            .set_text("typed\n");
+        crate::window::change_action_state(&window, "show-unsafe-images", &true.to_variant());
+        window.close();
+
+        open_doc_link_target(&window, &target, None);
+        assert!(crate::docio::settle(|| {
+            crate::app::find_open_tab_for_path(&app, &target).is_some()
+        }));
+        let (holder, _) = crate::app::find_open_tab_for_path(&app, &target).expect("open");
+        assert_ne!(holder, window);
+        assert_eq!(crate::winstate::tab_count(&window), 1);
+        let (_, tab) = crate::app::find_open_tab_for_path(&app, &target).expect("open");
+        assert!(tab.allow_unsafe_images.get(), "TDD 14.11");
+        assert!(crate::window::bool_action_state(
+            &holder,
+            "show-unsafe-images",
+            false
+        ));
+
+        let prompt = gtk::Window::toplevels();
+        (0..prompt.n_items())
+            .filter_map(|i| prompt.item(i))
+            .filter_map(|o| o.downcast::<gtk::MessageDialog>().ok())
+            .find(|d| d.transient_for().as_ref() == Some(window.upcast_ref()))
+            .expect("a question is up")
+            .response(gtk::ResponseType::Cancel);
     }
 }

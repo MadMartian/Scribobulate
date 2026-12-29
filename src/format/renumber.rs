@@ -267,13 +267,21 @@ fn number_of(line: &str) -> Option<(usize, usize)> {
 }
 
 /// `text` with every number that may open an item read as `1`, at its width.
+#[cfg(test)]
+fn opening_at_one(text: &str) -> String {
+    opening_at_one_on(text, |_| true)
+}
+
+/// `text` with the numbers that may open an item read as `1`, at their width, on the lines
+/// that `on` picks, by their place in it.
 ///
 /// A list that starts at any other number is no list straight under a paragraph: the second
 /// item of a nested list, say, once the first is gone, or an item pasted there.
-fn opening_at_one(text: &str) -> String {
+fn opening_at_one_on(text: &str, on: impl Fn(usize) -> bool) -> String {
     text.split('\n')
-        .map(|raw| {
-            let Some((at, digits)) = number_of(raw) else {
+        .enumerate()
+        .map(|(i, raw)| {
+            let Some((at, digits)) = number_of(raw).filter(|_| on(i)) else {
                 return Cow::Borrowed(raw);
             };
             // Not by a format's width: that has a limit, and passing it is a panic.
@@ -365,11 +373,26 @@ fn counted(
     // unindented line under it.
     let probed = edit.start + with.len();
     let probe = if change.adds_item { "x" } else { "" };
+    let plain = format!("{}{probe}{}", &now[..probed], &now[probed..]);
+    // Where a number has to be read as `1`, by line from the one the edit starts on: a line
+    // of the new text, or one that opened an item, and opens none at the number it has.
+    // Anywhere else the number is read as written, as the preview will read it: a line of
+    // text would be an item at `1`, and a tab may be read otherwise for it.
+    let lines_of_new = with.matches('\n').count();
+    let past_new = lines_of_new + usize::from(!(with.is_empty() || with.ends_with('\n')));
+    let opened = lines_opened(&was, &old, text[..edit.end].matches('\n').count());
+    let items_now = lines_opened(
+        &plain,
+        &Reading::of(&plain).items,
+        plain[..edit.start].matches('\n').count(),
+    );
+    let at_one = |line: usize| {
+        (line < past_new || opened.contains(&(line - lines_of_new))) && !items_now.contains(&line)
+    };
     let probed_text = format!(
-        "{}{}{probe}{}",
-        &now[..edit.start],
-        opening_at_one(with),
-        opening_at_one(&now[probed..]),
+        "{}{}",
+        &plain[..edit.start],
+        opening_at_one_on(&plain[edit.start..], at_one),
     );
     let mut reading = Reading::of(&probed_text);
     let unprobed = |at: usize| if at > probed { at - probe.len() } else { at };
@@ -401,6 +424,9 @@ fn counted(
             }
         })
         .collect();
+    // Items the probe reads that the edit's own text does not: none is numbered, but each
+    // still counts against the number the new item was given.
+    let probed_only = new.len();
     // What was no item below the edit is one now only if it is at its own number, and never
     // by a new item, which is empty yet: with a word in it, a paragraph goes on as it did.
     if (new.iter().zip(&origins)).any(|(item, o)| o.is_none() && item.range.start >= probed) {
@@ -417,6 +443,7 @@ fn counted(
             })
             .unzip();
     }
+    let probed_only = probed_only - new.len();
     let stayed: HashSet<usize> = origins.iter().flatten().copied().collect();
     let in_place = (new.iter().zip(&origins))
         .filter(|(item, origin)| origin.is_some_and(|o| old[o].depth == item.depth));
@@ -430,7 +457,7 @@ fn counted(
         .filter(|(was, is)| was != is);
     // The parser may say of two items that they start at one place.
     let gone = old.len().saturating_sub(in_place.count());
-    let displaced = gone + gained.count() + recoded.count();
+    let displaced = gone + gained.count() + recoded.count() + probed_only;
     let lost: HashSet<usize> = (old.iter().enumerate())
         .filter(|(i, item)| item.numbered && !stayed.contains(i))
         .map(|(_, item)| item.list)
@@ -501,7 +528,8 @@ fn counted(
         let edited = edited.or((after.len() + edit.start).checked_sub(from))?;
         after.push_str(probed_text.get(from..)?);
         let (above, below) = after.split_at_checked(edited)?;
-        Some(Reading::of(&format!("{above}{}", opening_at_one(below))).shape)
+        let below = opening_at_one_on(below, at_one);
+        Some(Reading::of(&format!("{above}{below}")).shape)
     };
     let is_same = |respelt: &Vec<(Range<usize>, String)>| {
         respelt.is_empty() || shape_after(respelt).is_some_and(|shape| shape == reading.shape)
@@ -527,6 +555,21 @@ fn counted(
         take_own(&mut with, change.at.start, &mut splices);
     }
     Some((Renumbered { with, splices }, displaced))
+}
+
+/// The lines of `text` that an item of `items` opens on, from line `from` on, counted from
+/// there. `items` are in order.
+fn lines_opened(text: &str, items: &[Item], from: usize) -> HashSet<usize> {
+    let (mut line, mut read) = (0, 0);
+    items
+        .iter()
+        .filter_map(|item| {
+            let start = item.range.start.max(read);
+            line += text.get(read..start)?.matches('\n').count();
+            read = start;
+            line.checked_sub(from)
+        })
+        .collect()
 }
 
 /// Make the changes that fall in the new item's own text `with`, which starts at char `at`,
@@ -680,8 +723,15 @@ fn respell(
             && start < widened_to
             && written.get(gap_at.clone())?.contains('\t');
         if respaced {
-            // As wide as it reads now, wherever the number leaves it.
-            splices.push((gap_at, " ".repeat(wide_after(marker))));
+            // As wide as it reads now, wherever the number leaves it. Where it is wide
+            // enough to start code, what is past that is the code's own text: written as
+            // it is read, its tabs stay.
+            let wide = wide_after(marker);
+            let spelling = match wide > TAB_STOP {
+                true => gap.to_string(),
+                false => " ".repeat(wide),
+            };
+            splices.push((gap_at, spelling));
         } else if by != 0 {
             let now_at = content_after(marker.saturating_add_signed(by));
             shift = now_at as isize - content as isize;

@@ -224,7 +224,12 @@ pub(crate) fn resize_mapped_window(window: &impl IsA<gtk::Window>, width: i32, h
 
 /// Resize a MAPPED window to `width`×`height` and wait until it has that width.
 ///
-/// It asks again while the window is wider or narrower than asked. On GDK-Win32 one large
+/// It asks again while the window is wider or narrower than asked. On X11 asking is not
+/// always enough. With no window manager a request can leave GDK waiting for a
+/// `ConfigureNotify` that never comes: its frame clock stops, and asking again, for this
+/// size or another, sends nothing (measured, GTK 4.6.9). So the X window is then resized
+/// behind GTK, whose `ConfigureNotify` starts the frames again. A window manager answers
+/// every request (ICCCM 4.1.5), so only a test rig without one stalls. On GDK-Win32 one large
 /// step down stops at the least width of the content as it is laid out then: a toolbar that
 /// has not wrapped yet held a step from 1200 px to 360 at 479 (measured, GTK 4.24.1). It
 /// wraps at that width, and the next request goes through. A drag gets there by its many
@@ -237,6 +242,10 @@ pub(crate) fn resize_until_reached(window: &impl IsA<gtk::Window>, width: i32, h
     until(Clock::Frame, "the window to be resized", || {
         if window.width() != width {
             resize_mapped_window(window, width, height);
+            drain_for(Clock::Frame, settle);
+        }
+        if window.width() != width {
+            winplace::testing::resize_behind_gtk(window, width, height);
             drain_for(Clock::Frame, settle);
         }
         window.width() == width

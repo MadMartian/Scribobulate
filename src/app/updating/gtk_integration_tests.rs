@@ -6,6 +6,7 @@ use super::*;
 use crate::testpump::{drain_for, until, Clock};
 use gtk::prelude::*;
 use gtk::ApplicationWindow;
+use std::cell::Cell;
 use updater::platform::update::testing::{Installer, StandIn, REFUSED_APPROVAL};
 use updater::platform::update::State;
 
@@ -583,6 +584,36 @@ fn a_failed_save_calls_the_update_off() {
         for window in &windows {
             is_asked_about(updating, window);
         }
+    });
+}
+
+/// The poll of an update that is over is not the poll of the next one: an application that
+/// starts an update straight after another's ended still hears where it is. Mutation: keep
+/// one timer, latched on, across jobs.
+#[gtktest::test]
+fn an_update_started_after_another_ended_is_polled_for_its_own_application() {
+    offered("updating.earlier", |updating| {
+        updating.starts();
+        let offer = JOB.with_borrow(|job| job.as_ref().unwrap().update.offer());
+        cancel(&updating.rig.app);
+        // No turn of the main loop from here to the start, so the first one's timer, if
+        // it outlives its job, is still armed.
+        let later = crate::window::testkit::test_app_suffixed("updating.later");
+        let window = crate::window::new_window(&later, "later", "text\n", None);
+        updating.stand_in.set(State::Waiting);
+        start(&later, offer);
+        until(Clock::Worker, "the later application to hear of it", || {
+            notices_for_test(&later).iter().any(|notice| {
+                matches!(
+                    notice,
+                    Notice::Updating {
+                        step: Step::Preparing,
+                        ..
+                    }
+                )
+            })
+        });
+        drop(window);
     });
 }
 

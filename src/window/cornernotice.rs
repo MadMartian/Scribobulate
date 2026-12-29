@@ -5,7 +5,9 @@
 //!
 //! One gives way to every other notice in the corner it was told of. It watches their
 //! visibility rather than being told, so no route that shows one of them can forget it,
-//! and it comes back when the corner is free.
+//! and it comes back when the corner is free. One switch of tabs can hide a notice and
+//! put it back up within one turn of the main loop, so the corner is free for an instant
+//! that nobody sees: a notice counts as seen only if it is still up once the turn is over.
 //!
 //! It takes no keyboard focus, and gives back any it holds when it goes: a hidden widget's
 //! focus otherwise lands on a toolbar button (`window::panefocus`).
@@ -53,8 +55,8 @@ struct Corner {
     root: glib::WeakRef<gtk::Box>,
     /// The notice is up, or waiting for the corner.
     up: Cell<bool>,
-    /// What to do when the notice up is first on screen.
-    seen: RefCell<Option<Box<dyn FnOnce()>>>,
+    /// What to do once the notice up has been on screen, in the order asked.
+    seen: RefCell<Vec<Box<dyn FnOnce()>>>,
     /// The notices this one gives way to. Weak: their overlay owns them.
     others: Vec<glib::WeakRef<gtk::Widget>>,
 }
@@ -164,13 +166,12 @@ impl CornerNotice {
         button
     }
 
-    /// Do `act` once the notice up is on screen: at once, unless it is waiting for the
-    /// corner. Never, if it is taken down or replaced before that.
+    /// Do `act` once the notice up has been seen: it is on screen when the turn of the main
+    /// loop that put it there is over. Never, if it is taken down or replaced before that.
     pub(super) fn when_seen(&self, act: impl FnOnce() + 'static) {
-        if self.root.get_visible() {
-            act();
-        } else if self.is_up() {
-            self.corner.seen.replace(Some(Box::new(act)));
+        if self.is_up() {
+            self.corner.seen.borrow_mut().push(Box::new(act));
+            self.corner.tell_once_settled();
         }
     }
 
@@ -192,13 +193,13 @@ impl CornerNotice {
 }
 
 impl Corner {
-    fn put_up(&self, up: bool) {
+    fn put_up(self: &Rc<Self>, up: bool) {
         self.up.set(up);
         self.settle();
     }
 
     /// Show the notice exactly while it has something to say and the corner is free.
-    fn settle(&self) {
+    fn settle(self: &Rc<Self>) {
         let Some(root) = self.root.upgrade() else {
             return;
         };
@@ -213,11 +214,26 @@ impl Corner {
         }
         root.set_visible(shown);
         if shown {
-            let seen = self.seen.take();
-            if let Some(act) = seen {
-                act();
-            }
+            self.tell_once_settled();
         }
+    }
+
+    /// Run what waits for the notice to be seen, if it is still on screen when this turn of
+    /// the main loop is over. Ahead of the default idle priority, which a long document
+    /// still being laid out holds up.
+    fn tell_once_settled(self: &Rc<Self>) {
+        if self.seen.borrow().is_empty() {
+            return;
+        }
+        let corner = Rc::clone(self);
+        glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+            if corner.root.upgrade().is_some_and(|root| root.get_visible()) {
+                for act in corner.seen.take() {
+                    act();
+                }
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     /// Hand the keyboard to the document if a button here has it.
@@ -300,20 +316,28 @@ mod gtk_integration_tests {
         let waiting = || Rc::strong_count(&seen) - 1;
 
         wait();
+        crate::testpump::settle_idles();
         assert_eq!((seen.get(), waiting()), (0, 1), "nobody has seen it");
         other.set_visible(false);
+        other.set_visible(true);
+        crate::testpump::settle_idles();
+        assert_eq!((seen.get(), waiting()), (0, 1), "free for an instant only");
+        other.set_visible(false);
+        crate::testpump::settle_idles();
         assert_eq!((seen.get(), waiting()), (1, 0), "the control");
 
         wait();
         notice.show(Icon::ViewRefresh, "second", Vec::new());
         assert_eq!(waiting(), 0, "replaced");
         other.set_visible(false);
+        crate::testpump::settle_idles();
         assert_eq!(seen.get(), 1, "the second one was seen, not the first");
 
         wait();
         notice.withdraw();
         assert_eq!(waiting(), 0, "taken down");
         other.set_visible(false);
+        crate::testpump::settle_idles();
         assert_eq!(seen.get(), 1);
     }
 

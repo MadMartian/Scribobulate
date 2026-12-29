@@ -66,7 +66,8 @@ mod tasksection;
 mod wrapchar;
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
-pub(crate) use emit::COVER_READS;
+pub(crate) use emit::{COVER_READS, TAGGED_LINES};
+pub(crate) use events::is_container;
 pub(crate) use image::image_placeholder_tooltip;
 pub(crate) use normalize::{md_options, read_document_tags, NormalizedMd};
 pub(crate) use picture::{scan_image_tags, DeclaredSize, ImgTag};
@@ -512,6 +513,9 @@ struct InterBlock {
     /// "remember only the 0→1 transition" shape could not express.
     blockquote_starts: Vec<OpenQuote>,
     link_start: Option<(i32, String)>,
+    /// The source offset of each open quote, list and item, innermost last, kept for
+    /// hidden ones too ([`is_container`]). Source, so a fold cannot change it.
+    containers: Vec<usize>,
     at_start: bool,
     trailing_newlines: usize,
     /// Where a closed disclosure left off: its summary line has already ended, so what
@@ -886,6 +890,10 @@ pub(crate) struct DisclosureExtent {
     /// **False too for a block whose opening event also holds an image of its body, or opens
     /// one nested inside it**: the image, or the nested summary line, is part of this body,
     /// and that same event writes it.
+    ///
+    /// **And false for a block that leaves open a quote, list or item opened inside it**:
+    /// that container styles its whole extent where it ends, which is past the region a
+    /// splice writes.
     pub spliceable: bool,
 }
 

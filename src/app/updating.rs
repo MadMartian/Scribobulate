@@ -14,7 +14,7 @@ use crate::window::Departure;
 use gtk::glib;
 use gtk::Application;
 use sessions::SessionName;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::time::Duration;
 use updater::platform::update::Failure;
 use updater::{Notice, Now, Offer, Outcome, Source, Step, Update};
@@ -35,12 +35,24 @@ struct Job {
     update: Update,
     /// Present once the installer is ready.
     departure: Option<Departure>,
+    /// Looks where the update is for as long as this job lives.
+    _poll: Poll,
+}
+
+/// The timer that polls one job, for the application that started it. It goes with the
+/// job: one left running would serve the next job's notices to its own application.
+struct Poll(Option<glib::SourceId>);
+
+impl Drop for Poll {
+    fn drop(&mut self) {
+        if let Some(timer) = self.0.take() {
+            timer.remove();
+        }
+    }
 }
 
 thread_local! {
     static JOB: RefCell<Option<Job>> = const { RefCell::new(None) };
-    /// Whether the timer runs, so that two updates in quick succession share one.
-    static POLLED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Remove what updates have left on disk, trying again for a while.
@@ -73,33 +85,27 @@ pub(super) fn start(app: &Application, offer: Offer) {
             glib::MainContext::default().spawn_local(crate::docio::work_on_update(work));
         },
     );
-    JOB.set(Some(Job {
-        update,
-        departure: None,
-    }));
-    tick(app);
-    if POLLED.replace(true) {
-        return;
-    }
-    glib::timeout_add_local(
+    let timer = glib::timeout_add_local(
         POLL_INTERVAL,
         glib::clone!(
             #[weak]
             app,
+            // Never `Break`: only the job removes this source, and removing one that
+            // has ended panics.
             #[upgrade_or]
-            glib::ControlFlow::Break,
+            glib::ControlFlow::Continue,
             move || {
                 tick(&app);
-                let goes_on = is_underway();
-                POLLED.set(goes_on);
-                if goes_on {
-                    glib::ControlFlow::Continue
-                } else {
-                    glib::ControlFlow::Break
-                }
+                glib::ControlFlow::Continue
             }
         ),
     );
+    JOB.set(Some(Job {
+        update,
+        departure: None,
+        _poll: Poll(Some(timer)),
+    }));
+    tick(app);
 }
 
 /// The reader cancelled. The version is still there to be had, so its notice returns.
@@ -177,7 +183,10 @@ fn ended(outcome: Outcome, wanted: updater::Version) -> Notice {
 /// it if not. The last thing the process does: `run()` calls it once the application has
 /// ended with `code`, and returns.
 pub(crate) fn proceed_if_left(code: glib::ExitCode) {
-    let Some(Job { update, departure }) = JOB.take() else {
+    let Some(Job {
+        update, departure, ..
+    }) = JOB.take()
+    else {
         return;
     };
     let version = update.offer().version;

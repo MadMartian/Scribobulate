@@ -319,10 +319,12 @@ async fn apply_to_restored_tab(
 /// Reaches the same place for a titled and an untitled document, because the difference
 /// only decides what the new tab is *backed by*, never whether the work comes back.
 async fn reopen_recovered(app: &Application, swap: &FoundSwap) -> Option<ApplicationWindow> {
+    // With every window being closed, the snapshot is left for the next start.
     let window = app
         .windows()
-        .iter()
-        .find_map(|w| w.clone().downcast::<ApplicationWindow>().ok())?;
+        .into_iter()
+        .filter_map(|w| w.downcast::<ApplicationWindow>().ok())
+        .find(|w| !crate::window::is_on_its_way_out(w))?;
     let path = swap
         .header
         .path

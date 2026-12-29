@@ -563,7 +563,7 @@ mod tests {
             ),
             (FetchError::UnsupportedScheme, "only http and https"),
         ] {
-            assert!(describe_fetch_error(&error).contains(words), "{error}");
+            assert!(describe_fetch_error(&error).contains(words), "{words}");
         }
     }
 }

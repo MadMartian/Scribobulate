@@ -110,26 +110,22 @@ impl Renderer {
                             span: crate::span::BufferSpan::new(start, end),
                             quote,
                         });
-                    }
-                }
-                if self.inter.blockquote_depth == 0 {
-                    // The quote's own ink (TDD 18.29) is a property of the QUOTE, not of a
-                    // level, so it rides one pass over the OUTERMOST range on its own
-                    // LOWEST-priority tag — a link, heading or `==mark==` inside the quote
-                    // keeps its colour (`tags::TagName::BlockquoteInk`). Applying it per
-                    // level instead would re-ink nested text once per enclosing level for
-                    // no visible difference. Applied unconditionally: the tag carries no
-                    // foreground at all unless the theme states one, so a theme that states
-                    // none re-inks nothing.
-                    //
-                    // The outermost level is the LAST span pushed above (its close is this
-                    // one), so its extent is the whole quote.
-                    if let Some(outer) = self.blockquote_ranges.last().copied() {
-                        if outer.quote.depth == 1 {
+                        // The quote's own ink (TDD 18.29) is a property of the QUOTE, not of
+                        // a level, so it rides one pass over the OUTERMOST range on its own
+                        // LOWEST-priority tag — a link, heading or `==mark==` inside the
+                        // quote keeps its colour (`tags::TagName::BlockquoteInk`). Applying
+                        // it per level instead would re-ink nested text once per enclosing
+                        // level for no visible difference. The tag carries no foreground
+                        // unless the theme states one.
+                        //
+                        // Only ever over the range this close recorded: a quote that wrote
+                        // nothing has none, and re-inking an earlier quote's range once per
+                        // such quote costs the square of the document's size.
+                        if quote.depth == 1 {
                             self.apply_tag_per_line(
                                 crate::tags::TagName::BlockquoteInk,
-                                outer.span.start,
-                                outer.span.end,
+                                start,
+                                end,
                             );
                         }
                     }

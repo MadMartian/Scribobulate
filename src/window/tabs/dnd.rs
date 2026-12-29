@@ -595,7 +595,8 @@ fn tab_drag_over(window: &ApplicationWindow, this: &glib::WeakRef<gdk::Drag>) {
 /// Take the dragged tab `id` into `dest`, whose strip is `tv`: the one drop decision the
 /// strip and the rest of the window share. A tab of `dest` itself stays where it is (the
 /// strip's live reorder has already placed it); a tab of another window moves here.
-/// `false` only for a payload that names no open tab.
+/// `false` for a payload that names no open tab, and for another window's tab dropped on a
+/// window that is being closed, which would take the tab with it (TDD 8.20b).
 fn take_dropped_tab(dest: &ApplicationWindow, tv: &TabView, id: winstate::TabId) -> bool {
     let (Some(dest_chrome), Some(tab)) = (winstate::chrome(dest), winstate::tab_by_id(id)) else {
         return false;
@@ -603,6 +604,9 @@ fn take_dropped_tab(dest: &ApplicationWindow, tv: &TabView, id: winstate::TabId)
     if Rc::ptr_eq(&tab.chrome(), &dest_chrome) {
         tv.settle_reorder();
         return true;
+    }
+    if crate::window::is_on_its_way_out(dest) {
+        return false;
     }
     // `wire_tab_arrival` owns every later step: registry rehome, titles, and closing
     // an emptied source window.
@@ -966,6 +970,36 @@ mod gtk_integration_tests {
         for w in app.windows() {
             w.destroy();
         }
+    }
+
+    /// **A window being closed takes no dropped tab (TDD 8.20b)**, and takes one again
+    /// once the close is called off. Mutation: without `is_on_its_way_out` in
+    /// `take_dropped_tab` the first drop is taken.
+    #[gtktest::test]
+    fn a_closing_window_takes_no_dropped_tab() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = crate::window::testkit::test_app_suffixed("dndclosing");
+        let source = crate::window::new_window(&app, "IT", "# One\n", None);
+        let dest = crate::window::new_window(&app, "IT", "", None);
+        state(&dest)
+            .expect("dest tab")
+            .editor_buf
+            .set_text("typed\n");
+        let moving = state(&source).expect("source tab").id;
+        let dest_tabs = winstate::chrome(&dest).expect("chrome").tabs.clone();
+
+        dest.close();
+        assert!(!take_dropped_tab(&dest, &dest_tabs, moving));
+        assert_eq!(winstate::tab_count(&source), 1, "it stays where it was");
+
+        gtk::Window::toplevels()
+            .iter::<glib::Object>()
+            .filter_map(Result::ok)
+            .filter_map(|o| o.downcast::<gtk::MessageDialog>().ok())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .for_each(|d| d.response(gtk::ResponseType::Cancel));
+        assert!(take_dropped_tab(&dest, &dest_tabs, moving));
     }
 
     /// Drain the default main context until it reports nothing pending.

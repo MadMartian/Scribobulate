@@ -1339,13 +1339,14 @@ mod gtk_integration_tests {
         false
     }
 
-    /// Right-click `view`, click the menu's Annotate row as the pointer would, and
-    /// report whether the comment card is up once everything the click deferred has run
-    /// (the menu's pop-down, its focus restore, and its release).
+    /// Right-click `view`, click the menu's Annotate row as the pointer would, and, once
+    /// everything the click deferred has run (the menu's pop-down, its focus restore, the
+    /// card's own idle and the menu's release), say what became of the comment card:
+    /// `Ok` if it is up with the keyboard, or which way it is not.
     fn annotate_from_the_context_menu(
         win: &ApplicationWindow,
         view: &impl IsA<gtk::Widget>,
-    ) -> bool {
+    ) -> Result<(), String> {
         crate::window::update_annotate_action_state(win);
         assert!(
             win.lookup_action("annotate")
@@ -1361,19 +1362,48 @@ mod gtk_integration_tests {
         .and_downcast::<gtk::Button>()
         .expect("the context menu carries an Annotate row");
         assert!(row.is_sensitive(), "precondition: the Annotate row is live");
+        // Heard from signals, so a card that is shown and dismissed between two turns of
+        // the loop is not reported as one that never came.
+        let was_shown = Rc::new(Cell::new(false));
+        find_widget(win.upcast_ref(), |w| {
+            if w.has_css_class(crate::window::ANNOTATION_CARD_CLASS) {
+                let was_shown = Rc::clone(&was_shown);
+                w.connect_visible_notify(move |w| was_shown.set(was_shown.get() || w.is_visible()));
+            }
+            false
+        });
         row.emit_clicked();
-        until_for(
-            Clock::Frame,
-            Duration::from_secs(5),
-            "the context menu to close",
-            || !menu.is_visible(),
-        );
+        // Queued after the card's idle and at its priority, so it runs after it. A span of
+        // time would not do: one long turn of a loaded loop outlasts it with the card's
+        // idle still waiting.
+        let ran = Rc::new(Cell::new(false));
+        let on_ran = Rc::clone(&ran);
+        glib::idle_add_local_once(move || on_ran.set(true));
         // Past the release too: the card must STAY, not flash and vanish.
-        drain_for(
+        until(
             Clock::Frame,
-            TOOLTIP_HOVER_DRAIN + Duration::from_millis(300),
+            "the context menu to close and be released",
+            || ran.get() && !menu.is_visible() && menu.parent().is_none(),
         );
-        annotation_card_is_up(win)
+        if annotation_card_is_up(win) {
+            return Ok(());
+        }
+        let on_screen = find_widget(win.upcast_ref(), |w| {
+            w.has_css_class(crate::window::ANNOTATION_CARD_CLASS) && w.is_mapped()
+        });
+        let how = match (on_screen, was_shown.get()) {
+            (Some(_), _) => "up without the keyboard",
+            (None, true) => "up and gone",
+            (None, false) => "never up",
+        };
+        let selected = view
+            .as_ref()
+            .downcast_ref::<gtk::TextView>()
+            .is_some_and(|v| v.buffer().has_selection());
+        Err(format!(
+            "the card is {how}; focus on {:?}, text still selected: {selected}",
+            GtkWindowExt::focus(win).map(|w| w.type_()),
+        ))
     }
 
     /// **TDD 17.23, editor: the context menu's Annotate raises the comment card.** The
@@ -1402,8 +1432,9 @@ mod gtk_integration_tests {
             });
             let buf = &st.editor_buf;
             buf.select_range(&buf.start_iter(), &buf.iter_at_offset(9));
-            assert!(
+            assert_eq!(
                 annotate_from_the_context_menu(&win, &editor),
+                Ok(()),
                 "the context menu's Annotate must raise the editor's comment card and keep it"
             );
             assert!(
@@ -1427,8 +1458,9 @@ mod gtk_integration_tests {
             });
             let buf = view.buffer();
             buf.select_range(&buf.start_iter(), &buf.iter_at_offset(7));
-            assert!(
+            assert_eq!(
                 annotate_from_the_context_menu(&win, &view),
+                Ok(()),
                 "the context menu's Annotate must raise the preview's comment card and keep it"
             );
         });

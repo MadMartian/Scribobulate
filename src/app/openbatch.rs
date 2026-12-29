@@ -33,7 +33,7 @@ use super::open::{
     load_source_into_window,
 };
 use crate::docio::LoadedDoc;
-use crate::window::{new_window_from_source, start_deferred_prerender_pump};
+use crate::window::{new_window_for_opened, start_deferred_prerender_pump};
 use crate::winstate::state;
 use gtk::prelude::*;
 use gtk::{Application, ApplicationWindow};
@@ -256,6 +256,7 @@ async fn build_opened_batch(app: &Application, docs: Vec<LoadedDoc>, batch: Batc
     // TDD 1.5/1.6/15.15 rule: reuse the active window ONLY if one of its
     // tabs is blank, otherwise group the whole batch into one brand-new
     // window instead of barging into whatever happens to be focused.
+    // Neither takes a window that is being closed (TDD 8.20b).
     //
     // Both are resolved HERE, after the reads, deliberately: "which window is
     // active" and "does it still have a blank tab" are questions about the moment
@@ -265,13 +266,10 @@ async fn build_opened_batch(app: &Application, docs: Vec<LoadedDoc>, batch: Batc
     let active_window = app
         .active_window()
         .and_then(|w| w.downcast::<ApplicationWindow>().ok());
-    let reuse_target = if interactive {
-        active_window.clone()
-    } else {
-        active_window
-            .clone()
-            .filter(|win| find_reusable_blank_tab(win).is_some())
-    };
+    let reuse_target = active_window
+        .clone()
+        .filter(|win| !crate::window::is_on_its_way_out(win))
+        .filter(|win| interactive || find_reusable_blank_tab(win).is_some());
 
     // Every file after the first becomes an additional tab of the SAME
     // window the first file landed in (`target_window`), rather than each
@@ -369,12 +367,15 @@ async fn build_opened_batch(app: &Application, docs: Vec<LoadedDoc>, batch: Batc
             // 100%/all-shown — see `new_window_from_source`. `active_window` is
             // `None` when there is no window at all (fresh launch), in which case
             // the fresh defaults are correct.
-            let win = new_window_from_source(
+            // Consent goes with a File ▸ Open whose window is being closed; another
+            // launch's file was opened from no document.
+            let win = new_window_for_opened(
                 app,
                 &title,
                 &source,
                 backing.as_deref(),
                 active_window.as_ref(),
+                interactive && allow_unsafe,
             );
             let tab = state(&win);
             (win, tab)
@@ -590,5 +591,105 @@ mod gtk_integration_tests {
         assert!(busy_notice_for(&app, "").is_none());
         assert!(busy_notice_for(&app, INTERACTIVE_HINT).is_some());
         window.destroy();
+    }
+
+    /// A window with an untitled document holding text and an untouched empty tab, asked to
+    /// quit: the question about the text is up.
+    fn quitting_with_an_empty_tab(app: &Application) -> ApplicationWindow {
+        let window = crate::window::new_window(app, "IT", "", None);
+        state(&window)
+            .expect("state")
+            .editor_buf
+            .set_text("typed\n");
+        crate::window::create_tab_in_window(&window, crate::app::WELCOME, None, false, false)
+            .expect("the empty tab");
+        window.present();
+        assert!(crate::docio::settle(
+            || app.active_window().as_ref() == Some(window.upcast_ref())
+        ));
+        crate::window::quit_all_windows(app);
+        window
+    }
+
+    fn answer_question(window: &ApplicationWindow, answer: gtk::ResponseType) {
+        let toplevels = gtk::Window::toplevels();
+        (0..toplevels.n_items())
+            .filter_map(|i| toplevels.item(i))
+            .filter_map(|o| o.downcast::<gtk::MessageDialog>().ok())
+            .find(|d| d.transient_for().as_ref() == Some(window.upcast_ref()))
+            .expect("a question is up")
+            .response(answer);
+    }
+
+    fn open_and_wait(app: &Application, path: &std::path::Path, hint: &str) -> ApplicationWindow {
+        let built = BATCHES_BUILT.with(std::cell::Cell::get);
+        on_open(app, &[gtk::gio::File::for_path(path)], hint);
+        assert!(crate::docio::settle(|| BATCHES_BUILT
+            .with(std::cell::Cell::get)
+            > built));
+        find_open_tab_for_path(app, path)
+            .expect("the file is open")
+            .0
+    }
+
+    /// **A document opened while the application is quitting does not go into a window on
+    /// its way out (TDD 8.20, 8.20b)**, not into its empty tab (a second launch) nor as a
+    /// new tab (File ▸ Open). Mutation: without `is_on_its_way_out` in `build_opened_batch`
+    /// the file closes with the quitting window.
+    #[gtktest::test]
+    fn a_quitting_window_is_not_given_an_opened_file() {
+        for (suffix, hint) in [("openquitlaunch", ""), ("openquitdialog", INTERACTIVE_HINT)] {
+            let dir = tempfile::tempdir().unwrap();
+            crate::session::with_state_home_for_test(dir.path(), || {
+                let _teardown = crate::window::testkit::Teardown::new();
+                let file = dir.path().join("outside.md");
+                std::fs::write(&file, "outside\n").unwrap();
+                let app = crate::window::testkit::test_app_suffixed(suffix);
+                let _cold = crate::app::coldstart::force_for_test(false);
+                let quitting = quitting_with_an_empty_tab(&app);
+                crate::window::change_action_state(
+                    &quitting,
+                    "show-unsafe-images",
+                    &true.to_variant(),
+                );
+
+                let opened = open_and_wait(&app, &file, hint);
+                assert_ne!(opened, quitting, "{suffix}");
+                // TDD 14.11: File ▸ Open carries the consent, a second launch has none.
+                let consent = find_open_tab_for_path(&app, &file)
+                    .map(|(_, tab)| tab.allow_unsafe_images.get());
+                assert_eq!(consent, Some(hint == INTERACTIVE_HINT), "{suffix}");
+
+                answer_question(&quitting, gtk::ResponseType::Reject);
+                assert!(quitting.application().is_none(), "the quit goes on");
+                assert!(find_open_tab_for_path(&app, &file).is_some(), "{suffix}");
+            });
+        }
+    }
+
+    /// TDD 8.20b: a quit that was called off leaves the empty tab as usable as before.
+    #[gtktest::test]
+    fn after_a_cancelled_quit_the_empty_tab_takes_the_file_again() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
+            let file = dir.path().join("outside.md");
+            std::fs::write(&file, "outside\n").unwrap();
+            let app = crate::window::testkit::test_app_suffixed("openquitcancel");
+            let _cold = crate::app::coldstart::force_for_test(false);
+            let window = quitting_with_an_empty_tab(&app);
+            let during = dir.path().join("during.md");
+            std::fs::write(&during, "during\n").unwrap();
+            let other = open_and_wait(&app, &during, "");
+            assert_ne!(other, window, "while quitting");
+            answer_question(&window, gtk::ResponseType::Cancel);
+            // The only window left is the active one. Which of two is, the desktop
+            // decides, and a Mac nobody sits at may never give it back.
+            other.destroy();
+            assert_eq!(app.active_window().as_ref(), Some(window.upcast_ref()));
+
+            assert_eq!(open_and_wait(&app, &file, ""), window);
+            assert_eq!(crate::winstate::tab_count(&window), 2, "no tab added");
+        });
     }
 }

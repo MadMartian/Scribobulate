@@ -65,6 +65,8 @@ fn run_family(iter: &gtk::TextIter) -> Option<String> {
 
 #[cfg(test)]
 thread_local! {
+    /// Test-only: how many lines [`Renderer::apply_tag_per_line`] has tagged.
+    pub(crate) static TAGGED_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test-only: how many times [`Renderer::cover_marks`] read the buffer. Each read
     /// walks a long line from its start, so a paragraph must not take one per piece.
     pub(crate) static COVER_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -351,6 +353,8 @@ impl Renderer {
             true,
         );
         for (si, ei) in logical_line_ranges(&full, start, end) {
+            #[cfg(test)]
+            TAGGED_LINES.with(|lines| lines.set(lines.get() + 1));
             let s = self.buf().iter_at_offset(si);
             let e = self.buf().iter_at_offset(ei);
             self.apply(tag, &s, &e);

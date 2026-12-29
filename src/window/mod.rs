@@ -141,7 +141,9 @@ pub(crate) use imagerefusal::install as install_image_refusal_notice;
 pub(crate) use import::{ADDRESS as IMPORT_ADDRESS, HTML as IMPORT_HTML};
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use lifecycle::persist_all_windows_session as persist_for_test;
-pub(crate) use lifecycle::{close_for_the_system, quit_all_windows, wire_system_close};
+pub(crate) use lifecycle::{
+    close_for_the_system, is_on_its_way_out, quit_all_windows, wire_system_close,
+};
 pub(crate) use outline_nav::apply_scroll_spy;
 pub(crate) use outline_nav::refresh_outline;
 pub(crate) use outline_nav::wire_persistent_editor_scroll_spy;
@@ -463,6 +465,23 @@ pub(crate) fn new_window_from_source(
     source: Option<&ApplicationWindow>,
 ) -> ApplicationWindow {
     build_window(app, title, md, file_path, &inherit_from(source))
+}
+
+/// [`new_window_from_source`] for a document opened from one in `source`: it takes that
+/// document's consent to unsafe images, as a new tab there would (TDD 14.11).
+pub(crate) fn new_window_for_opened(
+    app: &Application,
+    title: &str,
+    md: &str,
+    file_path: Option<&std::path::Path>,
+    source: Option<&ApplicationWindow>,
+    allow_unsafe_images: bool,
+) -> ApplicationWindow {
+    let init = WindowInit {
+        show_unsafe_images: allow_unsafe_images,
+        ..inherit_from(source)
+    };
+    build_window(app, title, md, file_path, &init)
 }
 
 /// Hard minimum window width (px) — the sanity-backstop floor enforced via

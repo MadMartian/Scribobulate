@@ -930,10 +930,10 @@ fn a_tab_after_a_marker_still_lets_the_list_be_counted() {
             " 6. a|\n  7. b\n   8. c\n 9.\td\n\n \t  4.\te\n \t   \t ```",
             " 6. a\n 7. \n  8. b\n   9. c\n 10. d\n\n       4. e\n          ```",
         ),
-        // A tab that goes to a column already: the content stays where it is.
+        // A line that only goes on with a paragraph moves as the text of its item would.
         (
             "   99.\ta\n\n\t   7. b|\n \t\t 8. c\n   \t\t9.\td\n   \t\t   1984. e",
-            "   99.\ta\n\n\t   7. b\n\t   8. \n \t\t 9. c\n   \t\t10.\td\n   \t\t   1984. e",
+            "   99.\ta\n\n\t   7. b\n\t   8. \n \t\t 9. c\n   \t\t10.\td\n   \t\t    1984. e",
         ),
         // Spaces are made of the tab after a marker, as wide as it reads.
         (
@@ -942,12 +942,52 @@ fn a_tab_after_a_marker_still_lets_the_list_be_counted() {
              \t\t9. item 9\n    \t\t3.\titem 20\n    \t\t   1984. decoy",
             "  97.\titem 1\n\t\t 1. item 2\n \t  2. [ ] item 5\n \t \t3. item 8\n \t \t 4. decoy\n \
              \t   5. item 17\n\t  \t6.    item 12\n  \t\t 7. [ ] item 13\n  \t\t 8. [ ] \n  \t\t\t```\n  \
-             \t  9. item 22\n   \t\t10. item 9\n             3.  item 20\n                1984. decoy",
+             \t  9. item 22\n   \t\t10. item 9\n    \t\t3.\titem 20\n    \t\t   1984. decoy",
         ),
         // In a quotation, the tabs in what indents code are read as spaces until then.
         (
             "> 98. a|\n> 99. b\n>\n>  \t   \t  c",
             "> 98. a\n> 99. \n> 100. b\n>\n>          c",
+        ),
+    ] {
+        assert_eq!(enter(text), want, "{text:?}");
+    }
+}
+
+/// The preview's reading is what is counted: a number is read as `1` only where it opens
+/// an item that its own number would not, so a line of text stays text, and tabs are read as
+/// they will be.
+#[test]
+fn a_list_is_counted_as_the_text_will_be_read() {
+    for (text, want) in [
+        // Code behind tabs on a marker's own line, under a number that loses a digit.
+        (
+            "9. 1.\n\t\t5. a|\n\t\t6. b\n\t\t49.\t   \t\tc",
+            "9. 1.\n\t\t5. a\n\t\t6. \n\t\t7. b\n\t\t8.     \tc",
+        ),
+        // A fence that goes on with a paragraph is not one an item opens.
+        (
+            "  97.\ta\n\t\t- a|\n\t\t  4. ```\n\t  4.\ta\n\n\t\t 3.",
+            "  97.\ta\n\t\t- a\n\t\t- \n\t\t  4. ```\n\t  4.\ta\n\n\t\t 3.",
+        ),
+        // With one space after the neighbour's number, the last line would be an item
+        // beside the new one.
+        (
+            "> 99.  item 1|\n>  \t  \t - item 2\n>  \t\t 1984. decoy",
+            "> 99.  item 1\n> 100. \n>  \t  \t - item 2\n>  \t\t 1984. decoy",
+        ),
+        // Fences under items indented with tabs.
+        (
+            "   9.\titem 1\n \t   1. item 7\n\t\t 2.    item 13|\n\t\t\t   ```\n\t  3.\titem 11\n\t\t ```\n       4.    item 8",
+            "   9.\titem 1\n \t   1. item 7\n\t\t 2.    item 13\n\t\t 3. \n\t\t\t   ```\n\t  4.\titem 11\n\t\t ```\n       5.    item 8",
+        ),
+        (
+            "  102.\titem 4\n\t   1. item 6\n \t  \t 2. item 13|\n\t \t  3.  item 10\n\t \t\t  ```\n  \t   4.\titem 9\n  \t\t  1. item 16",
+            "  102.\titem 4\n\t   1. item 6\n \t  \t 2. item 13\n \t  \t 3. \n\t \t  4.  item 10\n\t \t\t  ```\n  \t   5.\titem 9\n  \t\t  1. item 16",
+        ),
+        (
+            "   16.\t[ ] item 4\n \t   1. item 7\n\t\t 2. item 24\n\t \t 3. item 14|\n\t \t 4.    item 16\n\t \t  \t   ```\n  \t   5.\t[ ] item 20\n  \t  \t  ```\n\t\t6. item 15",
+            "   16.\t[ ] item 4\n \t   1. item 7\n\t\t 2. item 24\n\t \t 3. item 14\n\t \t 4. \n\t \t 5.    item 16\n\t \t  \t   ```\n  \t   6.\t[ ] item 20\n  \t  \t  ```\n\t\t7. item 15",
         ),
     ] {
         assert_eq!(enter(text), want, "{text:?}");

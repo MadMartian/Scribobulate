@@ -589,6 +589,7 @@ pub(super) mod gtk_integration_tests {
             begin(&rig.app);
             assert_eq!(rig.notice(), Some(Notice::Question), "the second");
             assert!(rig.toast().widget_for_test().get_visible());
+            crate::testpump::settle_idles();
             assert!(saved().asked, "putting it is what counts");
             rig.click("No Thanks");
             assert_eq!(rig.notice(), None);
@@ -937,8 +938,14 @@ pub(super) mod gtk_integration_tests {
             begin(&rig.app);
             assert_eq!(rig.notice(), Some(Notice::Question), "waiting");
             assert!(!saved().asked, "nobody has seen it");
+            // Free for an instant, as in a switch of tabs.
+            chrome.recovery_toast.set_visible(false);
+            chrome.recovery_toast.set_visible(true);
+            crate::testpump::settle_idles();
+            assert!(!saved().asked, "nobody saw it then either");
             chrome.recovery_toast.set_visible(false);
             assert!(rig.toast().widget_for_test().get_visible());
+            crate::testpump::settle_idles();
             assert!(saved().asked && !saved().automatic);
         });
     }

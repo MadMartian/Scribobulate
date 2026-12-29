@@ -22,6 +22,21 @@ fn is_raw_html(ev: &Event) -> bool {
     )
 }
 
+/// Is this the opening or closing of a container: a quote, a list or an item?
+///
+/// These are the only constructs that can hold one of a disclosure's two tags and not
+/// the other, so a collapsed body may hide one end of them and show the other. **The walk
+/// therefore keeps them whether or not their content is hidden**; a hidden one writes
+/// nothing. Skipping one end with the body left the renderer inside a list or quote the
+/// document had closed, or closing one it had never opened.
+pub(crate) fn is_container(ev: &Event) -> bool {
+    matches!(
+        ev,
+        Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item)
+            | Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item)
+    )
+}
+
 impl Renderer {
     /// **Does this event reach the buffer at all, or is it part of an image's alt
     /// text?**
@@ -55,15 +70,23 @@ impl Renderer {
         if self.alt_suppressed(&ev) {
             return;
         }
+        if is_container(&ev) {
+            if matches!(ev, Event::Start(_)) {
+                self.inter.containers.push(self.event_src.start);
+            } else {
+                self.inter.containers.pop();
+            }
+        }
         // A COLLAPSED disclosure's body is not rendered at all — this is the whole of
         // the collapse mechanism. Nothing is hidden, tagged invisible or parked
         // off-canvas; the events simply do not reach the buffer, so none of the
         // hazards that come with invisible text can exist (see `crate::fold`).
         //
-        // Raw-HTML events are the ONE exception and must still be processed: the
-        // `</details>` that ends the suppression arrives as one, and a suppression
-        // that swallowed its own terminator would eat the rest of the document.
-        if self.inside_collapsed_body() && !is_raw_html(&ev) {
+        // Two exceptions must still be processed. Raw-HTML events: the `</details>`
+        // that ends the suppression arrives as one, and a suppression that swallowed
+        // its own terminator would eat the rest of the document. Containers: see
+        // `is_container`.
+        if self.inside_collapsed_body() && !is_raw_html(&ev) && !is_container(&ev) {
             return;
         }
         match ev {

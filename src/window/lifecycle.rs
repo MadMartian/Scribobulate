@@ -65,6 +65,16 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
     });
 }
 
+/// Whether `window` is being closed: its documents are being asked about, by its own close,
+/// a quit or an update's departure, or it closes once an export has stopped. A document
+/// put into such a window would close with it, so nothing that brings one in chooses it
+/// (TDD 8.20b). A close that is called off ends this.
+pub(crate) fn is_on_its_way_out(window: &ApplicationWindow) -> bool {
+    winstate::chrome(window).is_some_and(|chrome| {
+        chrome.asking_to_close.get() || !chrome.after_export.borrow().is_empty()
+    })
+}
+
 /// Coordinated app quit (File ▸ Exit / Ctrl+Q — `app.quit_action`): snapshot the
 /// FULL multi-window session ONCE while every window is still alive, then close
 /// each window so the per-window unsaved-changes prompt still fires. Freezing
@@ -312,6 +322,20 @@ fn window_place(window: &ApplicationWindow) -> winplace::Place {
 mod tests {
     use super::*;
     use crate::animation::policy::EnableAnimationsGuard;
+
+    /// TDD 8.20b: a window waiting for an export to stop before it closes is on its way
+    /// out, as one being asked about is.
+    #[gtktest::test]
+    fn a_window_waiting_for_an_export_is_on_its_way_out() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = crate::window::testkit::test_app_suffixed("lifecycle.exportclosing");
+        let window = crate::window::new_window(&app, "IT", "one", None);
+        let chrome = winstate::chrome(&window).expect("chrome");
+        assert!(!is_on_its_way_out(&window));
+        chrome.after_export.borrow_mut().push(Box::new(|| {}));
+        assert!(is_on_its_way_out(&window));
+        chrome.after_export.take();
+    }
 
     /// TDD 15.10: a tab dragged to a new place in the strip is saved in that place.
     /// The registry keeps insertion order, so persisting it restored the pre-drag

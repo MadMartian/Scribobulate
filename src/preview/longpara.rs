@@ -1,5 +1,6 @@
 //! **A long paragraph renders in time linear in its length, and gathering its pieces
 //! changes nothing a render produces** (TDD 6.14; the renderer's `pending` module).
+//! The counted cost of quotes that write nothing is guarded here too.
 //!
 //! Test-only, and carrying `gtk-integration-tests` because a render needs a
 //! `GtkTextBuffer`. Its own module because `build.rs` is far past the file-size soft
@@ -258,4 +259,34 @@ fn gathering_pieces_leaves_a_region_render_unchanged() {
     let gathered = splice_open();
     let each = writing_each_piece(splice_open);
     assert_eq!(gathered, each);
+}
+
+/// **A quote that writes nothing tags nothing**, so many of them after a long quote cost
+/// no more than the long quote does. Counted in lines tagged: an empty quote, or one a
+/// closed section hides, used to re-ink the long quote ahead of it.
+#[gtktest::test]
+fn a_quote_that_writes_nothing_tags_no_earlier_quote() {
+    use crate::renderer::TAGGED_LINES;
+    const LINES: usize = 200;
+    let long = "> a\\\n".repeat(LINES) + "> a\n\n";
+    let empty = long.clone() + &">\n\n".repeat(LINES);
+    let hidden = format!("{long}<details>\n\n{}</details>\n", "> q\n\n".repeat(LINES));
+    for md in [empty, hidden] {
+        TAGGED_LINES.with(|lines| lines.set(0));
+        build_products(
+            &gtk::TextBuffer::new(None::<&gtk::TextTagTable>),
+            &Prepared::new(
+                None,
+                &md,
+                None,
+                1.0,
+                false,
+                crate::theme::active(),
+                &crate::fold::FoldState::default(),
+            ),
+        );
+        let tagged = TAGGED_LINES.with(std::cell::Cell::get);
+        // The long quote's lines twice over: its margin and its ink.
+        assert!(tagged <= 3 * (LINES + 1), "{tagged} lines tagged");
+    }
 }

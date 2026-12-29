@@ -234,6 +234,15 @@ pub(crate) fn drain_for(_clock: Clock, deadline: Duration) {
     pump(deadline, || false);
 }
 
+/// Pump until every idle queued before this call, above the default idle priority, has
+/// run. A drain for a length of time does not promise that on a busy loop.
+pub(crate) fn settle_idles() {
+    let ran = Rc::new(Cell::new(false));
+    let marker = Rc::clone(&ran);
+    glib::idle_add_local_once(move || marker.set(true));
+    until(Clock::Idle, "the queued idles to run", || ran.get());
+}
+
 /// How long [`destroy_after_tooltip_delay`] waits between closing a window's popovers and
 /// destroying it: past GTK's tooltip hover delay, so the tooltip timeout an enter armed
 /// has fired while the popover's surface still exists. The app's popover release waits
