@@ -765,10 +765,12 @@ pub(crate) struct DisclosureFrame {
     /// EVENT it was written in, which says whether a block nested in this one was opened
     /// by the same event.
     pub block_start: usize,
-    /// The summary label, once `<summary>` has supplied one. `None` until then, which
-    /// is what lets the renderer apply the default label for a disclosure that never
-    /// carries a `<summary>` at all (rubric 2.26d).
+    /// The summary label the pre-scan found for this block, or `None`, for which the
+    /// renderer applies the default one (rubric 2.26d).
     pub label: Option<String>,
+    /// Whether the walk has met the `<summary>` that says [`Self::label`]. Every other
+    /// one is ordinary text (rubric 2.26s).
+    pub label_read: bool,
     /// True between `<summary>` and `</summary>`.
     pub in_summary: bool,
     /// Whether this block renders collapsed — the fold model's verdict for this
@@ -1311,12 +1313,12 @@ impl Renderer {
     /// Consumed in document order, and the pre-scan's own offset is checked against
     /// the live one. A disagreement means the two walks have diverged, which cannot
     /// happen while both parse the same string with the same options — so it is
-    /// logged and answered **`false`**, the reply that can only ever render MORE of
-    /// the document, never less.
-    fn opening_details_is_closed(&mut self, block_start: usize) -> bool {
+    /// logged and answered as **not closed**, the reply that can only ever render MORE
+    /// of the document, never less.
+    fn disclosure_opening(&mut self, block_start: usize) -> disclosure::Opening<'_> {
         self.inter
             .disclosure_cursor
-            .opening_is_closed(&self.disclosures, block_start)
+            .opening(&self.disclosures, block_start)
     }
 
     /// The collapsed disclosures the renderer is currently inside, or `None` when it

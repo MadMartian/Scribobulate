@@ -339,7 +339,7 @@ impl Renderer {
                     if !matches!(tag, DetailsTag::Text { .. }) {
                         self.flush_open_picture();
                     }
-                    self.feed_details_tag(tag, placed.end, rest, cuts)?;
+                    self.feed_details_tag(tag, placed.end, cuts)?;
                 }
             }
         }
@@ -394,13 +394,12 @@ impl Renderer {
     }
 
     /// Apply one disclosure tag to the renderer's `disclosure_stack`. `end` is where it ends
-    /// in the block and `rest` the block's items after it. Breaks at the `</details>` a
+    /// in the block. Breaks at the `</details>` a
     /// region render ends with.
     fn feed_details_tag(
         &mut self,
         tag: &DetailsTag,
         end: usize,
-        rest: &[super::htmlblock::PlacedItem],
         cuts: &mut super::disclosure::EventCuts,
     ) -> ControlFlow<()> {
         match tag {
@@ -425,7 +424,11 @@ impl Renderer {
                 // `DisclosureFrame::foldable`. Asked FIRST, and unconditionally,
                 // because the answer comes from a cursor that must advance once
                 // per `<details>` however this block turns out.
-                let foldable = self.opening_details_is_closed(block_start);
+                let opening = self.disclosure_opening(block_start);
+                let foldable = opening.closed;
+                // Known now, because an image or text ahead of the `<summary>`, or the
+                // end of the block, writes the summary line before its tag is reached.
+                let label = opening.label.map(str::to_owned);
                 let collapsed = foldable && self.folds.is_collapsed(key, open);
                 cuts.opens(key, at, self.end_offset(), self.hidden_by());
                 let outer = self.inter.disclosure_stack.last();
@@ -439,9 +442,8 @@ impl Renderer {
                     block_start,
                     foldable,
                     collapsed,
-                    // Found now, because an image or text ahead of the `<summary>`
-                    // writes the summary line before its own tag is reached.
-                    label: super::htmlblock::label_ahead(rest).map(str::to_owned),
+                    label,
+                    label_read: false,
                     in_summary: false,
                     emitted: false,
                     body_in_opening_event: false,
@@ -456,11 +458,16 @@ impl Renderer {
                     frame.in_summary = true;
                 }
             }
-            DetailsTag::SummaryText(text) => {
-                if let Some(frame) = self.inter.disclosure_stack.last_mut() {
-                    frame.label = Some(text.clone());
+            // The block's own label is written with its summary line. A second one, or
+            // one with no section, is ordinary text.
+            DetailsTag::SummaryText(text) => match self.inter.disclosure_stack.last_mut() {
+                Some(frame)
+                    if !frame.label_read && frame.label.as_deref() == Some(text.as_str()) =>
+                {
+                    frame.label_read = true;
                 }
-            }
+                _ => self.body_text(text),
+            },
             DetailsTag::SummaryClose => {
                 if let Some(frame) = self.inter.disclosure_stack.last_mut() {
                     frame.in_summary = false;
@@ -469,13 +476,7 @@ impl Renderer {
             }
             // A literal-text run, in the frame it sits inside (rubric 2.26d, the
             // unspaced case).
-            DetailsTag::Text { text, .. } => {
-                self.enter_disclosure_body();
-                if !self.inside_collapsed_body() {
-                    self.block_sep();
-                    self.insert(text);
-                }
-            }
+            DetailsTag::Text { text, .. } => self.body_text(text),
             // A stray `</details>` closes nothing rather than underflowing —
             // malformed input degrades predictably (rubric 2.26d).
             DetailsTag::DetailsClose => {
@@ -492,6 +493,15 @@ impl Renderer {
             }
         }
         ControlFlow::Continue(())
+    }
+
+    /// Write `text`, which a raw-HTML block shows as it stands.
+    fn body_text(&mut self, text: &str) {
+        self.enter_disclosure_body();
+        if !self.inside_collapsed_body() {
+            self.block_sep();
+            self.insert(text);
+        }
     }
 
     /// The renderer is about to write a piece of the innermost open disclosure's body.

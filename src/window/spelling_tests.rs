@@ -418,14 +418,7 @@ fn a_correction_is_one_undo_step_and_never_lands_on_changed_text() {
 
 /// Right-click `offset` in the editor and return the menu's main page.
 fn right_click(window: &ApplicationWindow, tab: &TabState, (x, y): (i32, i32)) -> gtk::Popover {
-    let press = tab
-        .editor
-        .observe_controllers()
-        .into_iter()
-        .filter_map(|c| c.ok().and_downcast::<GestureClick>())
-        .find(|g| g.button() == 3)
-        .expect("the editor carries the right-click gesture");
-    press.emit_by_name::<()>("pressed", &[&1i32, &f64::from(x), &f64::from(y)]);
+    crate::saferizer::menu_click::right_click(&tab.editor, f64::from(x), f64::from(y));
     let menu = find(window.upcast_ref(), &|w| {
         w.downcast_ref::<gtk::Popover>()
             .is_some_and(|p| p.is_visible())

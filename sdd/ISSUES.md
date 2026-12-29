@@ -63,14 +63,16 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
-| [H](#h-the-words-of-a-section-label-that-is-never-closed-are-shown-nowhere) | Any | Production | The words of a `<summary>` that is never closed appear in neither the preview nor an export, and the preview also hides a second or stray label | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
-| [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
-| [R](#r-a-tab-indented-list-with-two-code-fences-in-a-row-can-stay-unnumbered) | Any | Production | In a deeply nested list indented with tabs, two code fences in a row can keep an edit from renumbering the list | Low |
-| [O](#o-a-crafted-list-can-make-one-enter-take-seconds) | Any | Production | In a list with thousands of markers on one line above thousands of blank lines, pressing Enter takes about 2 s | Low |
-| [AJ](#aj-the-macos-hand-over-test-sometimes-hears-no-answer) | Mac | Test | The hand-over test `only_a_primary_that_stays_silent_is_taken_for_frozen` failed once by waiting out its 20 s; unexplained | Low |
-| [AK](#ak-some-update-situations-have-never-been-tried) | Windows, Mac | Production | Updating beside an open copy across a change of GTK, and a first update on a clean or older Mac, have never been tried | Medium |
+| [R](#r-a-list-indented-with-tabs-can-very-rarely-stay-unnumbered) | Any | Production | In a deeply nested list indented with tabs, an edit very rarely leaves the numbers as they were | Low |
+| [H](#h-an-edit-in-a-list-indented-with-tabs-can-very-rarely-change-what-it-should-not) | Any | Production | In a deeply nested list indented with tabs, an edit very rarely changes correct numbers elsewhere, or turns text into a list item | Low |
+| [D](#d-an-update-that-fails-half-way-can-leave-a-windows-copy-that-does-not-start) | Windows | Production | If Setup fails while copying a version with a newer GTK, it does not put the old files back and the app does not start until it is reinstalled; no documents or settings are lost | Medium |
+| [P](#p-windows-refuses-every-bmp-image) | Windows | Production | A valid BMP image is not shown on Windows; Linux and macOS show it | Low |
+| [M](#m-folding-a-section-can-leave-the-preview-out-of-step-with-its-source) | Any | Production | Opening or closing an empty section in a list that another section follows leaves the text after it one place off for copying | Low |
+| [O](#o-a-file-opened-with-open--n-while-the-app-runs-is-lost) | Mac | Production | `open -n` on a file while a copy runs gives an empty window in that copy, and the file is not opened | Medium |
+| [Q](#q-a-file-handed-to-a-running-copy-opens-behind-the-window-in-front) | Mac | Production | On macOS a second launch's file opens in the running copy, which stays behind the application in front | Low |
+| [S](#s-a-file-opened-while-the-application-is-quitting-can-be-closed-with-it) | Any | Production | With an untouched empty tab in the quitting window, a file opened from outside while Save As is up takes that tab and is closed with the window | Low |
 
 ## Monitored issues
 
@@ -106,6 +108,7 @@ reused, and run in a series of their own apart from the IDs above.
 | [CLSD-11](#clsd-11-one-very-long-line-of-links-turns-the-editors-colours-off) | Any | Upstream | GtkSourceView stops highlighting a document when one line takes it over two seconds, for example 200 KB of links on one line; the text is unaffected |
 | [CLSD-12](#clsd-12-wheel-turns-made-while-the-app-is-busy-are-partly-lost-on-macos) | Mac | Upstream | macOS merges waiting wheel events into one, and GTK counts it as one turn |
 | [CLSD-13](#clsd-13-gtksourceview-puts-in-the-wrong-text-when-regular-expression-matches-touch) | Any | Upstream | GtkSourceView's own Replace and Replace All go wrong when regular-expression matches touch; the app makes every replacement itself |
+| [CLSD-14](#clsd-14-enter-is-slow-in-a-crafted-list-above-thousands-of-unindented-lines) | Any | Upstream | With thousands of list markers on one line above thousands of unindented lines, every parse, so every Enter, takes about 2 s: `pulldown-cmark` walks every open list for each of those lines |
 
 ## CLSD-01. Tables are selection islands
 
@@ -530,17 +533,6 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 52318390550 (`ci/update-restart`, packaging): pass (Linux green; Windows red on another test, which is being fixed; no macOS runner)
 - run 52425694691 (`land/1.4.0-b`, packaging, macOS attempt 2): pass (the macOS job failed on another test)
 
-## H. The words of a section label that is never closed are shown nowhere
-
-**Severity**: Low (needs malformed markup, and the words stay in the source; but nothing says they are missing).
-
-**Observed** (2026-12-27, by the agent that fixed badly nested sections; not reproduced separately): text in a
-`<summary>` with no closing tag is missing from the preview, from both exports and from a rich-text copy. A second
-`<summary>` in a section, or one outside any section, is missing from the preview but exported as ordinary text.
-
-**Cause**: the shared section scanner leaves an unclosed label out by a rule an existing test pins, so the fix
-changes that rule and not only the export.
-
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
 **Severity**: Low (one critical per window closed; nothing visible, the session saves
@@ -793,6 +785,10 @@ a hold while the page is measured again, passed its test and not the running app
 - Linux, 2026-12-28: **one failure** of the same automated test (reported by the QA agent), at a zoom of 1.25 and
   0 ms: the page was at 0 and due at 420.3. A full run on a loaded machine, in a copy with unrelated code broken on
   purpose; then 3 of 3 passes with those breaks and 3 of 3 without.
+- Linux, 2026-12-29: **two failures** of the same automated test (reported by the agent that ran it, on the
+  unmerged sessions work), again at a zoom of 1.25 and 0 ms, the page at 0 and due at 420.3: once in a full
+  instrumented run (load 5 to 6), and once in 3 runs alone and uninstrumented (load about 7). So it can fail with
+  nothing else in its process. Not run without that work.
 
 ## L. Going from Preview to Edit and back can return to another place
 
@@ -816,91 +812,121 @@ of 9 before, 0 of 6 after, on a 2.6 MB document. Inferred, not known: that the o
 **Tally**:
 - none yet.
 
-## M. On macOS, clicking a toolbar menu check item's label dismisses the menu instead of toggling it
+## R. A list indented with tabs can very rarely stay unnumbered
 
-**Severity**: Medium (the setting can still be toggled by clicking the box; the label, the
-larger target, silently fails).
+**Severity**: Low (very rare, and no text is lost or changed: the edit is made as asked, and only the numbers stay).
 
-**Observed** (2026-12-04, operator, macOS, GTK 4.24.1, not full screen): right-click the
-button toolbar, click the **Split** check item on its label: the menu closes and nothing
-toggles. Twice. With the pointer directly over the check box, the click toggles Split on.
-Intermittent: the operator reproduced it only once more in later attempts.
-Menu built in `src/window/toolbarmenu.rs`.
+**Observed** (2026-12-29, by the renumbering's random test over 10 million random edits): 2 edits left a list
+unnumbered, and 3 left some of its numbers stale. All were in lists indented with tabs. The smallest found, with
+`⇥` for a tab and `|` for the caret, is Enter in
 
-**Measured** (2026-12-04, `mac` seat, debug build, idle machine, synthetic clicks through
-the HID path). The menu is a plain `GtkPopover` of `GtkCheckButton`s, and each button's own
-click gesture covers its label, so label and box are one target: 49 of 49 label presses
-toggled. Pointer drift of up to 40 pt between press and release still toggled (12 of 12).
-A left press arriving **0 ms** after the right-click's release closed the menu without
-toggling, 5 of 5, which matches the report: the press reaches the main window before the
-popover is mapped, and autohide closes it. From about 8 ms on, 38 of 38 toggled. A human
-cannot click that fast on an idle machine, so the likely cause is a delayed map on a busy
-main loop. The reporting instance was the installed 1.1.0, running about 27 hours. Unverified.
+```
+9. 1.
+⇥⇥5. a|
+⇥⇥6. b
+⇥⇥49.⇥   ⇥⇥c
+```
 
-Not a busy moment: the operator's machine was idle when it happened.
+which leaves `6. b` and `49.` as they are. They should become `7.` and `8.`
 
-**Ruled out** (2026-12-04, `mac` seat, synthetic clicks, 3 runs each): the menu opening under a
-held right button. GTK 4.24.1 treats a press on an autohide popup whose pointer has not
-entered it as an outside click: it hides the popup and drops the press before any widget
-sees it (`gdk/gdksurface.c`, `check_autohide`; `has_pointer` is set only by an enter, and
-GDK-macOS drops crossings during the right button's implicit grab). That matched the report,
-but held-open-then-click toggled 6 of 6. Synthetic events may not exercise AppKit's tracking
-areas as a real mouse does, so it cannot be reproduced by the seat.
+**Cause**: not established for this text. In general the parser reads a tab after a marker as one space, or as going
+to a column where an earlier reading had the line in a code block, and a wider number can turn one into the other.
+`counted` in `src/format/renumber.rs` tries four ways to make room and leaves the list alone when each would change
+the document.
 
-**Evidence wanted**: the operator runs a diagnostic build from branch
-`fix/toolbar-menu-dismiss`, launched with
-`RUST_LOG=warn,scribobulate::window::contextmenu=debug` and stderr to a file. Each menu close
-logs its time since popup, when its surface mapped, and the last press on the menu and on
-its window. A swallowed click shows as "no press on the menu; no press on its window".
+## H. An edit in a list indented with tabs can very rarely change what it should not
 
-**Mitigation options** (from the cause above, unproven against this report): open the menu
-on the right button's release, not its press; or make the menu non-autohide and close it on
-outside presses ourselves (more code, loses the popover's grab).
+**Severity**: Low (6 in 10 million random edits, all in deeply nested lists indented with tabs that mix in code
+fences or numbered prose; Undo takes it back).
 
-**Not yet checked**: Linux and Windows.
+**Observed** (2026-12-29, same run): in 5 of the 6 the preview's structure changed, text such as `2. decoy` becoming
+a list item or two items merging. In the other, six numbers that were right were rewritten. That one reduces, with
+`⇥` for a tab and `|` for the caret, to Enter in
 
-**Re-measured** (2026-12-07, `mac` seat, release build, HID clicks 120–500 ms after the right-click): 10 of 10 label clicks toggled. Still open on the operator's diagnostic run (`contextmenu=debug` log) or the open-on-release mitigation.
+```
+  97.⇥a
+⇥⇥- a|
+⇥⇥  4. ```
+⇥  4.⇥a
 
+⇥⇥ 3.
+```
 
-## R. A tab-indented list with two code fences in a row can stay unnumbered
+which makes the last line `5.` where it should stay `3.` Indented with spaces, or without the fence, it stays.
 
-**Severity**: Low (rare, and no text is lost or changed: the edit is made as asked, and only the numbers stay).
+**Cause**: not established. The five are not reduced; all of them happened before the tab handling was improved too.
 
-**Observed** (2026-12-28, by the renumbering's random test, in at most 1 round in 5,000): in a deeply nested list
-indented with tabs, where a number gains a digit and one code fence follows another, the list is not renumbered. The
-same text indented with spaces is.
+## D. An update that fails half way can leave a Windows copy that does not start
 
-**Cause**: the Markdown parser reads the second fence differently once the items around it move by a column. The
-renumbering then sees a document that would change its structure and leaves it alone, as it should. The random
-test allows this case only when the version with spaces is numbered correctly.
+**Severity**: Medium (the app cannot be used until it is reinstalled; documents, settings and session are untouched).
 
-## O. A crafted list can make one Enter take seconds
+**Observed** (2026-12-28, `windows` seat, a throwaway install updated from GTK 4.14.4 to 4.24.2): another program held
+one icon file open just after Setup began copying. Setup gave up with exit code 5 and removed the files the new version
+had added, but did not put back the ones it had replaced. The restarted app showed only Windows' "pangoft2-1.0-0.dll was
+not found". Setup looks for files in use before it copies, so it misses one opened later. A full disk should do the
+same; that is inferred. It needs a new version that adds a library, which a change of GTK does.
 
-**Severity**: Low (it takes a document made on purpose; an ordinary long list is unaffected).
+**Repair**: running the full installer by hand worked, once every copy of the app and the error boxes were closed. Until
+then it refuses with exit code 7.
 
-**Observed** (2026-12-28, in the renumbering planner alone): the cost is the number of list markers written on one
-line times the number of lines below it. 20,000 of each took 4 s for one Enter, and about 2 s after a first
-improvement.
+**Mitigation options**: have Setup put the replaced files back when it fails; or lay the new version down beside the old
+one and switch only when it is complete. Either changes how an update is installed, so it needs its own security review.
 
-## AJ. The macOS hand-over test sometimes hears no answer
+## P. Windows refuses every BMP image
 
-**Severity**: Low (seen once, in a test).
+**Severity**: Low (a rare format in Markdown; the image is missing and the log says why).
 
-`platform::mac::single_instance::only_a_primary_that_stays_silent_is_taken_for_frozen` failed once under load, at "an
-older build hangs up", by waiting out its 20 s. It passed 94 runs after that. The cause is unknown, and the app is
-neither cleared nor blamed. At worst a launch would wait up to 25 s and then open a second window; no text is lost. A
-failure now says how far the primary got.
+**Observed** (2026-12-28, `windows` seat, GTK 4.14 to 4.24.2): three ordinary 24- and 32-bit BMP files, two of them saved
+by .NET, were refused with "its dimensions could not be read". The same kind of file is measured correctly by
+gdk-pixbuf 2.42.8 on Linux, and a BMP was shown on macOS.
 
-## AK. Some update situations have never been tried
+**Cause**: inferred, not checked: the gdk-pixbuf that the Windows build bundles is built without its BMP loader.
 
-**Severity**: Medium (nothing is known to fail).
+**Mitigation options**: build that loader into the bundled gdk-pixbuf; or decode BMP in the app's own image crate.
 
-- **Windows and macOS, a copy left open while another updates, across a change of GTK.** The open copy loads its late
-  parts from the new version. That worked between builds with the same GTK, or two close ones.
-- **macOS**: a first update on a clean Mac, where a permission may be asked for that this Mac remembers; a standard
-  account; macOS 26, the oldest supported.
+## M. Folding a section can leave the preview out of step with its source
 
-**Next**: try the first at the first release that changes GTK, and the others when such a Mac is at hand.
+**Severity**: Low (the page looks right or nearly so; copying near the section may be a character off).
+
+**Observed** (2026-12-29, by a reviewer's random test; the same on the release before this change): toggling the first
+section of `- <details>\n</details>\n<details>Q1</details>\n\nQ2\n`, from either state, makes the source map's own
+check fail: the map says `Q2` where the page has a line break and `Q`. A full render of the same text is right, so
+the next edit or reload repairs it. Test builds stop there, a debug build logs "sourcemap drift", and a release build
+does not check. What a reader sees was not looked at.
+
+**Cause**: not established. It is in the partial redraw of a fold (`src/preview/splice.rs`), not in the full render.
+
+## O. A file opened with `open -n` while the app runs is lost
+
+**Severity**: Medium (the file does not open and nothing says so; the file itself is untouched).
+
+**Observed** (2026-12-29, macOS 27.3.1, by the Mac seat): `open -n -a Scribobulate f.md`, with or without
+`--args --instance Work`, while the copy it would hand over to is running, gives that copy an empty window and not
+`f.md`. With no such copy running the file opens.
+
+**Cause**: the new process hands over to the running one before it has read the Apple event that carries the file.
+
+**Workaround**: give the path after `--args`.
+
+## Q. A file handed to a running copy opens behind the window in front
+
+**Severity**: Low (the file is open; the reader has to bring the application forward).
+
+**Observed** (2026-12-29, macOS 27.3.1, by the Mac seat, 3 of 3 with Finder in front): a second launch's file opens
+in the running copy, which stays behind. This is not the order of the application's own windows at a start.
+
+**Cause**: not established.
+
+## S. A file opened while the application is quitting can be closed with it
+
+**Severity**: Low (rare, and the file itself is unharmed; it has to be opened again).
+
+**Observed** (2026-12-29, Linux, by script, 2 of 2; Windows and macOS not checked; TDD 8.20 is broken): the quitting
+window holds an unsaved untitled document and an untouched empty tab. Quit, choose Save, and while Save As is up open
+another file from outside. It takes the empty tab, not a window of its own. Finishing Save As ends the application,
+and the next start does not bring that file back. Without the empty tab TDD 8.20 and 8.20a hold.
+
+**Cause**: not established beyond that: the empty tab is reused although its window is on its way out.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
@@ -1245,3 +1271,25 @@ GtkSourceView versions from before any fix.
 
 **Upstream ticket**: [gtksourceview 441](https://gitlab.gnome.org/GNOME/gtksourceview/-/work_items/441) (open,
 2026-12-29).
+
+## CLSD-14. Enter is slow in a crafted list above thousands of unindented lines
+
+**Status**: Closed (the cost is the Markdown parser's own, in its newest version)
+
+It takes a document made on purpose; an ordinary long list is unaffected.
+
+**Observed** (2026-12-29, release build on Linux, through the editor): 20,000 markers on one line above 20,000 lines
+of unindented text, 100 KB in all, take 1.6 to 1.9 s for one Enter. The renumbering's own cost is no longer part of
+it: the same markers above blank or indented lines take under 0.1 s.
+
+**Cause, in the library**: 97% of profile samples are in `scan_containers` of `pulldown-cmark` 0.13.6, the newest
+version. For each line that continues a paragraph without indentation, its second loop walks every open container,
+so the cost is the depth times the number of lines. With that loop skipped in a scratch copy of the library, one parse
+went from 523 ms to 4.4 ms. The preview parses the same text the same way.
+
+**Upstream ticket**: none for this case (2026-12-29, the project's GitHub issues searched for "quadratic", "lazy
+continuation" and "scan_containers"). Not filed, by the operator's decision (2026-12-29).
+
+**What walls each exit**: the loop is inside the parser, and skipping it outright was a measurement, not a correct
+change, so a fix here would mean keeping a patched copy of the library for a document nobody writes. Every surface
+needs the parse, so it cannot be left out either. **Reopen** if a later `pulldown-cmark` changes that loop.

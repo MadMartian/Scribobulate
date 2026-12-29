@@ -1,6 +1,7 @@
 //! The right-click context menu attached to the preview/editor text views.
 
 use super::*;
+use crate::saferizer::{menu_click, MenuPoint};
 use std::time::Instant;
 /// Dismiss the per-invocation context popover from inside a child button's `clicked`
 /// handler — but DEFERRED to a one-shot idle. The popover is `set_parent`/`popup`'d
@@ -87,18 +88,23 @@ impl ContextMenu {
         self.keys.add_shortcut(shortcut);
     }
 
-    /// Show `body` as the menu, pointing at `(x, y)` in `parent`'s coordinates.
+    /// Show `body` as the menu, pointing at `at` in `parent`'s coordinates.
     /// `on_closed` is the menu's own close work; it runs before the deferred release.
     pub(crate) fn open(
         self,
         parent: &impl IsA<gtk::Widget>,
-        (x, y): (f64, f64),
+        at: MenuPoint,
         body: &impl IsA<gtk::Widget>,
         on_closed: impl Fn(&gtk::Popover) + 'static,
     ) -> gtk::Popover {
         let Self { popover, keys } = self;
         popover.set_parent(parent);
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(
+            at.x() as i32,
+            at.y() as i32,
+            1,
+            1,
+        )));
         install_menu_body(&popover, body);
         popover.add_controller(keys);
         let witness = CloseWitness::arm(&popover, parent.as_ref());
@@ -504,7 +510,7 @@ impl MenuPages {
     fn open(
         self,
         parent: &impl IsA<gtk::Widget>,
-        at: (f64, f64),
+        at: MenuPoint,
         on_closed: impl Fn(&gtk::Popover) + 'static,
     ) -> gtk::Popover {
         let Self { menu, stack } = self;
@@ -530,11 +536,8 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
     let ctx_r = Rc::clone(&ctx_cell);
     let view_weak = view.downgrade();
 
-    let right_click = GestureClick::new();
-    right_click.set_button(3);
-    right_click.set_propagation_phase(gtk::PropagationPhase::Capture);
-    right_click.connect_pressed(move |gesture, _, x, y| {
-        gesture.set_state(gtk::EventSequenceState::Claimed);
+    let right_click = menu_click::gesture(move |at| {
+        let (x, y) = (at.x(), at.y());
         let Some(view) = view_weak.upgrade() else {
             return;
         };
@@ -845,7 +848,7 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
 
         stack.set_visible_child_name("main");
 
-        let at = view.translate_coordinates(&host, x, y).unwrap_or((x, y));
+        let at = at.translated(&view, &host);
         // Weak (never a strong clone): this closure is owned by the popover, which
         // lives in the window's widget tree — a strong capture would be the
         // uncollectable cycle GTK4Rs/AP-63 is about.
@@ -866,6 +869,7 @@ pub(crate) fn attach_context_menu(container: &gtk::Widget) {
             }
         });
     });
+    right_click.set_propagation_phase(gtk::PropagationPhase::Capture);
     view.add_controller(right_click);
 }
 
@@ -1015,17 +1019,10 @@ mod gtk_integration_tests {
         (win, view)
     }
 
-    /// Right-click `view` through its own secondary-button gesture, as a pointer press
+    /// Right-click `view` through its own secondary-button gesture, as a pointer
     /// would, and return the document menu once it has mapped.
     fn open_document_menu(win: &ApplicationWindow, view: &impl IsA<gtk::Widget>) -> gtk::Popover {
-        let press = view
-            .as_ref()
-            .observe_controllers()
-            .into_iter()
-            .filter_map(|c| c.ok().and_downcast::<GestureClick>())
-            .find(|g| g.button() == 3)
-            .expect("the preview carries the right-click gesture");
-        press.emit_by_name::<()>("pressed", &[&1i32, &20.0f64, &20.0f64]);
+        menu_click::right_click(view, 20.0, 20.0);
         until_for(
             Clock::Frame,
             Duration::from_secs(5),

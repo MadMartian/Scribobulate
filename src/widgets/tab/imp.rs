@@ -26,7 +26,7 @@ pub(super) struct TabEntry {
 
 type SwitchCb = Box<dyn Fn(&gtk::Widget, u32)>;
 type CloseCb = Box<dyn Fn(&gtk::Widget)>;
-type MenuCb = Box<dyn Fn(&gtk::Widget, f64, f64)>;
+type MenuCb = Box<dyn Fn(&gtk::Widget, crate::saferizer::MenuPoint)>;
 
 #[derive(Default)]
 pub(super) struct TabBar {

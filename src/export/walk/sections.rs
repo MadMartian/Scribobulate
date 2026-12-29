@@ -199,9 +199,9 @@ impl Builder<'_> {
     }
 
     /// Label the innermost frame `text`, if that is a section without a label.
-    pub(super) fn label_section(&mut self, text: &str) -> bool {
-        match self.open.last_mut() {
-            Some(Open::Disclosure { summary, .. }) if !has_label(summary) => {
+    pub(super) fn label_section(&mut self, text: &str) {
+        if let Some(Open::Disclosure { summary, .. }) = self.open.last_mut() {
+            if !has_label(summary) {
                 // A zero-width span: the label lives inside raw HTML, so no claim is ever
                 // mapped onto it, and an extent stated for it would be one the claim mapper
                 // might land inside.
@@ -209,9 +209,7 @@ impl Builder<'_> {
                     text: text.to_owned(),
                     span: (self.rendered, self.rendered),
                 });
-                true
             }
-            _ => false,
         }
     }
 

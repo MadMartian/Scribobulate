@@ -235,6 +235,8 @@ src/renderer/disclosure.rs
 src/renderer/disclosure/bodytext.rs
 src/renderer/disclosure/claims.rs
 src/renderer/disclosure/identity.rs
+src/renderer/disclosure/malformed.rs
+src/renderer/disclosure/pairing.rs
 src/renderer/disclosure/preview.rs
 src/renderer/emit.rs
 src/renderer/end.rs
@@ -257,6 +259,7 @@ src/saferizer/buffer_mark.rs
 src/saferizer/buffer_text.rs
 src/saferizer/click_activation.rs
 src/saferizer/file_monitor.rs
+src/saferizer/menu_click.rs
 src/saferizer/native_dialog.rs
 src/saferizer/popover_anchor.rs
 src/saferizer/qdata_key.rs

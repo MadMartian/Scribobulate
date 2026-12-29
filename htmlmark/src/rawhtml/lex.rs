@@ -214,7 +214,11 @@ impl<'a> RawHtml<'a> {
                 Some(el) => {
                     match el {
                         RawHtmlElement::SummaryOpen => in_summary = true,
-                        RawHtmlElement::SummaryClose => in_summary = false,
+                        // A label never closed ends where its section does, or another
+                        // begins: the text past there is the page's, not the label's.
+                        RawHtmlElement::SummaryClose
+                        | RawHtmlElement::DetailsOpen
+                        | RawHtmlElement::DetailsClose => in_summary = false,
                         _ => {}
                     }
                     TagKind::Known(el)
@@ -311,6 +315,15 @@ impl<'a> RawHtml<'a> {
             }),
             Item::Tag { at, end, kind } => RawItem::Tag(self.tag(at, end, kind)),
         })
+    }
+
+    /// The byte offset lexing reached: the end of the block, or short of it where a tag
+    /// was left unfinished.
+    pub fn lexed_end(&self) -> usize {
+        match self.items.last() {
+            Some(&(Item::Text { end, .. } | Item::Tag { end, .. })) => end,
+            None => 0,
+        }
     }
 
     /// Whether the fragment ended inside a tag, so that what followed was not read.

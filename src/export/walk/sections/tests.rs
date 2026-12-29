@@ -76,6 +76,25 @@ fn report(failures: &[String]) {
     );
 }
 
+/// TDD 2.26s: the HTML export and the rich-text copy of each malformed section label.
+#[test]
+fn every_word_of_a_malformed_section_label_is_exported_and_copied() {
+    use crate::renderer::disclosure::malformed::{wrong, CASES};
+
+    let failures: Vec<String> = CASES
+        .iter()
+        .flat_map(|case| {
+            let copied = crate::htmlclip::copied(case.md).unwrap_or_default();
+            [("export", exported(case.md)), ("copy", words(&copied))]
+                .into_iter()
+                .filter_map(|(sink, page)| {
+                    wrong(&format!("{}, {sink}", case.name), &page, case.words)
+                })
+        })
+        .collect();
+    report(&failures);
+}
+
 #[test]
 fn every_word_around_a_badly_nested_section_is_exported_once_and_in_order() {
     let failures: Vec<String> = corpus()

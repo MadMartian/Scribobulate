@@ -5,6 +5,7 @@
 
 use super::super::*;
 use super::*;
+use crate::saferizer::MenuPoint;
 use crate::widgets::tab::TabView;
 
 /// Wire the per-tab `×` close button (N1) and the per-tab
@@ -23,11 +24,11 @@ pub(crate) fn wire_tab_close_and_menu(window: &ApplicationWindow, tab_view: &Tab
     tab_view.connect_tab_context_menu(glib::clone!(
         #[weak(rename_to = w)]
         window,
-        move |tv, content, x, y| {
+        move |tv, content, at| {
             let Some(tab) = winstate::tab_by_content_box(content) else {
                 return;
             };
-            show_tab_context_menu(&w, tv, &tab, x, y);
+            show_tab_context_menu(&w, tv, &tab, at);
         }
     ));
 }
@@ -114,8 +115,7 @@ fn show_tab_context_menu(
     window: &ApplicationWindow,
     tab_view: &TabView,
     tab: &Rc<TabState>,
-    x: f64,
-    y: f64,
+    at: MenuPoint,
 ) {
     let menu = crate::window::contextmenu::ContextMenu::new();
     let popover = menu.popover.clone();
@@ -350,7 +350,7 @@ fn show_tab_context_menu(
     }
 
     // Scrolls rather than self-dismissing where the screen cannot fit it (TDD 9.39).
-    menu.open(&tab_view.bar_widget(), (x, y), &box_, |_| {});
+    menu.open(&tab_view.bar_widget(), at, &box_, |_| {});
 }
 
 /// Drive `win.save` for `tab` — same focus-first requirement as
@@ -719,7 +719,7 @@ mod gtk_integration_tests {
         let tab = state(&window).expect("state registered after new_window");
         let chrome = winstate::chrome(&window).expect("chrome registered");
 
-        show_tab_context_menu(&window, &chrome.tabs, &tab, 10.0, 10.0);
+        show_tab_context_menu(&window, &chrome.tabs, &tab, MenuPoint::for_test(10.0, 10.0));
 
         let bar = chrome.tabs.bar_widget();
         let popover = std::iter::successors(bar.first_child(), |w| w.next_sibling())
@@ -761,7 +761,7 @@ mod gtk_integration_tests {
         let popover = {
             let tab = state(&window).expect("state registered after new_window");
             let chrome = winstate::chrome(&window).expect("chrome registered");
-            show_tab_context_menu(&window, &chrome.tabs, &tab, 10.0, 10.0);
+            show_tab_context_menu(&window, &chrome.tabs, &tab, MenuPoint::for_test(10.0, 10.0));
             let bar = chrome.tabs.bar_widget();
             std::iter::successors(bar.first_child(), |w| w.next_sibling())
                 .find_map(|w| w.downcast::<gtk::Popover>().ok())
@@ -793,7 +793,7 @@ mod gtk_integration_tests {
         window.present();
         let tab = state(&window).expect("state registered after new_window");
         let chrome = winstate::chrome(&window).expect("chrome registered");
-        show_tab_context_menu(&window, &chrome.tabs, &tab, 10.0, 10.0);
+        show_tab_context_menu(&window, &chrome.tabs, &tab, MenuPoint::for_test(10.0, 10.0));
         let bar = chrome.tabs.bar_widget();
         let popover = std::iter::successors(bar.first_child(), |w| w.next_sibling())
             .find_map(|w| w.downcast::<gtk::Popover>().ok())

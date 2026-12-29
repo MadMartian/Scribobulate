@@ -38,12 +38,7 @@ pub(crate) fn scan_html_block(html: &str) -> Vec<PlacedItem> {
     let mut disclosures = DisclosureReader::default();
     let mut found = Vec::new();
     for raw in doc.items() {
-        disclosures.read(doc.src(), &raw, |tag, end| {
-            found.push(PlacedItem {
-                item: HtmlItem::Disclosure(tag),
-                end,
-            });
-        });
+        disclosures.read(doc.src(), &raw, |tag, end| found.push(disclosed(tag, end)));
         let RawItem::Tag(tag) = raw else { continue };
         let mut push = |item| {
             found.push(PlacedItem { item, end: tag.end });
@@ -53,27 +48,17 @@ pub(crate) fn scan_html_block(html: &str) -> Vec<PlacedItem> {
             push(HtmlItem::Anchor(name));
         }
     }
+    disclosures.finish(doc.src(), doc.lexed_end(), |tag, end| {
+        found.push(disclosed(tag, end));
+    });
     found
 }
 
-/// The label of the disclosure whose `<details>` is directly ahead of `rest`, wherever in
-/// its part of the block the `<summary>` stands. It stops at the next disclosure tag, so a
-/// block never borrows a neighbour's, and no item is looked at for two of them.
-pub(crate) fn label_ahead(rest: &[PlacedItem]) -> Option<&str> {
-    rest.iter()
-        .map_while(|placed| match &placed.item {
-            HtmlItem::Disclosure(
-                DetailsTag::DetailsOpen { .. }
-                | DetailsTag::DetailsClose
-                | DetailsTag::SummaryClose,
-            ) => None,
-            HtmlItem::Disclosure(DetailsTag::SummaryText(text)) => Some(Some(text.as_str())),
-            HtmlItem::Disclosure(DetailsTag::SummaryOpen | DetailsTag::Text { .. })
-            | HtmlItem::Image(_)
-            | HtmlItem::Anchor(_) => Some(None),
-        })
-        .flatten()
-        .next()
+fn disclosed(tag: DetailsTag, end: usize) -> PlacedItem {
+    PlacedItem {
+        item: HtmlItem::Disclosure(tag),
+        end,
+    }
 }
 
 #[cfg(test)]
@@ -139,21 +124,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_label_is_found_past_what_stands_before_it_and_never_a_neighbours() {
-        let ahead = |html: &str| label_ahead(&scan_html_block(html)[1..]).map(str::to_owned);
-        assert_eq!(
-            ahead("<details><img src=a.png>text<summary>S</summary>").as_deref(),
-            Some("S")
-        );
-        assert_eq!(ahead("<details><details><summary>S</summary>"), None);
-        assert_eq!(ahead("<details></details><summary>S</summary>"), None);
-        assert_eq!(
-            ahead("<details><summary></summary><summary>S</summary>"),
-            None
-        );
-    }
-
     /// A document is untrusted, and one block can hold any number of tags.
     #[test]
     fn the_scan_is_linear_in_the_block() {
@@ -166,19 +136,8 @@ mod tests {
                 .collect()
         };
         let (small, large) = (block(SMALL), block(SMALL * SPAN as usize));
-        // The labels too, as a renderer asks for them: once per `<details>`.
         let run = |html: &str| {
-            let items = scan_html_block(html);
-            let labels = (1..=items.len())
-                .filter(|&i| {
-                    matches!(
-                        items[i - 1].item,
-                        HtmlItem::Disclosure(DetailsTag::DetailsOpen { .. })
-                    )
-                })
-                .filter_map(|i| label_ahead(&items[i..]))
-                .count();
-            std::hint::black_box((items, labels));
+            std::hint::black_box(scan_html_block(html));
         };
         let growth =
             crate::testtiming::matched_growth(SPAN, || run(&small), || run(&large), CEILING);

@@ -475,6 +475,7 @@ mod tests {
             start,
             at: 0,
             open,
+            label: None,
             body: Some(start..start + 10),
         };
         let key = |start: usize| FoldKey::from_source_offset(start);

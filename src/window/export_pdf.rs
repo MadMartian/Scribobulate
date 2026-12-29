@@ -372,6 +372,28 @@ mod export_destination_tests {
         assert_eq!(count, WORDS, "a word of the cell was drawn more than once");
     }
 
+    /// **TDD 2.26s** — the PDF of each malformed section label, from its text layer.
+    #[gtktest::test]
+    fn every_word_of_a_malformed_section_label_reaches_the_pdf() {
+        use crate::renderer::disclosure::malformed::{wrong, CASES};
+
+        let _teardown = crate::window::testkit::Teardown::new();
+        let Some(pdftotext) = pdftotext() else {
+            println!("SKIPPED [TDD 2.26s]: no `pdftotext` on this host to read the text layer");
+            return;
+        };
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("labels.pdf");
+        let failures: Vec<String> = CASES
+            .iter()
+            .filter_map(|case| {
+                export_markdown(case.md, &path);
+                wrong(case.name, &text_layer(pdftotext, &path), case.words)
+            })
+            .collect();
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
     /// **TDD 25.18** — a table cell's text reaches cairo WITH its UTF-8, as body text does.
     ///
     /// A cell line drawn from a `pango::LayoutLine` whose layout has been finalized hands

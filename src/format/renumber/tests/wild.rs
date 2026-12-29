@@ -193,6 +193,9 @@ fn but_for_numbers(text: &str, if_text: bool) -> Vec<String> {
             if digits > 0 && !(if_text && rest.contains("decoy")) && rest[digits..].starts_with('.')
             {
                 rest = format!("#.{}", rest[digits + 1..].trim_start());
+            } else if digits == 0 && rest.starts_with(['-', '*', '+']) {
+                let marker = rest.remove(0);
+                rest = format!("{marker}{}", rest.trim_start());
             }
             rest
         })
@@ -241,23 +244,6 @@ const ABOVE: [&str; 5] = [
     "    2. decoy\n\ntext\n\n",
 ];
 
-/// `text` with the tabs before what each line says made spaces, which read the same.
-fn in_spaces(text: &str) -> String {
-    let line = |line: &str| {
-        let text = line.trim_start_matches([' ', '\t', '>']);
-        let mut out = String::new();
-        for c in line[..line.len() - text.len()].chars() {
-            if c == '\t' {
-                out.push_str(&" ".repeat(4 - out.len() % 4));
-            } else {
-                out.push(c);
-            }
-        }
-        out + &text.replace('\t', " ")
-    };
-    text.split('\n').map(line).collect::<Vec<_>>().join("\n")
-}
-
 /// However items are indented, an item added anywhere and any branch deleted leave every
 /// list counting, every item where it was in the tree, and all else as written.
 #[test]
@@ -269,7 +255,7 @@ fn any_indentation_still_counts_and_changes_nothing_else() {
         seed ^= seed << 17;
         (seed % below as u64) as usize
     };
-    let (mut trees, mut grew, mut decoyed, mut misread) = (0, 0, [0; 3], 0);
+    let (mut trees, mut grew, mut decoyed) = (0, 0, [0; 3]);
     let rounds = 6000;
     for round in 0..rounds {
         let tabbed = round % 2 == 1;
@@ -408,17 +394,6 @@ fn any_indentation_still_counts_and_changes_nothing_else() {
                 *count += usize::from(holds(&added, also));
             }
             grew += usize::from(done.len() != asked.len());
-            // The parser misreads a few fences that follow others behind tabs, and not
-            // the same text in spaces. A list whose numbers cannot change without losing a
-            // block that way is left as it is, whole.
-            if done == asked && miscounted(&done).is_some() {
-                assert!(tabbed);
-                let spaced = typed(&enter(&in_spaces(&marked)));
-                assert_eq!(tree_of(&spaced), want, "in spaces:\n{spaced}");
-                counts_as_written(&spaced, &text);
-                misread += 1;
-                continue;
-            }
             assert_eq!(
                 tree_of(&done),
                 want,
@@ -431,7 +406,6 @@ fn any_indentation_still_counts_and_changes_nothing_else() {
         trees > 2500 && grew > 300 && decoyed.iter().all(|&count| count > 500),
         "{trees} checked, {grew} changed width, {decoyed:?} with fences, code and prose in them"
     );
-    assert!(misread <= rounds / 5000, "{misread} left uncounted");
 }
 
 /// Enter on a line that begins with a number and opens no item, in prose or in code, writes

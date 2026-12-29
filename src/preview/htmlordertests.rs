@@ -308,3 +308,45 @@ fn an_anchor_between_a_closed_block_and_a_heading_names_the_heading() {
         );
     }
 }
+
+/// TDD 2.26s: every word of a malformed section label is on the page once the sections are
+/// open, and what labels a section is there while it is closed.
+#[gtktest::test]
+fn every_word_of_a_malformed_section_label_is_on_the_page() {
+    use crate::renderer::disclosure::malformed::{wrong, CASES};
+
+    let mut failures = Vec::new();
+    for case in CASES {
+        let spans = disclosure::scan_document(case.md, frontmatter::Show::AsDisclosure);
+        let all: Vec<usize> = (0..spans.len()).collect();
+        for (state, toggled, words) in [
+            ("open", all.as_slice(), case.words),
+            ("closed", &[], case.closed),
+        ] {
+            let buf = render(case.md, toggled).buf;
+            let preview = buf
+                .tag_table()
+                .lookup(crate::tags::TagName::DisclosurePreview.name())
+                .expect("the preview's tag exists");
+            // All but a closed section's preview, which quotes the body it hides.
+            let page: String = buf
+                .slice(&buf.start_iter(), &buf.end_iter(), true)
+                .chars()
+                .zip(0..)
+                .filter(|&(_, offset)| !buf.iter_at_offset(offset).has_tag(&preview))
+                .map(|(c, _)| c)
+                .collect();
+            let name = format!("{}, {state}", case.name);
+            failures.extend(wrong(&name, &page, words));
+            if state == "closed" {
+                let hidden = case.words.iter().filter(|w| !words.contains(w));
+                failures.extend(
+                    hidden
+                        .filter(|w| page.contains(**w))
+                        .map(|w| format!("{name}: {w} is shown in {page:?}")),
+                );
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

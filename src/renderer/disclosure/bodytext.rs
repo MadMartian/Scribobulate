@@ -16,12 +16,12 @@
 //! body adds to the page.
 
 use super::super::frontmatter::{self, Show};
-use super::super::htmlblock::{label_ahead, scan_html_block, HtmlItem, PlacedItem};
+use super::super::htmlblock::{scan_html_block, HtmlItem, PlacedItem};
 use super::super::picture::{scan_image_tags, ImgTag};
 use super::super::{
     is_inline_tag, is_inline_tag_end, BlockScripts, NormalizedMd, DEFAULT_SUMMARY_LABEL,
 };
-use super::DetailsTag;
+use super::{scan_document, DetailsTag};
 use crate::fold::FoldKey;
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::cell::OnceCell;
@@ -75,8 +75,8 @@ fn push_plain(ev: &Event<'_>, start: usize, scripts: &BlockScripts, plain: &mut 
 
 /// Reads the bodies of ONE document's disclosures.
 ///
-/// The document is parsed at most once, and only when a body is asked for, so a document
-/// of many closed blocks costs one walk rather than one each. Every call must pass the
+/// The document is read only when a body is asked for, and at most once (with the pre-scan
+/// for its labels), so a document of many closed blocks costs that once rather than each. Every call must pass the
 /// same `md`.
 #[derive(Default)]
 pub(crate) struct BodyTexts {
@@ -105,6 +105,8 @@ struct Whole {
 struct Frame {
     key: FoldKey,
     label: Option<String>,
+    /// Whether the `<summary>` saying [`Self::label`] has gone by.
+    label_read: bool,
     /// Where its body begins in the plain text, once its summary line is written.
     body: Option<usize>,
 }
@@ -129,6 +131,10 @@ impl Whole {
         let scripts = BlockScripts::scan(md);
         let mut whole = Self::default();
         let mut open: Vec<Frame> = Vec::new();
+        let mut labels: HashMap<FoldKey, String> = scan_document(md, Show::AsDisclosure)
+            .into_iter()
+            .filter_map(|span| Some((span.fold_key(), span.label?)))
+            .collect();
         // The raw-HTML block being read: where it starts, and its lines without their
         // container's markers.
         let mut block: Option<(usize, String)> = None;
@@ -148,7 +154,7 @@ impl Whole {
                 }
                 Event::End(TagEnd::HtmlBlock) => {
                     if let Some((start, html)) = block.take() {
-                        whole.html_block(start, &html, &mut open);
+                        whole.html_block(start, &html, &mut open, &mut labels);
                     }
                 }
                 // dispatch-selector: whether a body is being read, not which event arrived.
@@ -186,7 +192,13 @@ impl Whole {
 
     /// Replay one raw-HTML block beginning at source byte `start`, as the renderer's
     /// `feed_details_tag` does.
-    fn html_block(&mut self, start: usize, html: &str, open: &mut Vec<Frame>) {
+    fn html_block(
+        &mut self,
+        start: usize,
+        html: &str,
+        open: &mut Vec<Frame>,
+        labels: &mut HashMap<FoldKey, String>,
+    ) {
         let items = scan_html_block(html);
         let mut rest: &[PlacedItem] = &items;
         while let Some((placed, after)) = rest.split_first() {
@@ -197,20 +209,26 @@ impl Whole {
                 HtmlItem::Disclosure(tag) => match tag {
                     DetailsTag::DetailsOpen { at, .. } => {
                         self.summary_line(open);
+                        let key = FoldKey::from_source_offset(start + at);
                         open.push(Frame {
-                            key: FoldKey::from_source_offset(start + at),
-                            label: label_ahead(rest).map(str::to_owned),
+                            key,
+                            label: labels.remove(&key),
+                            label_read: false,
                             body: None,
                         });
                     }
-                    DetailsTag::Text { text, .. } => {
-                        self.summary_line(open);
-                        if !open.is_empty() {
-                            self.line(text);
+                    DetailsTag::Text { text, .. } => self.body_line(text, open),
+                    // The label was found when the block opened; another is text.
+                    DetailsTag::SummaryText(text) => match open.last_mut() {
+                        Some(frame)
+                            if !frame.label_read
+                                && frame.label.as_deref() == Some(text.as_str()) =>
+                        {
+                            frame.label_read = true;
                         }
-                    }
-                    // The label was found when the block opened.
-                    DetailsTag::SummaryOpen | DetailsTag::SummaryText(_) => {}
+                        _ => self.body_line(text, open),
+                    },
+                    DetailsTag::SummaryOpen => {}
                     DetailsTag::SummaryClose => self.summary_line(open),
                     DetailsTag::DetailsClose => {
                         if let Some(frame) = open.pop() {
@@ -224,6 +242,14 @@ impl Whole {
         }
         // What follows is Markdown, and is body whatever the tags so far amounted to.
         self.summary_line(open);
+    }
+
+    /// Add `text`, which a raw-HTML block shows as it stands, to the body it is in.
+    fn body_line(&mut self, text: &str, open: &mut [Frame]) {
+        self.summary_line(open);
+        if !open.is_empty() {
+            self.line(text);
+        }
     }
 
     /// Write the innermost block's summary line, if it has none yet. The label is part of
@@ -367,6 +393,18 @@ mod tests {
                 format!("{}\n", format!("{marker}{line}").trim_end())
             })
             .collect()
+    }
+
+    /// TDD 2.26s: find reaches a closed section's second label as it does any body text.
+    #[test]
+    fn a_label_that_labels_nothing_is_part_of_the_body_it_is_in() {
+        for md in [
+            "<details>\n<summary>A</summary>\n<summary>Bravo</summary>\n\nCharlie\n\n</details>\n",
+            "<details>\n<summary>A\n<summary>Bravo\n\nCharlie\n\n</details>\n",
+            "<details>\n<summary>A</summary>\n\n<summary>Bravo</summary>\n\nCharlie\n\n</details>\n",
+        ] {
+            assert_eq!(texts(md), ["Bravo Charlie"], "{md}");
+        }
     }
 
     /// Bodies holding what a container's marker could be mistaken for.

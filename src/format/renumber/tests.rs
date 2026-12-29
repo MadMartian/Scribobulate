@@ -682,7 +682,7 @@ fn a_number_that_is_not_where_it_should_be_changes_nothing() {
         };
         let numbers = [(&reading.items[0], 7)];
         assert_eq!(
-            respell(text, &reading, &numbers, Tabs::Stay),
+            respell(text, &reading, &numbers, Tabs::Stay, Gap::Space),
             None,
             "{text}"
         );
@@ -798,6 +798,26 @@ fn many_markers_above_many_lines_look_at_them_once() {
     }
 }
 
+/// The same where the lines below are far enough in to be held by every item on the line,
+/// which all move them: by another line of items, or by many indented lines.
+#[test]
+fn many_markers_move_deeply_indented_lines_once_each() {
+    const PER_BYTE: usize = 3;
+    for n in [500, 4000] {
+        let markers = "1. ".repeat(n);
+        let indent = " ".repeat(markers.len());
+        for below in [
+            format!("{indent}{markers}b"),
+            format!("{indent}t\n").repeat(20),
+        ] {
+            let text = format!("8. x|\n9. {markers}a\n{below}");
+            let (entered, _) = htmlmark::work::within(PER_BYTE * text.len(), || enter(&text));
+            // `9.` is one column wider as `10.`, and all under it moves one with it.
+            assert!(entered.contains(&format!("\n10. {markers}a\n {indent}")));
+        }
+    }
+}
+
 /// Two items on a line that moves left take what is under them along once, not once each.
 #[test]
 fn items_that_share_a_line_move_what_is_under_them_once() {
@@ -891,14 +911,47 @@ fn only_a_line_that_can_start_a_block_stands_outside_a_list() {
     assert_eq!(outside("<div>\n# x\n1. a\n2. b\n</div>\n"), [0]);
 }
 
-/// Beside tabs the parser may stop reading a fence as one however the item's number is
-/// made room for. Then the edit is made as it was asked for: a list uncounted, no block lost.
+/// The preview reads a tab after a marker as one space, but not where the text before the
+/// tabs are read that way has it in a code block: there it goes to a column. A wider number
+/// can turn either into the other. Every list is still counted, and every item and block
+/// stays what it was and where it was.
 #[test]
-fn a_block_that_cannot_move_keeps_its_number() {
-    let text =
-        "  7.\ta\n\t 1. b\n  \t 2. c\n   \t   3. [ ] d\n\t  \t4.   e|\n\t\t5. f\n \t 6. g\n \
-                \t  7. [ ] h\n \t\t ```\n\t   8.   [ ] i\n\t 9.\t[ ] j\n\t\t```";
-    assert_eq!(enter(text), enter_by(text, as_asked));
+fn a_tab_after_a_marker_still_lets_the_list_be_counted() {
+    for (text, want) in [
+        // Two fences in a row, the second of which the first widened number would undo.
+        (
+            "  7.\ta\n\t 1. b\n  \t 2. c\n   \t   3. [ ] d\n\t  \t4.   e|\n\t\t5. f\n \t 6. g\n \
+             \t  7. [ ] h\n \t\t ```\n\t   8.   [ ] i\n\t 9.\t[ ] j\n\t\t```",
+            "  7.\ta\n\t 1. b\n  \t 2. c\n   \t   3. [ ] d\n\t  \t4.   e\n\t  \t5. \n\t\t6. f\n \t 7. g\n \
+             \t  8. [ ] h\n \t\t ```\n\t   9.   [ ] i\n\t 10.\t[ ] j\n\t        ```",
+        ),
+        // Tabs that are read as spaces until the numbers grow.
+        (
+            " 6. a|\n  7. b\n   8. c\n 9.\td\n\n \t  4.\te\n \t   \t ```",
+            " 6. a\n 7. \n  8. b\n   9. c\n 10. d\n\n       4. e\n          ```",
+        ),
+        // A tab that goes to a column already: the content stays where it is.
+        (
+            "   99.\ta\n\n\t   7. b|\n \t\t 8. c\n   \t\t9.\td\n   \t\t   1984. e",
+            "   99.\ta\n\n\t   7. b\n\t   8. \n \t\t 9. c\n   \t\t10.\td\n   \t\t   1984. e",
+        ),
+        // Spaces are made of the tab after a marker, as wide as it reads.
+        (
+            "  97.\titem 1\n\t\t 1. item 2\n \t  2. [ ] item 5\n \t \t3. item 8\n \t \t 1984. decoy\n \
+             \t   5. item 17\n\t  \t6.    item 12\n  \t\t 7. [ ] item 13|\n  \t\t\t```\n  \t  8. item 22\n   \
+             \t\t9. item 9\n    \t\t3.\titem 20\n    \t\t   1984. decoy",
+            "  97.\titem 1\n\t\t 1. item 2\n \t  2. [ ] item 5\n \t \t3. item 8\n \t \t 4. decoy\n \
+             \t   5. item 17\n\t  \t6.    item 12\n  \t\t 7. [ ] item 13\n  \t\t 8. [ ] \n  \t\t\t```\n  \
+             \t  9. item 22\n   \t\t10. item 9\n             3.  item 20\n                1984. decoy",
+        ),
+        // In a quotation, the tabs in what indents code are read as spaces until then.
+        (
+            "> 98. a|\n> 99. b\n>\n>  \t   \t  c",
+            "> 98. a\n> 99. \n> 100. b\n>\n>          c",
+        ),
+    ] {
+        assert_eq!(enter(text), want, "{text:?}");
+    }
 }
 
 /// What indents a code block moves, and what is indented in it stays as it is written:

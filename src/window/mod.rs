@@ -19,8 +19,8 @@ use gtk::gio::SimpleAction;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::{
-    Application, ApplicationWindow, FileChooserAction, FileChooserNative, GestureClick, Label,
-    ResponseType, TextView,
+    Application, ApplicationWindow, FileChooserAction, FileChooserNative, Label, ResponseType,
+    TextView,
 };
 use sourceview::prelude::*;
 use std::cell::{Cell, RefCell};

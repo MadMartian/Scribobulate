@@ -673,6 +673,7 @@ fn forward(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::AsRawFd;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
     use std::sync::{Arc, Barrier};
@@ -773,6 +774,22 @@ mod tests {
         let _ = connection.shutdown(std::net::Shutdown::Read);
     }
 
+    /// The next connection, once there is something to read from it or its end. Waited for by
+    /// `poll`, as the application's main loop does: macOS at times does not wake a thread asleep
+    /// in `read` when the asker closes its side at that moment, though a new `read` or a `poll`
+    /// sees it (82 of 12 million on 27.3, none of 34 million with the `poll`).
+    fn accept(listener: &UnixListener) -> UnixStream {
+        let (connection, _) = listener.accept().unwrap();
+        let mut waiting = libc::pollfd {
+            fd: connection.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid `pollfd`, as counted, for the length of the call.
+        assert_eq!(unsafe { libc::poll(&mut waiting, 1, -1) }, 1);
+        connection
+    }
+
     fn within(time: Duration) -> Instant {
         Instant::now() + time
     }
@@ -798,23 +815,20 @@ mod tests {
             "never accepts, as a stopped process does not"
         );
 
-        // Seen to fail under load, rarely and unexplained: so it says how far the primary got.
-        let (did, done) = std::sync::mpsc::channel();
         let primary = std::thread::spawn(move || {
             // The one asked above is still queued.
             for _ in 0..2 {
-                let (mut connection, _) = listener.accept().unwrap();
-                did.send("accepted").unwrap();
+                let mut connection = accept(&listener);
                 assert_eq!(connection.read(&mut [0]).unwrap(), 0, "nothing was sent");
-                did.send("read").unwrap();
                 hang_up(connection);
-                did.send("hung up").unwrap();
             }
             listener
         });
-        let heard = ask(&path, within(long));
-        let done: Vec<_> = done.try_iter().collect();
-        assert_eq!(heard, Ok(false), "an older build hangs up: it {done:?}");
+        assert_eq!(
+            ask(&path, within(long)),
+            Ok(false),
+            "an older build hangs up"
+        );
         let mut listener = primary.join().unwrap();
 
         // Again if a child of another test inherited the listener: nothing can end it then.
@@ -872,7 +886,7 @@ mod tests {
 
     /// Everything the next connection sends, up to its newline or its end.
     fn heard(listener: &UnixListener) -> (UnixStream, String) {
-        let (connection, _) = listener.accept().unwrap();
+        let connection = accept(listener);
         let mut line = String::new();
         BufReader::new(&connection).read_line(&mut line).unwrap();
         (connection, line)

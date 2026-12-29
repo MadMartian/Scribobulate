@@ -7,6 +7,7 @@
 use super::layout;
 use super::*;
 use crate::icons::Icon;
+use crate::saferizer::{menu_click, MenuPoint};
 
 /// How far one chevron click scrolls the strip (px).
 const CHEVRON_SCROLL_STEP: f64 = 120.0;
@@ -114,22 +115,18 @@ impl TabBar {
         ));
         obj.add_controller(click);
 
-        let right_click = gtk::GestureClick::new();
-        right_click.set_button(3);
-        right_click.connect_pressed(glib::clone!(
+        obj.add_controller(menu_click::gesture(glib::clone!(
             #[weak(rename_to = bar)]
             obj,
-            move |g, _n_press, x, y| {
-                g.set_state(gtk::EventSequenceState::Claimed);
-                if let Some(idx) = bar.index_at(x, y) {
+            move |at| {
+                if let Some(idx) = bar.index_at(at.x(), at.y()) {
                     let content = bar.imp().tabs.borrow()[idx].content.clone();
                     if let Some(cb) = bar.imp().menu_cb.borrow().as_ref() {
-                        cb(&content, x, y);
+                        cb(&content, at);
                     }
                 }
             }
-        ));
-        obj.add_controller(right_click);
+        )));
 
         // §G wheel requirement: vertical wheel motion over the strip scrolls
         // it horizontally (mouse-only is not distinguished here — touchpad
@@ -409,7 +406,7 @@ impl TabBar {
         *self.imp().close_cb.borrow_mut() = Some(Box::new(f));
     }
 
-    pub(super) fn connect_context_menu(&self, f: impl Fn(&gtk::Widget, f64, f64) + 'static) {
+    pub(super) fn connect_context_menu(&self, f: impl Fn(&gtk::Widget, MenuPoint) + 'static) {
         *self.imp().menu_cb.borrow_mut() = Some(Box::new(f));
     }
 

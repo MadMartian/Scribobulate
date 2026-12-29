@@ -309,12 +309,12 @@ impl TabView {
 
     pub(crate) fn connect_tab_context_menu(
         &self,
-        f: impl Fn(&TabView, &gtk::Widget, f64, f64) + 'static,
+        f: impl Fn(&TabView, &gtk::Widget, crate::saferizer::MenuPoint) + 'static,
     ) {
         let wtv = self.downgrade();
-        self.bar.connect_context_menu(move |content, x, y| {
+        self.bar.connect_context_menu(move |content, at| {
             if let Some(tv) = wtv.upgrade() {
-                f(&tv, content, x, y);
+                f(&tv, content, at);
             }
         });
     }

@@ -10,7 +10,7 @@ use super::{align_of, heading_level, plain_text};
 use super::{Align, Block, ExportDoc, ImageRef, ImageSource, Inline, ListItem, RenderOptions};
 use crate::links::{self, ImageResolution};
 use crate::renderer::disclosure::DetailsTag;
-use crate::renderer::htmlblock::{label_ahead, scan_html_block, HtmlItem};
+use crate::renderer::htmlblock::{scan_html_block, HtmlItem};
 use crate::renderer::{is_inline_tag, BlockScripts, ImgTag, Script};
 use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 use std::collections::{HashSet, VecDeque};
@@ -61,6 +61,8 @@ pub(super) struct Builder<'a> {
     /// renderer holds — so the offset cross-check and its diagnostic reach both walks
     /// rather than only the one that happened to be written first.
     disclosure_cursor: crate::renderer::disclosure::SpanCursor,
+    /// The pre-scan's label of the newest `<details>`, until its `<summary>` goes by.
+    awaited_label: Option<AwaitedLabel>,
     /// Source range of the event being handled, so a raw-HTML block's own start offset
     /// is available where its disclosure frames are applied.
     event_src: std::ops::Range<usize>,
@@ -100,6 +102,13 @@ pub(super) enum Destinations {
     /// As the document wrote them, nothing looked up. For the clipboard, which also leaves
     /// out every mark of a review but a suggested deletion, and lists no annotations.
     AsWritten,
+}
+
+/// A section label the walk has yet to meet.
+struct AwaitedLabel {
+    text: String,
+    /// Already on the page, its section having been left unopened.
+    is_written: bool,
 }
 
 /// An open construct, with the blocks it holds so far if it is one that holds blocks.
@@ -192,6 +201,7 @@ impl<'a> Builder<'a> {
             too_deep: false,
             disclosures,
             disclosure_cursor: crate::renderer::disclosure::SpanCursor::default(),
+            awaited_label: None,
             event_src: 0..0,
             in_html_block: false,
             html_acc: String::new(),
@@ -669,14 +679,10 @@ impl<'a> Builder<'a> {
     /// same pre-scan rather than each guessing.
     fn html_block(&mut self, block_start: usize, html: &str) {
         let items = scan_html_block(html);
-        // An unclosed block's `<summary>`, whose label is already on the page.
-        let mut label_used = false;
-        let mut rest = items.as_slice();
         // Where the tag or text before the one being read ended, in the source.
         let mut read_to = block_start;
         let mut is_in_label = false;
-        while let Some((placed, after)) = rest.split_first() {
-            rest = after;
+        for placed in &items {
             let end = self.html_source_offset(placed.end);
             // A comment before a tag is put down before it. One within a text has no place in
             // it, for its spaces are not the source's, and follows it.
@@ -706,17 +712,24 @@ impl<'a> Builder<'a> {
             }
             match tag {
                 DetailsTag::DetailsOpen { open, .. } => {
-                    label_used = !self
+                    let opening = self
                         .disclosure_cursor
-                        .opening_is_closed(&self.disclosures, block_start);
-                    if label_used {
+                        .opening(&self.disclosures, block_start);
+                    let (is_closed, label) = (opening.closed, opening.label.map(str::to_owned));
+                    self.awaited_label = label.clone().map(|text| AwaitedLabel {
+                        text,
+                        is_written: !is_closed,
+                    });
+                    if !is_closed {
                         // **The label is authored content and survives; only the
                         // grouping is refused** — the same recovery the preview
                         // applies (`renderer::start`, rubric 2.26d). Dropping the
                         // whole construct lost the reader's own words from the
                         // artefact while the pane still showed them (F-AP-B-203).
                         self.push_literal(
-                            label_ahead(rest).unwrap_or(crate::renderer::DEFAULT_SUMMARY_LABEL),
+                            label
+                                .as_deref()
+                                .unwrap_or(crate::renderer::DEFAULT_SUMMARY_LABEL),
                         );
                     } else {
                         self.open_section(*open);
@@ -734,21 +747,27 @@ impl<'a> Builder<'a> {
                 // document order, so it lands in the frame it belongs to.
                 DetailsTag::Text { text, .. } => self.push_literal(text),
                 DetailsTag::SummaryOpen => {
-                    is_in_label = !label_used && self.enter_summary();
+                    let is_written = self.awaited_label.as_ref().is_some_and(|l| l.is_written);
+                    is_in_label = !is_written && self.enter_summary();
                 }
-                // One that labels nothing, for its section has a label or there is no
-                // section around it, is words like any others.
+                // The pre-scan's label labels its section, or is already on the page where
+                // that section was never closed. Any other is words like any others.
                 DetailsTag::SummaryText(text) => {
-                    if !label_used && !self.label_section(text) {
-                        self.push_literal(text);
+                    match self.awaited_label.take_if(|l| l.text == *text) {
+                        Some(label) if !label.is_written => self.label_section(text),
+                        Some(_) => {}
+                        None => {
+                            self.leave_summary();
+                            self.push_literal(text);
+                        }
                     }
                 }
                 DetailsTag::SummaryClose => {
-                    label_used = false;
+                    self.awaited_label = None;
                     is_in_label = false;
                 }
                 DetailsTag::DetailsClose => {
-                    label_used = false;
+                    self.awaited_label = None;
                     self.close_section();
                 }
             }

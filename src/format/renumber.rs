@@ -506,32 +506,47 @@ fn counted(
     let is_same = |respelt: &Vec<(Range<usize>, String)>| {
         respelt.is_empty() || shape_after(respelt).is_some_and(|shape| shape == reading.shape)
     };
-    let mut respelt = respell(&now, &reading, &respelled, Tabs::Stay)?;
+    let respell_by = |(tabs, gap)| respell(&now, &reading, &respelled, tabs, gap);
+    let mut respelt = respell_by((Tabs::Stay, Gap::Space))?;
     if !is_same(&respelt) {
         if !now.contains('\t') {
             return None;
         }
-        respelt = respell(&now, &reading, &respelled, Tabs::Move).filter(is_same)?;
+        // Each is tried only where those before it would change the document.
+        respelt = [
+            (Tabs::Move, Gap::Space),
+            (Tabs::Stay, Gap::Columns),
+            (Tabs::Respace, Gap::Columns),
+        ]
+        .into_iter()
+        .find_map(|how| respell_by(how).filter(is_same))?;
     }
     let mut splices = in_chars(&now, respelt);
     let mut with = with.to_string();
     if new_item {
-        // The new item's own number belongs in its text, not in a change to it.
-        let own = change.at.start..change.at.start + with.chars().count();
-        if let Some(i) = splices.iter().position(|s| own.contains(&s.at.start)) {
-            let number = splices.remove(i);
-            let at = number.at.start - own.start..number.at.end - own.start;
-            with.replace_range(
-                byte_of(&with, at.start)..byte_of(&with, at.end),
-                &number.with,
-            );
-            for later in &mut splices[i..] {
-                let moved = |at: usize| at.saturating_add_signed(number.growth());
-                later.at = moved(later.at.start)..moved(later.at.end);
-            }
-        }
+        take_own(&mut with, change.at.start, &mut splices);
     }
     Some((Renumbered { with, splices }, displaced))
+}
+
+/// Make the changes that fall in the new item's own text `with`, which starts at char `at`,
+/// in that text: its number belongs there, not in a change to it.
+fn take_own(with: &mut String, at: usize, splices: &mut Vec<Splice>) {
+    let own = at..at + with.chars().count();
+    let first = splices.partition_point(|s| s.at.start < own.start);
+    let past = splices.partition_point(|s| s.at.start < own.end);
+    let mut growth = 0;
+    let taken: Vec<Splice> = splices.drain(first..past).collect();
+    for splice in &taken {
+        let from = (splice.at.start - own.start).saturating_add_signed(growth);
+        let to = from + splice.at.len();
+        with.replace_range(byte_of(with, from)..byte_of(with, to), &splice.with);
+        growth += splice.growth();
+    }
+    for later in &mut splices[first..] {
+        let moved = |at: usize| at.saturating_add_signed(growth);
+        later.at = moved(later.at.start)..moved(later.at.end);
+    }
 }
 
 /// Whether each of `splices` starts where the one before ended or after, and is of whole
@@ -565,12 +580,27 @@ fn in_chars(text: &str, splices: Vec<(Range<usize>, String)>) -> Vec<Splice> {
         .collect()
 }
 
+/// How wide a tab after a marker is taken to be. The preview reads it as one space, unless
+/// the text before the tabs are read that way has it in a code block: then it goes to a
+/// column. A number of another width can turn either into the other.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gap {
+    /// As wide as it is in bytes.
+    Space,
+    /// To the column, where it is still a tab as the parser reads the text.
+    Columns,
+}
+
 /// Whether what is indented with tabs moves with the number it is under.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tabs {
     /// Not where it reaches the item without: a tab goes to a column, whatever is above.
     Stay,
     Move,
+    /// Move, and make spaces of the tabs after the markers under a number of another
+    /// width, and of those that indent the lines that move, so that they read the same
+    /// wherever the text before them ends.
+    Respace,
 }
 
 /// The replacements, in order and in bytes of `text`, that give `numbers` to its items and
@@ -580,12 +610,16 @@ fn respell(
     reading: &Reading,
     numbers: &[(&Item, u64)],
     tabs: Tabs,
+    gap_is: Gap,
 ) -> Option<Vec<(Range<usize>, String)>> {
     // Columns as the parser counts them: a tab after the first word of a line is a space.
     let measured = crate::renderer::NormalizedMd::new(text);
-    let text = measured.as_str();
+    let (written, text) = (text, measured.as_str());
+    // Where the last item with a number of another width ends.
+    let mut widened_to = 0;
     let mut splices = Vec::new();
     let mut moves = Moves::default();
+    let mut indents = Indents::default();
     let mut numbers = numbers.iter().peekable();
     // Per code block, the column its text starts at. For that, the items open at a place:
     // where each ends, and the column of its content.
@@ -623,23 +657,48 @@ fn respell(
         let marker = column + digits + 1;
         let after = text.get(start + digits + 1..)?;
         let gap = &after[..after.len() - after.trim_start_matches([' ', '\t']).len()];
-        // Five columns or more after the marker, or nothing at all, count as one.
-        let wide = gap.len();
-        let is_empty = after[wide..].is_empty() || after[wide..].starts_with(['\n', '\r']);
-        let content = marker + if is_empty || wide > TAB_STOP { 1 } else { wide };
+        let is_empty =
+            after[gap.len()..].is_empty() || after[gap.len()..].starts_with(['\n', '\r']);
+        let wide_after = |marker: usize| match gap_is {
+            Gap::Space => gap.len(),
+            Gap::Columns => columns(gap, marker) - marker,
+        };
+        // Where the content starts with the marker ending at `marker`. Five columns or more
+        // after it, or nothing at all, count as one.
+        let content_after = |marker: usize| {
+            let wide = wide_after(marker);
+            marker + if is_empty || wide > TAB_STOP { 1 } else { wide }
+        };
+        let content = content_after(marker);
+        // How far a number of another width moves the content.
+        let mut shift = by;
+        if by != 0 {
+            widened_to = widened_to.max(item.range.end);
+        }
+        let gap_at = start + digits + 1..start + digits + 1 + gap.len();
+        let respaced = tabs == Tabs::Respace
+            && start < widened_to
+            && written.get(gap_at.clone())?.contains('\t');
+        if respaced {
+            // As wide as it reads now, wherever the number leaves it.
+            splices.push((gap_at, " ".repeat(wide_after(marker))));
+        } else if by != 0 {
+            let now_at = content_after(marker.saturating_add_signed(by));
+            shift = now_at as isize - content as isize;
+        }
         while let Some(code) = code_left.next_if(|code| code.range.start < start) {
             owns.push(own_column(&mut open, code));
         }
         open.push((item.range.end, content));
         let moved = moves.of(line);
-        if by == 0 && moved == 0 && !moves.lifted.contains_key(&line) {
+        if shift == 0 && moved == 0 && !moves.lifted.contains_key(&line) {
             continue;
         }
         // The same line may hold an item in this one.
-        *moves.along.entry(line).or_default() += by;
+        *moves.along.entry(line).or_default() += shift;
         // The first on a line that moved holds the others, and all that is under them.
         let lifted = moves.lifted.get(&line).filter(|_| is_first_there);
-        let along = by + lifted.copied().unwrap_or(0);
+        let along = shift + lifted.copied().unwrap_or(0);
         // Items on one line are each in the one before, and so are the lines in them. There
         // may be thousands: none looks again at what is not in the one before.
         let outer = measured_last.take().filter(|(of, ..)| *of == line);
@@ -662,17 +721,20 @@ fn respell(
                 return false;
             }
             // A line short of the content is a paragraph's, continued without indentation.
-            let (space, reach) = indent_from(&text[line..], column);
-            if reach >= content {
-                has_tabs |= text[line..][space].contains('\t');
-                nearest = nearest.min(reach as isize + moves.of(line));
+            let run = indents.of(text, line).at(column);
+            let held = run.filter(|(_, run)| run.to >= content);
+            if let Some((_, run)) = held {
+                has_tabs |= run.tabbed_to > column;
+                nearest = nearest.min(run.to as isize + moves.of(line));
             }
-            reach >= content
+            held.is_some()
         });
-        let will_be = content as isize + moved + by;
+        let will_be = content as isize + moved + shift;
         if !(tabs == Tabs::Stay && has_tabs && nearest >= will_be) {
             for &line in &under {
-                moves.push(line, column, along);
+                if let Some((run, _)) = indents.of(text, line).at(column) {
+                    moves.push(line, run, column, along);
+                }
             }
         }
         // What stood too far left to be in this item must still do so.
@@ -681,34 +743,34 @@ fn respell(
             _ => past_blank_lines(text, item.range.end),
         };
         measured_last = Some((line, item.range.end, under, next));
-        let reach = indent_from(&text[next..], column).1;
-        let over = (reach as isize + moves.of(next)) - will_be + 1;
-        if reach > column && reach < content && over > 0 {
-            moves.push(next, column, -over);
-            moves.lifted.insert(next, -over);
+        if let Some((run, Run { to: reach, .. })) = indents.of(text, next).at(column) {
+            let over = (*reach as isize + moves.of(next)) - will_be + 1;
+            if *reach < content && over > 0 {
+                moves.push(next, run, column, -over);
+                moves.lifted.insert(next, -over);
+            }
         }
     }
 
     owns.extend(code_left.map(|code| own_column(&mut open, code)));
     let mut code = reading.code.iter().zip(owns).peekable();
-    for (line, mut moves) in moves.lines {
+    for (line, runs) in moves.lines {
         while code.next_if(|(code, _)| code.range.end <= line).is_some() {}
         // A fence is no code itself. Without one, the first line is.
         let in_code = code.peek().filter(|(code, _)| {
             code.range.start < line
                 || (!code.fenced && !text[line..code.range.start].contains('\n'))
         });
-        moves.sort_unstable();
-        let mut moves = moves.into_iter().peekable();
-        while let Some((column, mut by)) = moves.next() {
-            let (mut space, mut end) = indent_from(&text[line..], column);
-            // Indentation that several items share moves once, by all of them.
-            while let Some((_, more)) = moves.next_if(|&(next, _)| next < end) {
-                by += more;
-            }
+        // Indentation that several items share moves once, by all of them.
+        for (run, Shared { column, by }) in runs.by_run {
+            let Some(run) = indents.of(text, line).runs.get(run) else {
+                continue;
+            };
+            let (mut space, mut from) = run.past(&text[line..], column);
+            let mut end = run.to;
             if let Some(&(_, own)) = in_code {
                 // The rest is the code's own.
-                let mut at = columns(&text[line..line + space.start], 0);
+                let mut at = from;
                 for (i, c) in text[line..][space.clone()].char_indices() {
                     if at >= own {
                         (space.end, end) = (space.start + i, at);
@@ -717,13 +779,19 @@ fn respell(
                     at = columns(c.encode_utf8(&mut [0; 4]), at);
                 }
             }
+            // Tabs that are read as spaces here may not be once the number is wider: in
+            // the last attempts, spaces are made of them, the whole run of them.
+            let tabbed = tabs == Tabs::Respace
+                && written[line + run.bytes.start..line + space.end].contains('\t');
+            if tabbed {
+                (space.start, from) = (run.bytes.start, run.from);
+            }
             let space = line + space.start..line + space.end;
             let start = space.start;
             if by == 0 || space.is_empty() {
                 continue;
             }
-            if text[space.clone()].contains('\t') {
-                let from = columns(&text[line..start], 0);
+            if tabbed || text[space.clone()].contains('\t') {
                 let wide = (end - from).saturating_add_signed(by);
                 splices.push((space, " ".repeat(wide)));
             } else if by > 0 {
@@ -765,24 +833,130 @@ fn own_column(open: &mut Vec<(usize, usize)>, code: &Code) -> usize {
 /// How far lines move, each by where it starts.
 #[derive(Default)]
 struct Moves {
-    /// Per item a line moves with: the column of its marker, and how far.
-    lines: BTreeMap<usize, Vec<(usize, isize)>>,
+    lines: BTreeMap<usize, LineMoves>,
     /// How much longer the markers on a line get, those read so far.
     along: HashMap<usize, isize>,
     /// Lines moved left to stay out of the item above, and with them what is under them.
     lifted: HashMap<usize, isize>,
 }
 
+/// How far what indents a line moves. There may be thousands of items on one line, each
+/// moving thousands of lines: their moves are added up as they come, never listed.
+#[derive(Default)]
+struct LineMoves {
+    total: isize,
+    /// By run of what indents the line.
+    by_run: BTreeMap<usize, Shared>,
+}
+
+/// The move of a run of spaces and tabs.
+struct Shared {
+    /// The furthest left of the items' markers it moves for.
+    column: usize,
+    by: isize,
+}
+
 impl Moves {
-    fn push(&mut self, line: usize, column: usize, by: isize) {
-        self.lines.entry(line).or_default().push((column, by));
+    /// Move run `run` of `line` by `by` for an item whose marker is at `column`.
+    fn push(&mut self, line: usize, run: usize, column: usize, by: isize) {
+        let moves = self.lines.entry(line).or_default();
+        moves.total += by;
+        let shared = (moves.by_run.entry(run)).or_insert(Shared { column, by: 0 });
+        shared.column = shared.column.min(column);
+        shared.by += by;
     }
 
     /// How far the end of what was read of `line` moves.
     fn of(&self, line: usize) -> isize {
-        let moves = self.lines.get(&line).into_iter().flatten();
-        let moves = moves.inspect(|_| htmlmark::work::charge(1));
-        moves.map(|&(_, by)| by).sum::<isize>() + self.along.get(&line).unwrap_or(&0)
+        htmlmark::work::charge(1);
+        let moved = self.lines.get(&line).map_or(0, |moves| moves.total);
+        moved + self.along.get(&line).unwrap_or(&0)
+    }
+}
+
+/// A run of spaces and tabs in what indents a line, quotation markers and all.
+struct Run {
+    /// Where it is, in bytes from the start of the line.
+    bytes: Range<usize>,
+    /// The columns it starts and ends at.
+    from: usize,
+    to: usize,
+    /// The column after its last tab, or nought.
+    tabbed_to: usize,
+}
+
+impl Run {
+    /// What of it reaches past `column`, in bytes of `line`, and the column that starts at.
+    fn past(&self, line: &str, column: usize) -> (Range<usize>, usize) {
+        let mut at = self.from;
+        for (i, c) in line[self.bytes.clone()].char_indices() {
+            htmlmark::work::charge(1);
+            let next = columns(c.encode_utf8(&mut [0; 4]), at);
+            if next > column {
+                return (self.bytes.start + i..self.bytes.end, at);
+            }
+            at = next;
+        }
+        (self.bytes.end..self.bytes.end, at)
+    }
+}
+
+/// The runs of a line that have something after them on it: a blank line has nothing to
+/// move.
+struct Indent {
+    runs: Vec<Run>,
+}
+
+impl Indent {
+    /// Of the line `text` starts with.
+    fn of(text: &str) -> Self {
+        let mut runs = Vec::new();
+        let mut open: Option<Run> = None;
+        let mut column = 0;
+        for (i, c) in text.char_indices() {
+            htmlmark::work::charge(1);
+            let next = columns(c.encode_utf8(&mut [0; 4]), column);
+            match c {
+                ' ' | '\t' => {
+                    let run = open.get_or_insert(Run {
+                        bytes: i..i,
+                        from: column,
+                        to: column,
+                        tabbed_to: 0,
+                    });
+                    (run.bytes.end, run.to) = (i + 1, next);
+                    if c == '\t' {
+                        run.tabbed_to = next;
+                    }
+                }
+                '\n' | '\r' => break,
+                _ => {
+                    runs.extend(open.take());
+                    if c != '>' {
+                        break;
+                    }
+                }
+            }
+            column = next;
+        }
+        Self { runs }
+    }
+
+    /// The run that goes past `column` from it or before, and which it is.
+    fn at(&self, column: usize) -> Option<(usize, &Run)> {
+        let at = self.runs.partition_point(|run| run.to <= column);
+        let run = self.runs.get(at).filter(|run| run.from <= column)?;
+        Some((at, run))
+    }
+}
+
+/// [`Indent`] per line, each read once.
+#[derive(Default)]
+struct Indents(HashMap<usize, Indent>);
+
+impl Indents {
+    fn of(&mut self, text: &str, line: usize) -> &Indent {
+        (self.0.entry(line)).or_insert_with(|| Indent::of(&text[line..]))
     }
 }
 
@@ -792,34 +966,6 @@ fn columns(text: &str, from: usize) -> usize {
         '\t' => column + TAB_STOP - column % TAB_STOP,
         _ => column + 1,
     })
-}
-
-/// The run of spaces and tabs of the line `text` starts with that reaches past `column`, in
-/// bytes, and the column it ends at. A blank line has none, there is nothing on it to move,
-/// and neither has one whose text starts before `column`.
-fn indent_from(text: &str, column: usize) -> (Range<usize>, usize) {
-    let mut at = 0;
-    let mut start = None;
-    for (i, c) in text.char_indices() {
-        htmlmark::work::charge(1);
-        let next = columns(c.encode_utf8(&mut [0; 4]), at);
-        if next > column {
-            match c {
-                ' ' | '\t' => start = start.or(Some(i)),
-                '\n' | '\r' => return (i..i, column),
-                _ => {
-                    return (
-                        start.unwrap_or(i)..i,
-                        if start.is_some() { at } else { column },
-                    )
-                }
-            }
-        } else if !matches!(c, ' ' | '\t' | '>') {
-            return (i..i, column);
-        }
-        at = next;
-    }
-    (text.len()..text.len(), column)
 }
 
 /// Where the lines of `text`, which are whole, stand outside every list, so that the lists

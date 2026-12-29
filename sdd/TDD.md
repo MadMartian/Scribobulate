@@ -10,7 +10,7 @@
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
 | 8 | Single-instance lifecycle | 8.1 – 8.20a |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.49 |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.50 |
 | 10 | Markdown formatting commands | 10.1 – 10.32 |
 | 11 | Find & replace | 11.1 – 11.28 |
 | 12 | Document outline | 12.1 – 12.30 |
@@ -631,6 +631,13 @@
 - **Given** a document in Preview or Split with disclosures the reader has opened or closed
 - **When** the reader ticks or unticks any task's box, one inside an open disclosure included
 - **Then** every disclosure stays open or closed as the reader left it
+
+### 2.26s A mistake in a section's label costs no words
+- **Given** a `<summary>` that is never closed, a second `<summary>` in a section, or a `<summary>` outside any section
+- **When** the document is previewed, exported to HTML or PDF, or copied as rich text
+- **Then** every word of it appears once, in the order written, and all four agree
+- **And** a section is labelled by the first `<summary>` ahead of its content, closed or not, and every other `<summary>` is ordinary text
+- **And** a label that is never closed ends at the next disclosure or summary tag, or else at the blank line that ends its block of HTML, so a tag still being typed takes nothing that follows from the page and changes no section below it
 
 ### 2.27 A document's front matter reads as metadata, not as content
 - **Given** a document that opens with a front-matter block — YAML between `---` fences, or TOML between `+++` fences
@@ -2194,6 +2201,11 @@
 - **And** after such a sheet closes the panel has the keyboard: typing goes into its name field, and Escape closes it
 - **And** once the panel closes, the shortcuts are the document's again
 
+### 9.50 A right-click menu takes the first click on it
+- **Given** the preview, the editor, a tab or the toolbar
+- **When** the reader right-clicks it, moves onto the menu at any speed, the right button still down or already up, and clicks an entry
+- **Then** the entry acts on that first click, wherever on the entry it lands
+
 ### 10.1 An inline command wraps the selection
 - **Given** edit or split mode with text selected in the editor
 - **When** the user invokes Bold, Italic, Strikethrough, Highlight, Code Span, Superscript, or Subscript (menu, toolbar, overlay, or accelerator)
@@ -2434,7 +2446,7 @@
 - **Given** a numbered list in the editor, at any depth of nesting, inside a blockquote or not, tight or loose, whatever its numbers were, and however its items are indented: by spaces or tabs, exactly to the text above them or further, as far as the preview still reads them as items
 - **When** the user adds an item with Enter, ends one with Enter on an empty item, or moves items in or out with Increase or Decrease Indent (or Tab and Shift+Tab)
 - **Then** every list that gained or lost an item counts up by one from the number it started at, the items above the edit included
-- **And** nothing but numbers changes: each item keeps its delimiter, its task box and its text. When a number gains or loses a digit, everything nested under that item moves with its text as far as it must, so the preview shows the same tree. Where the numbers could not be changed without changing that tree, the edit is made as it was asked for and none of them changes
+- **And** nothing but numbers changes: each item keeps its delimiter, its task box and its text. When a number gains or loses a digit, everything nested under that item moves with its text as far as it must, so the preview shows the same tree; tabs around it may become as many spaces where they would otherwise be read differently. Where the numbers could not be changed without changing that tree, the edit is made as it was asked for and none of them changes
 - **And** a list ends where the preview ends it (another delimiter, a bullet, a heading, a paragraph, a code block), what stands above it notwithstanding, and a list nested under an item is counted apart from it. A list the edit neither added to nor took from keeps its numbers
 - **And** the caret and the selection stay on their characters, and the edit and its renumbering are **one** undo step, which redo mirrors
 - **And** there is no pause to notice, in a very large document or in a list of thousands of items, whether for the edit, its undo or its redo

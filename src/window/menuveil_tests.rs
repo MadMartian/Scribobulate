@@ -57,7 +57,7 @@ fn first_menu(root: &gtk::Widget) -> Option<gtk::PopoverMenu> {
 }
 
 /// Right-click `view` over the middle of its selection through its own secondary-button
-/// gesture, as a pointer press would, and return the menu that opens.
+/// gesture, as a pointer would, and return the menu that opens.
 fn open_context_menu(view: &gtk::TextView) -> gtk::Popover {
     let (start, end) = view.buffer().selection_bounds().expect("a selection");
     let (r0, r1) = (view.iter_location(&start), view.iter_location(&end));
@@ -66,13 +66,7 @@ fn open_context_menu(view: &gtk::TextView) -> gtk::Popover {
         (r0.x() + r1.x()) / 2,
         r0.y() + r0.height() / 2,
     );
-    let press = view
-        .observe_controllers()
-        .into_iter()
-        .filter_map(|c| c.ok().and_downcast::<gtk::GestureClick>())
-        .find(|g| g.button() == 3)
-        .expect("the pane carries the right-click gesture");
-    press.emit_by_name::<()>("pressed", &[&1i32, &f64::from(x), &f64::from(y)]);
+    crate::saferizer::menu_click::right_click(view, f64::from(x), f64::from(y));
     // The menu is parented above the pane, so look from the window.
     let root = view.root().expect("a rooted pane").upcast::<gtk::Widget>();
     until(Clock::Frame, "the right-click menu to open", || {
@@ -382,13 +376,7 @@ fn escape_on_the_menu_keeps_a_partial_selection_in_a_table_cell() {
         cell.select_region(0, 6);
         assert_eq!(cell.selection_bounds(), Some((0, 6)), "precondition");
 
-        let press = view
-            .observe_controllers()
-            .into_iter()
-            .filter_map(|c| c.ok().and_downcast::<gtk::GestureClick>())
-            .find(|g| g.button() == 3)
-            .expect("the pane carries the right-click gesture");
-        press.emit_by_name::<()>("pressed", &[&1i32, &20f64, &20f64]);
+        crate::saferizer::menu_click::right_click(&view, 20.0, 20.0);
         let root = view.root().expect("a rooted pane").upcast::<gtk::Widget>();
         until(Clock::Frame, "the right-click menu to open", || {
             open_popover(&root).is_some()

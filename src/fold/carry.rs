@@ -46,7 +46,12 @@ fn sections(md: &str, paths: &mut TitlePaths) -> Vec<Section> {
     for span in scan_document(md, Show::AsDisclosure) {
         let key = span.fold_key();
         let Some(body) = span.body else { continue };
-        let (title, title_end) = title(md, key);
+        let (written, title_end) = title(md, key);
+        // A label never closed is not in the delimiter; the pre-scan has its words.
+        let title = match span.label {
+            Some(label) if written.is_empty() => label,
+            _ => written,
+        };
         // A body's range opens at the block, tags and all; what the title already says
         // is not content, or retitling a section would change both at once.
         let start = body.start.max(title_end);
@@ -284,6 +289,18 @@ mod tests {
         ] {
             assert_eq!(open_after(&before, &[1], &after), want, "changed {what}");
         }
+    }
+
+    /// TDD 2.26s: a label never closed is still the title a section is known by.
+    #[test]
+    fn a_section_whose_label_is_never_closed_is_known_by_that_label() {
+        let unclosed = |title: &str, body: &str| {
+            format!("<details>\n<summary>{title}\n\n{body}\n\n</details>\n\n")
+        };
+        let before = unclosed("One", "a") + &unclosed("Two", "b");
+        // Swapped, and what is in them rewritten: only the labels say which is which.
+        let after = unclosed("Two", "c") + &unclosed("One", "d");
+        assert_eq!(open_after(&before, &[0], &after), [false, true]);
     }
 
     #[test]

@@ -21,6 +21,7 @@
 
 use super::*;
 use crate::app::{mnem, toolbar_toggles, ToolbarToggle};
+use crate::saferizer::{menu_click, MenuPoint};
 use crate::widgets::wrapbox::ToolbarWrapBox;
 
 /// Attach the right-click menu to the window's button toolbar.
@@ -29,22 +30,18 @@ use crate::widgets::wrapbox::ToolbarWrapBox;
 /// button reaches the bar as well, and the menu opens wherever on the bar the reader
 /// right-clicks.
 pub(super) fn attach_toolbar_menu(toolbar: &ToolbarWrapBox) {
-    let gesture = GestureClick::new();
-    gesture.set_button(gtk::gdk::BUTTON_SECONDARY);
-    gesture.connect_pressed(glib::clone!(
+    toolbar.add_controller(menu_click::gesture(glib::clone!(
         #[weak]
         toolbar,
-        move |gesture, _, x, y| {
-            gesture.set_state(gtk::EventSequenceState::Claimed);
-            open_toolbar_menu(&toolbar, x, y);
+        move |at| {
+            open_toolbar_menu(&toolbar, at);
         }
-    ));
-    toolbar.add_controller(gesture);
+    )));
 }
 
-/// Build and open the menu at `(x, y)` in the toolbar's coordinates. Returns the
+/// Build and open the menu at `at` in the toolbar's coordinates. Returns the
 /// popover so a test can inspect it.
-pub(super) fn open_toolbar_menu(toolbar: &ToolbarWrapBox, x: f64, y: f64) -> gtk::Popover {
+pub(super) fn open_toolbar_menu(toolbar: &ToolbarWrapBox, at: MenuPoint) -> gtk::Popover {
     let menu = super::contextmenu::ContextMenu::new();
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let mut previous_group = None;
@@ -55,7 +52,7 @@ pub(super) fn open_toolbar_menu(toolbar: &ToolbarWrapBox, x: f64, y: f64) -> gtk
         previous_group = Some(toggle.group);
         body.append(&toggle_row(&menu, &toggle));
     }
-    menu.open(toolbar, (x, y), &body, |_| {})
+    menu.open(toolbar, at, &body, |_| {})
 }
 
 /// One row: a check button bound to the toggle's action, its label carrying the menu
@@ -144,7 +141,7 @@ mod gtk_integration_tests {
 
     fn open(win: &ApplicationWindow) -> (ToolbarWrapBox, gtk::Popover) {
         let toolbar = winstate::chrome(win).expect("chrome").toolbar.clone();
-        let popover = open_toolbar_menu(&toolbar, 10.0, 10.0);
+        let popover = open_toolbar_menu(&toolbar, MenuPoint::for_test(10.0, 10.0));
         crate::testpump::drain_for(
             crate::testpump::Clock::Frame,
             std::time::Duration::from_millis(200),
@@ -187,7 +184,7 @@ mod gtk_integration_tests {
             .observe_controllers()
             .iter::<glib::Object>()
             .filter_map(Result::ok)
-            .find_map(|c| c.downcast::<GestureClick>().ok())
+            .find_map(|c| c.downcast::<gtk::GestureClick>().ok())
             .expect("a check button has a click gesture");
         let (x, y) = (f64::from(row.width()) / 2.0, f64::from(row.height()) / 2.0);
         gesture.emit_by_name::<()>("pressed", &[&1i32, &x, &y]);
@@ -422,7 +419,7 @@ mod gtk_integration_tests {
     }
 
     /// A right-click on the toolbar opens this menu: the toolbar's own secondary-button
-    /// gesture is pressed, as a pointer press would, and the menu must then be showing
+    /// gesture is clicked, as a pointer would, and the menu must then be showing
     /// on the toolbar.
     #[gtktest::test]
     fn the_toolbar_answers_a_right_click() {
@@ -440,15 +437,8 @@ mod gtk_integration_tests {
                 menu_on_toolbar().is_none(),
                 "precondition: no menu before the press"
             );
-            let secondary = toolbar
-                .observe_controllers()
-                .iter::<glib::Object>()
-                .filter_map(Result::ok)
-                .filter_map(|c| c.downcast::<GestureClick>().ok())
-                .find(|g| g.button() == gtk::gdk::BUTTON_SECONDARY)
-                .expect("a secondary-button click gesture is on the toolbar");
-            secondary.emit_by_name::<()>("pressed", &[&1i32, &10.0f64, &10.0f64]);
-            // The press builds the menu synchronously, so this returns at once; it is a
+            menu_click::right_click(&toolbar, 10.0, 10.0);
+            // The click builds the menu synchronously, so this returns at once; it is a
             // bound, not a settle, should that ever become deferred.
             crate::testpump::until(
                 crate::testpump::Clock::Frame,
