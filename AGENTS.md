@@ -65,8 +65,6 @@ Read all of the above, plus:
   before bumping the version, tagging, or touching a GitHub release.
 - [`sdd/PLAN.distribution.md`](sdd/PLAN.distribution.md) — before adding a distribution
   channel (Homebrew, winget, Flathub, a package repository) or a step that feeds one.
-- [`sdd/PLAN.auto-update.md`](sdd/PLAN.auto-update.md) — before adding any check for a newer
-  version, or anything that downloads or installs one.
 - [`sdd/PLAN.sessions.md`](sdd/PLAN.sessions.md) — before adding anything to do with sessions, or
   changing how a launch reaches a running copy or how a named instance is named.
 - [`sdd/PLAN.profiling.md`](sdd/PLAN.profiling.md) — before profiling, proposing a

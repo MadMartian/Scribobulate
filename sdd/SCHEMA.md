@@ -393,7 +393,9 @@ The signed file each release carries beside its installers, fetched from
 over HTTPS alone, at most 64 KiB. Written by `cargo xtask sign-update-manifest`, which takes
 the installers' digests from the packaging run that made them; one source
 file, `src/update/manifest.rs`, defines the format for both. A release without one answers
-404, which means no newer version is known.
+404, which means no newer version is known. It carries no expiry date: whoever controls the
+release's files without the key could withhold news of a newer version, but not have a false
+one installed, and a date would have to be renewed by signing at intervals.
 
 The first line is a TOML comment, `# signature: ` and then an Ed25519 signature in 128
 hexadecimal digits. It covers **every byte after that line's newline**, and is checked before

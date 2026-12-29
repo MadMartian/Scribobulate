@@ -108,6 +108,8 @@ mostly ⌘ for Ctrl on macOS — and Help ▸ Keyboard Shortcuts lists them all.
   - **Crash recovery** — unsaved edits come back after a crash, still marked
     unsaved, with the choice to keep or discard. Your file is never written
     without an explicit save.
+  - **Signing out or shutting down** — the computer can end the session with
+    unsaved edits open. Nothing holds it up, and they are back at the next start.
   - **Rename in place** — F2, or right-click the tab, renames the file a tab is
     reading without leaving the app. Same folder, name only; every surface
     follows at once and nothing is re-read.
@@ -168,6 +170,9 @@ mostly ⌘ for Ctrl on macOS — and Help ▸ Keyboard Shortcuts lists them all.
     thumb switches)
   - Session restore brings back windows, tabs, zoom, split, and sidebars —
     including where each window's sidebar divider sat
+- **Stays up to date, if you let it** — it asks once whether it may look for new
+  versions, and tells you in a corner notice when there is one. On Windows and macOS an
+  installed copy can update itself and come back with your windows open.
 - **Safe by default**
   - Links and images stay inside the document's folder unless you opt in
   - Remote images are off until you enable them for documents you trust

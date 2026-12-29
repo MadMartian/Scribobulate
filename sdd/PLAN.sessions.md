@@ -1,7 +1,7 @@
 # Plan: Sessions
-> **Status**: Approved. Nothing is built; next is stage 1, the foundation, once auto-update is finished. Read [Recommendation](#recommendation), [Architecture](#architecture) and [Proposed TDD Rubrics](#proposed-tdd-rubrics); for stage 2 also the [test plan](#test-plan-for-the-split-stage-2).
+> **Status**: Approved. Nothing is built; next is stage 1, the foundation; auto-update, which it waited for, is finished. Read [Recommendation](#recommendation), [Architecture](#architecture) and [Proposed TDD Rubrics](#proposed-tdd-rubrics); for stage 2 also the [test plan](#test-plan-for-the-split-stage-2).
 >
-> **Date/Time**: 2026-12-28 11:21
+> **Date/Time**: 2026-12-28 22:15
 
 ## Problem
 

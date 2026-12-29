@@ -346,6 +346,9 @@ confident falsehood. MANUAL-TEST §A.2 and §A.3 each state their own rule.
 - **Update information is believed only once its signature is checked**, over its raw bytes
   and before they are parsed, against the keys in `src/update/keys.rs`. Never commit a
   private key; a test makes a throwaway one as it runs.
+- **A change to how an update is checked, downloaded, kept or installed gets a security
+  review of its own** before it is released, apart from the ordinary review, and its findings
+  are fixed first.
 - **A downloaded program is started only as a `platform::update::Verified`**, which only the
   check of the locked file gives. Nothing fetched ever becomes part of a path, an address or
   a command.

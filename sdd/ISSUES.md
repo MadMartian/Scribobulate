@@ -69,6 +69,9 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [M](#m-on-macos-clicking-a-toolbar-menu-check-items-label-dismisses-the-menu-instead-of-toggling-it) | Mac | Production | On macOS, clicking the label of a check item (Split) in the toolbar's right-click menu dismisses the menu without toggling; clicking the check box itself works. Intermittent | Medium |
 | [R](#r-a-tab-indented-list-with-two-code-fences-in-a-row-can-stay-unnumbered) | Any | Production | In a deeply nested list indented with tabs, two code fences in a row can keep an edit from renumbering the list | Low |
 | [O](#o-a-crafted-list-can-make-one-enter-take-seconds) | Any | Production | In a list with thousands of markers on one line above thousands of blank lines, pressing Enter takes about 2 s | Low |
+| [AI](#ai-a-file-opened-at-a-macos-start-can-end-behind-a-restored-full-screen-window) | Mac | Production | On a slow Mac, a file opened together with the app can end up behind a restored full-screen window | Medium |
+| [AJ](#aj-the-macos-hand-over-test-sometimes-hears-no-answer) | Mac | Test | The hand-over test `only_a_primary_that_stays_silent_is_taken_for_frozen` failed once by waiting out its 20 s; unexplained | Low |
+| [AK](#ak-some-update-situations-have-never-been-tried) | Windows, Mac | Production | Updating beside an open copy across a change of GTK, and a first update on a clean or older Mac, have never been tried | Medium |
 
 ## Monitored issues
 
@@ -526,6 +529,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 52282252083 (`ci/update-restart`, packaging): pass (Linux and Windows green; no macOS runner for the tests)
 - run 52293382400 (`ci/update-restart`, packaging): pass (all three platforms green)
 - run 52318390550 (`ci/update-restart`, packaging): pass (Linux green; Windows red on another test, which is being fixed; no macOS runner)
+- run 52425694691 (`land/1.4.0-b`, packaging, macOS attempt 2): pass (the macOS job failed on another test)
 
 ## H. The words of a section label that is never closed are shown nowhere
 
@@ -688,6 +692,10 @@ run since 50603901797):
 - run 52282252083 (`ci/update-restart`, packaging): pass (Linux and Windows green; no macOS runner for the tests)
 - run 52293382400 (`ci/update-restart`, packaging): pass (all three platforms green)
 - run 52318390550 (`ci/update-restart`, packaging): pass (Linux green; Windows red on another test, which is being fixed; no macOS runner)
+- run 52391571825 (`land/1.4.0`, packaging): pass (Linux green; Windows red on other tests; no macOS runner)
+- run 52402562739 (`land/1.4.0`, packaging): pass (Linux green; Windows red on other tests; no macOS runner)
+- run 52411603250 (`land/1.4.0`, packaging): pass (Linux and Windows green; macOS red before the GTK suite)
+- run 52425694691 (`land/1.4.0-b`, packaging, macOS attempt 2): pass (the macOS job failed on another test)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -874,6 +882,42 @@ test allows this case only when the version with spaces is numbered correctly.
 **Observed** (2026-12-28, in the renumbering planner alone): the cost is the number of list markers written on one
 line times the number of lines below it. 20,000 of each took 4 s for one Enter, and about 2 s after a first
 improvement.
+
+## AI. A file opened at a macOS start can end behind a restored full-screen window
+
+**Severity**: Medium (only on a slow or busy Mac, with a window saved in full screen).
+
+**Observed** (2026-12-28, macOS CI, run 52425694691 attempt 2, one time): in
+`app::startfront::a_file_opened_beside_a_full_screen_window_ends_on_the_screen` the restored full-screen window had
+the screen, where TDD 8.2 wants the opened file.
+
+**Cause** (`mac` seat, by delays put into the code, each giving CI's result): `platform::mac::stacking::once_drawn`
+gives up after 3 s, and an order made while macOS still changes Spaces is undone and never made again. The test also
+read too early. Which of these CI met is not known.
+
+**Fix**: written and tested on the `mac` seat (longer limits, and ordering again while a full-screen window of ours
+keeps the opened file off the screen), not merged. Its cost: at a start that takes over 3 s to draw, a window the reader
+chooses within 10 s may be put behind the opened file.
+
+## AJ. The macOS hand-over test sometimes hears no answer
+
+**Severity**: Low (seen once, in a test).
+
+`platform::mac::single_instance::only_a_primary_that_stays_silent_is_taken_for_frozen` failed once under load, at "an
+older build hangs up", by waiting out its 20 s. It passed 94 runs after that. The cause is unknown, and the app is
+neither cleared nor blamed. At worst a launch would wait up to 25 s and then open a second window; no text is lost. A
+failure now says how far the primary got.
+
+## AK. Some update situations have never been tried
+
+**Severity**: Medium (nothing is known to fail).
+
+- **Windows and macOS, a copy left open while another updates, across a change of GTK.** The open copy loads its late
+  parts from the new version. That worked between builds with the same GTK, or two close ones.
+- **macOS**: a first update on a clean Mac, where a permission may be asked for that this Mac remembers; a standard
+  account; macOS 26, the oldest supported.
+
+**Next**: try the first at the first release that changes GTK, and the others when such a Mac is at hand.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
@@ -1210,7 +1254,7 @@ in wrong text or replace nothing. `(ab?)` by `x\1` in `aa` gives `xaxxa`, withou
 `<\1>` it replaces nothing and logs a critical.
 
 **Versions**: run on 5.4.1 (Linux) and 5.22.0 (macOS). By reading only: 5.22.1 has the same source, and main as of
-2026-12-28 (`cacbb4ad`) still replaces the same way.
+2026-12-28 still replaces the same way.
 
 **Why closed**: the fault is the library's. The app's way round it is `src/window/find/lineends.rs` (TDD 11.26 to
 11.28; GTK4Rs/AP-435). Do not go back to the library's replace, even once the ticket is fixed: the app supports
