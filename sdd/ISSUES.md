@@ -103,6 +103,7 @@ reused, and run in a series of their own apart from the IDs above.
 | [CLSD-10](#clsd-10-a-source-line-of-several-hundred-thousand-characters-shows-as-one-unwrapped-line-in-the-editor) | Any | Upstream | In the editor, one physical line longer than about 366 000 characters is drawn as one unwrapped line; the preview wraps it |
 | [CLSD-11](#clsd-11-one-very-long-line-of-links-turns-the-editors-colours-off) | Any | Upstream | GtkSourceView stops highlighting a document when one line takes it over two seconds, for example 200 KB of links on one line; the text is unaffected |
 | [CLSD-12](#clsd-12-wheel-turns-made-while-the-app-is-busy-are-partly-lost-on-macos) | Mac | Upstream | macOS merges waiting wheel events into one, and GTK counts it as one turn |
+| [CLSD-13](#clsd-13-gtksourceview-puts-in-the-wrong-text-when-regular-expression-matches-touch) | Any | Upstream | GtkSourceView's own Replace and Replace All go wrong when regular-expression matches touch; the app makes every replacement itself |
 
 ## CLSD-01. Tables are selection islands
 
@@ -1200,3 +1201,20 @@ shortfall. Any stall loses turns, reload or not.
 **Why closed**: the event does not say how many turns it holds, so the app cannot tell it from one fast turn.
 
 **Upstream ticket**: none searched for or filed (2026-12-26).
+
+## CLSD-13. GtkSourceView puts in the wrong text when regular-expression matches touch
+
+**Symptom**: none in Scribobulate, which finds the matches and makes every replacement itself. In GtkSourceView, when
+one match starts where the last one ends and the pattern looks at the text after a match, Replace and Replace All put
+in wrong text or replace nothing. `(ab?)` by `x\1` in `aa` gives `xaxxa`, without an error, where `xaxa` is right; by
+`<\1>` it replaces nothing and logs a critical.
+
+**Versions**: run on 5.4.1 (Linux) and 5.22.0 (macOS). By reading only: 5.22.1 has the same source, and main as of
+2026-12-28 (`cacbb4ad`) still replaces the same way.
+
+**Why closed**: the fault is the library's. The app's way round it is `src/window/find/lineends.rs` (TDD 11.26 to
+11.28; GTK4Rs/AP-435). Do not go back to the library's replace, even once the ticket is fixed: the app supports
+GtkSourceView versions from before any fix.
+
+**Upstream ticket**: [gtksourceview 441](https://gitlab.gnome.org/GNOME/gtksourceview/-/work_items/441) (open,
+2026-12-29).
