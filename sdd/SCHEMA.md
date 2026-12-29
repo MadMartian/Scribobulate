@@ -338,7 +338,7 @@ en_GB = ["Scribobulate", "pango"]
 ## Window place in the session file (`[windows.place]`)
 
 `session.toml` (in `$XDG_STATE_HOME/scribobulate/`, or `$XDG_STATE_HOME/scribobulate/instances/<name>/`
-for a named instance, `<name>` lower-cased) is otherwise described by its own
+for a named instance, `<name>` spelled as its key, TDD 8.11) is otherwise described by its own
 types in `src/session/schema.rs`. Each `[[windows]]` entry carries one `[windows.place]`
 table, the window's **window place** (PRODUCT.md vocabulary), written by session save and
 read only by session restore. Every key is optional; an absent key means "not recorded"
@@ -392,21 +392,21 @@ The signed file each release carries beside its installers, fetched from
 `https://github.com/MadMartian/Scribobulate/releases/latest/download/scribobulate-update.toml`
 over HTTPS alone, at most 64 KiB. Written by `cargo xtask sign-update-manifest`, which takes
 the installers' digests from the packaging run that made them; one source
-file, `src/update/manifest.rs`, defines the format for both. A release without one answers
+file, `updater/src/manifest.rs`, defines the format for both. A release without one answers
 404, which means no newer version is known. It carries no expiry date: whoever controls the
 release's files without the key could withhold news of a newer version, but not have a false
 one installed, and a date would have to be renewed by signing at intervals.
 
 The first line is a TOML comment, `# signature: ` and then an Ed25519 signature in 128
 hexadecimal digits. It covers **every byte after that line's newline**, and is checked before
-any of them is parsed, against each public key in `src/update/keys.rs`; one match is enough.
+any of them is parsed, against each public key in `updater/src/keys.rs`; one match is enough.
 
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `format` | integer | yes | `1`. Any other value is refused as a newer format. |
 | `product` | string | yes | `Scribobulate`, exactly. Anything else, or none, is refused as another program's. |
 | `version` | string | yes | The release's version, `MAJOR.MINOR.PATCH`, digits only. |
-| `[[installer]]` | table array | no | One per installer on the release. A copy that updates itself uses the one entry with the exact name it expects (`src/update/kinds.rs`), and none if there are two. |
+| `[[installer]]` | table array | no | One per installer on the release. A copy that updates itself uses the one entry with the exact name it expects (`updater/src/kinds.rs`), and none if there are two. |
 | `installer.name` | string | yes | The file's name on the release. Compared, never used: the application makes the name in its download address and on its disk itself. |
 | `installer.size` | integer | yes | Its size in bytes. A download of any other size is refused, and so is one over 256 MiB. |
 | `installer.sha256` | string | yes | Its SHA-256, in lower-case hexadecimal. |
@@ -442,6 +442,27 @@ is not in `--help`.
 | `approval` | Approval was not given. |
 | `runtime` | A component the new version needs could not be installed. |
 | `failed` | Anything else. Any other word, no word, and the switch given twice also mean this. |
+
+## The session's name (`name` in the session file)
+
+A named session's file starts with its name as typed, so that whoever lists the sessions
+on disk can show it (`sessions::store`). It is the only key read without knowing the rest of
+the file. An older version ignores it, and a file without it is listed under the name its
+folder spells.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `name` | string, top level | Absent for the everyday session. Taken only when it is a valid name whose key is the folder's; otherwise the folder's spelling is shown. |
+
+## Open-session lock (`open.lock`)
+
+An empty file in a session's state directory, exclusively locked for as long as a process
+owns the session, and released by the system however that process ends (TDD 8.21). Only the
+lock counts. A separate copy that borrowed the session holds `lent.lock` instead, which
+counts the same. The folder and the file are the user's alone. A claim of another session's
+name that is abandoned removes the file, and the folder if that leaves it empty and is no link, so a taker
+makes and opens them again while they are going, and checks after locking that the file is still the one at that path. A folder holding nothing but
+`open.lock` or `lent.lock` is not yet a session.
 
 ## Session loan files (`lent.lock`, `lent.returned`)
 

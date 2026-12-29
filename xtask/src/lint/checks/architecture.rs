@@ -8,7 +8,7 @@
 use super::{fail, header, pass};
 use crate::lint::contract::illegal_tracked_paths;
 use crate::lint::patterns as rx;
-use crate::lint::Tree;
+use crate::lint::{is_app_source, Tree};
 use std::collections::BTreeSet;
 
 /// Check 4 — the module list in `src/lib.rs` and `src/gtk_suite.rs` has not drifted.
@@ -77,8 +77,7 @@ pub fn module_list_drift(tree: &Tree) -> bool {
 pub fn legacy_gtk_test_attribute(tree: &Tree) -> bool {
     header("5", "#[gtk::test] used instead of #[gtktest::test]");
     let mut findings = Vec::new();
-    for (name, text) in tree.subset_texts(|path| path.starts_with("src/") && path.ends_with(".rs"))
-    {
+    for (name, text) in tree.subset_texts(|path| is_app_source(path) && path.ends_with(".rs")) {
         for (index, line) in text.lines().enumerate() {
             if line.trim() == "#[gtk::test]" {
                 findings.push(format!("{name}:{}:{line}", index + 1));
@@ -306,8 +305,7 @@ pub fn ps1_encoding_violation(bytes: &[u8]) -> Option<(usize, u8)> {
 pub fn parser_dispatch_exhaustive(tree: &Tree) -> bool {
     header("15", "a pulldown-cmark dispatch swallows variants with `_`");
     let mut findings = Vec::new();
-    for (name, text) in tree.subset_texts(|path| path.starts_with("src/") && path.ends_with(".rs"))
-    {
+    for (name, text) in tree.subset_texts(|path| is_app_source(path) && path.ends_with(".rs")) {
         for line in rx::parser_dispatch_wildcards(text) {
             let body = text.lines().nth(line - 1).unwrap_or_default().trim();
             findings.push(format!("{name}:{line}: {body}"));
@@ -383,8 +381,7 @@ pub fn held_reference_rows(tree: &Tree) -> bool {
         );
     }
     let mut findings = Vec::new();
-    for (name, text) in tree.subset_texts(|path| path.starts_with("src/") && path.ends_with(".rs"))
-    {
+    for (name, text) in tree.subset_texts(|path| is_app_source(path) && path.ends_with(".rs")) {
         findings.extend(unrowed_captures(name, text, section));
     }
     if findings.is_empty() {

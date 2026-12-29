@@ -35,9 +35,10 @@ APP_DIR="$DATA_DIR/applications"
 if [ "${1:-}" = "--instance" ]; then
     name="${2:?--instance needs a name}"
     # Not the name rules (the binary owns those, and may be gone by now): only that the
-    # name cannot steer `rm` out of the applications folder.
+    # name cannot steer `rm` out of the applications folder. So a launcher written by an
+    # earlier version for a name now refused is still removed.
     case "$name" in
-        *[!A-Za-z0-9]*) echo "uninstall: not an instance name: $name" >&2; exit 1 ;;
+        *[!A-Za-z0-9\ _-]*) echo "uninstall: not an instance name: $name" >&2; exit 1 ;;
     esac
     rm -fv "$(instance_desktop_path "$name")"
     refresh_launcher_index

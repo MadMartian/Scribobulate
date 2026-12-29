@@ -9,6 +9,8 @@
 //! TARGET is Windows it additionally embeds a Win32 resource section so the shell
 //! can identify the executable — see `embed_windows_resources` below.
 
+include!("scripts/build_flags.rs");
+
 fn main() {
     println!("cargo:rerun-if-changed=Cargo.lock");
 
@@ -25,7 +27,7 @@ fn main() {
     }
 
     emit_git_commit();
-    emit_published_build();
+    emit_published_build(std::env::var_os("CARGO_FEATURE_GTK_INTEGRATION_TESTS").is_some());
 
     // The librsvg security floor is written once, in `packaging/librsvg-floor`, for the
     // packaging gates and for the run-time XInclude stand-down
@@ -149,45 +151,6 @@ fn generate_third_party_notices() {
         std::fs::write("THIRD-PARTY-LICENSES.md", &rendered)
             .expect("write THIRD-PARTY-LICENSES.md");
     }
-}
-
-/// Say whether this is a published build, one the packaging workflow makes for a release in
-/// the project's own repository (it sets `SCRIB_PUBLISHED_BUILD` there and nowhere else). It
-/// decides what a reader is told when a newer version is out: any build not marked is a
-/// source build, whoever made it, a fork's installers included.
-fn emit_published_build() {
-    println!("cargo:rerun-if-env-changed=SCRIB_PUBLISHED_BUILD");
-    println!("cargo:rustc-check-cfg=cfg(published_build)");
-    let given = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
-    // A binary built with the tests' features is never marked, as published or as a
-    // rehearsal: the memory gates leave one where the packages are made from, and this is
-    // how the check of the finished package refuses it.
-    let for_tests = std::env::var_os("CARGO_FEATURE_GTK_INTEGRATION_TESTS").is_some();
-    let is_published = given("SCRIB_PUBLISHED_BUILD").is_some() && !for_tests;
-    if is_published {
-        println!("cargo:rustc-cfg=published_build");
-    }
-
-    // A rehearsal build (`src/update/rehearsal.rs`), made by giving the throwaway public
-    // key it is to believe. Never of a published copy.
-    println!("cargo:rerun-if-env-changed=SCRIB_REHEARSAL_KEY");
-    println!("cargo:rustc-check-cfg=cfg(rehearsal_build)");
-    let Some(key) = given("SCRIB_REHEARSAL_KEY") else {
-        return;
-    };
-    assert!(
-        !is_published,
-        "SCRIB_REHEARSAL_KEY and SCRIB_PUBLISHED_BUILD are both set: a rehearsal is never published"
-    );
-    assert!(
-        key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()),
-        "SCRIB_REHEARSAL_KEY is not an Ed25519 public key in 64 hexadecimal digits"
-    );
-    if for_tests {
-        return;
-    }
-    println!("cargo:rustc-cfg=rehearsal_build");
-    println!("cargo:rustc-env=SCRIB_REHEARSAL_KEY={key}");
 }
 
 /// Emit `SCRIB_GIT_COMMIT` — the source revision a crash report is tied back to.

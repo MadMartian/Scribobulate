@@ -132,7 +132,7 @@ pub(crate) struct CachedTexture {
 /// Cairo software renderer this project forces. Not exact for every source
 /// pixel format `GdkTexture::from_bytes` might choose internally, but it is the
 /// same order of magnitude for all of them, and it is the decoded size the byte
-/// budget prunes against — never the compressed transfer size `crate::fetch`'s own
+/// budget prunes against — never the compressed transfer size `fetch`'s own
 /// cap already bounds separately. A pure `i32 -> usize` function (rather than
 /// taking `&gtk::gdk::Texture` directly) so the arithmetic is unit-tested with
 /// no GTK type at all.

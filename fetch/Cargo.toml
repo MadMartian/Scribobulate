@@ -1,0 +1,49 @@
+# Every access to the network the application makes. No GTK.
+[package]
+name = "fetch"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Bounded HTTP(S) fetching for Scribobulate"
+
+[lib]
+path = "src/fetch.rs"
+
+[dependencies]
+support = { path = "../support" }
+log = { workspace = true }
+# The HTTP(S) client behind remote images ("Show Unsafe Images"). Justified in
+# TECH.md § Rust crates and GTK4Rs/AP-292: GIO resolves an https:// URI only where a
+# GVfs http backend is installed, which is the Linux desktop and nowhere else, so
+# the feature was silently dead on macOS. `default-features = false` drops
+# gzip/json/cookies; `rustls` pins the ring provider (no OpenSSL, and no build tool
+# beyond the C compiler every platform already has — ring ships pre-assembled objects
+# for MSVC).
+#
+# The other two features are NOT optional extras, they are what keeps this a repair
+# rather than a regression. Both Linux (glib-networking/GnuTLS) and Windows (GLib's
+# in-process `GWinHttpVfs`, measured by the Windows seat) fetched through the machine's
+# OWN trust store and proxy configuration, so bundled Mozilla roots and env-only proxy
+# detection would have broken remote images on exactly the corporate desktops where
+# they worked before — a Windows/Linux regression shipped by a macOS fix, with nothing
+# to connect the two. `platform-verifier` restores the system trust store on all three
+# (CryptoAPI / Security.framework / native certs) and `win-system-proxy` restores the
+# Windows per-user proxy settings. Note ureq still DEFAULTS to `RootCerts::WebPki` with
+# the feature enabled — this crate selects `PlatformVerifier` explicitly.
+ureq = { version = "3.4.0", default-features = false, features = [
+    "rustls",
+    "platform-verifier",
+    "win-system-proxy",
+] }
+# Named to tell a refused certificate from an unreachable site (`src/certificate.rs`), and for
+# the TLS servers its tests run. Already compiled in under `ureq`, so no new code.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[features]
+# The unencrypted loopback fetches a test serves itself. Never in a delivered build.
+test-support = []
+
+[dev-dependencies]
+support = { path = "../support", features = ["test-support"] }
+tempfile = { workspace = true }

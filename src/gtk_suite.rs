@@ -85,8 +85,6 @@ mod annotate;
 mod annotations;
 mod annotations_view;
 mod app;
-mod atomic_io;
-mod certificate;
 mod clipboard;
 mod codeview;
 #[cfg(any(windows, target_os = "macos"))]
@@ -102,16 +100,15 @@ mod export;
 mod farscroll;
 mod focusrelease;
 mod fold;
-mod forensics;
 mod format;
+mod grabrelease;
 mod sourcemap;
 // Test-only in `lib.rs` (gated on `test` + the GTK-suite feature); this root is
 // always built `--cfg test` under that same feature, so it needs no gate here —
 // but it does need the declaration, or `install_once` below drops out with
 // nothing failing (`cargo xtask lint-references` check 4).
-mod fetch;
-mod grabrelease;
 mod gtk_log_harness;
+mod handin;
 mod hiddenmotion;
 mod htmlclip;
 mod iconhold;
@@ -125,8 +122,6 @@ mod launch;
 mod limits;
 mod lineendings;
 mod links;
-mod logging;
-mod logrepeat;
 mod macwordnav;
 mod mdlanguage;
 // Test-only in `lib.rs` (`#[cfg(test)]`); this root is always built `--cfg test`.
@@ -139,7 +134,6 @@ mod pangospan;
 mod platform;
 mod popoverrelease;
 mod preview;
-mod quoted;
 mod readingpos;
 mod renderer;
 mod saferizer;
@@ -147,7 +141,6 @@ mod session;
 mod sidebarfilter;
 mod span;
 mod spell;
-mod strbound;
 mod suite_registry;
 mod swapfile;
 mod tags;
@@ -165,15 +158,12 @@ mod testmotion;
 // it needs no gate here — but it does need the declaration, or the suite build breaks
 // the moment a symlink test in it reaches the shared helper.
 mod sprite;
-mod testlog;
 // Reached by `pangospan::widget_font_context` and by each body below.
 mod testfonts;
-mod testsymlink;
 // Same story as `testsymlink` above: test-only in `lib.rs`, needs the declaration here or
 // the suite build breaks the moment a timing guard in it reaches the shared sampler.
 mod testtiming;
 mod theme;
-mod update;
 mod widgets;
 mod window;
 mod winstate;
@@ -211,6 +201,8 @@ const REPORT_FLAG: &str = "--report";
 const CHILD_FAILED: i32 = 1;
 
 fn main() {
+    // Before any case: none may reach the real release address or platform.
+    updater::testing::select_stand_ins();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let list_only = args.iter().any(|a| a == "--list");
     let Cli {

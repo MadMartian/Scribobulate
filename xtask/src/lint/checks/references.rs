@@ -2,7 +2,7 @@
 
 use super::{fail, header, pass};
 use crate::lint::patterns as rx;
-use crate::lint::{Tree, CORPUS_FILE};
+use crate::lint::{is_app_source, Tree, CORPUS_FILE};
 
 /// Self-exclusion: this check's own pattern file spells hex runs out as test-visible
 /// literals, so it would report itself. The same carve-out `CORPUS_FILE` already has.
@@ -64,17 +64,15 @@ pub fn scrap_cited_in_src_exists(tree: &Tree) -> bool {
     );
     let defined = defined_numbers(tree);
     let mut findings = Vec::new();
-    for number in cited_numbers(&tree.subset_texts(|path| path.starts_with("src/"))) {
+    for number in cited_numbers(&tree.subset_texts(is_app_source)) {
         if defined.contains(&number) {
             continue;
         }
         findings.push(format!("ScrAP-{number} is cited but not defined:"));
         findings.extend(
-            grep(
-                tree,
-                |path| path.starts_with("src/"),
-                |line| line.contains(&format!("ScrAP-{number}")),
-            )
+            grep(tree, is_app_source, |line| {
+                line.contains(&format!("ScrAP-{number}"))
+            })
             .into_iter()
             .map(|hit| format!("  {hit}")),
         );

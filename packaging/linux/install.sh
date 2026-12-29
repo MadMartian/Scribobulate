@@ -93,7 +93,7 @@ if [ "${1:-}" = "--instance" ]; then
     echo
     echo "Added a launcher for the Scribobulate instance \"$name\"."
     echo "  launcher : $launcher"
-    echo "  remove   : packaging/linux/uninstall.sh --instance $name"
+    echo "  remove   : packaging/linux/uninstall.sh --instance \"$name\""
     exit 0
 fi
 

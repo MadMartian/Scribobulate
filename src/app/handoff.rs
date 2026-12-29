@@ -28,14 +28,12 @@ use std::time::Duration;
 
 use gtk::gio::{self, prelude::*, ApplicationFlags};
 use gtk::glib;
+use sessions::platform::bus;
 
 /// How often a launch tries again, and how long it waits before each: half a second in all,
 /// spent only by a launch whose attempt failed.
 const RETRIES: u32 = 5;
 const RETRY_WAIT: Duration = Duration::from_millis(100);
-
-/// How long the session bus may take to answer a question put to the bus itself.
-const BUS_TIMEOUT_MS: i32 = 1000;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
@@ -103,7 +101,7 @@ pub(crate) fn register(
 }
 
 /// Follows the application ID in the name separate copies hold. The hyphen keeps it apart
-/// from every named instance's ID, whose name is letters and digits only.
+/// from every named instance's ID, whose key never holds one.
 const SEPARATE_COPY: &str = ".separate-copy";
 
 /// `RequestName`'s answer to a caller now waiting behind the name's owner.
@@ -121,9 +119,9 @@ pub(crate) fn start_separate_copy(app_id: &str) -> Option<gio::DBusConnection> {
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
         .inspect_err(|error| log::info!("cannot look for a running instance: {error}"))
         .ok()?;
-    let joinable = ask_bus::<bool>(&bus, "NameHasOwner", &(app_id,).to_variant());
+    let joinable = bus::ask::<bool>(&bus, "NameHasOwner", &(app_id,).to_variant());
     let separate = format!("{app_id}{SEPARATE_COPY}");
-    let answer = ask_bus::<u32>(&bus, "RequestName", &(separate, 0u32).to_variant());
+    let answer = bus::ask::<u32>(&bus, "RequestName", &(separate, 0u32).to_variant());
     if joinable == Some(true) || answer == Some(IN_QUEUE) {
         log::info!("another instance is running: the saved session is left to it");
         crate::session::leave_to_running_instance();
@@ -144,35 +142,12 @@ pub(super) fn let_go(app_id: &str) {
         return; // Nobody can be joined either.
     };
     for _ in 0..RETRIES {
-        let answer = ask_bus::<u32>(&bus, "ReleaseName", &(app_id,).to_variant());
+        let answer = bus::ask::<u32>(&bus, "ReleaseName", &(app_id,).to_variant());
         if answer != Some(NOT_OWNER) {
             return;
         }
         std::thread::sleep(RETRY_WAIT);
     }
-}
-
-/// Ask the session bus itself, which answers whatever state the applications on it are in.
-fn ask_bus<T: glib::variant::FromVariant>(
-    bus: &gio::DBusConnection,
-    method: &str,
-    arguments: &glib::Variant,
-) -> Option<T> {
-    bus.call_sync(
-        Some("org.freedesktop.DBus"),
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus",
-        method,
-        Some(arguments),
-        None,
-        gio::DBusCallFlags::NONE,
-        BUS_TIMEOUT_MS,
-        gio::Cancellable::NONE,
-    )
-    .inspect_err(|error| log::warn!("the session bus did not answer {method}: {error}"))
-    .ok()?
-    .try_child_value(0)?
-    .get()
 }
 
 #[cfg(test)]
@@ -308,7 +283,7 @@ pub(super) mod gtk_integration_tests {
     fn ask<T: glib::variant::FromVariant>(method: &str, arguments: &glib::Variant) -> Option<T> {
         let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
             .expect("a session bus: run through scripts/gtk-run.sh");
-        ask_bus(&bus, method, arguments)
+        bus::ask(&bus, method, arguments)
     }
 
     pub(in crate::app) fn is_held(name: &str) -> bool {
@@ -321,7 +296,7 @@ pub(super) mod gtk_integration_tests {
     pub(in crate::app) fn hold(name: &str) -> gio::DBusConnection {
         let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
             .expect("a session bus: run through scripts/gtk-run.sh");
-        ask_bus::<u32>(&bus, "RequestName", &(name, 0u32).to_variant());
+        bus::ask::<u32>(&bus, "RequestName", &(name, 0u32).to_variant());
         assert!(is_held(name), "precondition");
         bus
     }

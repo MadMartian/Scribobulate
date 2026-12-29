@@ -1,5 +1,5 @@
 //! The notice about updates: the first-time question, a newer version, and why a check the
-//! reader asked for failed (TDD §32). What it says is `crate::update::Notice`'s; when it is
+//! reader asked for failed (TDD §32). What it says is `updater::Notice`'s; when it is
 //! shown, and what an answer does, is `app::update`'s.
 //!
 //! It is about the application, not a document, so unlike the other prompts it survives a
@@ -13,7 +13,7 @@ use super::cornernotice::{CornerNotice, Reply};
 use super::toast::INFO_STATUS_TIME;
 use super::*;
 use crate::icons::Icon;
-use crate::update::{Answer, Notice};
+use updater::{Answer, Notice};
 
 /// The notice and what it is showing. A cloneable handle.
 #[derive(Clone)]

@@ -14,8 +14,7 @@
 //!
 //! Supplies a source only — never a liveness verdict of its own (`window::swaprecovery::owner_is_live` decides what a name match means).
 
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
+use support::platform::mac::process::executable_path;
 
 /// The running `pid`'s executable basename, or `None` if `pid` does not exist, or
 /// this process cannot inspect it. Both fold into "unknown" at every call site.
@@ -24,31 +23,6 @@ pub(crate) fn executable_name(pid: u32) -> Option<String> {
         .file_name()
         .and_then(|n| n.to_str())
         .map(str::to_string)
-}
-
-/// The running `pid`'s executable, where the file is now, or `None` as above.
-pub(super) fn executable_path(pid: libc::pid_t) -> Option<std::path::PathBuf> {
-    // `libproc.h`'s own cap: `PROC_PIDPATHINFO_MAXSIZE` = 4 * `MAXPATHLEN`.
-    const PROC_PIDPATHINFO_MAXSIZE: usize = 4 * 1024;
-
-    unsafe extern "C" {
-        fn proc_pidpath(
-            pid: libc::c_int,
-            buffer: *mut libc::c_void,
-            buffersize: u32,
-        ) -> libc::c_int;
-    }
-
-    let mut buf = [0u8; PROC_PIDPATHINFO_MAXSIZE];
-    // SAFETY: `buf` is a valid, correctly-sized stack buffer that outlives the call;
-    // `proc_pidpath` writes at most `buffersize` bytes into it and returns the number
-    // of bytes actually written (<= 0 on failure), so the slice below never reads
-    // past what the call itself just initialised.
-    let len = unsafe { proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
-    if len <= 0 {
-        return None;
-    }
-    Some(OsStr::from_bytes(&buf[..len as usize]).into())
 }
 
 /// This process's physical footprint in bytes, via `proc_pid_rusage(RUSAGE_INFO_V2)`,

@@ -63,9 +63,18 @@ Settings are shared with every other instance unless
 is redirected for it.
 .IP
 .I NAME
-is a short run of ASCII letters and digits starting with a letter, and is not case
-sensitive: the folder and the application ID use it in lower case, and only the
-title keeps the spelling given. Any other name is refused with a message and a
+is 3 to 32 ASCII letters, digits, spaces, hyphens and underscores, starting with a
+letter or digit and not ending with a space. It is not case sensitive, and only the
+title keeps the spelling given. The folder, the application ID and the program name
+use it in lower case, with a space written
+.BR _s ,
+a hyphen
+.BR _h ,
+an underscore
+.BR __ ,
+and
+.B _
+ahead of a leading digit. Any other name is refused with a message and a
 non-zero exit; it never falls back to the default instance.
 .TP
 .B \-\-probe\-startup
@@ -193,8 +202,9 @@ A named instance
 .IR NAME )
 registers
 .BI com.extollit.scribobulate. name
-instead, with the name in lower case, so it negotiates only with launches of the
-same name. On X11 its window class is
+instead, with the name spelled as under
+.BR \-\-instance ,
+so it negotiates only with launches of the same name. On X11 its window class is
 .BI scribobulate\- name\fR.
 .SH EXIT STATUS
 Returns 0 on a clean shutdown and a non-zero status if GTK could not be

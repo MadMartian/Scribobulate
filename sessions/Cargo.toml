@@ -1,0 +1,37 @@
+# What a session is to the programs that open one: what it may be called, which one this
+# process is, the lock that says it is open, the sessions on disk, and the application ID a
+# running copy answers to. No GTK: what only an editor can do is handed in.
+[package]
+name = "sessions"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Session names, locks, listing and application identity for Scribobulate"
+
+[dependencies]
+support = { path = "../support" }
+# `GApplication`, which holds an application ID and receives what a launch sends. Not GTK.
+gio = { workspace = true }
+# `Uri`, to read what a launch hands over on macOS.
+glib = { workspace = true, features = ["v2_66"] }
+libc = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+
+[features]
+# The stand-ins a test drives a session with. For dev-dependencies and the application's
+# test features; never in a delivered build.
+test-support = []
+# The tests that register real application IDs. They need a session bus, which
+# `scripts/gtk-run.sh` provides.
+bus-tests = []
+
+[dev-dependencies]
+support = { path = "../support", features = ["test-support"] }
+tempfile = { workspace = true }
+
+[[test]]
+name = "identity"
+required-features = ["bus-tests"]

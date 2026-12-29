@@ -26,7 +26,6 @@
 //! them invalid.
 
 use super::super::*;
-use crate::forensics::contain::contained;
 use crate::saferizer::owned_mark::{keep_in_place, places_held};
 use crate::saferizer::BufferText;
 use crate::window::spelling;
@@ -34,6 +33,7 @@ use crate::window::undo::{part_from_last_step, UndoGroup};
 use format::{Change, Renumbered, Splice, TakenApart};
 use glib::translate::IntoGlib;
 use std::ops::Range;
+use support::forensics::contain::contained;
 
 /// The text of line `line` without its line break. `None` past the last line.
 fn line_text(buf: &gtk::TextBuffer, line: i32) -> Option<String> {

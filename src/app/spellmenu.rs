@@ -39,9 +39,7 @@ pub(crate) fn build() -> Menu {
         Some(&format!("win.{}", crate::window::spelling::IGNORE_GLOBAL)),
     );
     ignore_word.append(
-        Some(&this_instance(
-            crate::instance::current().map(|i| i.shown()),
-        )),
+        Some(&this_instance(sessions::current().map(|i| i.shown()))),
         Some(&format!("win.{}", crate::window::spelling::IGNORE_INSTANCE)),
     );
     let ignore_row = MenuItem::new_submenu(Some(&mnem("Ignore Word")), &ignore_word);

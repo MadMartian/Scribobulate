@@ -108,7 +108,7 @@ fn the_first_selection_after_a_fractional_scroll_keeps_the_annotate_popover() {
              allocation, and it still reads {}, so the guard was not exercised",
             vadj.value()
         );
-        crate::testsymlink::skipped(
+        support::testsymlink::skipped(
             "TDD 17.5 truncated write-back",
             "this GTK left the fractional scroll value in place when the view was \
              re-allocated, so the write-back the fix guards against did not happen",

@@ -24,17 +24,17 @@ use rustls_pki_types::{pem::PemObject, PrivatePkcs8KeyDer};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-#[path = "../../src/update/keys.rs"]
+#[path = "../../updater/src/keys.rs"]
 mod keys;
-#[path = "../../src/update/kinds.rs"]
+#[path = "../../updater/src/kinds.rs"]
 mod kinds;
-#[path = "../../src/update/manifest.rs"]
+#[path = "../../updater/src/manifest.rs"]
 mod manifest;
-#[path = "../../src/update/mark.rs"]
+#[path = "../../updater/src/mark.rs"]
 mod mark;
 mod provenance;
 pub(crate) mod rehearsal;
-#[path = "../../src/update/rehearsal.rs"]
+#[path = "../../updater/src/rehearsal.rs"]
 mod rehearsed;
 #[cfg(test)]
 mod workflow;
@@ -247,12 +247,12 @@ impl Workflow {
             (true, false) => Ok(Self::Project),
             (false, true) => Ok(Self::Fork),
             (false, false) => Err(format!(
-                "{repository} is not a fork, and src/update/mark.rs calls the project {}. If \
+                "{repository} is not a fork, and updater/src/mark.rs calls the project {}. If \
                  it was renamed, change the name there and in the packaging workflow",
                 mark::REPOSITORY
             )),
             (true, true) => Err(format!(
-                "{repository} is a fork, and src/update/mark.rs gives its name as the project's"
+                "{repository} is a fork, and updater/src/mark.rs gives its name as the project's"
             )),
         }
     }
@@ -290,7 +290,7 @@ fn keys_for(workflow: Workflow, keys: &[&str]) -> Result<String, String> {
 fn check_these(keys: &[&str]) -> Result<usize, String> {
     if keys.is_empty() {
         return Err(
-            "src/update/keys.rs holds no public key, so a release built from this tree \
+            "updater/src/keys.rs holds no public key, so a release built from this tree \
              would never hear of a later one"
                 .to_owned(),
         );
@@ -298,7 +298,7 @@ fn check_these(keys: &[&str]) -> Result<usize, String> {
     for key in keys {
         if manifest::from_hex(key).map(|k| k.len()) != Some(PUBLIC_KEY_BYTES) {
             return Err(format!(
-                "src/update/keys.rs: {key:?} is not an Ed25519 public key"
+                "updater/src/keys.rs: {key:?} is not an Ed25519 public key"
             ));
         }
     }
@@ -365,7 +365,7 @@ fn signed_with(
         Ok(_) => Err("the manifest did not read back as it was written".to_owned()),
         Err(refusal) => Err(format!(
             "this version of the application would refuse the manifest: {refusal}. The \
-             public key that goes with the key given is {}; src/update/keys.rs lists the \
+             public key that goes with the key given is {}; updater/src/keys.rs lists the \
              ones it believes",
             hex(signer.public_key().as_ref())
         )),

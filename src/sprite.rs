@@ -1019,7 +1019,7 @@ mod tests {
     /// use the returned string rather than assume either shape.
     #[test]
     fn resolve_refuses_a_symlink_that_escapes_the_theme_directory() {
-        use crate::testsymlink::escaping_reference_or_skip;
+        use support::testsymlink::escaping_reference_or_skip;
         let outside = tempfile::tempdir().unwrap();
         let target = outside.path().join("real.png");
         write_test_png(&target);
@@ -1089,7 +1089,7 @@ mod tests {
             ("nope.png", "does not resolve to a real file"),
             ("notes.txt", "which is not one of"),
         ] {
-            let cap = crate::testlog::capture();
+            let cap = support::testlog::capture();
             assert!(
                 origin.resolve(&SpriteRef::Named(rel.to_string())).is_none(),
                 "{rel:?} must be refused"
@@ -1108,7 +1108,7 @@ mod tests {
 
         // The control: a reference that resolves earns no complaint, so the loop above
         // is not passing because every call logs.
-        let cap = crate::testlog::capture();
+        let cap = support::testlog::capture();
         assert!(origin
             .resolve(&SpriteRef::Named("chip.png".to_string()))
             .is_some());
@@ -1167,7 +1167,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pipe.png");
         if !make_fifo(&path) {
-            crate::testsymlink::skipped(
+            support::testsymlink::skipped(
                 "POLICY input limits: sprite FIFO admission",
                 "this host cannot create a FIFO",
             );
@@ -1206,7 +1206,7 @@ mod tests {
     /// theme's own directory passed while the loader was aimed at `notes.txt`.
     #[test]
     fn the_extension_allowlist_is_checked_on_the_link_target_not_the_authored_name() {
-        use crate::testsymlink::symlink_or_skip;
+        use support::testsymlink::symlink_or_skip;
         let dir = tempfile::tempdir().unwrap();
         let secret = dir.path().join("notes.txt");
         std::fs::write(&secret, b"not an image").unwrap();
@@ -1255,7 +1255,7 @@ mod tests {
         );
         let r = SpriteRef::File(resolve(dir.path(), "bomb.png").expect("passes admission"));
 
-        let cap = crate::testlog::capture();
+        let cap = support::testlog::capture();
         assert!(texture(&r).is_none(), "the natural decode must refuse");
         clear_cache();
         assert!(scaled(&r, 16, 16).is_none(), "the resample must refuse too");
@@ -1287,10 +1287,10 @@ mod tests {
         let origin = format!("sprite {r}");
         // A list bullet's paint asks both caches in one pass (`Frames::scaled` asks
         // `texture` first, then falls back to `scaled`); that used to log it twice.
-        let cap = crate::testlog::capture();
+        let cap = support::testlog::capture();
         assert!(texture(&r).is_none(), "the screen refuses it");
         assert!(scaled(&r, 16, 16).is_none(), "the resample is refused too");
-        let refusals = |cap: &crate::testlog::Capture| {
+        let refusals = |cap: &support::testlog::Capture| {
             cap.records()
                 .iter()
                 .filter(|rec| rec.message.contains("refused before decoding"))
@@ -1347,7 +1347,7 @@ mod tests {
             let r = SpriteRef::File(resolve(dir.path(), name).expect("passes admission"));
             for path in ["scaled", "texture"] {
                 clear_cache();
-                let cap = crate::testlog::capture();
+                let cap = support::testlog::capture();
                 let got = if path == "scaled" {
                     scaled(&r, 16, 16)
                 } else {
@@ -1395,7 +1395,7 @@ mod tests {
         assert!(bytes(&r).is_some(), "it reads before it grows");
 
         std::fs::write(&path, vec![0u8; (MAX_SPRITE_BYTES + 1) as usize]).unwrap();
-        let cap = crate::testlog::capture();
+        let cap = support::testlog::capture();
         assert!(
             bytes(&r).is_none(),
             "the cap must be re-established on the open handle"

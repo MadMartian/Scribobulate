@@ -27,7 +27,7 @@
 //!   GIO's `query_info` would mean re-deriving "is this a regular file, is it
 //!   under the cap" from a different vocabulary — and POLICY's own words for that
 //!   are "a caller that reimplements one half has reimplemented the bug".
-//! * The write is [`crate::atomic_io::write_atomic`], which owns its temp file,
+//! * The write is [`support::atomic_io::write_atomic`], which owns its temp file,
 //!   its mode/ownership preservation and its rename. GIO's `replace_contents`
 //!   promotes its own temp from the stream's *close* path, which has already
 //!   discarded the knowledge that the write failed — measured here as a
@@ -541,7 +541,7 @@ pub(crate) async fn import_html(
 /// only one out at a time (`window::import`).
 pub(crate) async fn import_address(address: String) -> Result<(String, Option<String>), String> {
     off_main(move || {
-        let document = crate::fetch::fetch_document(&address).map_err(|error| {
+        let document = fetch::fetch_document(&address).map_err(|error| {
             let detail = error.to_string();
             // The client names an address it cannot parse, such as a redirect's.
             let detail = if detail.contains("://") {
@@ -565,14 +565,12 @@ pub(crate) async fn import_address(address: String) -> Result<(String, Option<St
 /// Fetch the update manifest from `source`, off the main thread. Like [`import_address`] it
 /// holds one of this module's slots while it waits, so its caller has only one out at a time
 /// (`app::update`).
-pub(crate) async fn fetch_update(
-    source: crate::update::Source,
-) -> Result<Vec<u8>, crate::fetch::FetchError> {
+pub(crate) async fn fetch_update(source: updater::Source) -> Result<Vec<u8>, fetch::FetchError> {
     off_main(move || source.fetch()).await
 }
 
 /// Do a part of an update that must not hold up the main thread, off it: above all the
-/// download and its check (`crate::update::Update`). It holds one of this module's slots for as long as
+/// download and its check (`updater::Update`). It holds one of this module's slots for as long as
 /// the download takes, minutes on a slow line, so its caller has only one update at a time
 /// (`app::updating`) and `fetch::download` ends one whose server falls silent.
 pub(crate) async fn work_on_update<T: Send + 'static>(
@@ -603,7 +601,7 @@ pub(crate) async fn file_stamp(path: PathBuf) -> std::io::Result<crate::winstate
 
 /// Write a document to `path` atomically, off the main thread.
 ///
-/// The atomicity is [`crate::atomic_io::write_atomic`]'s and is unchanged by
+/// The atomicity is [`support::atomic_io::write_atomic`]'s and is unchanged by
 /// running here — it writes a co-located temp and renames it into place, so an
 /// interruption at any point (including the process dying while the pool thread
 /// is mid-write) leaves the previous file intact rather than truncated.
@@ -618,7 +616,7 @@ pub(crate) async fn file_stamp(path: PathBuf) -> std::io::Result<crate::winstate
 /// caller's existing handling covers it: Save As shows "Could not save the file" with
 /// the reason, and the document stays untitled.
 pub(crate) async fn write_document(path: PathBuf, content: String) -> std::io::Result<()> {
-    off_main(move || crate::atomic_io::write_atomic(&path, &content)).await
+    off_main(move || support::atomic_io::write_atomic(&path, &content)).await
 }
 
 /// Test-only: iterate the default main context until `done` reports true, and

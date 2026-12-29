@@ -31,6 +31,7 @@
 use super::rename::FsRules;
 use crate::limits;
 use std::path::Path;
+use support::devicename::DeviceRefusal;
 
 /// Why a document's bytes were refused once read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,11 +83,7 @@ impl From<ContentRefusal> for Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Refusal::DeviceName { device } => write!(
-                f,
-                "{device} is a Windows device name, not a file: Windows reserves it under \
-                 any extension, so this path would reach the device instead"
-            ),
+            Refusal::DeviceName { device } => DeviceRefusal(device).fmt(f),
             Refusal::Admission(r) => r.fmt(f),
             Refusal::Content(r) => r.fmt(f),
         }
@@ -106,7 +103,7 @@ impl Refusal {
 ///
 /// On Windows a filename can name a DEVICE rather than a file — `nul.md` is the NUL
 /// device, with any extension, in any case, trailing dots and spaces included
-/// ([`super::rename::windows_device_name`]). Nothing on disk says so, and asking the
+/// ([`support::devicename::windows_device_name`]). Nothing on disk says so, and asking the
 /// disk opens the device. MEASURED on Windows 10 before this screen:
 /// `metadata("nul.md")` fails with "Incorrect function." (os error 1), which the
 /// metadata admission deliberately does not treat as a refusal, and `read_to_string`
@@ -131,27 +128,8 @@ pub(crate) fn screen_name(path: &Path, rules: FsRules) -> Result<(), Refusal> {
     }
 }
 
-/// The filesystem's own answer to whether `path`'s name is a device on this host — the
-/// oracle the device tests decide by. It writes `contents` to `path`
-/// UNSCREENED and reports whether `path`'s directory, which must start empty, then lists
-/// anything: a device swallows the write and leaves nothing.
-///
-/// No name rule decides what the tests expect, because which names are devices depends
-/// on the Windows release: Windows 10 reserves `nul.md`, newer releases reportedly do
-/// not, and on Linux and macOS no name is a device. Only names whose device swallows a
-/// write harmlessly belong here — `NUL`, and a `COM`/`LPT` port the host does not have,
-/// whose open fails — never `CON`, `PRN` or `AUX`.
 #[cfg(test)]
-pub(crate) fn host_makes_a_file_of(path: &Path, contents: &str) -> bool {
-    let dir = path.parent().expect("a path in a directory");
-    assert_eq!(
-        std::fs::read_dir(dir).expect("list the directory").count(),
-        0,
-        "the oracle needs an empty directory"
-    );
-    let _ = std::fs::write(path, contents);
-    std::fs::read_dir(dir).expect("list the directory").count() > 0
-}
+pub(crate) use support::devicename::host_makes_a_file_of;
 
 /// Screen a document's raw bytes, BEFORE any byte-order mark is stripped, so the offset
 /// reported is the one a hex dump of the file shows.

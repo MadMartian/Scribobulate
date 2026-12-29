@@ -9,8 +9,8 @@
 
 use super::super::spec::ThemeSpec;
 use super::super::*;
-use crate::testlog;
 use log::Level::Warn;
+use support::testlog;
 
 fn parse_one(id: &str, body: &str) -> ThemeSpec {
     let specs = Themes::parse_compiled(&format!("[themes.{id}]\n{body}"))

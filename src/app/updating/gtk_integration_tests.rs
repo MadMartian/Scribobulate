@@ -3,11 +3,11 @@
 use super::super::update::gtk_integration_tests::{agreed, rig, Rig};
 use super::super::update::{notices_for_test, CHECK};
 use super::*;
-use crate::platform::update::testing::{Installer, StandIn, REFUSED_APPROVAL};
-use crate::platform::update::State;
 use crate::testpump::{drain_for, until, Clock};
 use gtk::prelude::*;
 use gtk::ApplicationWindow;
+use updater::platform::update::testing::{Installer, StandIn, REFUSED_APPROVAL};
+use updater::platform::update::State;
 
 const NEW: &str = "98.0.0";
 const INSTALLER: &[u8] = b"the installer the project signed";
@@ -702,7 +702,7 @@ fn the_copy_started_again_is_the_same_instance_and_finds_nobody_to_join() {
             });
             bus
         };
-        crate::instance::testing::as_instance("Work", || {
+        sessions::current::testing::as_session("Work", || {
             proceed_if_left(glib::ExitCode::SUCCESS);
         });
         let told = ["--update-failed=failed", "--instance=Work"].map(str::to_owned);

@@ -14,8 +14,19 @@
 # ordinary test cases. `gtktest` stays out because it has no tests of its own and is
 # compiled anyway, as the app's build dependency.
 [workspace]
-members = [".", "gtktest", "xtask", "richimg", "winplace", "htmlmark"]
-default-members = [".", "xtask", "richimg", "winplace", "htmlmark"]
+members = [".", "gtktest", "xtask", "richimg", "winplace", "htmlmark", "support", "fetch", "updater", "sessions"]
+default-members = [".", "xtask", "richimg", "winplace", "htmlmark", "support", "fetch", "updater", "sessions"]
+
+# What more than one of the application's crates depends on.
+[workspace.dependencies]
+gio = "0.21"
+glib = { version = "0.21", features = ["log"] }
+libc = "0.2"
+log = "0.4"
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+toml = "0.8"
 
 [package]
 name = "scribobulate"
@@ -59,14 +70,23 @@ htmlmark = { path = "htmlmark" }
 # and window states). `src/window/restore.rs` and `src/window/lifecycle.rs` are its only
 # callers.
 winplace = { path = "winplace" }
+# Logging, crash reports, writing a file safely and bounded text.
+support = { path = "support" }
+# Every access to the network.
+fetch = { path = "fetch" }
+# Checking for a newer version, and downloading, verifying and installing it.
+updater = { path = "updater" }
+# Session names, the lock of an open session, the sessions on disk and the application ID
+# a running copy answers to.
+sessions = { path = "sessions" }
 # Inflates a gzip-compressed SVG (.svgz) so `src/imagedecode/xinclude.rs` can screen
 # the XML librsvg would read: librsvg inflates gzip input itself, so a check of the
 # compressed bytes sees nothing (CVE-2026-96889). Already in the build through `png`
 # (richimg's APNG decoder); the default backend is pure-Rust miniz_oxide.
 flate2 = "1"
 # glib is re-exported by gtk4; depended on directly only to enable its `log`
-# feature, which compiles the glib→`log` bridge used by src/logging.rs.
-glib = { version = "0.21", features = ["log"] }
+# feature, which compiles the glib→`log` bridge used by support/src/logging.rs.
+glib = { workspace = true }
 # The ONLY sanctioned way to draw a Pango layout onto a cairo surface, which is what
 # the PDF export sink does (`pango_cairo_show_layout` — never a per-run
 # `show_glyph_string` loop, which hands cairo positioned glyphs with no UTF-8 or
@@ -77,60 +97,30 @@ glib = { version = "0.21", features = ["log"] }
 # cairo a `Context` from a different binding generation.
 pangocairo = "0.21"
 pulldown-cmark = "0.13"
-serde = { version = "1", features = ["derive"] }
+serde = { workspace = true }
 # Not `default-fancy`: that bundle also switches on `yaml-load`, `plist-load`, `html`
 # and `dump-create`, loaders and writers this application never calls (every syntax
 # and theme arrives as a prebuilt dump), and the first two pull `yaml-rust`
 # (unmaintained, RUSTSEC-2024-0320) and `plist`/`quick-xml` into the shipped graph for
 # nothing. These five are what `two-face` and the renderer actually use.
 syntect = { version = "5", default-features = false, features = ["parsing", "default-syntaxes", "default-themes", "dump-load", "regex-fancy"] }
-toml = "0.8"
+toml = { workspace = true }
 # Secure image-src containment + Browse→relative path math (researcher-sourced):
 # dunce::canonicalize resolves symlinks/`..` and strips Windows \\?\ verbatim;
 # pathdiff::diff_paths computes the document-relative reference. See ANTI-PATTERNS.
 dunce = "1"
 pathdiff = "0.2"
 # Leveled logging: `log` facade + `env_logger` (RUST_LOG runtime control). Replaces
-# ad-hoc eprintln! with permanent, level-gated instrumentation. See src/logging.rs.
-log = "0.4"
-env_logger = "0.11"
-# Already present transitively via gtk4/glib-sys; depended on directly so
-# src/atomic_io.rs's umask(2) query (a new file's mode, QA round-4 R4-1) is an
-# explicit dependency rather than relying on an incidental transitive one.
-libc = "0.2"
+# ad-hoc eprintln! with permanent, level-gated instrumentation. See support/src/logging.rs.
+log = { workspace = true }
+# Already present transitively via gtk4/glib-sys; depended on directly as an
+# explicit dependency (process and signal calls) rather than relying on an incidental
+# transitive one.
+libc = { workspace = true }
 two-face = { version = "0.5.1", default-features = false, features = ["syntect-fancy"] }
-# The HTTP(S) client behind remote images ("Show Unsafe Images"). Justified in
-# TECH.md § Rust crates and GTK4Rs/AP-292: GIO resolves an https:// URI only where a
-# GVfs http backend is installed, which is the Linux desktop and nowhere else, so
-# the feature was silently dead on macOS. `default-features = false` drops
-# gzip/json/cookies; `rustls` pins the ring provider (no OpenSSL, and no build tool
-# beyond the C compiler every platform already has — ring ships pre-assembled objects
-# for MSVC).
-#
-# The other two features are NOT optional extras, they are what keeps this a repair
-# rather than a regression. Both Linux (glib-networking/GnuTLS) and Windows (GLib's
-# in-process `GWinHttpVfs`, measured by the Windows seat) fetched through the machine's
-# OWN trust store and proxy configuration, so bundled Mozilla roots and env-only proxy
-# detection would have broken remote images on exactly the corporate desktops where
-# they worked before — a Windows/Linux regression shipped by a macOS fix, with nothing
-# to connect the two. `platform-verifier` restores the system trust store on all three
-# (CryptoAPI / Security.framework / native certs) and `win-system-proxy` restores the
-# Windows per-user proxy settings. Note ureq still DEFAULTS to `RootCerts::WebPki` with
-# the feature enabled — `fetch` selects `PlatformVerifier` explicitly.
-ureq = { version = "3.4.0", default-features = false, features = [
-    "rustls",
-    "platform-verifier",
-    "win-system-proxy",
-] }
-# Named to tell a refused certificate from an unreachable site (`certificate.rs`), and for
-# the TLS servers its tests run. Already compiled in under `ureq`, so no new code.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # Decodes an imported HTML file, whose encoding is whatever its author used: the labels
 # and tables browsers use, and no failure case. GLib's iconv has neither.
 encoding_rs = "0.8"
-# Checks the signature on an update manifest (`update/manifest.rs`). Already compiled in,
-# as the cryptography under `rustls` above, so this adds no code to the binary's licences.
-ring = "0.17"
 # Checks spelling against Hunspell dictionaries (`src/spell/`). Pure Rust, so the ports
 # have nothing to build or bundle; libspelling needs GTK 4.8 and a C library beside it.
 # MPL-2.0, taken unmodified: its own files stay under that licence and the application's
@@ -201,7 +191,12 @@ codegen-units = 16
 [dev-dependencies]
 # Guards against quadratic walks count their work rather than time it.
 htmlmark = { path = "htmlmark", features = ["work-count"] }
-tempfile = "3"
+tempfile = { workspace = true }
+# Their test hooks, for this package's tests alone (the features section).
+support = { path = "support", features = ["test-support"] }
+fetch = { path = "fetch", features = ["test-support"] }
+updater = { path = "updater", features = ["test-support"] }
+sessions = { path = "sessions", features = ["test-support"] }
 
 [features]
 # Opt-in: gates the small number of tests that construct real GTK objects
@@ -215,7 +210,16 @@ tempfile = "3"
 #
 # It also enables the two test-only dependencies the main-thread suite needs, so
 # they are absent from every build that does not ask for the suite.
-gtk-integration-tests = ["gtktest", "inventory", "winplace/test-support"]
+gtk-integration-tests = [
+    "gtktest",
+    "inventory",
+    "winplace/test-support",
+    "support/test-support",
+    "fetch/test-support",
+    "updater/test-support",
+    "sessions/test-support",
+    "sessions/bus-tests",
+]
 # Third test class (TDD 6.6–6.8): per-render growth-slope and finalization.
 # Empty of extra deps; implies the GTK suite so the bodies can use
 # `#[gtktest::test]`. Pipeline step 5 does NOT pass this feature, so those

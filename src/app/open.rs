@@ -462,8 +462,8 @@ mod tests {
     /// directory, and two that agree across a folder boundary cannot.
     #[test]
     fn same_file_via_symlink_is_recognised() {
-        use crate::testsymlink::escaping_reference_or_skip;
         use std::fs;
+        use support::testsymlink::escaping_reference_or_skip;
         let outer = tempfile::tempdir().unwrap();
         let target = outer.path().join("TECH.md");
         fs::write(&target, b"# Tech").unwrap();

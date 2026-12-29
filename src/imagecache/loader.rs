@@ -21,7 +21,7 @@
 //! outright and was never a fallback — ScrAP-351 / ScrAP-352, now superseded by
 //! this route for every format it claims).
 //!
-//! **Remote images** are fetched by [`crate::fetch`], not by GIO — a
+//! **Remote images** are fetched by [`fetch`], not by GIO — a
 //! `gio::File::for_uri("https://…")` needs a GVfs http backend that claims the scheme,
 //! which exists on the Linux desktop and nowhere else, so that route rendered
 //! nothing at all on macOS (GTK4Rs/AP-292). The bytes then go through the same
@@ -466,13 +466,13 @@ fn remote_animation_key(uri: &str) -> String {
 /// the cache's own byte budget — see `imagecache`'s module doc).
 pub(super) fn keep_remote_image(
     uri: &str,
-    fetched: Result<Vec<u8>, crate::fetch::FetchError>,
+    fetched: Result<Vec<u8>, fetch::FetchError>,
 ) -> Option<LoadedImage> {
     let bytes = match fetched {
         Ok(bytes) => bytes,
         Err(err) => {
             super::get_or_fetch(uri, || {
-                let uri = crate::quoted::logged(uri);
+                let uri = support::quoted::logged(uri);
                 log::warn!("remote image not fetched: {uri} ({err})");
                 None
             });
@@ -490,7 +490,7 @@ pub(super) fn keep_remote_image(
 fn decode_remote(uri: &str, bytes: &[u8]) -> Option<super::CachedTexture> {
     super::get_or_fetch(uri, || {
         // Through the same choke point local images go through: the dimension probe
-        // runs BEFORE any decode (`crate::fetch`'s byte cap bounds the transfer and says
+        // runs BEFORE any decode (`fetch`'s byte cap bounds the transfer and says
         // nothing about what it expands to, F-SEC-206), and content sniffing routes
         // WebP/GIF/APNG to `richimg` — a remote animated image animates like a local
         // one.
@@ -586,8 +586,8 @@ mod tests {
     #[gtktest::test]
     fn a_remote_images_address_is_logged_in_a_short_excerpt() {
         let hostile = format!("http://127.0.0.1/{}", "\u{202E}\n".repeat(1_000));
-        let cap = crate::testlog::capture();
-        assert!(keep_remote_image(&hostile, crate::fetch::fetch_image_bytes(&hostile)).is_none());
+        let cap = support::testlog::capture();
+        assert!(keep_remote_image(&hostile, fetch::fetch_image_bytes(&hostile)).is_none());
         assert!(cap.logged(
             log::Level::Warn,
             "remote image not fetched: http://127.0.0.1/"
@@ -767,7 +767,7 @@ mod tests {
             );
         }
         #[cfg(not(unix))]
-        crate::testsymlink::skipped(
+        support::testsymlink::skipped(
             "TDD 2.23b",
             "FIFO admission is unix-only: Windows named pipes are not filesystem \
              entries in the sense `std::fs::metadata` reports one",

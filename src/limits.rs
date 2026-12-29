@@ -30,6 +30,10 @@
 //! rather than re-reason — the measurement procedure is in the doc comment precisely
 //! so it can be repeated.
 
+/// The caps on what is fetched belong to the `fetch` crate, which enforces them.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) use fetch::limits::MAX_REMOTE_IMAGE_BYTES;
+
 /// Maximum construct-nesting depth the source map will build a char-precise tree
 /// for. Beyond this a construct is recorded as one opaque node: selection and
 /// copy still work over it (the whole construct's source is reproduced), they
@@ -101,30 +105,6 @@ pub(crate) const MAX_NEST_DEPTH: usize = 64;
 /// themselves.
 pub(crate) const MAX_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Maximum number of bytes [`crate::fetch`] will read from a remote image
-/// response before abandoning it.
-///
-/// **Why a cap exists at all.** A remote image is fetched only on the opt-in
-/// "Show Unsafe Images" path, but the URL still comes out of an untrusted
-/// document. Without a cap, a `Content-Length`-less response that never ends is an unbounded
-/// allocation — the network's version of the character
-/// device [`MAX_DOCUMENT_BYTES`] cannot see. The limit is enforced against the
-/// bytes actually read, never against the advertised `Content-Length`, because
-/// that header is written by the same party as the body.
-///
-/// **Why 16 MiB.** Measured against real inline document images rather than
-/// guessed: a 1280 px photographic JPEG from Wikimedia is 583 KiB, and the badge
-/// SVGs a README banner is usually made of are 0.8–5 KiB. 16 MiB is ~27× the
-/// photographic case, so no image a document legitimately embeds comes near it,
-/// while an endless response is cut off after a bounded allocation. Re-measure
-/// rather than re-reason if this ever needs raising.
-///
-/// **What it does not bound.** Decoding, not transfer, is where an image bomb
-/// pays off — a few MiB of PNG can decode to gigabytes of pixels, and that
-/// exposure is identical for a local file, so it is not this constant's job and
-/// is not addressed here (`GdkTexture` owns the decode either way).
-pub(crate) const MAX_REMOTE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
-
 /// The most HTML a paste will convert, in bytes. Past it the text flavour is pasted.
 ///
 /// **The hazard** is time: the conversion runs on the GTK main thread, and any
@@ -165,20 +145,10 @@ pub(crate) const MAX_CLIPBOARD_MARKDOWN_BYTES: usize = 2 * MAX_CLIPBOARD_HTML_BY
 /// page's nesting is `<div>`s that leave nothing in the document.
 pub(crate) const MAX_CLIPBOARD_HTML_DEPTH: usize = 128;
 
-/// The largest update manifest this application downloads, in bytes. One naming four
-/// installers is under 1 KiB, and its signature is checked only once all of it is here, so
-/// this is what an answer from anybody else can cost.
-pub(crate) const MAX_UPDATE_MANIFEST_BYTES: usize = 64 * 1024;
-
 /// The largest installer this application downloads to update itself, in bytes. The largest
 /// so far is 41 MB. The signed manifest gives each one's exact size, and no more than that
 /// is read; this is the most a manifest may ask for.
 pub(crate) const MAX_INSTALLER_BYTES: u64 = 256 * 1024 * 1024;
-
-/// The largest document File ▸ Import ▸ From URL downloads, in bytes. Below
-/// [`MAX_DOCUMENT_BYTES`], because a server chooses how much it sends and no page of text
-/// comes near this.
-pub(crate) const MAX_FETCHED_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 
 /// The most elements and text runs an imported HTML file may hold. Its bytes are bounded
 /// by [`MAX_DOCUMENT_BYTES`], as is the Markdown it becomes.
@@ -221,7 +191,7 @@ pub(crate) const MAX_COPIED_DELETION_READS: usize = 32 * 1024 * 1024;
 
 /// Maximum size of a LOCAL image file [`crate::imagedecode`] will read, in bytes.
 ///
-/// A SIBLING of [`MAX_REMOTE_IMAGE_BYTES`], never an alias: a local file is admitted
+/// A SIBLING of [`fetch::limits::MAX_REMOTE_IMAGE_BYTES`], never an alias: a local file is admitted
 /// like a document (POLICY § Input limits) rather than fetched, and the two caps are
 /// free to diverge even though they carry the same number today. This is the default;
 /// `[images].local_file_limit_mib` in `config.toml` overrides it, clamped to 1..=64

@@ -139,7 +139,7 @@ mod imp {
             unsafe { glib::translate::from_glib_borrow(application) };
         if app.is_remote() {
             if let Some(id) = app.application_id() {
-                crate::platform::win32::foreground::hand_over_to_primary(&id);
+                sessions::platform::win32::hand_over_to_primary(&id);
             }
         }
     }

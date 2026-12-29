@@ -337,7 +337,7 @@ fn a_band_sprite_needs_no_fill_beside_it() {
 /// past when it matters.
 #[test]
 fn a_bare_gradient_is_silent_at_the_levels_it_cannot_reach() {
-    let cap = crate::testlog::capture();
+    let cap = support::testlog::capture();
     let mut themes = Themes::builtin();
     themes.merge_over(
         Themes::parse_compiled(
@@ -376,7 +376,7 @@ fn a_bare_gradient_is_silent_at_the_levels_it_cannot_reach() {
 /// per-level version noise.
 #[test]
 fn a_bare_gradient_that_reaches_no_level_at_all_is_diagnosed_once() {
-    let cap = crate::testlog::capture();
+    let cap = support::testlog::capture();
     let mut themes = Themes::builtin();
     themes.merge_over(
         Themes::parse_compiled("[themes.nowhere]\nheading_band_gradient_to_color = \"#ffffff\"\n")
@@ -409,7 +409,7 @@ fn a_bare_gradient_that_reaches_no_level_at_all_is_diagnosed_once() {
 /// is now SAID rather than done in silence.
 #[test]
 fn a_gradient_with_no_fill_beneath_it_is_ignored_and_diagnosed() {
-    let cap = crate::testlog::capture();
+    let cap = support::testlog::capture();
     let mut themes = Themes::builtin();
     themes.merge_over(
         Themes::parse_compiled(

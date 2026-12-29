@@ -96,7 +96,7 @@ pub(super) enum SaveOutcome {
 /// Callers MUST surface `Err` to the user: a silently dropped write makes the user
 /// believe their work is saved when it is not (C1).
 ///
-/// Writes via [`crate::atomic_io::write_atomic`] (write-temp-then-rename,
+/// Writes via [`support::atomic_io::write_atomic`] (write-temp-then-rename,
 /// QA round-1 H4): a crash/power-loss mid-write can never leave the file
 /// half-written. The write itself runs on GLib's I/O thread pool
 /// ([`crate::docio::write_document`]) so a slow or unresponsive filesystem cannot

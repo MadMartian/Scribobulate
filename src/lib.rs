@@ -40,8 +40,6 @@ pub(crate) mod annotate;
 pub(crate) mod annotations;
 pub(crate) mod annotations_view;
 pub(crate) mod app;
-pub(crate) mod atomic_io;
-pub(crate) mod certificate;
 pub(crate) mod clipboard;
 pub(crate) mod codeview;
 // The write side of the desktop light/dark channel, shared by the two platform
@@ -60,12 +58,10 @@ pub(crate) mod docio;
 pub(crate) mod docref;
 pub(crate) mod export;
 pub(crate) mod farscroll;
-pub(crate) mod fetch;
 /// Clears a window's focus before the widget holding it is unrealized, so GTK 4.24's
 /// Win32 input method can remove its message filter (a GTK use-after-free otherwise).
 pub(crate) mod focusrelease;
 pub(crate) mod fold;
-pub(crate) mod forensics;
 pub(crate) mod format;
 /// Gives up the input grab of a popover closed while it was opening, which would otherwise
 /// swallow every click in the application.
@@ -81,6 +77,9 @@ pub(crate) mod grabrelease;
 pub(crate) mod gtk_log_harness;
 /// Drops the pointer motion GTK delivers to a popover that has already closed, which would
 /// otherwise make that popover take the next click.
+/// What the application hands the crates under it: everything of its own that they may
+/// not know.
+pub(crate) mod handin;
 pub(crate) mod hiddenmotion;
 pub(crate) mod htmlclip;
 /// Holds every icon GTK makes until the main thread can let it go, so that none is
@@ -101,11 +100,6 @@ pub(crate) mod launch;
 pub(crate) mod limits;
 pub(crate) mod lineendings;
 pub(crate) mod links;
-pub(crate) mod logging;
-/// The pure, display-free decision core behind "collapse consecutive identical
-/// log records" (POLICY § Logging, TDD 21.13/21.14) — shared by `logging::forward`
-/// and (test-only) `gtk_log_harness`. See the module's own rustdoc for the design.
-pub(crate) mod logrepeat;
 /// Test-only. Per-render memory-growth gating (TDD 6.6–6.8): the slope
 /// arithmetic, the footprint sampler, and the GTK driver under `memory-gates`.
 /// Not shipped: a production build has no reader for these numbers.
@@ -151,7 +145,6 @@ pub(crate) mod platform;
 #[cfg(any(target_os = "macos", all(test, feature = "gtk-integration-tests")))]
 pub(crate) mod popoverrelease;
 pub(crate) mod preview;
-pub(crate) mod quoted;
 /// The PRIMARY-selection policy: what a selection change owes the display-global
 /// selection. Display-free, because its decisive case — a FOREIGN owner — cannot be
 /// staged inside this process at all.
@@ -164,7 +157,6 @@ pub(crate) mod span;
 pub(crate) mod spell;
 /// Sprite decoration: a theme naming an image file.
 pub(crate) mod sprite;
-pub(crate) mod strbound;
 /// The registry `#[gtktest::test]` submits into. Gated on `test` as well as the
 /// feature so it never reaches the shipped library: a `harness = false` target is
 /// built `--cfg test`, so this one gate covers both the lib-test target and the
@@ -181,11 +173,6 @@ pub(crate) mod tasklist;
 /// Test-only. One thread at a time in cairo's fonts — see the module's doc.
 #[cfg(test)]
 pub(crate) mod testfonts;
-/// Test-only. Capture of the `log` facade, so a test can assert a refusal was
-/// *diagnosed* and not merely that the decoration is absent — the two are
-/// pixel-identical in this project's inert-by-default vocabulary (ScrAP-324).
-#[cfg(test)]
-pub(crate) mod testlog;
 /// Test-only. GTK animations off for every GTK integration test by default, and the
 /// opt-in that turns them back on (with reduced motion pinned off, GTK4Rs/AP-357) for a
 /// test whose subject is a scroll animation.
@@ -198,12 +185,6 @@ pub(crate) mod testmotion;
 /// for.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) mod testpump;
-/// Test-only. Shared symlink setup with a runtime skip, so a test whose subject is a
-/// symlink is *skipped and counted* where the platform refuses one rather than
-/// `#[cfg(unix)]`-deleted (GEP-4). Not gated on the GTK-suite feature: its
-/// consumers are ordinary unit tests.
-#[cfg(test)]
-pub(crate) mod testsymlink;
 /// Test-only wall-clock sampling shared by the two growth-ratio guards, so the noise
 /// remedy is not written into one of them and forgotten in the other — which is exactly
 /// what happened, and what both hosted CI runners then failed on. Carries the
@@ -212,7 +193,6 @@ pub(crate) mod testsymlink;
 #[cfg(test)]
 pub(crate) mod testtiming;
 pub(crate) mod theme;
-pub(crate) mod update;
 pub(crate) mod widgets;
 pub(crate) mod window;
 pub(crate) mod winstate;
@@ -267,7 +247,7 @@ pub fn run() -> glib::ExitCode {
     // The process that replaces the bundle while the application is not running: this same
     // binary, answered before it touches a setting, a log or GTK.
     #[cfg(target_os = "macos")]
-    if let Some(code) = platform::mac::update::run_if_asked(&argv) {
+    if let Some(code) = updater::platform::mac::update::run_if_asked(&argv, handin::updater()) {
         return code;
     }
     // Windows only: GLib counts what `run_with_args` is given and nothing more (below).
@@ -287,7 +267,7 @@ pub fn run() -> glib::ExitCode {
     // copy of the name rules in shell.
     let argv = match instance::instance_argv(argv) {
         Ok((name, rest)) => {
-            instance::select(name);
+            sessions::set_current(name);
             // An installer's word that an update failed (TDD 32.18), out of argv before
             // any of it can pass for a file or an unknown switch.
             let (failure, rest) = app::update_failed_argv(rest);
@@ -349,10 +329,10 @@ pub fn run() -> glib::ExitCode {
     std::env::set_var("GSK_RENDERER", "cairo");
 
     // Initialise logging next, so startup diagnostics (and any glib/GTK messages)
-    // are captured. Single `RUST_LOG`-controlled sink; see src/logging.rs. This also
+    // are captured. Single `RUST_LOG`-controlled sink; see support/src/logging.rs. This also
     // installs the crash-forensics kit (persistent log, breadcrumb ring, panic and
     // fatal-signal handlers), so everything below is covered by it.
-    logging::init();
+    support::logging::init(handin::logging());
 
     // Keep AppKit from adding its own "Enter Full Screen" to the View menu, which already
     // has the application's Full Screen (TDD 7.30). Must precede GTK init, which creates
@@ -432,12 +412,12 @@ pub fn run() -> glib::ExitCode {
     // window keeps the class it was created with. The default instance leaves GLib's.
     if let Some(program) = argv
         .first()
-        .and_then(|program| instance::program_name_for(program, instance::current()))
+        .and_then(|program| sessions::name::program_name_for(program, sessions::current()))
     {
         glib::set_prgname(Some(program.as_str()));
     }
 
-    let app_id = instance::app_id_for(APP_ID, instance::current());
+    let app_id = sessions::name::app_id_for(APP_ID, sessions::current());
     // A subclass for one vfunc, `local_command_line` (see `app/application.rs`); held as
     // a plain `Application` from here on.
     let app: Application = app::ScribobulateApplication::new(app_id.as_str(), flags).upcast();
@@ -456,7 +436,7 @@ pub fn run() -> glib::ExitCode {
     let separate_copy = force_new.then(|| {
         session::lent::borrow_unless_beside_another(|| {
             #[cfg(target_os = "macos")]
-            return platform::mac::single_instance::start_separate_copy();
+            return platform::mac::handoff::start_separate_copy();
             #[cfg(not(target_os = "macos"))]
             return app::handoff::start_separate_copy(&app_id);
         })
@@ -467,7 +447,7 @@ pub fn run() -> glib::ExitCode {
     // platform does not run, so every launch elects itself primary and TDD
     // §8.1/8.2 fail silently with two processes on one document — with no error
     // to catch, since "no peer found" and "no way to look" return the same value
-    // (GTK4Rs/AP-157). `platform/mac/single_instance.rs` substitutes an equivalent
+    // (GTK4Rs/AP-157). `sessions::platform::mac` substitutes an equivalent
     // handoff and feeds it
     // into the very same `open`/`activate` handlers, so the behaviour below this
     // line is identical on both platforms.
@@ -488,20 +468,20 @@ pub fn run() -> glib::ExitCode {
     let single_instance = if force_new || app::carries_option_argument(&args) {
         None
     } else {
-        use crate::platform::mac::single_instance::{elect, Launch};
-        match elect(&app, args.get(1..).unwrap_or_default()) {
-            Launch::Forwarded => {
-                platform::mac::update::launch_was_forwarded();
+        let args = args.get(1..).unwrap_or_default();
+        match platform::mac::handoff::elect(&app, args) {
+            None => {
+                updater::platform::mac::update::launch_was_forwarded();
                 return glib::ExitCode::SUCCESS;
             }
-            Launch::Primary(guard) => Some(guard),
+            guard => guard,
         }
     };
 
     #[cfg(target_os = "macos")]
     platform::mac::update::once_a_window_is_built(&app, || {
-        platform::mac::update::confirm_started();
-        platform::mac::update::clear_leftovers();
+        updater::platform::mac::update::confirm_started();
+        updater::platform::mac::update::clear_leftovers();
     });
     #[cfg(target_os = "macos")]
     glib::idle_add_local_once(platform::mac::bundle::load_schemas);
@@ -514,6 +494,7 @@ pub fn run() -> glib::ExitCode {
     // macOS finishes in an exit handler, and no work after it, because the installer may
     // already be replacing the files.
     drop(app);
+    sessions::lock::release();
     drop(separate_copy);
     #[cfg(target_os = "macos")]
     drop(single_instance);

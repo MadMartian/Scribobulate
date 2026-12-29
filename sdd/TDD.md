@@ -9,7 +9,7 @@
 | 5 | Reconciliation (conflict handling) | 5.1 – 5.8 |
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
-| 8 | Single-instance lifecycle | 8.1 – 8.20a |
+| 8 | Single-instance lifecycle | 8.1 – 8.23 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.50 |
 | 10 | Markdown formatting commands | 10.1 – 10.32 |
 | 11 | Find & replace | 11.1 – 11.28 |
@@ -1659,17 +1659,18 @@
 - **And** a launch with a different name, or with no name, neither reaches nor is reached by it: each starts or reuses its own process
 
 ### 8.10 Instance names are checked before anything starts
-- **Given** a launch whose instance name is empty, too long, starts with a digit, or contains anything but letters and digits
+- **Given** a launch whose instance name is not 3 to 32 of ASCII letters, digits, spaces, hyphens and underscores, does not start with a letter or digit, or ends with a space — or, on Windows, is a device's name such as `con` or `nul`
 - **When** it starts
 - **Then** it prints why the name is refused, exits with a failure status, and opens no window
-- **And** it never falls back to the default instance
+- **And** the name is never repaired into another one, and the launch never falls back to the default instance
 
-### 8.11 An instance's folder name is always lower case
-- **Given** a launch whose instance name has upper-case letters (e.g. `--instance Work`)
-- **When** it starts and saves its state
-- **Then** its folder is `instances/work`, never `instances/Work`, on every platform
-- **And** `Work`, `WORK` and `work` select the same instance: one ID, one folder, one process
-- **And** the case as typed is kept only for the window title (8.16); the ID, the folder and the program name are lower case
+### 8.11 Capitals aside, every name is its own instance
+- **Given** launches with instance names that differ in capitals only (`Work`, `WORK`, `work`)
+- **When** they start
+- **Then** they select the same instance: one application ID, one folder, one process
+- **And** names that differ in anything else are different instances, each with its own of both, including `Vet notes`, `vet_notes` and `vet-notes`
+- **And** the folder, the application ID and the program name are spelled from the name with letters lower-cased, a space as `_s`, a hyphen as `_h`, an underscore as `__`, and a `_` ahead of a leading digit, on every platform; a name of letters and digits that starts with a letter is therefore spelled lower-cased and nothing more (`--instance Work` keeps its state in `instances/work`)
+- **And** the case as typed is kept only where the name is shown (8.16)
 
 ### 8.12 Each named instance keeps its own state
 - **Given** two named instances, or a named instance and the default one, with no XDG directory redirected
@@ -1725,6 +1726,27 @@
 - **Given** the user has quit, a question about unsaved changes or its Save As chooser is still open, and another launch has opened a file in a new window
 - **When** the user quits again before answering
 - **Then** the second quit does nothing: the new window stays open, as in 8.20, and closes at a quit made after the first has finished
+
+### 8.21 Whether a session is open can be told
+- **Given** the everyday session or a named one
+- **When** any process that owns it is alive, a frozen one included, and a separate copy (8.5) that borrowed it included
+- **Then** it is found to be open, and once the last such process has ended, however it ended, it is found closed
+- **And** a launch that only hands its documents to a running copy owns nothing
+- **And** finding out creates and changes nothing, and no launch waits for or is refused by it
+
+### 8.22 A running copy can take another name
+- **Given** a running copy of one session
+- **When** it claims another session's name and then keeps it
+- **Then** launches for the new name reach it from the moment it is claimed, with their documents and the right to come to the front, and launches made for the old name after it is kept no longer do
+- **And** on Linux and Windows a launch already sent to the old name is still delivered; on macOS one not yet answered starts a copy of its own under the old name
+- **And** a name another process holds is refused with nothing changed, and a claim abandoned leaves nothing behind
+- **And** it can move again, to a third name or back to one it had
+
+### 8.23 What is taken for a stored session
+- **Given** a place where a named session would be stored
+- **When** the application asks whether that session exists, or lists the stored ones
+- **Then** a place holding nothing but the marks of who has it open is no session
+- **And** where that cannot be told, it is taken for a session, and one whose openness cannot be told is taken to be open
 
 ## 9. Menu bar, toolbar, and actions
 
@@ -4752,6 +4774,13 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **Given** something to log about a request over the network: the address asked, what the server sent, or what a library says of either
 - **When** it is logged
 - **Then** the log holds a short excerpt on the line it belongs to, with control characters, line breaks and characters that reorder text shown as codes
+
+### 21.16 The log and the crash reports follow the state folder
+- **Given** a running copy whose state folder changes
+- **When** it moves its diagnostics to the new folder
+- **Then** later records go to a log there, and a panic or a fatal fault afterwards writes its report there
+- **And** a crash during the move still writes a whole report, in one folder or the other
+- **And** when a log cannot be opened in the new folder, the old one goes on being written, the failure is logged, and reports stay where they were
 
 ---
 

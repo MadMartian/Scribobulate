@@ -6,11 +6,11 @@
 //! action. Anybody can pass it, so nothing of what it holds is ever shown: a word chooses
 //! one of four sentences.
 
-use crate::platform::update::Failure;
-use crate::update::{failure_told, Notice};
 use gtk::gio::{self, prelude::*, SimpleAction};
 use gtk::{glib, Application};
 use std::cell::Cell;
+use updater::platform::update::Failure;
+use updater::{failure_told, Notice};
 
 /// The application action a joining launch asks for, with the word as its parameter.
 const ACTION: &str = "update-failed";

@@ -176,7 +176,7 @@ mod tests {
             editor.has_focus()
         });
         if !focus.is_focus() {
-            crate::testsymlink::skipped(
+            support::testsymlink::skipped(
                 case,
                 "the window never became active, so the editor's focus never reached it \
                  as an input method's would and there is no focus-out to observe",

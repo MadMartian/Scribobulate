@@ -152,7 +152,7 @@ Two things to expect:
 **Update and Restart** starts the downloaded installer from the running copy. The
 installer waits for that copy to quit, installs with only a progress window, and
 starts Scribobulate again under the same instance name. `update.iss` holds this
-half and `src/platform/win32/update.rs` the application's; the header of each
+half and `updater/src/platform/win32/update.rs` the application's; the header of each
 says what they agree on. It is off unless `/SCRIBUPDATE` is given, so a normal
 install is unaffected, and the installer refuses the switch unless the copy named
 is really the installed one. For all users it also refuses unless an ordinary, not

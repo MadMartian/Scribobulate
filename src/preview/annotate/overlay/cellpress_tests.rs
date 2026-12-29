@@ -184,7 +184,7 @@ fn a_press_away_from_a_focused_cell_takes_its_focus() {
                  {before:?}, after the wait: {after:?} ({front}), this process: {me})"
             );
         };
-        crate::testsymlink::skipped(
+        support::testsymlink::skipped(
             "TDD 17.63",
             &format!(
                 "the test window never became the active window because {why} ({front}), \

@@ -65,6 +65,9 @@ mod corpus_register;
 // Check 25's corpus. Separate so its planted citations need no self-exclusion.
 #[cfg(test)]
 mod corpus_policystep;
+// Check 28's corpus.
+#[cfg(test)]
+mod corpus_crates;
 // Check 27's corpus.
 #[cfg(test)]
 mod corpus_barrier;
@@ -91,6 +94,12 @@ const REQUIRED: &[&str] = &[
     "src/icons.rs",
     "src/lib.rs",
     "src/gtk_suite.rs",
+    // Check 28 reads these, and the workspace's own beside them.
+    "Cargo.toml",
+    "support/Cargo.toml",
+    "fetch/Cargo.toml",
+    "updater/Cargo.toml",
+    "sessions/Cargo.toml",
     // Checks 16 and 17 compare these against each other. A missing one would make a
     // vocabulary comparison compare nothing against nothing, which is the outcome this
     // list exists to make impossible.
@@ -104,6 +113,15 @@ const REQUIRED: &[&str] = &[
     "sdd/TDD.md",
     "tests/MANUAL-TEST.md",
 ];
+
+/// The application's own sources: `src/`, and that of each crate split out of it.
+pub(crate) fn is_app_source(path: &str) -> bool {
+    path.starts_with("src/")
+        || checks::crates::MAY_USE.iter().any(|(name, _)| {
+            path.strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with("/src/"))
+        })
+}
 
 /// The one path this gate excludes from its own text checks: the corpus module quotes the
 /// very citation forms checks 1, 6a and 8 hunt for, exactly as a linter's own fixtures do.

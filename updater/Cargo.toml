@@ -1,0 +1,37 @@
+# Is there a newer version, and replacing this copy with it: checking, verifying,
+# downloading and installing. No GTK. What it may not know of the application is handed in
+# (`Host`).
+[package]
+name = "updater"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Signed update checks and installation for Scribobulate"
+
+[lib]
+path = "src/update.rs"
+
+[dependencies]
+support = { path = "../support" }
+fetch = { path = "../fetch" }
+# `glib::ExitCode`, which the macOS helper ends with. Not GTK.
+glib = { workspace = true }
+libc = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+# Checks the signature on an update manifest (`manifest.rs`). Already compiled in,
+# as the cryptography under `rustls` above, so this adds no code to the binary's licences.
+ring = { workspace = true }
+
+[features]
+# The stand-ins a test drives an update with (`testing`, `platform::update::testing`). It
+# compiles them in and chooses nothing: `cargo test` has it on for the application's binary
+# too, so only a test harness selects them (`selection.rs`). Never in a delivered build.
+test-support = []
+
+[dev-dependencies]
+support = { path = "../support", features = ["test-support"] }
+fetch = { path = "../fetch", features = ["test-support"] }
+tempfile = { workspace = true }

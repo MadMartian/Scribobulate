@@ -180,7 +180,7 @@ pub(super) fn add_about_action(app: &Application) {
             // type — there is no License button to look for (TDD 9.18).
             let dialog = AboutDialog::builder()
                 .program_name("Scribobulate")
-                .version(crate::update::VERSION_SHOWN)
+                .version(updater::VERSION_SHOWN)
                 // No platform names here, deliberately. A dialog that lists the
                 // platforms it runs on is a claim that goes stale the moment another
                 // one is supported, and it is the copy nobody remembers to revisit —

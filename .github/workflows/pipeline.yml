@@ -83,7 +83,7 @@ permissions:
 # send its reader to the release page for a newer version. Empty, so a source build, unless
 # the run packages, and always in a fork: a fork carries this project's keys and address, so
 # a copy of it that counted as published would take this project's next release for its own.
-# If the project is ever renamed, its name changes here and in src/update/mark.rs; until it
+# If the project is ever renamed, its name changes here and in updater/src/mark.rs; until it
 # does, `check-published` and `check-update-keys` refuse to run.
 # Here, once, so that the three platforms cannot disagree.
 env:
@@ -563,7 +563,7 @@ jobs:
   #
   # LONG PATHS ARE ENABLED FOR GIT ONLY, deliberately, and the system-wide
   # LongPathsEnabled registry key is left at its default, so the runner stays in the
-  # CONSTRAINED MAX_PATH regime that the Windows-only test in src/atomic_io.rs exists to
+  # CONSTRAINED MAX_PATH regime that the Windows-only test in support/src/atomic_io.rs exists to
   # exercise. Enabling it would mask that failure mode.
   #
   # WHAT THIS NOTE USED TO SAY, AND WHY IT NO LONGER DOES: it justified the choice by

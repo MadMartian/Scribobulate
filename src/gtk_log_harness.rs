@@ -11,7 +11,7 @@
 //! writer here must print the FIRST occurrence of a record exactly as GLib's own
 //! default writer would — it delegates to [`glib::log_writer_default`] rather
 //! than formatting anything itself — and collapse only the repeats. This module
-//! shares [`crate::logrepeat`]'s decision core with `logging::forward`, but is
+//! shares [`support::logrepeat`]'s decision core with `logging::forward`, but is
 //! its own, much thinner installation: no forensic ring, no persistent log, no
 //! demotion — just "print the first, collapse the rest".
 //!
@@ -52,7 +52,7 @@
 
 use glib::LogLevel::{Critical, Error, Message, Warning};
 
-use crate::logrepeat;
+use support::logrepeat;
 
 /// The process-wide collapse state for this harness writer — a fresh instance
 /// from `logging::forward`'s, since they run in different processes/binaries.

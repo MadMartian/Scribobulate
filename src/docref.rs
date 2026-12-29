@@ -161,8 +161,8 @@ impl AnchoredSpan {
     ) -> Option<Self> {
         let mut span = Self::capture_with(source, at.clone(), on_ambiguity)?;
         let from =
-            crate::strbound::floor_char_boundary(source, at.start.saturating_sub(CONTEXT_BYTES));
-        let to = crate::strbound::ceil_char_boundary(source, at.end + CONTEXT_BYTES);
+            support::strbound::floor_char_boundary(source, at.start.saturating_sub(CONTEXT_BYTES));
+        let to = support::strbound::ceil_char_boundary(source, at.end + CONTEXT_BYTES);
         span.context = Some(Context {
             before: source[from..at.start].to_string(),
             after: source[at.end..to].to_string(),

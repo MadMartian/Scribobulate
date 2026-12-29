@@ -11,7 +11,9 @@ use super::{kinds, mark, Installer, Version};
 use std::path::Path;
 
 /// The public keys' source file, as git names it.
-const KEYS_FILE: &str = "src/update/keys.rs";
+const KEYS_FILE: &str = "updater/src/keys.rs";
+/// Where an earlier release, tagged before the updater was a crate of its own, has it.
+const KEYS_FILE_BEFORE: &str = "src/update/keys.rs";
 /// The first version with an update check, and so with [`KEYS_FILE`].
 const FIRST_WITH_KEYS: &str = "1.4.0";
 /// The workflow whose release run makes the installers.
@@ -140,10 +142,18 @@ pub(super) fn previous(version: Version, run: Run) -> Result<Previous, String> {
         .ok_or_else(|| format!("GitHub has no release before {version}"))?;
     let tag = format!("v{before}");
     let fetch = |why| format!("{why} (`git fetch --tags` brings a missing tag)");
-    let listed = run("git", &["ls-tree", "--name-only", &tag, "--", KEYS_FILE]).map_err(fetch)?;
-    let keys = if !listed.trim().is_empty() {
-        let source = run("git", &["show", &format!("{tag}:{KEYS_FILE}")])?;
-        keys_in(&source).ok_or_else(|| format!("{tag}: found no list of keys in {KEYS_FILE}"))?
+    let asked = [
+        "ls-tree",
+        "--name-only",
+        &tag,
+        "--",
+        KEYS_FILE,
+        KEYS_FILE_BEFORE,
+    ];
+    let listed = run("git", &asked).map_err(fetch)?;
+    let keys = if let Some(file) = listed.lines().next() {
+        let source = run("git", &["show", &format!("{tag}:{file}")])?;
+        keys_in(&source).ok_or_else(|| format!("{tag}: found no list of keys in {file}"))?
     } else if before < FIRST_WITH_KEYS.parse()? {
         Vec::new()
     } else {
@@ -243,6 +253,26 @@ mod tests {
         let keys = vec!["aa".to_owned()];
         let tag = "v1.5.10".to_owned();
         assert_eq!(found, Ok(Previous { tag, keys }));
+        // Read from wherever the tag has the file.
+        for file in [KEYS_FILE, KEYS_FILE_BEFORE] {
+            let shown = previous(
+                version("1.6.0"),
+                &|program, args| match (program, args[0]) {
+                    ("gh", "api") => Ok("v1.5.0\n".to_owned()),
+                    // As git does: only a path it was asked about is listed.
+                    ("git", "ls-tree") => Ok(match args.contains(&file) {
+                        true => format!("{file}\n"),
+                        false => String::new(),
+                    }),
+                    ("git", "show") => {
+                        assert_eq!(args[1], format!("v1.5.0:{file}"));
+                        Ok(source.to_owned())
+                    }
+                    other => panic!("{other:?}"),
+                },
+            );
+            assert_eq!(shown.unwrap().keys, ["aa"], "{file}");
+        }
         // Releases from before there was an update check have no keys, and only those.
         assert_eq!(asked("v1.3.4\n", Ok("")).unwrap().keys, [""; 0]);
         assert!(asked("v1.4.0\n", Ok("")).unwrap_err().contains("move"));

@@ -283,7 +283,7 @@ mod gtk_integration_tests {
             tooltip_takes_the_press()
         };
         let Some(control) = control else {
-            crate::testsymlink::skipped(
+            support::testsymlink::skipped(
                 "tooltip input: press on a tooltip",
                 "only X11 can say which window the pointer is over",
             );

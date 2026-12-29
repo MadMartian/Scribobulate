@@ -216,7 +216,7 @@ pub(crate) fn is_version_request(args: &[String]) -> bool {
 /// Pure so the format is asserted without running the binary, and taken from Cargo rather
 /// than restated, so it cannot drift from the package it describes.
 pub(crate) fn version_line() -> String {
-    format!("scribobulate {}", crate::update::VERSION_SHOWN)
+    format!("scribobulate {}", updater::VERSION_SHOWN)
 }
 
 /// Is this a `--help` / `-h` / `-?` invocation? GLib's other `--help-*` switches are not:
@@ -379,20 +379,8 @@ mod option_argument_tests {
     }
 }
 
-/// The marker `--probe-startup` prints. **A CONTRACT WITH THE macOS PACKAGING GATE** —
-/// `packaging/macos/verify-selfcontained.sh` greps for exactly this text, so it is a
-/// published interface and not a log line. Change it and that gate goes red.
-///
-/// Deliberately ASCII, deliberately not routed through the logger, and deliberately not
-/// translated. It replaces a grep for GLib's `Unknown option`, which was none of those
-/// things: that string belongs to GLib's message catalogue and is translated, so the gate
-/// it backed passed in English and FAILED on a German machine against the same bundle —
-/// measured across four locales. A gate whose verdict depends on the tester's locale is
-/// not a gate.
-pub(crate) const STARTUP_PROBE_MARKER: &str = "scribobulate: startup-probe ok";
-
-/// The switch that asks for [`STARTUP_PROBE_MARKER`].
-pub(crate) const STARTUP_PROBE_SWITCH: &str = "--probe-startup";
+// Asked by the updater of a copy it is about to install, so the strings are its.
+pub(crate) use updater::{STARTUP_PROBE_MARKER, STARTUP_PROBE_SWITCH};
 
 /// Is this a `--probe-startup` invocation?
 ///
@@ -609,10 +597,10 @@ mod shape_argv_tests {
             &["-n", "file.md"][..],
             &["file.md", "-n"],
             &["file.md", "--new-instance"],
-            &["file.md", "--instance", "W"],
-            &["--instance", "W", "file.md"],
-            &["file.md", "--instance=W"],
-            &["--instance", "W", "-n", "file.md"],
+            &["file.md", "--instance", "Work"],
+            &["--instance", "Work", "file.md"],
+            &["file.md", "--instance=Work"],
+            &["--instance", "Work", "-n", "file.md"],
         ] {
             assert_eq!(shaped(rest), argv(&["scribobulate", "file.md"]), "{rest:?}");
         }
@@ -639,12 +627,12 @@ mod shape_argv_tests {
     #[test]
     fn our_switches_after_the_separator_are_files() {
         assert_eq!(
-            shaped(&["--", "-n", "--instance", "W"]),
+            shaped(&["--", "-n", "--instance", "Work"]),
             vec![
                 "scribobulate".to_owned(),
                 in_cwd("-n"),
                 in_cwd("--instance"),
-                "W".to_owned()
+                "Work".to_owned()
             ]
         );
     }
@@ -683,15 +671,15 @@ mod shape_argv_tests {
             &["file.md"],
             &["-n", "file.md"],
             &["file.md", "-n"],
-            &["file.md", "--instance", "W"],
-            &["--instance=W", "-n", "a.md", "b.md"],
+            &["file.md", "--instance", "Work"],
+            &["--instance=Work", "-n", "a.md", "b.md"],
             &["--", "-x.md"],
             &["--", "--help", "-x.md"],
             &["--", "--"],
             &["--", "--", "-n"],
             &["--", "-"],
-            &["--", "-n", "--instance", "W"],
-            &["a.md", "--", "--instance=W", "--new-instance"],
+            &["--", "-n", "--instance", "Work"],
+            &["a.md", "--", "--instance=Work", "--new-instance"],
             &["--help"],
             &["-x.md"],
             &["file.md", "--instance"],

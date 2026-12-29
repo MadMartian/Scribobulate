@@ -567,7 +567,7 @@ pub(crate) enum ImageResolution {
     /// is true and the path canonicalized successfully.
     Local(PathBuf),
     /// A remote http/https URI. Only produced when `allow_unsafe_images` is true.
-    /// Fetched by `crate::fetch` and decoded with `gdk::Texture::from_bytes`
+    /// Fetched by `fetch` and decoded with `gdk::Texture::from_bytes`
     /// — *not* through `gio::File::for_uri`, which needs a GVfs http backend that
     /// only the Linux desktop has (GTK4Rs/AP-292).
     Remote(String),
@@ -617,7 +617,7 @@ pub(crate) enum ImageResolution {
 /// When `allow_unsafe_images` is **true**, the containment gate is lifted for
 /// local paths (still canonicalized so symlinks resolve to their real target)
 /// and remote http/https URLs are returned as `Remote` for the renderer to fetch
-/// over HTTP (`crate::fetch`). All other URL schemes remain `Refused`
+/// over HTTP (`fetch`). All other URL schemes remain `Refused`
 /// regardless of the flag (no ftp://, file://, smb://, etc.).
 pub(crate) fn resolve_image(
     src: &str,
@@ -1005,8 +1005,8 @@ mod tests {
     /// saying "symlink" would misdescribe the box it ran on.
     #[test]
     fn resolve_rejects_symlink_escape() {
-        use crate::testsymlink::escaping_reference_or_skip;
         use std::fs;
+        use support::testsymlink::escaping_reference_or_skip;
         let outer = tempfile::tempdir().unwrap();
         let outside_target = outer.path().join("outside.png");
         fs::write(&outside_target, b"x").unwrap();
@@ -1511,7 +1511,7 @@ mod tests {
         ));
     }
 
-    /// The symlink setup these two tests need now lives in [`crate::testsymlink`],
+    /// The symlink setup these two tests need now lives in [`support::testsymlink`],
     /// hoisted there so the other tests over the same subject could reach it — it was
     /// applied at two sites out of five while it sat in this file.
     ///
@@ -1523,7 +1523,7 @@ mod tests {
     /// target path — so the manual check silently exercised the INVERSE of its intent,
     /// navigating where it must refuse. Neither absence announced itself, and each
     /// made the other harder to see.
-    use crate::testsymlink::escaping_reference_or_skip;
+    use support::testsymlink::escaping_reference_or_skip;
 
     #[test]
     fn doc_link_refuses_symlink_escape_when_toggle_off() {

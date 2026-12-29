@@ -13,9 +13,10 @@
 //! which is `pub(crate)`. `src/gtk_suite.rs` solves the identical problem for
 //! the whole GTK suite by being a second crate root beside `lib.rs`, but
 //! mirrors `lib.rs`'s *entire* module list because it runs bodies scattered
-//! across every module. This file needs exactly two leaf modules
-//! (`logrepeat`, `gtk_log_harness`), so it declares just those rather than
-//! paying — and risking drifting — a second copy of that full inventory.
+//! across every module. This file needs exactly one leaf module
+//! (`gtk_log_harness`; the collapse core that one shares is `support::logrepeat`),
+//! so it declares just that rather than paying — and risking drifting — a second
+//! copy of that full inventory.
 //!
 //! # Why redirect a real fd rather than a pipe
 //!
@@ -40,17 +41,13 @@
 //!
 //! # Why the crate-level `allow`
 //!
-//! Cargo builds this target with `--cfg test` but **not** `--test` (`gtk_suite.rs`
-//! measured and documents this), so `logrepeat.rs`'s own `#[cfg(test)] mod tests`
-//! is compiled here — its `--cfg test` gate is satisfied — but every `#[test]`
-//! item inside it is stripped, orphaning the small helpers only those tests call
-//! (`TestLevel`, `key`) into `never used`. Silencing that is correct in *this*
-//! file, which ships nothing; the same code is linted normally by `cargo test
-//! --lib`, where it is not orphaned.
+//! `gtk_log_harness` also serves the GTK test bodies, and this target calls only
+//! its installer, so the rest of it is `never used` here. Silencing that is correct
+//! in *this* file, which ships nothing; the same code is linted normally by the
+//! roots whose tests use it.
 #![allow(dead_code, unused_imports)]
 
 mod gtk_log_harness;
-mod logrepeat;
 
 use std::io::Write;
 

@@ -255,7 +255,7 @@ mod tests {
         if must {
             panic!("precondition: {why}");
         }
-        crate::testsymlink::skipped("9.43: a closed popover takes the next click", why);
+        support::testsymlink::skipped("9.43: a closed popover takes the next click", why);
     }
 
     /// Close `popover` and lay it out as it goes, then say whether the closed popover ends

@@ -241,8 +241,8 @@ mod gtk_integration_tests {
     use super::*;
     use crate::launch::NotOpened;
     use crate::testpump::{until, Clock};
-    use crate::update::{Notice, Origin};
-    use crate::window::testkit::{new_window_sized, test_app_suffixed, Teardown};
+    use crate::window::testkit::{new_window_sized, test_app_suffixed, Teardown, ThemeSheet};
+    use updater::{Notice, Origin};
 
     const HEIGHT: i32 = 700;
     /// The largest text, in percent, whose notices are also held to the window's height.
@@ -435,9 +435,9 @@ mod gtk_integration_tests {
     /// Every notice there is, each with whether its text is of one line, where that does not
     /// turn on the font.
     fn every_notice() -> Vec<(Put, Option<bool>)> {
-        let offer = crate::update::testing::Signer::new().offer("1.4.0", b"setup");
+        let offer = updater::testing::Signer::new().offer("1.4.0", b"setup");
         let version = offer.version;
-        let step = crate::update::Step::Downloading { received: 0 };
+        let step = updater::Step::Downloading { received: 0 };
         let update = |notice| Put::Update(notice);
         vec![
             (update(Notice::Question), LONG),
@@ -460,7 +460,7 @@ mod gtk_integration_tests {
             (
                 update(Notice::Updating {
                     offer,
-                    step: crate::update::Step::Preparing,
+                    step: updater::Step::Preparing,
                 }),
                 LONG,
             ),
@@ -468,7 +468,7 @@ mod gtk_integration_tests {
             (
                 update(Notice::NotUpdated {
                     version: Some(version),
-                    why: crate::update::failure_told(crate::platform::update::Failure::Runtime)
+                    why: updater::failure_told(updater::platform::update::Failure::Runtime)
                         .to_owned(),
                 }),
                 LONG,
@@ -518,11 +518,26 @@ mod gtk_integration_tests {
                 chrome.export_toast.widget().clone()
             }
         };
-        until(Clock::Frame, "the notice to be laid out", || {
-            shown.is_mapped() && shown.width() > 0
-        });
-        crate::testpump::drain_for(Clock::Frame, std::time::Duration::from_millis(30));
+        until_laid_out(&shown);
         shown
+    }
+
+    /// Wait until `notice` is up and what changed before this call is laid out and drawn: two
+    /// whole frames, as a change made while one is under way is only in the next. Never a
+    /// span of time, which a slow screen outlasts.
+    fn until_laid_out(notice: &gtk::Box) {
+        until(Clock::Frame, "the notice to be up", || {
+            notice.is_mapped() && notice.width() > 0
+        });
+        let clock = notice.frame_clock().expect("a mapped notice has a clock");
+        for _ in 0..2 {
+            let drawn = Rc::new(std::cell::Cell::new(false));
+            let seen = Rc::clone(&drawn);
+            let hook = clock.connect_after_paint(move |_| seen.set(true));
+            notice.queue_draw();
+            until(Clock::Frame, "the notice to be drawn", || drawn.get());
+            clock.disconnect(hook);
+        }
     }
 
     fn resize(window: &ApplicationWindow, width: i32) {
@@ -530,43 +545,62 @@ mod gtk_integration_tests {
     }
 
     /// TDD 9.38: a notice's buttons are to the right of its text where the text is of one
-    /// line and all of it fits, and under it in every other case, at every width, in normal
-    /// and larger text.
-    #[gtktest::test]
-    fn a_notices_buttons_are_beside_its_text_only_on_one_line() {
+    /// line and all of it fits, and under it in every other case, at every width. One case
+    /// per text size and sidebar: all in one outlast the runner's time for a case on a Mac.
+    fn beside_only_on_one_line(percent: u32, sidebar: bool) {
         let _teardown = Teardown::new();
-        let app = test_app_suffixed("cornerbeside");
+        let _sheet = ThemeSheet::of_the_app();
+        let app = test_app_suffixed(&format!("cornerbeside{percent}{sidebar}"));
         let window = new_window_sized(&app, "IT", "text\n", WIDE, HEIGHT);
         window.present();
-        let notices = every_notice();
-        let mut was_beside = vec![false; notices.len()];
-        for (percent, sidebar) in [(100, false), (125, false), (100, true), (125, true)] {
-            let _size = TextSize::new(percent);
-            change_action_state(&window, "outline", &false.to_variant());
-            let one_line: Vec<bool> = notices
-                .iter()
-                .map(|(put, known)| {
-                    let found = on_one_line(&window, &app, put);
-                    assert_eq!(known.unwrap_or(found), found, "{percent}%: {put:?}");
-                    found
-                })
-                .collect();
-            change_action_state(&window, "outline", &sidebar.to_variant());
-            for width in (MIN_WINDOW_WIDTH..WIDE).step_by(STEP).chain([WIDE]) {
-                resize(&window, width);
-                for (at, (put, _)) in notices.iter().enumerate() {
-                    let shown = put_up(&app, &window, put);
-                    let what = format!("{percent}%, sidebar {sidebar}, {width} px: {put:?}");
-                    was_beside[at] |= is_beside(&what, &shown, one_line[at]);
-                }
+        let _size = TextSize::new(percent);
+        change_action_state(&window, "outline", &false.to_variant());
+        let mut notices: Vec<(Put, bool, bool)> = every_notice()
+            .into_iter()
+            .map(|(put, known)| {
+                let found = on_one_line(&window, &app, &put);
+                assert_eq!(known.unwrap_or(found), found, "{percent}%: {put:?}");
+                (put, found, false)
+            })
+            .collect();
+        change_action_state(&window, "outline", &sidebar.to_variant());
+        for width in (MIN_WINDOW_WIDTH..WIDE).step_by(STEP).chain([WIDE]) {
+            resize(&window, width);
+            for (put, one_line, was_beside) in &mut notices {
+                let shown = put_up(&app, &window, put);
+                let what = format!("{percent}%, sidebar {sidebar}, {width} px: {put:?}");
+                *was_beside |= is_beside(&what, &shown, *one_line);
             }
         }
-        for ((put, known), was) in notices.iter().zip(was_beside) {
-            assert!(
-                known.is_none_or(|one_line| was == one_line),
-                "{put:?}: beside at some width is {was}"
-            );
+        // Where there is most room for it, every line known to be short has been beside.
+        if (percent, sidebar) == (100, false) {
+            for ((put, known), (_, _, was)) in every_notice().iter().zip(&notices) {
+                assert!(
+                    known.is_none_or(|one_line| *was == one_line),
+                    "{put:?}: beside at some width is {was}"
+                );
+            }
         }
+    }
+
+    #[gtktest::test]
+    fn a_notices_buttons_are_beside_its_text_only_on_one_line() {
+        beside_only_on_one_line(100, false);
+    }
+
+    #[gtktest::test]
+    fn a_notices_buttons_are_beside_its_text_only_on_one_line_in_larger_text() {
+        beside_only_on_one_line(125, false);
+    }
+
+    #[gtktest::test]
+    fn a_notices_buttons_are_beside_its_text_only_on_one_line_next_to_the_sidebar() {
+        beside_only_on_one_line(100, true);
+    }
+
+    #[gtktest::test]
+    fn a_notices_buttons_are_beside_its_text_only_on_one_line_in_larger_text_next_to_the_sidebar() {
+        beside_only_on_one_line(125, true);
     }
 
     /// TDD 9.38: the change is at the very width where the one line fits, one pixel apart.
@@ -574,10 +608,12 @@ mod gtk_integration_tests {
     fn a_notices_buttons_move_at_the_width_where_they_fit() {
         let _teardown = Teardown::new();
         let app = test_app_suffixed("cornerboundary");
+        let _sheet = ThemeSheet::of_the_app();
         let window = new_window_sized(&app, "IT", "text\n", WIDE, HEIGHT);
         window.present();
         for percent in [100, 125] {
             let _size = TextSize::new(percent);
+            let mut looked_at = 0;
             for (put, _) in every_notice().iter().filter(|(_, known)| *known == SHORT) {
                 // With the sidebar open where the line fits a narrower window than there is.
                 let fits_at = [false, true].into_iter().find_map(|sidebar| {
@@ -586,14 +622,16 @@ mod gtk_integration_tests {
                     let shown = put_up(&app, &window, put);
                     let (flow, message, answers) = parts_of(&shown);
                     let room = shown.parent().expect("in the overlay").width();
-                    let around = window.width() - room
-                        + (shown.width() - flow.width())
-                        + shown.margin_start()
-                        + shown.margin_end();
+                    // A measure takes in the card's margins, border and padding; `width`
+                    // leaves out the last two.
+                    let around =
+                        window.width() - room + natural(shown.upcast_ref()) - natural(&flow);
                     let fits_at = natural(&message) + SPACING + natural(&answers) + around;
                     (fits_at > MIN_WINDOW_WIDTH && fits_at <= WIDE).then_some(fits_at)
                 });
-                let fits_at = fits_at.unwrap_or_else(|| panic!("{percent}%: no boundary {put:?}"));
+                // In a wide font the longer line may fit no window of [`WIDE`] or less.
+                let Some(fits_at) = fits_at else { continue };
+                looked_at += 1;
                 for (width, beside) in [(fits_at, true), (fits_at - 1, false), (fits_at, true)] {
                     resize(&window, width);
                     let shown = put_up(&app, &window, put);
@@ -601,6 +639,7 @@ mod gtk_integration_tests {
                     assert_eq!(is_beside(&what, &shown, true), beside, "{what}");
                 }
             }
+            assert!(looked_at > 0, "{percent}%: no notice has a boundary");
         }
     }
 
@@ -609,22 +648,23 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn a_notices_new_text_is_judged_again() {
         let _teardown = Teardown::new();
+        let _sheet = ThemeSheet::of_the_app();
         let app = test_app_suffixed("cornertext");
         let window = new_window_sized(&app, "IT", "text\n", WIDE, HEIGHT);
         window.present();
         change_action_state(&window, "outline", &false.to_variant());
-        let offer = crate::update::testing::Signer::new().offer("1.4.0", b"setup");
+        let offer = updater::testing::Signer::new().offer("1.4.0", b"setup");
         let updating = |step| Notice::Updating { offer, step };
-        let downloading = updating(crate::update::Step::Downloading { received: 0 });
+        let downloading = updating(updater::Step::Downloading { received: 0 });
         let shown = put_up(&app, &window, &Put::Update(downloading.clone()));
         let button = parts_of(&shown).2.first_child().expect("Cancel");
         assert!(is_beside("downloading", &shown, true));
         for (notice, one_line) in [
-            (updating(crate::update::Step::Preparing), false),
+            (updating(updater::Step::Preparing), false),
             (downloading, true),
         ] {
             assert!(super::super::refresh_update_notice(&app, &notice));
-            crate::testpump::drain_for(Clock::Frame, std::time::Duration::from_millis(100));
+            until_laid_out(&shown);
             assert_eq!(is_beside(&notice.text(), &shown, one_line), one_line);
             assert_eq!(parts_of(&shown).2.first_child(), Some(button.clone()));
         }
@@ -636,6 +676,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn every_notice_is_whole_in_the_narrowest_window() {
         let _teardown = Teardown::new();
+        let _sheet = ThemeSheet::of_the_app();
         let app = test_app_suffixed("cornernarrow");
         let window = new_window_sized(&app, "IT", "text\n", MIN_WINDOW_WIDTH, HEIGHT);
         window.present();
@@ -643,7 +684,7 @@ mod gtk_integration_tests {
             window.width() == MIN_WINDOW_WIDTH
         });
         let chrome = winstate::chrome(&window).expect("chrome");
-        let offer = crate::update::testing::Signer::new().offer("10.20.30", b"setup");
+        let offer = updater::testing::Signer::new().offer("10.20.30", b"setup");
         let version = offer.version;
         let updates = [
             Notice::Question,
@@ -661,13 +702,12 @@ mod gtk_integration_tests {
             Notice::Updatable { offer },
             Notice::Updating {
                 offer,
-                step: crate::update::Step::Preparing,
+                step: updater::Step::Preparing,
             },
             Notice::AlreadyInstalled { version },
             Notice::NotUpdated {
                 version: Some(version),
-                why: crate::update::failure_told(crate::platform::update::Failure::Runtime)
-                    .to_owned(),
+                why: updater::failure_told(updater::platform::update::Failure::Runtime).to_owned(),
             },
         ];
         let file = std::path::PathBuf::from(format!("{}.html", "long".repeat(20)));
@@ -676,10 +716,7 @@ mod gtk_integration_tests {
             change_action_state(&window, "outline", &sidebar.to_variant());
             let _size = TextSize::new(percent);
             let settle = |notice: &gtk::Box| {
-                until(Clock::Frame, "the notice to be laid out", || {
-                    notice.is_mapped() && notice.width() > 0
-                });
-                crate::testpump::drain_for(Clock::Frame, std::time::Duration::from_millis(50));
+                until_laid_out(notice);
                 assert_eq!(
                     window.measure(gtk::Orientation::Horizontal, -1).0,
                     MIN_WINDOW_WIDTH,

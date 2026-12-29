@@ -7,7 +7,7 @@
 use super::loader::LoadedImage;
 use super::queue::{FetchQueue, Server};
 use crate::docio::budget;
-use crate::fetch::FetchError;
+use fetch::FetchError;
 use std::cell::RefCell;
 
 /// How many images are fetched at once, over all windows. A slow server holds a thread of
@@ -83,7 +83,7 @@ async fn on_pool(uri: String) -> Result<Vec<u8>, FetchError> {
         clippy::disallowed_methods,
         reason = "sanctioned dispatcher for docio::budget::Consumer::ImageFetch; the admission gate is the queue above"
     )]
-    let fetched = gtk::gio::spawn_blocking(move || crate::fetch::fetch_image_bytes(&uri)).await;
+    let fetched = gtk::gio::spawn_blocking(move || fetch::fetch_image_bytes(&uri)).await;
     match fetched {
         Ok(fetched) => fetched,
         // Raised again here, so that the crash report is written.

@@ -1,24 +1,21 @@
 //! Updates at the GTK edge: the two Help commands, the first-time question, the checks and
-//! what is said about them (TDD §32). Every decision is `crate::update`'s.
+//! what is said about them (TDD §32). Every decision is `updater`'s.
 //!
 //! **A check runs on GLib's pool, one at a time** ([`UNDERWAY`]), in one of `docio`'s
 //! slots: owned text goes in and owned bytes come out, and the verdict is taken back here. A check asked for while one
 //! is underway joins it rather than starting a second, and is answered by it.
 //!
 //! **Nothing is sent without consent.** An automatic check starts only in
-//! [`check_if_due`], whose rule is `update::check_is_due`; the other route is the reader's
+//! [`check_if_due`], whose rule is `updater::check_is_due`; the other route is the reader's
 //! own Check for Updates.
 
-use crate::platform::update::Platform;
-use crate::update::{
-    self, Answer, Failure, Finding, Notice, Offer, Opening, Origin, Source, Version,
-};
 use crate::winstate::BusyNotice;
 use gtk::gio::SimpleAction;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::Application;
 use std::cell::{Cell, RefCell};
+use updater::{Answer, Failure, Finding, Notice, Offer, Opening, Origin, Source, Version};
 
 /// Help ▸ Check for Updates.
 pub(super) const CHECK: &str = "check-for-updates";
@@ -112,7 +109,7 @@ pub(super) fn begin(app: &Application) {
     if Source::current().is_none() || crate::session::is_held_elsewhere() {
         return;
     }
-    match update::opening(&crate::session::load().updates) {
+    match updater::opening(&crate::session::load().updates) {
         Opening::Remember => crate::session::amend(|s| s.updates.launched = true),
         Opening::Ask if !has_told => ask(app),
         Opening::Ask | Opening::Nothing => {}
@@ -121,7 +118,7 @@ pub(super) fn begin(app: &Application) {
         check_if_due(app);
     }
     glib::timeout_add_local(
-        update::RECHECK_INTERVAL,
+        updater::RECHECK_INTERVAL,
         glib::clone!(
             #[weak]
             app,
@@ -183,7 +180,7 @@ fn is_automatic(app: &Application) -> bool {
 /// Check now if the schedule says so.
 fn check_if_due(app: &Application) {
     let saved = crate::session::load().updates;
-    if is_automatic(app) && update::check_is_due(&saved, now()) {
+    if is_automatic(app) && updater::check_is_due(&saved, now()) {
         start_check(app, For::Schedule);
     }
 }
@@ -225,15 +222,16 @@ fn start_check(app: &Application, whom: For) {
     glib::MainContext::default().spawn_local(async move {
         let fetched = crate::docio::fetch_update(source.clone()).await;
         let newest = crate::session::load().updates.newest;
-        let finding = update::conclude(
+        let finding = updater::conclude(
             fetched,
-            update::running_version(),
+            updater::running_version(),
             newest.as_deref(),
             Origin::current(),
             source.keys(),
+            crate::limits::MAX_INSTALLER_BYTES,
         );
         if let Some(version) = finding.announced() {
-            keep(|updates| update::remember(updates, version));
+            keep(|updates| updater::remember(updates, version));
         }
         let finding = for_this_copy(finding).await;
         let whom = check.answered();
@@ -253,9 +251,9 @@ async fn for_this_copy(finding: Finding) -> Finding {
     if offer.download.is_none() {
         return finding;
     }
-    let platform = Platform::current();
+    let platform = crate::handin::platform();
     crate::docio::work_on_update(move || {
-        if let Some(version) = update::installed_at_least(&platform, offer.version) {
+        if let Some(version) = updater::installed_at_least(&platform, offer.version) {
             return Finding::Installed(version);
         }
         Finding::Newer(Offer {
@@ -284,7 +282,7 @@ fn answer(app: &Application, whom: For, finding: Finding) {
             keep(|updates| updates.last_check = Some(now()));
         }
     }
-    let running = update::running_version();
+    let running = updater::running_version();
     if super::updating::is_underway() {
         return; // Begun while the check was out, from an earlier notice.
     }
@@ -323,11 +321,11 @@ fn answer(app: &Application, whom: For, finding: Finding) {
 }
 
 /// Whether a check nobody asked for should speak of `version`.
-fn is_news(app: &Application, version: update::Version) -> bool {
+fn is_news(app: &Application, version: updater::Version) -> bool {
     // Turned off while the check was out: the reader wants to hear nothing.
     is_automatic(app)
         && ANNOUNCED.get() != Some(version)
-        && update::is_worth_announcing(version, &crate::session::load().updates)
+        && updater::is_worth_announcing(version, &crate::session::load().updates)
 }
 
 fn up_to_date(app: &Application, text: &str) {
@@ -367,9 +365,9 @@ fn heed(app: &Application, answer: Answer) {
     match answer {
         Answer::CheckAutomatically => choose(app, true),
         Answer::NoAutomaticChecks => choose(app, false),
-        Answer::ReadNotes(version) => crate::links::open_url(&update::release_page(version)),
+        Answer::ReadNotes(version) => crate::links::open_url(&updater::release_page(version)),
         Answer::OpenReleasePage(version) => {
-            let page = version.map_or_else(update::latest_release_page, update::release_page);
+            let page = version.map_or_else(updater::latest_release_page, updater::release_page);
             crate::links::open_url(&page);
         }
         Answer::UpdateAndRestart(offer) => super::updating::start(app, offer),
@@ -397,10 +395,10 @@ pub(super) mod gtk_integration_tests {
     use super::*;
     use crate::session::UpdateSession;
     use crate::testpump::{until, Clock};
-    use crate::update::testing::{InForce, Signer};
     use crate::window::testkit::{test_app_suffixed, Teardown};
     use std::io::{Read, Write};
     use std::sync::{Arc, Mutex};
+    use updater::testing::{InForce, Signer};
 
     /// A loopback server that gives every request the answer last set, and counts them.
     pub(in crate::app) struct Server {
@@ -714,7 +712,7 @@ pub(super) mod gtk_integration_tests {
     fn a_check_the_reader_asks_for_always_answers() {
         rig("update.reader", UpdateSession::default(), |rig| {
             let ask = || rig.checked(|| rig.app.activate_action(CHECK, None));
-            let running = update::running_version();
+            let running = updater::running_version();
             ask();
             assert!(rig.status().contains(running), "404: {}", rig.status());
             assert_eq!(rig.notice(), None, "404 is no failure");
@@ -754,7 +752,7 @@ pub(super) mod gtk_integration_tests {
             rig.server.answers(200, rig.signer.manifest("98.0.0"));
             ask();
             assert_eq!(saved().newest.as_deref(), Some("98.0.0"));
-            for older in ["97.0.0", update::running_version()] {
+            for older in ["97.0.0", updater::running_version()] {
                 rig.due_again();
                 rig.server.answers(200, rig.signer.manifest(older));
                 ask();
@@ -958,7 +956,7 @@ pub(super) mod gtk_integration_tests {
                     ..agreed()
                 };
             });
-            assert_eq!(update::opening(&saved()), Opening::Ask, "the control");
+            assert_eq!(updater::opening(&saved()), Opening::Ask, "the control");
             let app = test_app_suffixed("update.keyless");
             add_actions(&app);
             let window = crate::window::new_window(&app, "updates", "body\n", None);

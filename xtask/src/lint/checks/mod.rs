@@ -6,6 +6,7 @@
 //! addition and no reader can tell a stale one from a current one.
 
 pub mod architecture;
+pub mod crates;
 pub mod manpage;
 pub mod packaging;
 pub mod references;
@@ -46,6 +47,7 @@ pub fn run_all(tree: &Tree) -> bool {
         references::policy_step_cited(tree),
         references::scrsec_citations_resolve(tree),
         architecture::window_test_destroy_outside_barrier(tree),
+        crates::dependency_directions(tree),
     ];
     verdicts.into_iter().all(|ok| ok)
 }

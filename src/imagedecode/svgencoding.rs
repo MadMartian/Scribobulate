@@ -107,7 +107,7 @@ pub(super) fn loader_input<'a>(
             match origin {
                 Some(origin) => log::warn!(
                     "image {origin} not loaded: its gzip layer {why}",
-                    origin = crate::quoted::logged(origin)
+                    origin = support::quoted::logged(origin)
                 ),
                 None => log::debug!("image header probe refused: its gzip layer {why}"),
             }
@@ -386,7 +386,7 @@ mod tests {
         );
         for (name, bytes) in [("utf16", utf16le(&huge)), ("svgz", gzip(huge.as_bytes()))] {
             assert_eq!(probe_dimensions(&bytes), Some((100_000, 100_000)), "{name}");
-            let cap = crate::testlog::capture();
+            let cap = support::testlog::capture();
             assert!(decode(&bytes, &format!("test:svgenc:huge:{name}")).is_none());
             assert!(
                 cap.logged(log::Level::Warn, "100000×100000 pixels"),

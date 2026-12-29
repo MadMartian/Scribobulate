@@ -193,7 +193,7 @@ fn write_list(scope: Scope, path: &Path, list: &List) -> Result<(), String> {
         }
         .map_err(|e| e.to_string())?;
     }
-    crate::atomic_io::write_atomic(path, &text).map_err(|e| e.to_string())
+    support::atomic_io::write_atomic(path, &text).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

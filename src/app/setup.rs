@@ -102,6 +102,9 @@ pub(crate) fn re_render_all_windows(app: &Application) {
 
 pub(crate) fn setup_app(app: &Application) {
     app.connect_startup(on_startup);
+    // Only the process that keeps the files starts up, and by then it knows whether the
+    // session is its own (TDD 8.21).
+    app.connect_startup(|_| crate::session::hold_open_lock());
     app.connect_activate(on_activate);
     app.connect_open(super::openbatch::on_open);
     crate::window::wire_system_close(app);
@@ -129,7 +132,7 @@ fn on_startup(app: &Application) {
     #[cfg(windows)]
     if !app.flags().contains(gtk::gio::ApplicationFlags::NON_UNIQUE) {
         if let Some(id) = app.application_id() {
-            crate::platform::win32::foreground::publish_primary(&id);
+            sessions::platform::win32::publish_primary(&id);
         }
     }
 
@@ -546,6 +549,25 @@ mod gtk_integration_tests {
     /// render, so whatever it is later shown with was rendered under the new theme
     /// by construction. That is checkable headlessly and is exactly what the
     /// pre-fix code did not do.
+    /// TDD 8.21: a process that starts up shows its session as open.
+    #[gtktest::test]
+    fn starting_up_marks_the_session_open() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let home = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(home.path(), || {
+            let app = gtk::Application::new(
+                Some("com.extollit.scribobulate.integrationtest.openlock"),
+                gtk::gio::ApplicationFlags::NON_UNIQUE,
+            );
+            crate::app::setup_app(&app);
+            app.register(gtk::gio::Cancellable::NONE).expect("register");
+            let folder = crate::session::state_directory().expect("a state folder");
+            let is_open = sessions::lock::is_open(&folder).unwrap();
+            sessions::lock::release();
+            assert!(is_open);
+        });
+    }
+
     #[gtktest::test]
     fn a_theme_change_re_arms_every_background_tab_rather_than_re_rendering_it() {
         let app = gtk::Application::new(

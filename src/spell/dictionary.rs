@@ -9,13 +9,13 @@
 //! [`SLOT`] is therefore a slot that empties, never a `OnceCell`.
 
 use crate::datapaths::SearchBases;
-use crate::forensics::contain::contained;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use support::forensics::contain::contained;
 
 /// The folder dictionaries sit in, under each [`SearchBases`] candidate.
 const FOLDER: &str = "dictionaries";

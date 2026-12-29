@@ -9,7 +9,7 @@
 //! PDF — it extracts cleanly, so nothing looks broken and the reader simply gets a
 //! plausible shorter document where the old one was. And it is reached by pressing
 //! **Cancel**, which is ordinary use, not a failure. So the operation writes to a temp
-//! staged by [`crate::atomic_io::stage_publish`] and promotes it only on success
+//! staged by [`support::atomic_io::stage_publish`] and promotes it only on success
 //! (TDD 25.21).
 //!
 //! # The promote gate
@@ -73,7 +73,7 @@ pub(super) fn export_pdf(
     // the reader's destination. The temp is created private (0600) first and cairo's
     // truncating open preserves that mode, keeping the write private from its first
     // byte (see `atomic_io::AtomicPublish`).
-    let publish = match crate::atomic_io::stage_publish(&path) {
+    let publish = match support::atomic_io::stage_publish(&path) {
         Ok(p) => p,
         Err(e) => {
             log::error!(
@@ -227,7 +227,7 @@ mod export_destination_tests {
         assert!(original.len() > 1000, "the seed must be a real PDF");
 
         // The export: staged beside the destination, cancelled at page 3 of 8.
-        let publish = crate::atomic_io::stage_publish(&dest).expect("stage");
+        let publish = support::atomic_io::stage_publish(&dest).expect("stage");
         let temp = publish.temp_path().to_path_buf();
         let drawn = write_pdf(&temp, 8, Some(3));
         publish.abandon();

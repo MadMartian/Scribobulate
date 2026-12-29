@@ -363,7 +363,7 @@ mod tests {
         assert!(libc::WIFEXITED(status), "child died: {status}");
         match libc::WEXITSTATUS(status) {
             0 => {}
-            NAMESPACE_REFUSED => crate::testsymlink::skipped(
+            NAMESPACE_REFUSED => support::testsymlink::skipped(
                 "TDD 2.7 mount-table change detection",
                 "this host refuses an unprivileged user namespace, or a mount in one",
             ),

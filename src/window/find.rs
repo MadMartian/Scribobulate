@@ -3450,7 +3450,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn a_disclosure_still_expands_after_reload_theme_switch_and_find_step() {
         let _teardown = crate::window::testkit::Teardown::new();
-        let logs = crate::testlog::capture();
+        let logs = support::testlog::capture();
         let app = crate::window::testkit::test_app(
             "com.extollit.scribobulate.integrationtest.reloadthemefind",
         );
@@ -3531,7 +3531,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn the_find_revealed_block_can_be_collapsed_and_expanded_again() {
         let _teardown = crate::window::testkit::Teardown::new();
-        let logs = crate::testlog::capture();
+        let logs = support::testlog::capture();
         let app = crate::window::testkit::test_app(
             "com.extollit.scribobulate.integrationtest.reloadthemefind2",
         );
@@ -3663,7 +3663,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn a_disclosure_still_expands_in_split_mode_after_reload_theme_and_find() {
         let _teardown = crate::window::testkit::Teardown::new();
-        let logs = crate::testlog::capture();
+        let logs = support::testlog::capture();
         let app = crate::window::testkit::test_app(
             "com.extollit.scribobulate.integrationtest.reloadthemefind4",
         );

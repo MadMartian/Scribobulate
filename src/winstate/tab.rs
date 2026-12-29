@@ -254,7 +254,7 @@ pub(crate) struct TabState {
     /// `on_active_tab_changed`), at which point it IS the active tab and the
     /// existing, well-tested active-tab path applies normally.
     pub(crate) pending_external: Cell<bool>,
-    /// Set immediately before this tab's own [`crate::atomic_io::write_atomic`]
+    /// Set immediately before this tab's own [`support::atomic_io::write_atomic`]
     /// call (write-temp-then-rename) and cleared by the very next
     /// `FileMonitorEvent::Deleted` the file monitor delivers (GTK4Rs/AP-62).
     /// `write_atomic`'s `rename()` replaces the target's inode; with

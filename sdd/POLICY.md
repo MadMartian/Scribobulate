@@ -235,6 +235,8 @@ project's reason to exist.
 - Code that exists only because one platform lacks something lives in that platform's
   module under the platform directory, `#[cfg]`-gated at the module declaration and
   never inside shared code. Nothing else calls an OS API directly.
+  A file may be an exception where its platform-specific lines are steps of one protocol
+  that is harder to check when split; its header says so and gives the reason.
 - A seam supplies plumbing — a source or a transport — feeding machinery all platforms
   share. It never owns application behaviour.
 - Group a platform's code by the cause it answers, not by the API it happens to call.
@@ -339,17 +341,17 @@ confident falsehood. MANUAL-TEST §A.2 and §A.3 each state their own rule.
   is justified, say why in the code.
 - **All document I/O goes through the async document-I/O module**, never on the main
   thread. Only the app's own small state files may be read synchronously.
-- **All network access goes through the one fetch module** (`fetch`). Never hand a
+- **All network access goes through the one fetch module** (the `fetch` crate). Never hand a
   URL to GIO.
 - **The application contacts nobody without the user's say-so**: a command they chose, or
   a setting they turned on. A setting that sends anything starts off.
 - **Update information is believed only once its signature is checked**, over its raw bytes
-  and before they are parsed, against the keys in `src/update/keys.rs`. Never commit a
+  and before they are parsed, against the keys in `updater/src/keys.rs`. Never commit a
   private key; a test makes a throwaway one as it runs.
 - **A change to how an update is checked, downloaded, kept or installed gets a security
   review of its own** before it is released, apart from the ordinary review, and its findings
   are fixed first.
-- **A downloaded program is started only as a `platform::update::Verified`**, which only the
+- **A downloaded program is started only as an `updater::platform::update::Verified`**, which only the
   check of the locked file gives. Nothing fetched ever becomes part of a path, an address or
   a command.
 - **All GTK access happens on the main thread.** The app starts no threads of its own;

@@ -137,7 +137,7 @@ pub(crate) fn window_title_for_tabs(tab_count: usize, active_tab_name: Option<&s
         1 => " (+1 document)".to_string(),
         n => format!(" (+{n} documents)"),
     };
-    window_title_in(extra, active_tab_name, crate::instance::current())
+    window_title_in(extra, active_tab_name, sessions::current())
 }
 
 /// [`window_title_for_tabs`] with the instance made explicit, so the named-instance
@@ -147,9 +147,9 @@ pub(crate) fn window_title_for_tabs(tab_count: usize, active_tab_name: Option<&s
 fn window_title_in(
     extra: String,
     active_tab_name: Option<&str>,
-    instance: Option<&crate::instance::InstanceName>,
+    instance: Option<&sessions::SessionName>,
 ) -> String {
-    let suffix = crate::instance::title_suffix(instance);
+    let suffix = sessions::name::title_suffix(instance);
     match active_tab_name {
         Some(name) => format!("{name}{extra} — {APP_NAME}{suffix}"),
         None => format!("{APP_NAME}{extra}{suffix}"),
@@ -828,7 +828,7 @@ mod tests {
     /// instance's (every assertion above, where no instance is selected) carry none.
     #[test]
     fn a_named_instance_ends_every_title_with_its_name() {
-        let work = crate::instance::InstanceName::parse("Work").unwrap();
+        let work = sessions::SessionName::parse("Work").unwrap();
         assert_eq!(
             super::window_title_in(" (+2 documents)".into(), Some("notes.md"), Some(&work)),
             "notes.md (+2 documents) — Scribobulate | Work"

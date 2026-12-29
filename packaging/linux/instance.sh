@@ -15,10 +15,20 @@
 # THE NAME RULES ARE NOT WRITTEN HERE. The installer asks the installed binary
 # (`--instance NAME --version`), so the shell cannot accept a name the app refuses.
 
-# The lower-cased name: the ID element and the launcher's file name. Called only on a
-# name the binary has accepted, which is ASCII letters and digits.
+# The name's key, as the application derives it (sessions/src/name.rs): the ID element,
+# the launcher's file name and the window class. Letters lower-cased, a space `_s`, a
+# hyphen `_h`, an underscore `__`, and a `_` ahead of a leading digit. A test of the
+# application holds the two to the same spelling.
 instance_key() {
-    printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+    local key
+    key="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    key="${key//_/__}"
+    key="${key// /_s}"
+    key="${key//-/_h}"
+    case "$key" in
+        [0-9]*) key="_$key" ;;
+    esac
+    printf '%s' "$key"
 }
 
 instance_desktop_path() {
@@ -52,7 +62,8 @@ write_instance_launcher() {
     local key path exec_line
     key="$(instance_key "$name")"
     path="$(instance_desktop_path "$name")"
-    exec_line="\"$bin\" --instance $name %U"
+    # Quoted: a name may hold spaces. It holds nothing that Exec needs escaped.
+    exec_line="\"$bin\" --instance \"$name\" %U"
     if [ -n "$state_home" ] || [ -n "$config_home" ]; then
         local env_args="env"
         [ -n "$state_home" ] && env_args="$env_args \"XDG_STATE_HOME=$state_home\""

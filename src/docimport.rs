@@ -1,19 +1,19 @@
 //! File ▸ Import, as far as it can be decided without a display: the bytes of an HTML
 //! file, or of whatever a web address answered with, in; Markdown out. `window::import`
 //! does the asking and shows the result, [`crate::docio`] the reading, and
-//! [`crate::fetch`] the downloading; the conversion itself is `htmlmark`'s.
+//! [`fetch`] the downloading; the conversion itself is `htmlmark`'s.
 //!
 //! **What is imported is untrusted.** Nothing it names is fetched and none of it is
 //! logged, nor the address it came from, which may hold a secret: its host is.
 
 mod whole;
 
-use crate::fetch::{FetchError, FetchedDocument};
 use crate::limits::{
     IMPORT_STACK_BYTES, MAX_CLIPBOARD_LINK_BYTES, MAX_DOCUMENT_BYTES, MAX_IMPORT_HTML_DEPTH,
     MAX_IMPORT_HTML_NODES,
 };
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1252};
+use fetch::{FetchError, FetchedDocument};
 use htmlmark::read::{self, Limits, Options, Stopped};
 use htmlmark::write;
 use std::path::Path;

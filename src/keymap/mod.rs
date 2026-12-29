@@ -227,10 +227,10 @@ impl Problem {
 }
 
 /// At most [`MAX_ECHO_CHARS`] characters of `text`, safe to quote in a notice or a log line
-/// ([`crate::quoted`]), so a crafted entry can neither forge a log line nor reorder a
+/// ([`support::quoted`]), so a crafted entry can neither forge a log line nor reorder a
 /// notice's text.
 pub(crate) fn echo(text: &str) -> String {
-    crate::quoted::within(text, MAX_ECHO_CHARS)
+    support::quoted::within(text, MAX_ECHO_CHARS)
 }
 
 /// Commands with their keystrokes, as a file names them.

@@ -338,7 +338,7 @@ mod tests {
         // A loaded host can let it fire inside the reopen's pump (finding the popover
         // visible, it does nothing); that run is announced, not failed.
         if !(source_is_attached(first_release) && pending_for(&popover) == [first_release]) {
-            crate::testsymlink::skipped(
+            support::testsymlink::skipped(
                 "popover release: supersession",
                 &format!(
                     "the first close's release ran before the second close ({:?} since \
@@ -380,7 +380,7 @@ mod tests {
                  release was not superseded"
             );
         } else {
-            crate::testsymlink::skipped(
+            support::testsymlink::skipped(
                 "popover release: supersession effect half",
                 &format!(
                     "the drain overshot the second close's own deadline ({:?} since it, \

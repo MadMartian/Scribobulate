@@ -339,7 +339,7 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 ## 228. A property implemented on one branch, documented as a property of the whole function
 **Symptom**: fixing an unrelated format ambiguity made `the_marker_forgets_reports_that_no_longer_exist` fail — a test that had passed since it was written, over code the fix did not touch.
 **Root cause**: `announce_unread_report`'s comment claimed the seen-marker was "pruned to reports that still EXIST, which is what keeps a set-valued marker bounded". The pruning lived in `seen_set`, and only in its **legacy-watermark** branch, where it is structural — a watermark is *evaluated against* the present set, so filtering by it is how that branch works at all.
-**Scribobulate**: `src/forensics/report.rs` — `seen_set` applies one `extant` predicate on every branch and owns the bound in its own doc comment; the writer's comment now points at it rather than restating it.
+**Scribobulate**: `support/src/forensics/report.rs` — `seen_set` applies one `extant` predicate on every branch and owns the bound in its own doc comment; the writer's comment now points at it rather than restating it.
 
 ## 233. Delegating a delimited format's unforgeable-terminator invariant to a third-party serialiser's escaping
 **Symptom**: A frontmatter-style file format — a magic line, a TOML metadata block, a bare `+++` terminator, then a verbatim payload — silently truncated its payload when one metadata value (a filesystem path) contained a newline.
@@ -691,7 +691,7 @@ Scribobulate's register of costly dead ends. It is a **project index, not an ess
 **Symptom**: a two-instance swap-file fix "did nothing" when driven from a copied binary named `uv-new-bin` (1.0.0 dry run follow-up, 2026-11-14).
 **Root cause**: swap-file owner liveness (`window::swaprecovery::owner_is_live`) treats a pid as ours only if its process name is `scribobulate`; a renamed copy reads as a dead owner, so the guard never fires.
 **Resolution**: copy the build into a directory under its real name, never under a different file name.
-**Lesson**: any rig that runs a second build side by side keeps the executable's name; the app identifies its own processes by it.
+**Lesson**: anything that runs, moves or renames a running copy's program keeps the executable's name, a test rig and an installer alike (`packaging/windows/update.iss`, `UpdSwap`); the app identifies its own processes by it.
 **Scribobulate**: `src/window/swaprecovery.rs`, `src/swapfile/recovery.rs` (`claim_doc_id`), `src/window/swap.rs`; TDD 22.20.
 
 ## 381. Testing padding-dependent geometry in a window without the app's theme — the test measures a layout no reader sees

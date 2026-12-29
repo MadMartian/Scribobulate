@@ -389,7 +389,7 @@ mod gtk_integration_tests {
     /// to the update notice.
     #[gtktest::test]
     fn the_export_notice_goes_ahead_of_the_one_about_updates() {
-        use crate::update::Notice;
+        use updater::Notice;
         let rig = Rig::new("exportupdates");
         let app = rig.window.application().expect("application");
         let update = rig.chrome().update_toast.clone();

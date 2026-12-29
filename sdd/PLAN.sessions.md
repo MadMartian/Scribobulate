@@ -1,7 +1,7 @@
 # Plan: Sessions
-> **Status**: Approved. Nothing is built; next is stage 1, the foundation; auto-update, which it waited for, is finished. Read [Recommendation](#recommendation), [Architecture](#architecture) and [Proposed TDD Rubrics](#proposed-tdd-rubrics); for stage 2 also the [test plan](#test-plan-for-the-split-stage-2).
+> **Status**: Approved. Stage 1, the foundation, is built: the crates `support`, `fetch`, `updater` and `sessions`. Stage 2, the split into a Manager and editors, is being built on `feature/sessions-split`, whose copy of this plan is ahead of this one: read it there. Nothing from stage 2 on reaches master before the operator has used that build for a few hours.
 >
-> **Date/Time**: 2026-12-28 22:15
+> **Date/Time**: 2026-12-29 07:30
 
 ## Problem
 
@@ -75,7 +75,17 @@ In both cases unsaved work goes only to the new session, so it is never offered 
 
 ASCII letters, digits, spaces, hyphens and underscores. "Vet notes" and "vet_notes" are different
 sessions, so a space and an underscore are written differently in the folder's name and ID.
-Capitals make no difference: "Work" and "work" are one session, as today.
+Capitals make no difference: "Work" and "work" are one session, as today. A name has at least three
+characters, which refuses a one or two letter name that an older version accepted.
+
+A name starts with a letter or a digit and does not end with a space. Were a leading hyphen allowed,
+`--instance --help` would open a session called "--help".
+
+One spelling serves as folder name and ID, and can be read back into the name: letters in lower case, digits as
+they are, `_s` for a space, `_h` for a hyphen, `__` for an underscore, and `_` before a leading digit
+(an ID may not start with one). So every name allowed before keeps its folder. A hyphen is never
+written as itself, because GLib turns it into an underscore in the address it registers, and two
+names would then share one address while a session changes from one to the other.
 
 ### ✅ Sessions ▸ Open lists the sessions
 
@@ -247,6 +257,8 @@ before 4 leaves everything as it was:
 `--new-instance` starts an editor directly and leaves the Manager out of it, since it exists to run
 a development build beside the installed one. `--help` and `--version` are answered on the spot.
 
+The QA reviewer verifies every stage before it is merged, and its blocking findings are fixed first.
+
 Build it in five stages:
 
 1. **Foundation**: the shared crates are moved out, names can change while running, and a session
@@ -269,6 +281,10 @@ passes when:
   directly, so a broken Manager could otherwise look like success.
 - **It costs little**: at most 100 ms slower to start, and 10 MB more memory.
 - **The operator has used it for a few hours** and nothing went wrong.
+
+The last point may be met later than the rest. Until it is, stages 3 to 5 are built on a branch of
+their own on top of the split, which stays available as a build by itself, and nothing from stage 2
+on is merged to master.
 
 Two differences are expected: a second process in the process list, and on macOS a file opened from
 Finder reaching the everyday session instead of the copy that has run longest.

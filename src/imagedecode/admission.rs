@@ -151,7 +151,7 @@ mod tests {
             std::fs::write(&path, b"x").unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
             if std::fs::File::open(&path).is_ok() {
-                crate::testsymlink::skipped(
+                support::testsymlink::skipped(
                     "TDD 6.8",
                     "the process ignores file permissions (root)",
                 );
@@ -169,7 +169,7 @@ mod tests {
             assert!(!text.contains("regular"), "{text}");
         }
         #[cfg(not(unix))]
-        crate::testsymlink::skipped("TDD 6.8", "permission bits are unix-only here");
+        support::testsymlink::skipped("TDD 6.8", "permission bits are unix-only here");
     }
 
     /// A DIRECTORY carrying an image name — the non-regular file every platform can
@@ -243,7 +243,7 @@ mod tests {
             assert_eq!(read_local(&path), Err(Refusal::NotARegularFile));
         }
         #[cfg(not(unix))]
-        crate::testsymlink::skipped(
+        support::testsymlink::skipped(
             "TDD 2.23b",
             "FIFO admission is unix-only: Windows named pipes are not filesystem \
              entries in the sense `std::fs::metadata` reports one",

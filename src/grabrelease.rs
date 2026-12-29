@@ -211,7 +211,7 @@ mod tests {
     fn gtk_is_fixed(case: &str) -> bool {
         let fixed = !gtk_strands_grabs();
         if fixed {
-            crate::testsymlink::skipped(case, "this GTK releases a closed popover's grab itself");
+            support::testsymlink::skipped(case, "this GTK releases a closed popover's grab itself");
         }
         fixed
     }

@@ -69,7 +69,7 @@ is MANUAL-TEST 15.10m, run by the `mac` seat at each GTK bump.
 ### ✅ 4. Raw-thread stack overflow: measure the filter's stack (implemented; confirmed)
 
 `the_report_fits_the_stack_a_raw_thread_has_left_when_it_overflows`
-(`src/forensics/exception/tests.rs`) paints the stack, calls the crash filter and asserts it used at
+(`support/src/forensics/exception/tests.rs`) paints the stack, calls the crash filter and asserts it used at
 most 8 KiB. **Not covered (accepted by the operator):** a real overflow on a thread with no stack
 guarantee, end to end, because Windows decides whether the filter runs at all.
 

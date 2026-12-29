@@ -35,7 +35,7 @@ impl Drop for Locked {
 }
 
 fn lock_path() -> Option<PathBuf> {
-    Some(super::state_directory()?.join("lent.lock"))
+    Some(sessions::lock::lent_lock_path(&super::state_directory()?))
 }
 
 fn returned_path() -> Option<PathBuf> {
@@ -59,17 +59,12 @@ pub(crate) fn borrow_unless_beside_another<T>(look_for_others: impl FnOnce() -> 
 /// The lock, with what an earlier loan left removed; `None` when another process has it or
 /// it cannot be had, and then this process saves as if nobody could take the session back.
 fn take_lock() -> Option<Locked> {
-    super::create_state_dir(&super::state_directory()?)
-        .inspect_err(|e| log::warn!("no state directory to lock the session in: {e}"))
-        .ok()?;
-    let lock = File::options()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(lock_path()?)
+    let lock = sessions::lock::open_lent_lock(&super::state_directory()?)
         .inspect_err(|e| log::warn!("cannot open the session's lock: {e}"))
         .ok()?;
-    lock.try_lock().ok()?;
+    if !sessions::lock::lock_alone(&lock).unwrap_or(false) {
+        return None;
+    }
     let lock = Locked(lock);
     if let Err(e) = std::fs::remove_file(returned_path()?) {
         if e.kind() != std::io::ErrorKind::NotFound {
@@ -79,23 +74,22 @@ fn take_lock() -> Option<Locked> {
     Some(lock)
 }
 
+/// Whether this process is the separate copy that borrowed the session.
+pub(super) fn is_ours() -> bool {
+    LENT_TO_US.with(|l| l.borrow().is_some())
+}
+
 /// Whether a separate copy that borrowed the session is running. It may then have unsaved
 /// work filed under the document ids the session names.
 pub(crate) fn is_lent() -> bool {
-    if LENT_TO_US.with(|l| l.borrow().is_some()) {
+    if is_ours() {
         return false;
     }
     lock_path().is_some_and(|path| {
-        File::options()
-            .write(true)
-            .open(path)
-            .is_ok_and(|lock| match lock.try_lock() {
-                Ok(()) => {
-                    drop(Locked(lock));
-                    false
-                }
-                Err(e) => matches!(e, std::fs::TryLockError::WouldBlock),
-            })
+        sessions::lock::is_held(&path).unwrap_or_else(|e| {
+            log::warn!("cannot tell whether the session is lent: {e}");
+            false
+        })
     })
 }
 
@@ -156,6 +150,54 @@ mod tests {
             LENT_TO_US.with(|l| l.borrow_mut().take());
             drop(HeldElsewhereGuard);
         }
+    }
+
+    /// TDD 8.21: neither a process beside the one that holds the session, nor the separate
+    /// copy that borrowed it, marks it as its own; the one that keeps it does.
+    #[test]
+    fn only_the_process_that_keeps_the_session_marks_it_open() {
+        let home = tempfile::tempdir().unwrap();
+        with_state_home_for_test(home.path(), || {
+            let folder = crate::session::state_directory().expect("a state folder");
+            let own_lock = folder.join("open.lock");
+            {
+                let _beside = HeldElsewhereGuard::set();
+                crate::session::hold_open_lock();
+                assert!(!own_lock.exists(), "beside the holder");
+            }
+            {
+                let _end = EndLoan;
+                borrow_unless_beside_another(|| {});
+                assert!(is_ours());
+                crate::session::hold_open_lock();
+                assert!(!own_lock.exists(), "a borrower holds the loan's lock alone");
+            }
+            crate::session::hold_open_lock();
+            let is_open = sessions::lock::is_open(&folder).unwrap();
+            sessions::lock::release();
+            assert!(is_open && own_lock.exists(), "the control");
+        });
+    }
+
+    /// Somebody who waits for the loan to end holds the lock shared for an instant as it
+    /// gets it; the next borrower is not refused for that.
+    #[test]
+    fn a_borrower_waits_out_somebody_asking_about_the_loan() {
+        let home = tempfile::tempdir().unwrap();
+        with_state_home_for_test(home.path(), || {
+            let _end = EndLoan;
+            borrow_unless_beside_another(|| {});
+            LENT_TO_US.with(|l| l.borrow_mut().take());
+            let asker = File::open(lock_path().expect("a path")).unwrap();
+            asker.lock_shared().unwrap();
+            let asking = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                asker.unlock().unwrap();
+            });
+            borrow_unless_beside_another(|| {});
+            asking.join().unwrap();
+            assert!(is_ours());
+        });
     }
 
     /// TDD 8.5: a separate copy that is alone saves, until an ordinary launch takes the

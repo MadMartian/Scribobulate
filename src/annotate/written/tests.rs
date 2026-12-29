@@ -441,7 +441,7 @@ fn landing_on_the_fallback_keeps_a_real_code_span_whole() {
 #[test]
 fn the_fallback_is_reported_once_per_document() {
     let src = "````{>>`<<} once\n\nAfter {>>c ` d<<} `e`.\n";
-    let cap = crate::testlog::capture();
+    let cap = support::testlog::capture();
     let _ = as_written(src);
     let _ = as_written(src);
     let at = |level| {

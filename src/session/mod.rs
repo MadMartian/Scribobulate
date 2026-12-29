@@ -47,9 +47,10 @@ pub(crate) use schema::{
     sidebar_divider_position, sidebar_split_fraction, ChromeSession, Session, TabSession,
     ToolbarSections, UpdateSession, WindowSession,
 };
+pub(crate) use statedir::state_directory;
 #[cfg(test)]
 pub(crate) use statedir::with_state_home_for_test;
-pub(crate) use statedir::{create_state_dir, state_directory};
+pub(crate) use support::privatedir::create_state_dir;
 
 use statedir::session_path;
 use std::cell::{Cell, RefCell};
@@ -308,11 +309,34 @@ fn write(session: &Session) {
     }
     match toml::to_string(session) {
         Ok(text) => {
-            if let Err(e) = crate::atomic_io::write_atomic(&path, &text) {
+            let text = named(text, sessions::current());
+            if let Err(e) = support::atomic_io::write_atomic(&path, &text) {
                 log::warn!("session::save: could not write {}: {e}", path.display());
             }
         }
         Err(e) => log::warn!("session::save: could not serialize the session: {e}"),
+    }
+}
+
+/// `text`, a session serialized, with a named session's name as typed ahead of it, for
+/// whoever lists the sessions on disk (`sessions::store`). A top-level key, so it must
+/// come before the first table; [`parse`] ignores it, as an older version does.
+fn named(text: String, name: Option<&sessions::SessionName>) -> String {
+    match name {
+        Some(name) => format!("name = {}\n{text}", toml::Value::from(name.shown())),
+        None => text,
+    }
+}
+
+/// Hold the lock that says this process's session is open (TDD 8.21), if the session is
+/// this process's: a guest owns nothing, and a separate copy that borrowed the session
+/// holds the lock of its loan, which counts just as well.
+pub(crate) fn hold_open_lock() {
+    if is_held_elsewhere() || lent::is_ours() {
+        return;
+    }
+    if let Some(folder) = state_directory() {
+        sessions::lock::hold(&folder);
     }
 }
 
@@ -381,7 +405,7 @@ mod tests {
             save(&sample_session());
             save(&Session::default());
             assert_eq!(load(), Session::default());
-            crate::forensics::report::announce_unread_report(&state);
+            support::forensics::report::announce_unread_report(&state);
 
             assert_eq!(tree(&instances), before);
             assert!(
@@ -573,6 +597,36 @@ mod tests {
             assert!(!back.windows[1].chrome.show_statusbar);
             assert!(!back.windows[0].chrome.outline_visible);
             assert!(back.windows[1].chrome.outline_visible);
+        });
+    }
+}
+#[cfg(test)]
+mod typed_name_tests {
+    use super::*;
+
+    /// TDD 8.21: what is saved for a named session tells whoever lists the sessions its
+    /// name as typed, and reads back whole. Mutation: `write` without `named`.
+    #[test]
+    fn a_saved_named_session_is_listed_under_the_name_as_typed() {
+        let home = tempfile::tempdir().unwrap();
+        with_state_home_for_test(home.path(), || {
+            let app_state = state_directory().expect("a state folder");
+            sessions::current::testing::as_session("Vet Notes", || {
+                save(&Session {
+                    windows: vec![WindowSession {
+                        zoom_level: 1.5,
+                        ..WindowSession::default()
+                    }],
+                    ..Session::default()
+                });
+                assert_eq!(load().windows.first().map(|w| w.zoom_level), Some(1.5));
+            });
+            let listed: Vec<String> = sessions::store::list(&app_state)
+                .expect("listed")
+                .into_iter()
+                .map(|session| session.name.shown().to_owned())
+                .collect();
+            assert_eq!(listed, ["Vet Notes"]);
         });
     }
 }

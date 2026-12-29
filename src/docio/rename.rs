@@ -51,6 +51,7 @@
 //! one never is (POLICY forbids `#[cfg]`ing a test because that deletes it).
 
 use std::path::{Path, PathBuf};
+use support::devicename::{host_windows_device, windows_device_name};
 
 /// Which filesystem's naming rules to apply.
 ///
@@ -75,7 +76,7 @@ pub(crate) enum FsRules {
     )]
     Windows,
     /// [`Self::Windows`] as the host it is running on applies it: which names are devices
-    /// is asked of Windows ([`crate::platform::host_device_behind_name`]), with the name
+    /// is asked of Windows ([`host_windows_device`]), with the name
     /// rule as the fallback where it cannot be asked. Windows 10 reserves `nul.md`; newer
     /// releases reportedly do not, and there it is a file this application must open.
     /// What [`host_rules`] returns on Windows.
@@ -94,9 +95,7 @@ impl FsRules {
         match self {
             Self::Posix => None,
             Self::Windows => windows_device_name(name),
-            Self::WindowsHost => {
-                device_from_host_answer(crate::platform::host_device_behind_name(name), name)
-            }
+            Self::WindowsHost => host_windows_device(name),
         }
     }
 }
@@ -107,37 +106,6 @@ pub(crate) const fn host_rules() -> FsRules {
         FsRules::WindowsHost
     } else {
         FsRules::Posix
-    }
-}
-
-/// What a device refusal calls a device Windows reports that the name rule does not know.
-/// Never the filename: the refusal must not echo a hostile name.
-const UNLISTED_DEVICE: &str = "This name";
-
-/// The device `name` addresses, given what the host answered when asked
-/// ([`crate::platform::host_device_behind_name`]). Split out so the decision is testable
-/// on every host with any answer.
-///
-/// - Not asked, or the call failed (`None`): the name rule decides, as it did before Windows was asked.
-/// - An ordinary file (`Some(None)`): no device, whatever the name rule says — on a
-///   Windows that no longer reserves `nul.md`, that is a real file.
-/// - A device (`Some(Some(spelled))`): refused, named canonically — the name rule's
-///   spelling, else the host's matched against [`WINDOWS_DEVICE_NAMES`], else
-///   [`UNLISTED_DEVICE`].
-fn device_from_host_answer(answer: Option<Option<String>>, name: &str) -> Option<&'static str> {
-    match answer {
-        None => windows_device_name(name),
-        Some(None) => None,
-        Some(Some(spelled)) => Some(
-            windows_device_name(name)
-                .or_else(|| {
-                    WINDOWS_DEVICE_NAMES
-                        .iter()
-                        .copied()
-                        .find(|d| d.eq_ignore_ascii_case(&spelled))
-                })
-                .unwrap_or(UNLISTED_DEVICE),
-        ),
     }
 }
 
@@ -207,45 +175,6 @@ pub(crate) enum NameChange {
     /// rename has to go through a temp name. Safe on a case-sensitive filesystem
     /// too, where it is simply two renames instead of one.
     CaseOnly,
-}
-
-/// Windows device names, reserved with or without an extension (`CON.md` too).
-///
-/// MEASURED on Windows 10 (19045) with `RtlIsDosDeviceName_U`, the call Win32 path
-/// conversion makes, and `GetFullPathNameW`, which turns each of these into `\\.\<name>`:
-/// the superscript `COM¹`–`COM³` and `LPT¹`–`LPT³` are devices, and so are `CONIN$` and
-/// `CONOUT$`; `COM0`, `LPT0`, `COM⁴` and `CLOCK$` are not, so they stay ordinary names
-/// here rather than refusing a file Windows itself would open.
-const WINDOWS_DEVICE_NAMES: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM1", "COM2", "COM3", "COM4", "COM5",
-    "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5",
-    "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
-];
-
-/// The device a filename names on Windows, if it names one — its canonical spelling from
-/// [`WINDOWS_DEVICE_NAMES`], so a caller can show it without echoing the filename.
-///
-/// Win32 decides on the part of the name before its first `.` or `:`, with trailing
-/// spaces dropped, in any letter case, so `nul.md`, `Nul.Md.`, `nul .md`, `nul.tar.gz`
-/// and `nul:stream` are all the NUL device while ` nul.md` and `nulbyte.md` are files
-/// (MEASURED, as the table above). A trailing dot or space on the whole name is the
-/// same rule seen from the other end: it falls after the first `.`, or is trimmed.
-///
-/// A pure name rule: what [`FsRules::Windows`] applies, and the fallback of
-/// [`FsRules::WindowsHost`] where Windows cannot be asked. On a Windows host the app asks
-/// Windows instead, because newer releases reportedly stopped reserving a device name
-/// with an extension; measured on Windows 10, the two agree on every name
-/// above and below.
-pub(crate) fn windows_device_name(name: &str) -> Option<&'static str> {
-    let stem = name
-        .split(['.', ':'])
-        .next()
-        .unwrap_or(name)
-        .trim_end_matches(' ');
-    WINDOWS_DEVICE_NAMES
-        .iter()
-        .copied()
-        .find(|d| d.eq_ignore_ascii_case(stem))
 }
 
 /// Characters Windows forbids in a filename, beyond the separators.
@@ -762,97 +691,6 @@ mod tests {
         );
     }
 
-    /// **Every spelling Win32 maps to a device is one, and its near neighbours are not
-    /// (TDD 1.4a).** Each name on both sides was MEASURED on Windows 10 with
-    /// `RtlIsDosDeviceName_U` (see [`WINDOWS_DEVICE_NAMES`]); a pure name rule, so it is
-    /// asserted on every host.
-    #[test]
-    fn the_windows_device_name_rule_matches_what_win32_measured() {
-        let devices = [
-            ("nul", "NUL"),
-            ("NUL", "NUL"),
-            ("nul.md", "NUL"),
-            ("Nul.Md", "NUL"),
-            ("nul.md.", "NUL"),
-            ("nul.md ", "NUL"),
-            ("nul .md", "NUL"),
-            ("nul..md", "NUL"),
-            ("nul.", "NUL"),
-            ("nul ", "NUL"),
-            ("nul:stream", "NUL"),
-            ("nul.tar.gz", "NUL"),
-            ("con.md", "CON"),
-            ("prn.md", "PRN"),
-            ("aux.md", "AUX"),
-            ("com1.md", "COM1"),
-            ("COM9.txt", "COM9"),
-            ("lpt1.md", "LPT1"),
-            ("lpt9.md", "LPT9"),
-            ("com¹.md", "COM¹"),
-            ("com².md", "COM²"),
-            ("COM³.md", "COM³"),
-            ("lpt¹.md", "LPT¹"),
-            ("lpt³.md", "LPT³"),
-            ("conin$", "CONIN$"),
-            ("CONOUT$", "CONOUT$"),
-            ("conin$.md", "CONIN$"),
-            ("conout$.md", "CONOUT$"),
-        ];
-        for (name, device) in devices {
-            assert_eq!(windows_device_name(name), Some(device), "{name:?}");
-        }
-        for file in [
-            "nulbyte.md",
-            "nulx.md",
-            "xnul.md",
-            " nul.md",
-            "nul_.md",
-            "con-x.md",
-            "com.md",
-            "com0.md",
-            "lpt0.md",
-            "com10.md",
-            "lpt10.md",
-            "com⁴.md",
-            "com⁰.md",
-            "clock$.md",
-            "config$",
-            "notes.md",
-            "",
-        ] {
-            assert_eq!(windows_device_name(file), None, "{file:?}");
-        }
-    }
-
-    /// **Windows's answer decides, the name rule only where Windows was not asked.**
-    /// A Windows that makes `nul.md` a file (reportedly 11) answers "a
-    /// file", and the name is then usable; a Windows 10 answer of `\\.\nul` is the NUL
-    /// device; a failed call falls back to the rule. Pure over the answer, so every
-    /// host checks every case.
-    #[test]
-    fn the_host_answer_decides_and_the_name_rule_is_the_fallback() {
-        let file = Some(None);
-        let device = |spelled: &str| Some(Some(spelled.to_owned()));
-        assert_eq!(device_from_host_answer(file.clone(), "nul.md"), None);
-        assert_eq!(device_from_host_answer(file, "COM1.txt"), None);
-        assert_eq!(
-            device_from_host_answer(device("nul"), "nul.md"),
-            Some("NUL")
-        );
-        assert_eq!(device_from_host_answer(None, "nul.md"), Some("NUL"));
-        assert_eq!(device_from_host_answer(None, "nulbyte.md"), None);
-        // Named canonically, never by the filename: from the rule where it knows the
-        // name, else the host's spelling matched against the list, else generically.
-        assert_eq!(
-            device_from_host_answer(device("CON"), "unlisted.md"),
-            Some("CON")
-        );
-        assert_eq!(
-            device_from_host_answer(device("SOMEDEV"), "unlisted.md"),
-            Some(UNLISTED_DEVICE)
-        );
-    }
-
     /// The host's rules are Windows's in every respect but where the device names come
     /// from: a forbidden character, a trailing dot and a separator are refused alike.
     #[test]
@@ -1061,7 +899,7 @@ mod tests {
             // `eprintln!` here is exactly the miss its own module header predicts: a
             // remedy that lives behind a symlink-shaped name is one the next
             // differently-shaped test will not find.
-            crate::testsymlink::skipped(
+            support::testsymlink::skipped(
                 "TDD 24.13 stored spelling",
                 "the temp filesystem is case-sensitive, so no spelling mismatch can be \
                  staged on it — `stored_spelling`'s identity branch is unproven here",

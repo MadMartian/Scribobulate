@@ -236,7 +236,7 @@ decision the operator records, not one an agent makes.
   (`scripts/pipeline.steps`) with the licence check of gate 6; until that lands it is
   run by hand at this gate.
 - `cargo xtask check-update-keys` passes on the target commit: the project's public keys
-  are in `src/update/keys.rs`. Without one the release never learns of a later version, and
+  are in `updater/src/keys.rs`. Without one the release never learns of a later version, and
   its users would each have to be told by hand. This sees only that the keys are keys; gate 5
   proves they are the right ones. **Not waivable** in a release that carries
   the update check; the workflow refuses to attach installers to one.
@@ -442,7 +442,7 @@ Every published artefact carries the notices its dependencies require (POLICY
   which need no administrator approval. The Windows copy installed for all users needs a
   person at Windows' own prompts, so that part is run only when something it rests on has
   changed since the release that last proved it:
-  `git diff --stat <that tag> <target> -- packaging/windows/*.iss src/platform/win32/update*`
+  `git diff --stat <that tag> <target> -- packaging/windows/*.iss updater/src/platform/win32/update*`
   is not empty, or the way an update starts its installer changed elsewhere. The record
   names the release that proved it. When it does have to run, the seat prepares
   everything and asks the operator once, for the clicks alone.

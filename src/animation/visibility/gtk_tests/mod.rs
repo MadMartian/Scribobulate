@@ -390,7 +390,7 @@ fn claim_4_and_table_minimized_window() {
     );
 
     if !became_minimized {
-        crate::testsymlink::skipped(
+        support::testsymlink::skipped(
             "TDD 27.3 minimized window",
             "no window manager is running under this pipeline's bare Xvfb, so \
              gtk_window_minimize()'s ICCCM iconify request has nothing to grant it \

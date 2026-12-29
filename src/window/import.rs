@@ -157,7 +157,7 @@ fn import_address(window: &ApplicationWindow, address: String) {
     let win_weak = window.downgrade();
     let busy = winstate::BusyNotice::arm(&chrome, "Importing…");
     gtk::glib::MainContext::default().spawn_local(async move {
-        let host = crate::quoted::logged(docimport::host_of(&address));
+        let host = support::quoted::logged(docimport::host_of(&address));
         log::info!("importing a document from {host}");
         let result = crate::docio::import_address(address).await;
         drop(download);

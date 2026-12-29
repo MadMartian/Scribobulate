@@ -1,0 +1,25 @@
+# What both of the application's programs will need under them: logging, crash reports,
+# writing a file safely and bounded text. No GTK, and no dependency on any other crate of
+# the workspace: what only a program knows is handed in (`logging::Host`).
+[package]
+name = "support"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Logging, crash reports, safe file writing and bounded text for Scribobulate"
+
+[dependencies]
+# GLib's structured log writer, which is bridged into `log`. Not GTK.
+glib = { workspace = true }
+libc = { workspace = true }
+log = { workspace = true }
+env_logger = "0.11"
+
+[features]
+# The log capture and symlink helpers the workspace's tests share. For dev-dependencies and
+# the application's test features; never in a delivered build.
+test-support = []
+
+[dev-dependencies]
+tempfile = { workspace = true }

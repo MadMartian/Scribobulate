@@ -71,7 +71,7 @@ fn report_to(front: Option<&gtk::ApplicationWindow>) {
         let Some((window, subject)) = place(target, front) else {
             log::info!(
                 "blocked image {origin} not reported: no window to report it in",
-                origin = crate::quoted::logged(&origin)
+                origin = support::quoted::logged(&origin)
             );
             continue;
         };

@@ -64,7 +64,7 @@ echo ":: Staging dmg contents"
 STAGE_PARENT="$(mktemp -d)"
 STAGE_DIR="$STAGE_PARENT/dmg-stage"
 mkdir -p "$STAGE_DIR"
-# Installed copies update themselves from this image (src/platform/mac/update/staging.rs):
+# Installed copies update themselves from this image (updater/src/platform/mac/update/staging.rs):
 # they look for Scribobulate.app at its root, with this CFBundleIdentifier and a readable
 # version. Changing any of these strands every copy already installed.
 cp -R "$APP" "$STAGE_DIR/"

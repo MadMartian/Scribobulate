@@ -1,7 +1,7 @@
 //! Update and Restart at the GTK edge: the notices of an update under way, the quit it
 //! needs, and the last thing the process does (TDD 32.12–32.19).
 //!
-//! The update itself is `crate::update::Update`, which knows no window. It is polled from
+//! The update itself is `updater::Update`, which knows no window. It is polled from
 //! here, one at a time ([`JOB`]), and what it says decides what is shown. Only once it is
 //! ready does the application begin to leave ([`Departure`]).
 //!
@@ -10,14 +10,14 @@
 //! reader asked for included, drops the update there, and dropping it cancels it. Where the
 //! installer does not go on after all, that function starts this copy again.
 
-use crate::instance::InstanceName;
-use crate::platform::update::{Failure, Platform};
-use crate::update::{Notice, Now, Offer, Outcome, Source, Step, Update};
 use crate::window::Departure;
 use gtk::glib;
 use gtk::Application;
+use sessions::SessionName;
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
+use updater::platform::update::Failure;
+use updater::{Notice, Now, Offer, Outcome, Source, Step, Update};
 
 /// How often an update is asked where it is.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -47,7 +47,7 @@ thread_local! {
 pub(super) fn remove_downloads() {
     glib::MainContext::default().spawn_local(async {
         let mut retries = REMOVAL_RETRIES.into_iter();
-        while !crate::docio::work_on_update(crate::update::sweep).await {
+        while !crate::docio::work_on_update(|| updater::sweep(crate::handin::updater())).await {
             let Some(wait) = retries.next() else { return };
             glib::timeout_future(wait).await;
         }
@@ -64,9 +64,15 @@ pub(super) fn start(app: &Application, offer: Offer) {
     let Some(source) = Source::current().filter(|_| !is_underway()) else {
         return;
     };
-    let update = Update::begin(offer, source, Platform::current(), |work| {
-        glib::MainContext::default().spawn_local(crate::docio::work_on_update(work));
-    });
+    let update = Update::begin(
+        offer,
+        source,
+        crate::handin::platform(),
+        crate::handin::updater(),
+        |work| {
+            glib::MainContext::default().spawn_local(crate::docio::work_on_update(work));
+        },
+    );
     JOB.set(Some(Job {
         update,
         departure: None,
@@ -157,7 +163,7 @@ fn tick(app: &Application) {
 }
 
 /// What an update to `wanted` that ended with this process still running says.
-fn ended(outcome: Outcome, wanted: crate::update::Version) -> Notice {
+fn ended(outcome: Outcome, wanted: updater::Version) -> Notice {
     match outcome {
         Outcome::AlreadyInstalled(version) => Notice::AlreadyInstalled { version },
         Outcome::Failed(why) => Notice::NotUpdated {
@@ -194,18 +200,18 @@ pub(crate) fn proceed_if_left(code: glib::ExitCode) {
 /// let go first: on macOS `run()` has done so already, by dropping its guard.
 fn start_again() {
     #[cfg(any(windows, target_os = "linux"))]
-    super::handoff::let_go(&crate::instance::app_id_for(
+    super::handoff::let_go(&sessions::name::app_id_for(
         crate::APP_ID,
-        crate::instance::current(),
+        sessions::current(),
     ));
-    let args = arguments_after_failure(crate::instance::current());
-    if let Err(error) = Platform::current().start_again(&args) {
+    let args = arguments_after_failure(sessions::current());
+    if let Err(error) = crate::handin::platform().start_again(&args) {
         log::error!("updates: could not start this copy again: {error}");
     }
 }
 
 /// What this copy is started again with, as `instance`.
-fn arguments_after_failure(instance: Option<&InstanceName>) -> Vec<String> {
+fn arguments_after_failure(instance: Option<&SessionName>) -> Vec<String> {
     let mut args = vec![format!("{}={}", Failure::SWITCH, Failure::Failed.word())];
     args.extend(instance.map(|name| format!("{}={}", crate::instance::SWITCH, name.shown())));
     args
@@ -218,13 +224,13 @@ mod tests {
     /// TDD 32.18. Read back by what reads them at the next start.
     #[test]
     fn a_copy_started_again_is_the_same_instance_and_is_told_of_the_failure() {
-        for name in [None, InstanceName::parse("Work").ok()] {
+        for name in [None, SessionName::parse("Work").ok()] {
             let mut argv = vec!["scribobulate".to_owned()];
             argv.extend(arguments_after_failure(name.as_ref()));
             let (read, rest) = crate::instance::instance_argv(argv).ok().unwrap();
             assert_eq!(
-                read.as_ref().map(InstanceName::shown),
-                name.as_ref().map(InstanceName::shown)
+                read.as_ref().map(SessionName::shown),
+                name.as_ref().map(SessionName::shown)
             );
             let (failure, rest) = crate::app::update_failed_argv(rest);
             assert_eq!(failure, Some(Failure::Failed));

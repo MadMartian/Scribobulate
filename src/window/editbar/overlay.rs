@@ -316,7 +316,7 @@ mod gtk_integration_tests {
             // snaps the planted value to a whole pixel before the selection, so the case
             // this guards cannot be set up there; say so rather than pass vacuously.
             if vadj.value().fract() == 0.0 {
-                crate::testsymlink::skipped(
+                support::testsymlink::skipped(
                     "TDD 10.8 fractional scroll",
                     &format!(
                         "[{mode}] this GTK snapped the planted fractional scroll value to {} \
@@ -363,7 +363,7 @@ mod gtk_integration_tests {
                      exercised",
                     vadj.value()
                 );
-                crate::testsymlink::skipped(
+                support::testsymlink::skipped(
                     "TDD 10.8 truncated write-back",
                     "this GTK left the fractional scroll value in place when the editor was \
                      re-allocated, so the write-back the fix guards against did not happen",

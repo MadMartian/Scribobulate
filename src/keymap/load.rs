@@ -71,20 +71,20 @@ pub(crate) fn log_outcome(outcome: &Outcome, path: &Path, w: &Wording<'_>) {
     if let Some(e) = &outcome.file_error {
         log::warn!(
             "keymap: {} not read because {e}; using the usual shortcuts",
-            crate::quoted::escaped(&path.display().to_string())
+            support::quoted::escaped(&path.display().to_string())
         );
         return;
     }
     if outcome.problems.is_empty() {
         log::info!(
             "keymap: applied {}",
-            crate::quoted::escaped(&path.display().to_string())
+            support::quoted::escaped(&path.display().to_string())
         );
         return;
     }
     log::warn!(
         "keymap: {} applied with {} problem(s):",
-        crate::quoted::escaped(&path.display().to_string()),
+        support::quoted::escaped(&path.display().to_string()),
         outcome.problems.len()
     );
     for p in outcome.problems.iter().take(MAX_LOGGED_PROBLEMS) {

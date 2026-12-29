@@ -2,7 +2,7 @@
 ;
 ; "Update and Restart": the running copy starts Setup, Setup waits for that copy to quit,
 ; installs with only a progress window, and starts Scribobulate again. The other half is
-; src/platform/win32/update.rs, which builds the command line and the three events.
+; updater/src/platform/win32/update.rs, which builds the command line and the three events.
 ;
 ; OFF UNLESS /SCRIBUPDATE IS GIVEN. Every function here returns at once without it, so an
 ; ordinary install is unchanged.
@@ -19,7 +19,8 @@
 ;     only an administrator can write;
 ;   - an elevated Setup never starts it elevated: it refuses before anything else unless
 ;     it installs for all users and there is a first Setup to ask;
-;   - the only text passed on is an instance name of ASCII letters and digits;
+;   - the only text passed on is an instance name of ASCII letters, digits, spaces, hyphens
+;     and underscores, quoted on the command line it is put on;
 ;   - nothing changes unless the process named was that same program, created at the exact
 ;     time given (a reused pid has another), and it ended with exit code 0 uncancelled.
 ;
@@ -133,19 +134,22 @@ begin
   if (Result < 1) or (Result > Max) or (IntToStr(Result) <> Raw) then Result := 0;
 end;
 
-{ The rule of src/instance.rs: 1 to 32 ASCII letters and digits, a letter first. }
+{ The rule of sessions/src/name.rs: 3 to 32 ASCII letters, digits, spaces, hyphens and
+  underscores, a letter or digit first and no space last. }
 function UpdInstanceIsValid(const Name: String): Boolean;
 var
   I: Integer;
   C: Char;
 begin
   Result := False;
-  if (Length(Name) < 1) or (Length(Name) > 32) then exit;
+  if (Length(Name) < 3) or (Length(Name) > 32) then exit;
   for I := 1 to Length(Name) do begin
     C := Name[I];
     if not (((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z')) or
-            ((I > 1) and (C >= '0') and (C <= '9'))) then exit;
+            ((C >= '0') and (C <= '9')) or
+            ((I > 1) and ((C = ' ') or (C = '-') or (C = '_')))) then exit;
   end;
+  if Name[Length(Name)] = ' ' then exit;
   Result := True;
 end;
 
@@ -259,7 +263,7 @@ begin
     UpdCloseHandle(UpdMutex);
     UpdMutex := 0;
   end;
-  if UpdInstance <> '' then Args := '--instance ' + UpdInstance;
+  if UpdInstance <> '' then Args := '--instance "' + UpdInstance + '"';
   if Reason <> '' then Args := Trim(Args + ' --update-failed=' + Reason);
   Log('Update: starting ' + UpdExe + ' ' + Args);
   if not ExecAsOriginalUser(UpdExe, Args, UpdDir + '\bin', SW_SHOWNORMAL, ewNoWait, Code) then
@@ -274,7 +278,9 @@ end;
   its folder is named by a key that user can write. A forged window gains nothing, since
   the program behind it is only asked to start something as itself. More than one of the
   switch is refused: the one checked here need not be the one Inno Setup goes by. They are
-  counted in GetCmdTail, since Inno Setup leaves this switch out of ParamStr. }
+  counted in GetCmdTail, since Inno Setup leaves this switch out of ParamStr, with its
+  quotes taken out, since quotes may stand anywhere in a spelling of the switch, and with
+  the slash and the equals sign, which no session's name can hold. }
 function UpdStartsAsTheUser: Boolean;
 var
   Switches: String;
@@ -284,11 +290,12 @@ begin
   Result := IsAdmin = IsAdminInstallMode;
   if Result and IsAdmin then begin
     Switches := Uppercase(GetCmdTail);
-    First := Pos('SPAWNWND', Switches);
+    StringChangeEx(Switches, '"', '', True);
+    First := Pos('/SPAWNWND=', Switches);
     Delete(Switches, 1, First);
     Wnd := StrToIntDef(ExpandConstant('{param:SPAWNWND|}'), 0);
     Result := False;
-    if (First > 0) and (Pos('SPAWNWND', Switches) = 0) and (Wnd <> 0) then
+    if (First > 0) and (Pos('/SPAWNWND=', Switches) = 0) and (Wnd <> 0) then
       Result := UpdIsWindow(Wnd);
   end;
 end;
