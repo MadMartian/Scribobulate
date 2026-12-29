@@ -413,12 +413,18 @@
 - **And** raw HTML outside the rendered allowlist — `<picture>`/`<source>`/`<img>` plus `<details>`/`<summary>` (2.26) and an inline `<br>` (2.20) — (e.g. `<script>`, `<iframe>`, `<div>`) continues to be dropped entirely — neither rendered nor shown as literal text (sanitize-by-omission is unchanged)
 - **And** an animated WebP, GIF or APNG plays, per §27
 
-### 2.23a A WebP, GIF or PNG shows on every platform
-- **Given** a document with a WebP (lossy, lossless or transparent), a GIF, or a PNG — still or animated
+### 2.23a A WebP, GIF, PNG or BMP shows on every platform
+- **Given** a document with a WebP (lossy, lossless or transparent), a GIF or a PNG — still or animated — or a BMP
 - **When** it is rendered on Linux, macOS or Windows
 - **Then** it shows with the same pixels on all three, with its transparency kept, whether or not the system has an image loader for that format
 - **And** the format is recognised from the file's contents, so a WebP saved with a `.png` name still shows
 - **And** the same holds for remote images and theme sprites, and for PDF export, which uses the first frame (⚠ the remote limb is UNVERIFIED — no driven harness on any seat has had outbound network; every other limb is measured, PDF export by decompressing the embedded streams)
+
+### 2.23l A BMP in any ordinary layout shows with its colours
+- **Given** a document with a BMP of any colour depth, with or without a palette or run-length compression, stored either way up, under an old or a new header
+- **When** it is rendered or exported to PDF
+- **Then** it shows as a still picture with its colours
+- **And** one that declares transparency and marks every pixel fully transparent shows opaque
 
 ### 2.23b A damaged, hostile or oversized image never crashes or hangs the app
 - **Given** an image that is cut off, malformed, crafted to crash a decoder, claims a size beyond the pixel limit, is bigger than the file size limit, or is not a regular file (such as a named pipe)
@@ -498,7 +504,7 @@
 ### 2.26a Activating a summary toggles its body
 - **Given** a rendered collapsed disclosure block
 - **When** the user activates its summary
-- **Then** the body appears beneath the summary, the disclosure indicator reflects the open state, and activating it again hides the body
+- **Then** the body appears beneath the summary, whose label stays and whose dimmed preview of the body goes, the disclosure indicator reflects the open state, and activating it again hides the body
 - **And** the whole **summary line** is the click target — the label, and the empty space to the right of it — not merely the indicator, which stays small because it reads as an indicator set in prose rather than as a button dropped into a paragraph
 - **And** a click on the indicator itself toggles exactly **once**, and drag-selecting the summary's own text does not toggle at all
 - **And** the pointer shows the **hand cursor** across that whole line, not the I-beam it would show over ordinary prose — an affordance that works while looking inert is one a reader never tries

@@ -8,9 +8,9 @@
 //! `.png` name still routes to `richimg`, and a `.webp`-named file that is really a
 //! still PNG still routes to GTK — routing is by content, through one choke point.
 //!
-//! WebP, GIF and APNG go to [`richimg`], which has no GTK in it and cannot enter the
+//! WebP, GIF, APNG and BMP go to [`richimg`], which has no GTK in it and cannot enter the
 //! leaking gdk-pixbuf incremental-WebP path this module exists to make unreachable
-//! (ScrAP-351 / ScrAP-352). Everything else — a still PNG, JPEG, BMP, … — goes to GTK's own
+//! (ScrAP-351 / ScrAP-352). Everything else — a still PNG, JPEG, … — goes to GTK's own
 //! decoder, [`gtk::gdk::Texture::from_bytes`]. The SVG path (`imagecache::loader`'s
 //! vector branch, `rasterize_vector`) is a different question — a **re-render at a
 //! target size**, not a format this module routes — and stays on GTK/gdk-pixbuf

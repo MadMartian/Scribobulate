@@ -5,6 +5,7 @@ pub enum Format {
     WebP,
     Gif,
     Apng,
+    Bmp,
 }
 
 const RIFF_MAGIC: &[u8; 4] = b"RIFF";
@@ -14,6 +15,8 @@ const RIFF_HEADER_LEN: usize = 12;
 
 const GIF87A_MAGIC: &[u8; 6] = b"GIF87a";
 const GIF89A_MAGIC: &[u8; 6] = b"GIF89a";
+
+const BMP_MAGIC: &[u8; 2] = b"BM";
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 /// A PNG chunk header is a 4-byte big-endian length followed by a 4-byte type.
@@ -40,6 +43,9 @@ pub fn sniff(bytes: &[u8]) -> Option<Format> {
     }
     if is_apng(bytes) {
         return Some(Format::Apng);
+    }
+    if bytes.starts_with(BMP_MAGIC) {
+        return Some(Format::Bmp);
     }
     None
 }
@@ -109,6 +115,15 @@ mod tests {
     fn sniffs_gif87a_and_gif89a() {
         assert_eq!(sniff(b"GIF87a rest of file"), Some(Format::Gif));
         assert_eq!(sniff(b"GIF89a rest of file"), Some(Format::Gif));
+    }
+
+    /// Two bytes are all BMP's signature is, so a truncated one is still a BMP
+    /// and fails as one rather than being offered to another decoder.
+    #[test]
+    fn sniffs_bmp_by_its_signature_alone() {
+        assert_eq!(sniff(b"BM"), Some(Format::Bmp));
+        assert_eq!(sniff(b"BM rest of file"), Some(Format::Bmp));
+        assert_eq!(sniff(b"B"), None);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! `richimg` — Scribobulate's GTK-free animated-raster decoder.
+//! `richimg` — Scribobulate's GTK-free raster decoder: WebP, GIF, APNG and BMP.
 //!
 //! Bytes in; dimensions and composited RGBA8 frames out. No GTK, no glib, no
 //! dependency on the application crate — moving this crate out-of-tree later
@@ -6,7 +6,7 @@
 //!
 //! Every decoder call in this crate — `sniff` excepted, which does no
 //! decoding — runs under `std::panic::catch_unwind` centrally, here, so the
-//! per-format codec modules (`webp`, `gif`, `apng`) don't each do it. A panic
+//! per-format codec modules (`webp`, `gif`, `apng`, `bmp`) don't each do it. A panic
 //! becomes [`Error::DecoderPanicked`] and poisons the `Animation` that
 //! produced it: every later call on that `Animation` returns the same error.
 //! [`contained_panic_in_progress`] is `true` for the duration of such a call,
@@ -15,6 +15,7 @@
 //! false crash report.
 
 mod apng;
+mod bmp;
 mod codec;
 mod error;
 mod format;
@@ -77,7 +78,7 @@ fn check_pixel_cap(info: &Info, limits: &Limits) -> Result<(), Error> {
     Ok(())
 }
 
-/// A decoded animation: an open decoder plus its playback position.
+/// A decoded animation (or a still image, as one frame): an open decoder plus its playback position.
 ///
 /// `Send` (via the `Codec: Send` bound), so it can be moved to a worker
 /// thread — this crate has no GTK in it, which is the whole point.

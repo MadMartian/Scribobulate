@@ -1,4 +1,4 @@
-# Scribobulate's GTK-free animated-raster decoder: bytes in, dimensions and
+# Scribobulate's GTK-free raster decoder: bytes in, dimensions and
 # composited RGBA8 frames out. No GTK, no glib, no dependency on the app crate,
 # so moving it to an external dependency later is a Cargo.toml change, not a
 # refactor.
@@ -8,7 +8,7 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
-description = "GTK-free animated-raster decoder (WebP, GIF, APNG): bytes in, composited RGBA8 frames out"
+description = "GTK-free raster decoder (WebP, GIF, APNG, BMP): bytes in, composited RGBA8 frames out"
 
 [dependencies]
 # Pure Rust, #![forbid(unsafe_code)], MIT OR Apache-2.0, MSRV 1.80.1. Pinned —
@@ -29,3 +29,7 @@ gif = { version = "=0.14.2", default-features = false, features = ["std"] }
 # `richimg/src/apng.rs`'s module doc comment for what was verified against
 # its source before relying on it.
 png = "=0.18.1"
+# BMP, still only (`src/bmp.rs`). The `image` crate's decoder (image-rs, MIT OR
+# Apache-2.0, fuzzed on OSS-Fuzz), with every other format and `rayon` left out.
+# It still brings `moxcms`, `pxfm`, `bytemuck` and `num-traits`. Pinned.
+image = { version = "=0.25.10", default-features = false, features = ["bmp"] }

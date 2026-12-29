@@ -15,7 +15,7 @@
 //! (dimensions from [`crate::imagedecode::probe_vector_dimensions`]) or the ordinary
 //! raster one (below) — see [`load_local`]'s own doc comment for why (Finding 1 /
 //! TDD 2.23b). Raster decode is [`crate::imagedecode`], the application's one choke
-//! point: it sniffs by content and routes WebP/GIF/APNG
+//! point: it sniffs by content and routes WebP/GIF/APNG/BMP
 //! to `richimg` — never `Texture::from_file`, which leaked ~12 MB/call on a valid
 //! animated WebP and SIGSEGVed on a truncated one (`Pixbuf::from_file` errored
 //! outright and was never a fallback — ScrAP-351 / ScrAP-352, now superseded by
@@ -64,7 +64,7 @@ pub(crate) fn load_texture(resolution: &ImageResolution, zoom: f64) -> Option<Lo
 /// **The vector branch is chosen by CONTENT, never by `path.extension()` alone**
 /// (Finding 1 / TDD 2.23b). Before this, `pixbuf_format_for_path` decided the branch
 /// from the file name ahead of any admission check, so a FIFO named `.svg` blocked the
-/// main thread forever, and a richimg-owned format (WebP/GIF/APNG) wearing a `.svg`
+/// main thread forever, and a richimg-owned format (WebP/GIF/APNG/BMP) wearing a `.svg`
 /// name reached the gdk-pixbuf loader chain [`crate::imagedecode`] exists to make
 /// unreachable. The extension test below is kept, but demoted to a pure PERFORMANCE
 /// prefilter: it decides only whether admitting and content-sniffing the file is
@@ -200,7 +200,7 @@ fn load_local_raster(
 /// Raster decode, through the application's one decode choke point
 /// ([`crate::imagedecode`]): admission ([`crate::imagedecode::read_local`]) — a
 /// regular file, within the configured byte cap — then content-sniffed decode
-/// ([`crate::imagedecode::decode`]), which routes WebP/GIF/APNG to `richimg` and
+/// ([`crate::imagedecode::decode`]), which routes WebP/GIF/APNG/BMP to `richimg` and
 /// everything else to GTK. This is what makes the leaking gdk-pixbuf WebP route
 /// (`Texture::from_file`, ~12 MB/call on an animated WebP) unreachable; the cache in
 /// [`load_local_raster`] is what stops a re-render from paying for a decode twice
@@ -492,7 +492,7 @@ fn decode_remote(uri: &str, bytes: &[u8]) -> Option<super::CachedTexture> {
         // Through the same choke point local images go through: the dimension probe
         // runs BEFORE any decode (`fetch`'s byte cap bounds the transfer and says
         // nothing about what it expands to, F-SEC-206), and content sniffing routes
-        // WebP/GIF/APNG to `richimg` — a remote animated image animates like a local
+        // WebP/GIF/APNG/BMP to `richimg` — a remote animated image animates like a local
         // one.
         let decoded = imagedecode::decode(bytes, uri)?;
         let hint = match decoded.animation {

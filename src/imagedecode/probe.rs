@@ -13,7 +13,7 @@ use super::svgencoding::{loader_input, LoaderInput};
 /// The declared pixel dimensions of `bytes`, choosing the probe that can actually
 /// answer for this content.
 ///
-/// **richimg-recognised bytes (WebP/GIF/APNG) go to `richimg::probe`, never to the GTK
+/// **richimg-recognised bytes (WebP/GIF/APNG/BMP) go to `richimg::probe`, never to the GTK
 /// loader below.** The GTK-loader probe depends on a HOST-INSTALLED gdk-pixbuf loader
 /// for the format — exactly the dependency this project's own memory gates measure as
 /// inconsistently present for WebP (`memgate::gtk`'s `SKIPPED […]: this host has no
@@ -181,7 +181,7 @@ fn probe_header(input: &LoaderInput<'_>) -> Header {
 /// make unreachable).
 ///
 /// **Callers MUST check [`richimg::sniff`] first and never call this on richimg-owned
-/// bytes.** A WebP/GIF/APNG file is never scalable, but finding that out HERE would mean
+/// bytes.** A WebP/GIF/APNG/BMP file is never scalable, but finding that out HERE would mean
 /// feeding it to a raw `PixbufLoader` — reaching the same leaking header-probe path this
 /// project measured at ~2.3 MB/call on an animated WebP (`Pixbuf::file_info`; see this
 /// crate's module doc comment, ScrAP-351) — so richimg-owned content must stay

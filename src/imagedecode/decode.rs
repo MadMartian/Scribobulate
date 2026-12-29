@@ -3,7 +3,7 @@
 //! `sprite.rs`'s nearest-neighbour resample, which needs pixel-level access
 //! `GdkTexture` has no equivalent for at this project's GTK floor).
 //!
-//! Both sniff by content first ([`richimg::sniff`]) and route WebP/GIF/APNG to
+//! Both sniff by content first ([`richimg::sniff`]) and route WebP/GIF/APNG/BMP to
 //! `richimg`; everything else goes to GTK's own decoder. Neither falls back to GTK
 //! when `richimg` recognises the format but fails to decode it (a truncated WebP, or
 //! GIF/APNG while their codecs are still `Unsupported` stubs) — a format `richimg`
@@ -310,7 +310,7 @@ fn decode_gtk(bytes: &[u8], origin: &str) -> Option<DecodedImage> {
     //
     // The cost is refusing content GTK could have decoded but gdk-pixbuf cannot even
     // identify. That set is believed empty in practice (gdk-pixbuf ships loaders for all
-    // three formats GTK handles natively, and WebP/GIF/APNG never reach here — they go
+    // three formats GTK handles natively, and WebP/GIF/APNG/BMP never reach here — they go
     // to richimg), but it is not provably empty, so the refusal is logged distinctly
     // from a cap breach: if a real host ever hits it, the log says which branch refused.
     let input = within_cap(bytes, origin)?;
@@ -360,7 +360,7 @@ fn log_undecoded(origin: &str, err: &dyn std::fmt::Display) {
 /// Same content-based routing as [`decode`]: a richimg-decoded frame's RGBA8 bytes are
 /// wrapped in a `Pixbuf` with [`gtk::gdk_pixbuf::Pixbuf::from_mut_slice`] — raw pixel
 /// memory, never encoded bytes, so this is not one of the banned decode entry points —
-/// so a WebP/GIF/APNG sprite never reaches the leaking `Pixbuf::from_stream` chain
+/// so a WebP/GIF/APNG/BMP sprite never reaches the leaking `Pixbuf::from_stream` chain
 /// either.
 pub(crate) fn decode_pixbuf(bytes: &[u8], origin: &str) -> Option<gtk::gdk_pixbuf::Pixbuf> {
     if richimg::sniff(bytes).is_some() {
@@ -580,6 +580,26 @@ mod tests {
         crate::imagedecode::forget_for_test(origin);
         let plain = decode(PLAIN.as_bytes(), "test:decode:plain.svg").expect("librsvg decodes it");
         assert_eq!(plain.texture.width(), 4);
+    }
+
+    /// TDD 2.23l: a BMP is richimg's, whatever its file is called, so no host
+    /// gdk-pixbuf loader is asked for it, and it is a still image.
+    #[test]
+    fn a_bmp_decodes_via_richimg_as_a_still_image() {
+        // A one-pixel 24-bit file.
+        let mut bmp = b"BM".to_vec();
+        for field in [58u32, 0, 54, 40, 1, 1] {
+            bmp.extend(field.to_le_bytes());
+        }
+        bmp.extend([1, 0, 24, 0]);
+        bmp.extend([0; 24]);
+        bmp.extend([0, 0, 255, 0]);
+        assert_eq!(richimg::sniff(&bmp), Some(richimg::Format::Bmp));
+        assert_eq!(super::super::probe_dimensions(&bmp), Some((1, 1)));
+        let decoded = decode(&bmp, "test:pretend.png").expect("richimg decodes it");
+        assert_eq!((decoded.texture.width(), decoded.texture.height()), (1, 1));
+        assert!(decoded.animation.is_none());
+        assert!(decode_pixbuf(&bmp, "test:pixel.bmp").is_some());
     }
 
     /// Truncated/garbage bytes degrade to `None` (the placeholder), never a panic —

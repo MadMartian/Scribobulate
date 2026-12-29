@@ -591,7 +591,7 @@ fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     if richimg::sniff(bytes) == Some(richimg::Format::WebP) {
         return Some("image/webp");
     }
-    if bytes.starts_with(b"BM") {
+    if richimg::sniff(bytes) == Some(richimg::Format::Bmp) {
         return Some("image/bmp");
     }
     // SVG is text, so it is accepted only on an XML or `<svg` lead-in — after a BOM

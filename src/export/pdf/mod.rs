@@ -946,6 +946,17 @@ mod paper_resolution_tests {
         assert_eq!((w, h), (480.0, 270.0));
     }
 
+    /// TDD 2.23l: the PDF sink takes a BMP the way it takes any still picture.
+    #[test]
+    fn an_embedded_bmp_decodes_for_the_pdf_sink() {
+        let bytes = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/richimg/tests/fixtures/bmp/dotnet-24bit.bmp"
+        ));
+        let (_, w, h) = super::decode(bytes).expect("richimg decodes the embedded BMP");
+        assert_eq!((w, h), (13.0, 7.0));
+    }
+
     #[test]
     fn a_theme_that_states_its_own_light_page_keeps_it() {
         // Sepia's warm page is already a paper colour; forcing white would discard a

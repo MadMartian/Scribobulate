@@ -4,7 +4,7 @@ use crate::error::Error;
 use crate::format::Format;
 use crate::limits::Limits;
 use crate::types::{Frame, Info};
-use crate::{apng, gif, webp};
+use crate::{apng, bmp, gif, webp};
 
 /// One decoder implementation per format, so GIF and APNG each own
 /// a single file behind this seam. `Send` so an `Animation` (which holds a
@@ -23,6 +23,7 @@ pub(crate) fn probe(format: Format, bytes: &[u8], limits: &Limits) -> Result<Inf
         Format::WebP => webp::probe(bytes, limits),
         Format::Gif => gif::probe(bytes, limits),
         Format::Apng => apng::probe(bytes, limits),
+        Format::Bmp => bmp::probe(bytes),
     }
 }
 
@@ -37,5 +38,6 @@ pub(crate) fn open(
         Format::WebP => webp::open(bytes, limits),
         Format::Gif => gif::open(bytes, limits),
         Format::Apng => apng::open(bytes, limits),
+        Format::Bmp => bmp::open(bytes, limits),
     }
 }

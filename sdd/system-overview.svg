@@ -232,8 +232,8 @@
 
   <!-- ── image decode + animation ───────────────────────────────────────── -->
   <rect class="note" x="26" y="981" width="948" height="65" rx="4" stroke-width="1"/>
-  <text class="t" x="36" y="998" font-size="10.5" font-weight="bold">Images — imagedecode/ is the ONE route from encoded bytes to pixels, and richimg decodes the animated formats itself</text>
-  <text class="lbl" x="36" y="1013" font-size="9.5">The format is sniffed from the CONTENT, never the name: WebP, GIF and APNG go to <tspan class="mono">richimg</tspan> (a workspace crate with no GTK in it), everything else to GTK. A</text>
+  <text class="t" x="36" y="998" font-size="10.5" font-weight="bold">Images — imagedecode/ is the ONE route from encoded bytes to pixels, and richimg decodes WebP, GIF, APNG and BMP itself</text>
+  <text class="lbl" x="36" y="1013" font-size="9.5">The format is sniffed from the CONTENT, never the name: WebP, GIF, APNG, BMP go to <tspan class="mono">richimg</tspan> (a workspace crate with no GTK in it), everything else to GTK. A</text>
   <text class="lbl" x="36" y="1026" font-size="9.5">clippy ban keeps every other door shut, because the gdk-pixbuf route it replaces LEAKED every decode. A local image is admitted like a document: regular file, size-capped.</text>
   <text class="lbl" x="36" y="1039" font-size="9.5">An animation plays on the frame clock and decodes its frames on GLib's pool — and while it is scrolled away, on a background tab or minimized, nothing ticks at all.</text>
 

@@ -88,7 +88,7 @@ pub(crate) mod iconhold;
 pub(crate) mod icons;
 pub(crate) mod imagecache;
 /// The application's one decode choke point: sniffs
-/// encoded image bytes by content and routes WebP/GIF/APNG to `richimg`, everything
+/// encoded image bytes by content and routes WebP/GIF/APNG/BMP to `richimg`, everything
 /// else to GTK. Every current decode site — local/remote document images
 /// (`renderer::start`), theme sprites (`sprite.rs`), and PDF export (`export::pdf`) —
 /// goes through it.

@@ -29,6 +29,8 @@ mod adjacenttests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod altsuppression;
 pub(crate) mod annotate;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod bmptests;
 pub(crate) use annotate::AnnotateKind;
 pub(crate) mod build;
 #[cfg(all(test, feature = "gtk-integration-tests"))]

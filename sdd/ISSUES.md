@@ -66,7 +66,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [D](#d-an-update-that-fails-half-way-can-leave-a-windows-copy-that-does-not-start) | Windows | Production | If Setup fails while copying a version with a newer GTK, it does not put the old files back and the app does not start until it is reinstalled; no documents or settings are lost | Medium |
-| [P](#p-windows-refuses-every-bmp-image) | Windows | Production | A valid BMP image is not shown on Windows; Linux and macOS show it | Low |
 | [O](#o-a-file-opened-with-open--n-while-the-app-runs-is-lost) | Mac | Production | `open -n` on a file while a copy runs gives an empty window in that copy, and the file is not opened | Medium |
 | [Q](#q-a-file-handed-to-a-running-copy-opens-behind-the-window-in-front) | Mac | Production | On macOS a second launch's file opens in the running copy, which stays behind the application in front | Low |
 
@@ -856,18 +855,6 @@ then it refuses with exit code 7.
 **Next step** (decided): Setup keeps every file it replaces until it is done and puts them back if it fails, for updates
 and for installs by hand. A power cut or a killed Setup half way stays unrepaired, as does a disk that is not NTFS. It
 changes how an update is installed, so it needs its own security review.
-
-## P. Windows refuses every BMP image
-
-**Severity**: Low (a rare format in Markdown; the image is missing and the log says why).
-
-**Observed** (2026-12-28, `windows` seat, GTK 4.14 to 4.24.2): three ordinary 24- and 32-bit BMP files, two of them saved
-by .NET, were refused with "its dimensions could not be read". The same kind of file is measured correctly by
-gdk-pixbuf 2.42.8 on Linux, and a BMP was shown on macOS.
-
-**Cause** (confirmed): the gdk-pixbuf that the Windows build bundles is built without its BMP loader.
-
-**Next step** (decided): decode BMP in the app's own image crate, `richimg`, on every platform.
 
 ## O. A file opened with `open -n` while the app runs is lost
 

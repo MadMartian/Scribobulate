@@ -1,0 +1,3 @@
+Four 13x7 pictures saved by .NET's System.Drawing on Windows 10, made for these
+tests: 1, 8, 24 and 32 bits per pixel, rows from the bottom up. Committed as they
+were written; nothing here regenerates them. Read by ../../bmp.rs.

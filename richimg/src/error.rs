@@ -1,6 +1,6 @@
 use std::fmt;
 
-/// Everything that can go wrong decoding an animated raster.
+/// Everything that can go wrong decoding a raster.
 ///
 /// Every decoder call in this crate runs under `std::panic::catch_unwind`
 /// (see [`crate::contained_panic_in_progress`]), so a codec panic degrades to
@@ -9,8 +9,8 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// The bytes are not a format this crate decodes (`sniff` returned
-    /// `None`), or the format is recognised but not yet implemented (the
-    /// GIF and APNG stub codecs).
+    /// `None`), or use a variant of one that its decoder does not implement
+    /// (a JPEG-compressed BMP, say).
     Unsupported,
     /// The bytes claim to be a supported format but are truncated, corrupt,
     /// or otherwise fail to decode.
