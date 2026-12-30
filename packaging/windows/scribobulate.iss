@@ -122,12 +122,14 @@ Name: "assocmd"; Description: "Make Scribobulate the default app for &Markdown (
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\bin\{#AppExeName}"; \
-    Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#SourcePath}\scribobulate.ico"; DestDir: "{app}"; Flags: ignoreversion
+    Flags: ignoreversion recursesubdirs createallsubdirs; BeforeInstall: UndoNote
+Source: "{#SourcePath}\scribobulate.ico"; DestDir: "{app}"; Flags: ignoreversion; \
+    BeforeInstall: UndoNote
 ; The program itself LAST: it knows its own version, and once it is the new one it finds
 ; nothing newer to install. Were it replaced among the others, a Setup cut off after it
 ; would leave old files that no update repairs.
-Source: "{#StageDir}\bin\{#AppExeName}"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "{#StageDir}\bin\{#AppExeName}"; DestDir: "{app}\bin"; \
+    Flags: ignoreversion; BeforeInstall: UndoNote
 ; EMBEDDED, not downloaded, so the installer stays turn-key offline -- the same
 ; property staging the runtime app-local used to provide. It costs ~24 MB in the
 ; setup.exe.
@@ -231,8 +233,13 @@ Filename: "{app}\bin\{#AppExeName}"; Description: "Launch {#AppName}"; \
 ;  worse than declining to install it, and it is the outcome a happy-path test
 ;  never shows you.
 ; ---------------------------------------------------------------------------
-; The update mode ("Update and Restart"): off unless /SCRIBUPDATE is given. Before the
-; [Code] below, which calls UpdFail and UpdPrepare.
+; Each before the [Code] below, which calls into both. undo.iss puts the old version back
+; when Setup fails, and is first so that it does so before the update mode starts a copy.
+; update.iss is the update mode ("Update and Restart"): off unless /SCRIBUPDATE is given.
+#include "undo.iss"
+
+[Setup]
+; Ends the [Code] of undo.iss, in which the comments at the head of update.iss are no comments.
 #include "update.iss"
 
 [Code]
@@ -342,9 +349,20 @@ begin
   if Result <> '' then Result := Result + ' Nothing has been installed.';
 end;
 
-{ Before anything is removed. }
+{ Before anything is removed. Our turn is held until the uninstaller ends, or it would take
+  away what a Setup at work keeps. }
 function InitializeUninstall: Boolean;
 begin
+  while not UpdTakeTurn do begin
+    Log('Not going on: a Setup of Scribobulate is at work');
+    if UninstallSilent or
+       (MsgBox('An installation or update of Scribobulate is under way.' + #13#10 + #13#10 +
+               'When it has finished, choose Retry to go on.',
+               mbInformation, MB_RETRYCANCEL) <> IDRETRY) then begin
+      Result := False;
+      exit;
+    end;
+  end;
   Result := AskToClose(UninstallSilent) = '';
 end;
 
@@ -353,7 +371,11 @@ procedure AskBeforeRemoving(CurUninstallStep: TUninstallStep);
 begin
   { Asked again: a copy may have been opened while Windows asked `Are you sure`. Here Abort
     ends the uninstall with nothing removed. }
-  if (CurUninstallStep = usUninstall) and (AskToClose(UninstallSilent) <> '') then Abort;
+  if CurUninstallStep <> usUninstall then exit;
+  if AskToClose(UninstallSilent) <> '' then Abort;
+  { Not in [UninstallDelete], which cannot tell our folders from the user's own. }
+  UndoForget;
+  UpdForget;
 end;
 
 var
@@ -459,11 +481,19 @@ begin
   Result := '';
   if not UpdMode then Result := PrepareFolder;
   if Result <> '' then exit;
+  { An update has had its turn since it began to wait. Held until this Setup ends, so that no
+    other puts back, or takes away, what this one keeps. }
+  if not UpdMode and (UpdMutex = 0) and not UpdTakeTurn then begin
+    Log('Not going on: another Setup of Scribobulate is at work');
+    Result := 'Another installation or update of Scribobulate is under way.' + #13#10 +
+              'Nothing has been installed. Try again when it has finished.';
+    exit;
+  end;
   Result := PrepareRuntime(NeedsRestart);
   if Result <> '' then exit;
   { Asked again: installing the runtime takes a while, and a copy may have been opened. }
   if UpdMode then Result := UpdPrepare else Result := PrepareFolder;
   { The runtime may have asked for a restart, and Setup would carry it out although it
     installs nothing: with a copy open, and in a silent run without a question. }
-  if Result <> '' then NeedsRestart := False;
+  if Result <> '' then NeedsRestart := False else UndoPrepare;
 end;

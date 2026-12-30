@@ -33,7 +33,7 @@
 | 29 | Formatted content on the clipboard | 29.1 – 29.12 |
 | 30 | Importing a document | 30.1 – 30.10 |
 | 31 | Spell checking | 31.1 – 31.24 |
-| 32 | Updates, installing and removing | 32.1 – 32.31 |
+| 32 | Updates, installing and removing | 32.1 – 32.32 |
 | 33 | Sessions | 33.1 – 33.19a |
 
 ---
@@ -6162,6 +6162,14 @@ that each release carries to say which version it is.
 - **When** another version is installed over it, with questions asked or without
 - **Then** those changes are still open, or come back at the next start
 - **And** an installation that cannot be done says so, and leaves the installed version working
+
+### 32.32 An installation that fails leaves the version that was there
+- **Given** an installed version of Scribobulate on Windows
+- **When** installing another over it fails part way or is cancelled, by an update or by hand
+- **Then** every file of the installed version is as it was, nothing of the other is left, and it starts
+- **And** a file of the user's own in the same folders is left as it is, also when it was saved meanwhile
+- **And** what could not be put back, a file, a shortcut or a file association, is named in a list in the installation, and the reader is told where that is and to install Scribobulate again
+- **And** what an installation cut off part way kept for this is gone after the next installation, and after an uninstall
 
 ---
 

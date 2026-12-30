@@ -161,6 +161,23 @@ elevated, copy started it, because that is who the new copy is started as.
 An update of a copy installed for you writes a log, `Setup Log <date> #<n>.txt`, in `%TEMP%`. Its `Update:`
 lines say what it waited for and why it stopped.
 
+### When an install fails half way
+
+The files of the version that was there are put back, whether Setup was started by hand or
+by an update. While it runs they are kept in the installation, in `scribobulate-undo-files`,
+so the disk needs room for both versions. A file of your own below one of our folders is left
+as it is, also when it was saved meanwhile. Should one of ours not go back, Setup says that
+Scribobulate must be installed again. It says so too when it fails after the last file:
+shortcuts and file associations are then gone, and the next install makes them again. What is
+missing is listed in `scribobulate-undo-files\not-put-back.txt`, in the installation, until
+then. Most installs write no log; with `/LOG` its `Undo:` lines name every file.
+
+Not covered: Setup being killed or the power going, after which the next Setup, if it fails
+too, goes back to the mixture it found; a disk without hard links (FAT); and, inside the
+installation, a link to another file or folder, or a file that Windows stores in a special
+way, deduplicated for instance. The log names each of those. `undo.iss` does all this and
+says how.
+
 ### Uninstalling
 
 Through Windows, because Windows was told about the install: **Settings ▸ Apps ▸

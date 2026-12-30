@@ -481,7 +481,8 @@ The Manager listens on a socket (Windows: a named pipe) of the user's own, one f
 state folder. On Linux and macOS a lock on `manager.lock` in that state folder elects it, and
 the socket is in the user's private runtime folder (Windows: a mutex of the logon session). The
 elected Manager writes its socket's path, the bytes alone, into `manager.lock`; a launch connects
-there rather than where its own runtime folder would put it, and the Manager binds the socket again
+there rather than where its own runtime folder would put it (or to its own, if the file is empty because
+that could not be written), and the Manager binds the socket again
 within a second of its being removed. One line goes each way, at most 256 bytes: `scrib 1 look` asks it to look at
 the sessions again, `scrib 1 leave` asks it to end because an update is about to replace
 it, and `ok 1` says it will. A line it does not know gets no answer. Windows also: the

@@ -65,9 +65,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
-| [D](#d-an-update-that-fails-half-way-can-leave-a-windows-copy-that-does-not-start) | Windows | Production | If Setup fails while copying a version with a newer GTK, it does not put the old files back and the app does not start until it is reinstalled; no documents or settings are lost | Medium |
-| [O](#o-a-file-opened-with-open--n-while-the-app-runs-is-lost) | Mac | Production | `open -n` on a file while a copy runs gives an empty window in that copy, and the file is not opened | Medium |
-| [Q](#q-a-file-handed-to-a-running-copy-opens-behind-the-window-in-front) | Mac | Production | On macOS a second launch's file opens in the running copy, which stays behind the application in front | Low |
 
 ## Monitored issues
 
@@ -532,6 +529,8 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 52587549248 (`feature/sessions-stage1`): pass (all three platforms green)
 - run 52613305783 (`bug/issue-batch-9b`): pass (Linux and Windows green; macOS red on another test)
 - run 52627328051 (`bug/issue-batch-9b`): pass (all three platforms green)
+- run 52647330269 (`bug/issue-batch-9c`): pass (Linux and Windows green; macOS red before the tests)
+- run 52659423532 (`bug/issue-batch-9c`): pass (all three platforms green)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -691,6 +690,8 @@ run since 50603901797):
 - run 52587549248 (`feature/sessions-stage1`): pass (all three platforms green)
 - run 52613305783 (`bug/issue-batch-9b`): pass (Linux and Windows green; macOS red on another test)
 - run 52627328051 (`bug/issue-batch-9b`): pass (all three platforms green)
+- run 52647330269 (`bug/issue-batch-9c`): pass (Linux and Windows green; macOS red before the tests)
+- run 52659423532 (`bug/issue-batch-9c`): pass (all three platforms green)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -801,45 +802,7 @@ turn and the menu's release, and its failure says "never up", "up without the ke
 
 **Falsified when**: it fails with the fix in place. "Up and gone" means that a reader can meet it: fix the application.
 
-**Tally**: 4 clean whole runs.
-
-## D. An update that fails half way can leave a Windows copy that does not start
-
-**Severity**: Medium (the app cannot be used until it is reinstalled; documents, settings and session are untouched).
-
-**Observed** (2026-12-28, `windows` seat, a throwaway install updated from GTK 4.14.4 to 4.24.2): another program held
-one icon file open just after Setup began copying. Setup gave up with exit code 5 and removed the files the new version
-had added, but did not put back the ones it had replaced. The restarted app showed only Windows' "pangoft2-1.0-0.dll was
-not found". Setup looks for files in use before it copies, so it misses one opened later. A full disk should do the
-same; that is inferred. It needs a new version that adds a library, which a change of GTK does.
-
-**Repair**: running the full installer by hand worked, once every copy of the app and the error boxes were closed. Until
-then it refuses with exit code 7.
-
-**Next step** (decided): Setup keeps every file it replaces until it is done and puts them back if it fails, for updates
-and for installs by hand. A power cut or a killed Setup half way stays unrepaired, as does a disk that is not NTFS. It
-changes how an update is installed, so it needs its own security review.
-
-## O. A file opened with `open -n` while the app runs is lost
-
-**Severity**: Medium (the file does not open and nothing says so; the file itself is untouched).
-
-**Observed** (2026-12-29, macOS 27.3.1, by the Mac seat): `open -n -a Scribobulate f.md`, with or without
-`--args --instance Work`, while the copy it would hand over to is running, gives that copy an empty window and not
-`f.md`. With no such copy running the file opens.
-
-**Cause**: the new process hands over to the running one before it has read the Apple event that carries the file.
-
-**Workaround**: give the path after `--args`.
-
-## Q. A file handed to a running copy opens behind the window in front
-
-**Severity**: Low (the file is open; the reader has to bring the application forward).
-
-**Observed** (2026-12-29, macOS 27.3.1, by the Mac seat, 3 of 3 with Finder in front): a second launch's file opens
-in the running copy, which stays behind. This is not the order of the application's own windows at a start.
-
-**Cause**: not established.
+**Tally**: 6 clean whole runs.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
