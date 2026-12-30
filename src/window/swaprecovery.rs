@@ -613,7 +613,7 @@ fn announce_recovery(window: &ApplicationWindow, count: usize) {
 ///
 /// Confirmation is available on Linux through `/proc`, on macOS through
 /// `platform::mac::process::executable_name`, and on Windows through
-/// `platform::win32::process::executable_name`. On any other platform it still returns
+/// `platform::win32::process::is_another_copy`. On any other platform it still returns
 /// `false`, which means two concurrent instances there (reachable only via
 /// `--new-instance`, or where there is no single-instance transport) could each recover
 /// the other's live snapshot into a tab of its own — a bounded limitation, and preferred
@@ -642,8 +642,7 @@ pub(crate) fn owner_is_live(pid: u32) -> bool {
     }
     #[cfg(windows)]
     {
-        crate::platform::win32::process::executable_name(pid)
-            .is_some_and(|name| windows_image_is_this_app(&name))
+        crate::platform::win32::process::is_another_copy(pid)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -652,51 +651,9 @@ pub(crate) fn owner_is_live(pid: u32) -> bool {
     }
 }
 
-/// Whether a Windows image basename names *this* application.
-///
-/// **A separate function purely so it can be tested**, and that is not ceremony: the
-/// end-to-end test below runs a stand-in under this name, so it does not reach the casing.
-/// Setup's `UpdSwap` (`packaging/windows/update.iss`) sets a running copy's program aside
-/// under the same name, so that it still matches here. Two ways to get the comparison
-/// wrong:
-///
-/// * The basename carries `.exe`, so comparing against the bare `CARGO_PKG_NAME` that the
-///   Linux and macOS arms use never matches. The arm would compile, run, and be a
-///   permanent silent `false` — indistinguishable from the unimplemented fallback it
-///   replaced.
-/// * Windows paths are case-insensitive and the casing is the filesystem's to choose:
-///   measured, a stock `ping` reports `C:\Windows\System32\PING.EXE`. A `==` comparison
-///   would work on one machine and fail on another.
-#[cfg(windows)]
-fn windows_image_is_this_app(image: &str) -> bool {
-    image.eq_ignore_ascii_case(concat!(env!("CARGO_PKG_NAME"), ".exe"))
-}
-
 #[cfg(test)]
 mod owner_is_live_tests {
     use super::owner_is_live;
-
-    /// Pins both halves of the Windows name comparison. Without this the two ways of
-    /// getting it wrong are invisible: every other assertion in this module checks that
-    /// something is *not* live, which a permanently-false predicate satisfies perfectly.
-    #[cfg(windows)]
-    #[test]
-    fn the_windows_image_name_matches_this_app_with_its_extension_and_any_casing() {
-        use super::windows_image_is_this_app;
-
-        assert!(windows_image_is_this_app("scribobulate.exe"));
-        assert!(
-            windows_image_is_this_app("SCRIBOBULATE.EXE"),
-            "Windows chooses the casing, not us — a stock ping reports PING.EXE",
-        );
-        assert!(
-            !windows_image_is_this_app(env!("CARGO_PKG_NAME")),
-            "the bare package name is what the Linux and macOS arms compare against; \
-             matching it here would mean the extension was never accounted for",
-        );
-        assert!(!windows_image_is_this_app("notepad.exe"));
-        assert!(!windows_image_is_this_app("scribobulate-helper.exe"));
-    }
 
     /// TDD 22.14: a copy left open while another one updated runs from where Setup set its
     /// file aside, and goes on owning its unsaved text. Mutation: set aside under a number.

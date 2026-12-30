@@ -77,6 +77,10 @@ static PRIMARY: Mutex<Option<Published>> = Mutex::new(None);
 /// Say that this process is the running instance of `app_id`, until the value returned is
 /// dropped; the error code of the call that failed when it cannot be said.
 pub(crate) fn publish(app_id: &str) -> Result<Published, u32> {
+    publish_pid(app_id, std::process::id())
+}
+
+fn publish_pid(app_id: &str, pid: u32) -> Result<Published, u32> {
     let name = mapping_name(app_id);
     // SAFETY: `name` is NUL-terminated and outlives the call; the other arguments ask for
     // default security and `PID_BYTES` of zeroed memory.
@@ -97,7 +101,7 @@ pub(crate) fn publish(app_id: &str) -> Result<Published, u32> {
     }
     let published = Published(mapping);
     with_pid_cell(mapping, FILE_MAP_WRITE, |cell| {
-        cell.store(std::process::id(), Ordering::Release);
+        cell.store(pid, Ordering::Release);
     })
     .ok_or_else(failed)?;
     Ok(published)
@@ -166,6 +170,14 @@ pub fn hand_over_to_primary(app_id: &str) {
     // give, which is the correct outcome for a launch the user did not make.
     if unsafe { AllowSetForegroundWindow(pid) } == 0 {
         log::debug!("no foreground right to pass to the running instance (pid {pid})");
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing {
+    /// Publish `pid` as the running instance of `app_id`, until the value is dropped.
+    pub fn publish_as(app_id: &str, pid: u32) -> super::Published {
+        super::publish_pid(app_id, pid).expect("published")
     }
 }
 

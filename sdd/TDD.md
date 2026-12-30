@@ -1650,6 +1650,14 @@
 - **And** an instance that is only shutting down is never taken for a frozen one: a launch made meanwhile takes its place: without a file it brings the saved windows back, with one it opens that file, once; no launch is reported as handed over unless the running instance took it
 - *(This rubric exists because a hand-rolled rendezvous can strand state in a way GIO's D-Bus registration cannot: a bus name vanishes with its process, whereas a lock file and socket outlive theirs. It is numbered 8.7 rather than 8.6 because `tests/MANUAL-TEST.md` already uses 8.6 for the per-window memory-reclamation gate.)*
 
+### 8.7a Launched again right after a crash, it brings everything back
+- **Given** a copy that crashed or was killed a moment ago, with unsaved text, whether or not other sessions are open
+- **When** the application is launched again, at once or later
+- **Then** the session's windows and the unsaved text come back, after waiting up to a minute for the system to end the old copy
+- **And** a running copy, a frozen one included, is never taken for one that is ending, and a name another copy holds is never taken from it
+
+---
+
 ### 8.8 A command-line switch is never opened as a document
 
 - **Given** the application is launched from a terminal with an argument that begins with a dash — whether one it understands, one it does not, or one belonging to the toolkit
