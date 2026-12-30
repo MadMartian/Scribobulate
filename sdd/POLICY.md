@@ -148,6 +148,9 @@ without the operator recording why.
   goes through `window::testkit::teardown`. `cargo xtask lint-references` enforces it.
   Something the barrier finds alive is a production holder to fix; only a holder GTK
   itself keeps goes on the barrier's allow-list, with its reason.
+- Never wait for one window among several to become the active one: the desktop decides
+  that, and a Mac nobody sits at may never do it. Close the other windows, or assert
+  something the app itself decides.
 - A test that asserts on process-global GTK state gets its own standalone target, says
   why in its doc comment, and is added to the macOS integration step, which runs an
   enumerated list.
