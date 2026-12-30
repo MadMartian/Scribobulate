@@ -242,10 +242,9 @@ reading-theme file contract are specified in [SCHEMA.md](SCHEMA.md).
 
 ## Module responsibilities
 
-Every module below runs on the GTK main thread; the three kinds of work that leave it
-(document I/O, image decoding, the word count) go through GLib's I/O pool and are
-described under [Concurrency model](#concurrency-model). A row names what a subsystem
-*owns*; how it does so is in that subsystem's own module headers, which is where a
+Every module below runs on the GTK main thread; the work that leaves it, and where
+each kind runs, is described under [Concurrency model](#concurrency-model). A row names
+what a subsystem *owns*; how it does so is in that subsystem's own module headers, which is where a
 reader who needs the mechanism is already looking.
 
 | Subsystem | Responsibility |
@@ -300,9 +299,14 @@ reader who needs the mechanism is already looking.
 
 ## Concurrency model
 
-The editor owns no threads. Every widget operation and every
+The editor keeps no thread of its own. Every widget operation and every
 `gio::FileMonitor` callback runs on the GTK main thread, driven by the GLib main
 loop; there is no shared mutable UI state and no locking anywhere.
+
+It starts two that end with their one job, neither touching GTK: an import converts on
+a thread its pool job starts and waits for, because the pool's stacks are too small for a
+deeply nested page (`docimport.rs`), and on macOS one clears what earlier updates left
+behind, once a window has been built (`updater/src/platform/mac/update.rs`).
 
 The Manager is the exception, being a program of its own with no window: its main
 thread decides, one thread listens, one answers each connection while it lasts, and one
@@ -334,8 +338,8 @@ does not wait; it leaves a placeholder, and the image takes its place when it ar
 shows.** Document I/O — Open, session restore, link navigation, Save, Save As,
 Reload, the live-reload monitor's re-read, and crash recovery's twin check — is
 dispatched to **GLib's own I/O thread pool** and its result is delivered back on
-the thread-default main context. The application still starts no thread of its
-own: `gio::spawn_blocking` and GIO's `replace_async` both hand work to a pool GLib
+the thread-default main context. Document I/O starts no thread
+of its own: `gio::spawn_blocking` and GIO's `replace_async` both hand work to a pool GLib
 already runs, and only plain owned data (`PathBuf`, `String`, `Vec<u8>`) crosses
 the boundary, so no GTK object is ever touched off the main thread. `docio/` is the
 single door; its blocking halves are private, so there is no second way through.
