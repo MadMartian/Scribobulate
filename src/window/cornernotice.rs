@@ -9,6 +9,11 @@
 //! put it back up within one turn of the main loop, so the corner is free for an instant
 //! that nobody sees: a notice counts as seen only if it is still up once the turn is over.
 //!
+//! It also counts only in the active window: a minimised or hidden window keeps its widgets
+//! visible. Under KWin on X11 it stays mapped and is not reported minimised either, so only
+//! `is_active` tells. A window in view that never becomes the active one does not count,
+//! which at worst puts the question again at the next launch.
+//!
 //! It takes no keyboard focus, and gives back any it holds when it goes: a hidden widget's
 //! focus otherwise lands on a toolbar button (`window::panefocus`).
 
@@ -59,6 +64,8 @@ struct Corner {
     seen: RefCell<Vec<Box<dyn FnOnce()>>>,
     /// The notices this one gives way to. Weak: their overlay owns them.
     others: Vec<glib::WeakRef<gtk::Widget>>,
+    /// The window watched for becoming the active one, while the notice is in one.
+    watched: RefCell<Option<(glib::WeakRef<gtk::Window>, glib::SignalHandlerId)>>,
 }
 
 impl CornerNotice {
@@ -96,6 +103,14 @@ impl CornerNotice {
                 .iter()
                 .map(|other| other.upcast_ref::<gtk::Widget>().downgrade())
                 .collect(),
+            watched: RefCell::default(),
+        });
+        // Built before it is in a window.
+        let weak = Rc::downgrade(&corner);
+        root.connect_root_notify(move |root| {
+            if let Some(corner) = weak.upgrade() {
+                corner.watch(root);
+            }
         });
         for other in others {
             let corner = Rc::clone(&corner);
@@ -166,8 +181,8 @@ impl CornerNotice {
         button
     }
 
-    /// Do `act` once the notice up has been seen: it is on screen when the turn of the main
-    /// loop that put it there is over. Never, if it is taken down or replaced before that.
+    /// Do `act` once the notice up has been seen: it is on screen, in the active window, when
+    /// a turn of the main loop is over. Never, if it is taken down or replaced before that.
     pub(super) fn when_seen(&self, act: impl FnOnce() + 'static) {
         if self.is_up() {
             self.corner.seen.borrow_mut().push(Box::new(act));
@@ -218,8 +233,28 @@ impl Corner {
         }
     }
 
-    /// Run what waits for the notice to be seen, if it is still on screen when this turn of
-    /// the main loop is over. Ahead of the default idle priority, which a long document
+    /// Look again whenever the window the notice is in becomes the active one.
+    fn watch(self: &Rc<Self>, root: &gtk::Box) {
+        if let Some((window, handler)) = self.watched.take() {
+            if let Some(window) = window.upgrade() {
+                window.disconnect(handler);
+            }
+        }
+        let Some(window) = root.root().and_downcast::<gtk::Window>() else {
+            return;
+        };
+        // Weak: the window keeps this handler for as long as the notice is in it.
+        let corner = Rc::downgrade(self);
+        let handler = window.connect_is_active_notify(move |_| {
+            if let Some(corner) = corner.upgrade() {
+                corner.tell_once_settled();
+            }
+        });
+        self.watched.replace(Some((window.downgrade(), handler)));
+    }
+
+    /// Run what waits for the notice to be seen, if it is on screen before the reader when
+    /// this turn of the main loop is over. Ahead of the default idle priority, which a long document
     /// still being laid out holds up.
     fn tell_once_settled(self: &Rc<Self>) {
         if self.seen.borrow().is_empty() {
@@ -227,7 +262,8 @@ impl Corner {
         }
         let corner = Rc::clone(self);
         glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
-            if corner.root.upgrade().is_some_and(|root| root.get_visible()) {
+            let seen = |root: gtk::Box| root.get_visible() && is_before_the_reader(&root);
+            if corner.root.upgrade().is_some_and(seen) {
                 for act in corner.seen.take() {
                     act();
                 }
@@ -249,6 +285,42 @@ impl Corner {
                 super::panefocus::focus_shown_pane(&window, &st);
             }
         }
+    }
+}
+
+/// Whether the window `root` is in is the one the reader is at.
+fn is_before_the_reader(root: &gtk::Box) -> bool {
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    if let Some(said) = READER_SAID.get() {
+        return said;
+    }
+    root.root()
+        .and_downcast::<gtk::Window>()
+        .is_some_and(|window| window.is_active())
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+thread_local! {
+    static READER_SAID: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Says for a test whether a notice's window is before the reader, until dropped: which
+/// window is active is the desktop's to decide, and on a Mac nobody sits at it may be none.
+/// Saying so wakes nothing; the window's `notify::is-active` does.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) struct ReaderBefore(Option<bool>);
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl ReaderBefore {
+    pub(crate) fn new(before: bool) -> Self {
+        Self(READER_SAID.replace(Some(before)))
+    }
+}
+
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+impl Drop for ReaderBefore {
+    fn drop(&mut self) {
+        READER_SAID.set(self.0);
     }
 }
 
@@ -303,6 +375,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn what_waits_for_a_notice_to_be_seen_goes_with_it() {
         let _teardown = Teardown::new();
+        let _reader = ReaderBefore::new(true);
         let other = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let notice = CornerNotice::new(&[&other]);
         let seen = Rc::new(Cell::new(0));
@@ -338,6 +411,56 @@ mod gtk_integration_tests {
         assert_eq!(waiting(), 0, "taken down");
         other.set_visible(false);
         crate::testpump::settle_idles();
+        assert_eq!(seen.get(), 1);
+    }
+
+    /// TDD 32.5: a notice up in a window the reader is not at waits, and is looked at again
+    /// when the window becomes the active one. Mutations: leave the window out of what counts
+    /// as seen; do not look again.
+    #[gtktest::test]
+    fn a_notice_in_a_window_nobody_is_at_waits_for_the_reader() {
+        let _teardown = Teardown::new();
+        let _away = ReaderBefore::new(false);
+        let app = test_app_suffixed("cornerunseen");
+        let window = new_window_sized(&app, "IT", "text\n", WIDE, HEIGHT);
+        window.present();
+        let chrome = winstate::chrome(&window).expect("chrome");
+        let seen = Rc::new(Cell::new(0));
+        let wait = || {
+            let why = "GitHub could not be reached".to_owned();
+            super::super::show_update_notice(&app, &window, Notice::Failed { why }, |_| {});
+            let seen = Rc::clone(&seen);
+            chrome
+                .update_toast
+                .when_seen(move || seen.set(seen.get() + 1));
+            crate::testpump::settle_idles();
+        };
+        let waiting = || Rc::strong_count(&seen) - 1;
+        let arrives = || {
+            let _here = ReaderBefore::new(true);
+            window.notify("is-active");
+            crate::testpump::settle_idles();
+        };
+
+        wait();
+        assert!(chrome.update_toast.widget().get_visible(), "the control");
+        window.notify("is-active");
+        crate::testpump::settle_idles();
+        assert_eq!((seen.get(), waiting()), (0, 1), "nobody is there to see it");
+        arrives();
+        assert_eq!((seen.get(), waiting()), (1, 0), "seen");
+        arrives();
+        assert_eq!(seen.get(), 1, "once");
+
+        wait();
+        chrome.update_toast.withdraw();
+        arrives();
+        assert_eq!((seen.get(), waiting()), (1, 0), "taken down");
+
+        wait();
+        super::super::show_update_notice(&app, &window, Notice::Question, |_| {});
+        assert_eq!(waiting(), 0, "replaced");
+        arrives();
         assert_eq!(seen.get(), 1);
     }
 

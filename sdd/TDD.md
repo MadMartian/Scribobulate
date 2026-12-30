@@ -5999,6 +5999,7 @@ that each release carries to say which version it is.
 - **When** a prompt or notice about a document, or about a file just exported, is in the same corner, whichever came first
 - **Then** the other is shown alone, and the one about updates is on screen once it goes
 - **And** standing aside answers nothing: the first-time question returns with its answers, and until it has been on screen it has not been put (32.2)
+- **And** a notice in a minimised or hidden window has not been on screen: it counts once its window is the one in use
 
 ### 32.6 A skipped version stays skipped
 - **Given** a reader who chose to skip a version

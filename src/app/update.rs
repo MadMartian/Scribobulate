@@ -395,7 +395,7 @@ pub(super) mod gtk_integration_tests {
     use super::*;
     use crate::session::UpdateSession;
     use crate::testpump::{until, Clock};
-    use crate::window::testkit::{test_app_suffixed, Teardown};
+    use crate::window::testkit::{test_app_suffixed, ReaderBefore, Teardown};
     use std::io::{Read, Write};
     use std::sync::{Arc, Mutex};
     use updater::testing::{InForce, Signer};
@@ -477,6 +477,8 @@ pub(super) mod gtk_integration_tests {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
             let _teardown = Teardown::new();
+            // A notice in a rig's window counts as seen, whatever the desktop activates.
+            let _reader = ReaderBefore::new(true);
             UNDERWAY.set(None);
             ANNOUNCED.set(None);
             crate::session::amend(|s| s.updates = saved);
