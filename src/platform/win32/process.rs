@@ -7,9 +7,9 @@
 //! once could each recover the other's in-progress snapshot into a tab of its own. This
 //! module is the missing arm.
 //!
-//! Supplies a source only — never a liveness verdict of its own
-//! (`window::swaprecovery::owner_is_live` decides what a name match means), matching
-//! `platform::mac::process`.
+//! [`is_another_copy`] is the one answer to whether a pid is a copy of ours that goes on
+//! running, for crash recovery (`window::swaprecovery::owner_is_live`) and for a launch that
+//! reads a published pid (`sessions::platform::win32` says whose those are).
 //!
 //! # Why this is not a transcription of the macOS probe
 //!

@@ -6207,3 +6207,5 @@ that each release carries to say which version it is.
 - **When** any of them ends, however it ends, the one that started the Manager included
 - **Then** the Manager goes on, and so do the other sessions
 - **And** where the system is told to end everything a launch started, as stopping a systemd scope does, a Manager started by an editor of that launch ends with it, and the next launch starts another
+- **And** on Windows, where the sessions share a session bus that the first of them started, they go on when that ends too, with it or by itself: each can be edited, saved and quit as before
+- **And** such a session is never opened a second time meanwhile: a launch for it, which cannot reach it, opens its file in a copy of its own that neither restores nor saves the session, and a session that was not open starts as usual

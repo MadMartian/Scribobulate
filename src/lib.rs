@@ -449,12 +449,12 @@ pub fn run() -> glib::ExitCode {
     // to it (TDD 8.5); alone, it restores and saves them like any launch. What is returned
     // tells the next separate copy that this one runs, so it lives to the end of `run`.
     let separate_copy = force_new.then(|| {
-        session::lent::borrow_unless_beside_another(|| {
-            #[cfg(target_os = "macos")]
-            return platform::mac::handoff::start_separate_copy();
-            #[cfg(not(target_os = "macos"))]
-            return app::handoff::start_separate_copy(&app_id);
-        })
+        #[cfg(target_os = "macos")]
+        return session::lent::borrow_unless_beside_another(
+            platform::mac::handoff::start_separate_copy,
+        );
+        #[cfg(not(target_os = "macos"))]
+        return app::handoff::borrow_or_stand_beside(&app_id);
     });
 
     // On macOS the application-ID registration `run_with_args` performs below is
