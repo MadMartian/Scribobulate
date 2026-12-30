@@ -1,8 +1,11 @@
-//! What a crash report, a private folder and the updater ask of Windows.
+//! What a crash report, a private folder, the updater and the starting of the Manager ask of Windows.
 
 pub mod crash;
+pub(crate) mod detach;
 pub mod device_name;
+pub mod owner;
 pub mod privacy;
+pub mod spawn;
 
 pub(crate) use privacy::create_private_directory;
 #[cfg(test)]

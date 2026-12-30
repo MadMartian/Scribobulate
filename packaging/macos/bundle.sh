@@ -27,6 +27,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-$REPO_ROOT/target/macos}"
 APP="$OUT_DIR/Scribobulate.app"
 BIN="$REPO_ROOT/target/release/scribobulate"
+MANAGER_BIN="$REPO_ROOT/target/release/scrib-manager"
 SVG="$REPO_ROOT/data/icons/scalable/apps/com.extollit.scribobulate.svg"
 
 [[ "$(uname)" == "Darwin" ]] || { echo "error: macOS only" >&2; exit 1; }
@@ -78,6 +79,18 @@ mv "$OUT_DIR/scribobulate.icns" "$APP/Contents/Resources/scribobulate.icns"
 sed "s/@VERSION@/$VERSION/g" "$REPO_ROOT/packaging/macos/Info.plist.in" \
     > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
+
+# The session manager, an application of its own inside this one. Not a bare program beside
+# the editor: one there that used AppKit would be taken for Scribobulate itself, and a file
+# opened from Finder would go to it and be lost. Its own Info.plist says why it is an
+# application at all, and sessions/src/platform/mac/manager.rs starts it.
+MANAGER_APP="$APP/Contents/Helpers/ScribManager.app"
+MANAGER="$MANAGER_APP/Contents/MacOS/scrib-manager"
+mkdir -p "$(dirname "$MANAGER")"
+cp "$MANAGER_BIN" "$MANAGER"
+sed "s/@VERSION@/$VERSION/g" "$REPO_ROOT/packaging/macos/Manager-Info.plist.in" \
+    > "$MANAGER_APP/Contents/Info.plist"
+plutil -lint "$MANAGER_APP/Contents/Info.plist" >/dev/null
 
 # --- Bundled GTK runtime ------------------------------------------------------
 #
@@ -189,7 +202,7 @@ if [ -d "$PIXBUF_SRC" ]; then
     echo "   staged ${#LOADER_SRCS[@]} gdk-pixbuf loaders"
 fi
 
-declare -a QUEUE=("$APP/Contents/MacOS/scribobulate" "${LOADER_SRCS[@]}")
+declare -a QUEUE=("$APP/Contents/MacOS/scribobulate" "$MANAGER" "${LOADER_SRCS[@]}")
 declare -a STAGED=()
 
 # The staged loader copies are Mach-O objects inside the bundle and need their load
@@ -229,7 +242,7 @@ echo "   staged ${#STAGED[@]} libraries into Contents/Frameworks"
 
 # Every Mach-O this script put in the bundle, named once: each pass below that rewrites
 # load commands walks this list, so none of them can miss an object another one covers.
-declare -a BUNDLE_OBJS=("$APP/Contents/MacOS/scribobulate" "${STAGED[@]}" ${LOADER_OBJS[@]+"${LOADER_OBJS[@]}"})
+declare -a BUNDLE_OBJS=("$APP/Contents/MacOS/scribobulate" "$MANAGER" "${STAGED[@]}" ${LOADER_OBJS[@]+"${LOADER_OBJS[@]}"})
 
 # `install_name_tool` warns "changes being made to the file will invalidate the code
 # signature" on EVERY call. It is benign HERE and only here, because signing happens after
@@ -310,6 +323,9 @@ exe_rpaths="$(rpaths_of "$APP/Contents/MacOS/scribobulate")" \
 if ! grep -qx '@executable_path/../Frameworks' <<< "$exe_rpaths"; then
     retool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/scribobulate"
 fi
+# The manager shares those libraries, from Contents/Helpers/ScribManager.app/Contents/MacOS.
+# `@loader_path`, because the gates read `@executable_path` as the editor's folder.
+retool -add_rpath "@loader_path/../../../../Frameworks" "$MANAGER"
 
 # Every OTHER rpath that leaves the bundle goes. Homebrew's own (`@loader_path/../../..` on
 # the SVG loader, an absolute Cellar path on libjpeg) came along with the copies, and dyld

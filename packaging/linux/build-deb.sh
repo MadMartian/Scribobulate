@@ -31,7 +31,7 @@ BIN="target/release/$PKG"
 # with the tests' features in this same place. It costs nothing when nothing changed.
 cargo build --release
 
-GLIBC_MIN="$(glibc_floor "$BIN")"
+GLIBC_MIN="$(glibc_floor "$BIN" "$(dirname "$BIN")/$MANAGER_BIN")"
 [ -n "$GLIBC_MIN" ] || { echo "build-deb: could not derive a libc floor from $BIN" >&2; exit 1; }
 
 out="target/deb"
@@ -56,7 +56,7 @@ License: Apache-2.0
  On Debian systems the full text of the Apache License version 2.0 can be
  found in /usr/share/common-licenses/Apache-2.0
 
-Files: usr/bin/$PKG
+Files: usr/bin/$PKG usr/bin/$MANAGER_BIN
 Copyright: $(date +%Y) extollIT Enterprises <sales@extollit.com>
  and the copyright holders of the bundled syntax-highlighting grammars and of
  the Rust crates statically linked into the binary

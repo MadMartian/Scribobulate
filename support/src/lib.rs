@@ -5,6 +5,7 @@
 //! a [`logging::Host`].
 
 pub mod atomic_io;
+pub mod detached;
 pub mod devicename;
 pub mod forensics;
 pub mod logging;

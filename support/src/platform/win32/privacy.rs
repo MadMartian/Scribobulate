@@ -116,7 +116,7 @@ extern "system" {
 /// # Safety
 /// `raw` must be a non-null, NUL-terminated wide string allocated with `LocalAlloc`,
 /// and must not be used again afterwards.
-unsafe fn take_local_wide(raw: *mut u16) -> String {
+pub(super) unsafe fn take_local_wide(raw: *mut u16) -> String {
     let mut len = 0usize;
     while *raw.add(len) != 0 {
         len += 1;
@@ -247,7 +247,7 @@ pub struct SecurityAttributes {
 /// There is no SDDL alias for "the user running this process" — `CO` (CREATOR OWNER)
 /// applies to objects created *later*, not to the directory itself — so the SID has to
 /// be resolved and interpolated.
-fn current_user_sid() -> Option<String> {
+pub(super) fn current_user_sid() -> Option<String> {
     let mut token: *mut c_void = std::ptr::null_mut();
     // SAFETY: `GetCurrentProcess` returns a pseudo-handle that needs no closing, and
     // `token` is a live out-parameter.

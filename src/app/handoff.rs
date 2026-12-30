@@ -28,7 +28,13 @@ use std::time::Duration;
 
 use gtk::gio::{self, prelude::*, ApplicationFlags};
 use gtk::glib;
+use sessions::name::Beside;
 use sessions::platform::bus;
+
+#[cfg(target_os = "linux")]
+use crate::platform::linux::handoff as platform;
+#[cfg(windows)]
+use crate::platform::win32::handoff as platform;
 
 /// How often a launch tries again, and how long it waits before each: half a second in all,
 /// spent only by a launch whose attempt failed.
@@ -91,8 +97,11 @@ pub(crate) fn register(
             Step::OwnProcess(why) => {
                 log::warn!("cannot join a running instance ({outcome:?}); continuing in a process of its own");
                 app.set_flags(app.flags() | ApplicationFlags::NON_UNIQUE);
+                let id = app.application_id();
                 if why == Alone::Unanswered {
                     crate::session::leave_to_running_instance();
+                } else if let Some(id) = id {
+                    platform::claim_or_leave(&[&id], &id, false);
                 }
                 return Some(why);
             }
@@ -100,9 +109,8 @@ pub(crate) fn register(
     }
 }
 
-/// Follows the application ID in the name separate copies hold. The hyphen keeps it apart
-/// from every named instance's ID, whose key never holds one.
-const SEPARATE_COPY: &str = ".separate-copy";
+/// The name separate copies hold.
+const SEPARATE_COPY: Beside = Beside::new("separate-copy");
 
 /// `RequestName`'s answer to a caller now waiting behind the name's owner.
 const IN_QUEUE: u32 = 2;
@@ -112,21 +120,42 @@ const IN_QUEUE: u32 = 2;
 /// queue for it, so it stays held until the last of them ends.
 ///
 /// When any other copy is running, frozen or not, the saved session is left to it. Without
-/// a session bus none can be seen, and this process goes on as if alone.
+/// a session bus only one that says so by itself can be seen (Windows); with none, this
+/// process goes on as if alone.
 ///
 /// The name lasts as long as the connection returned, which the caller keeps.
 pub(crate) fn start_separate_copy(app_id: &str) -> Option<gio::DBusConnection> {
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
         .inspect_err(|error| log::info!("cannot look for a running instance: {error}"))
-        .ok()?;
-    let joinable = bus::ask::<bool>(&bus, "NameHasOwner", &(app_id,).to_variant());
-    let separate = format!("{app_id}{SEPARATE_COPY}");
-    let answer = bus::ask::<u32>(&bus, "RequestName", &(separate, 0u32).to_variant());
-    if joinable == Some(true) || answer == Some(IN_QUEUE) {
+        .ok();
+    let separate = SEPARATE_COPY.of(app_id);
+    #[cfg(windows)]
+    if let Some(bus) = &bus {
+        platform::outlive(bus, &separate);
+    }
+    let joinable = bus.as_ref().is_some_and(|bus| {
+        bus::ask::<bool>(bus, "NameHasOwner", &(app_id,).to_variant()) == Some(true)
+    });
+    let answer = bus
+        .as_ref()
+        .and_then(|bus| bus::ask::<u32>(bus, "RequestName", &(&separate, 0u32).to_variant()));
+    if joinable || answer == Some(IN_QUEUE) {
         log::info!("another instance is running: the saved session is left to it");
         crate::session::leave_to_running_instance();
+    } else {
+        platform::claim_or_leave(&[app_id, &separate], &separate, bus.is_some());
     }
-    Some(bus)
+    bus
+}
+
+/// All that a separate copy does before it runs: wait for copies that are ending, as an
+/// ordinary launch does (TDD 8.7a), and borrow the session when it finds itself alone.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn borrow_or_stand_beside(app_id: &str) -> Option<gio::DBusConnection> {
+    // Ahead of the session's lock, which one that is ending may still hold.
+    #[cfg(windows)]
+    platform::wait_for_ending_copies(&[app_id, &SEPARATE_COPY.of(app_id)]);
+    crate::session::lent::borrow_unless_beside_another(|| start_separate_copy(app_id))
 }
 
 /// `ReleaseName`'s answer when another connection owns the name.
@@ -138,6 +167,8 @@ const NOT_OWNER: u32 = 3;
 ///
 /// GLib gives the name up when an application has ended, but only sends word of it.
 pub(super) fn let_go(app_id: &str) {
+    #[cfg(windows)]
+    sessions::platform::win32::withdraw();
     let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         return; // Nobody can be joined either.
     };
@@ -301,14 +332,18 @@ pub(super) mod gtk_integration_tests {
         bus
     }
 
-    /// TDD 32.18: a copy started while this one ends must not join it. Mutation: leave the
-    /// name to go with the process.
+    /// TDD 32.18: a copy started while this one ends must not join it. Mutations: leave the
+    /// name, or on Windows the published pid, to go with the process.
     #[gtktest::test]
     fn a_name_let_go_can_be_taken_at_once() {
         const ID: &str = "com.extollit.scribobulate.test.letgo";
         let _bus = hold(ID);
+        #[cfg(windows)]
+        sessions::platform::win32::publish_primary(ID);
         let_go(ID);
         assert!(!is_held(ID));
+        #[cfg(windows)]
+        assert_eq!(sessions::platform::win32::primary_pid(ID), None);
         let_go(ID);
     }
 }

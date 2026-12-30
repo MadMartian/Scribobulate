@@ -91,6 +91,7 @@ The two icon paths are genuinely separate and both are needed:
 Scribobulate.app/Contents/
 ├── Info.plist                    generated from Info.plist.in
 ├── MacOS/scribobulate            the release binary, copied in
+├── Helpers/ScribManager.app      the session manager, `scrib-manager` (see below)
 ├── Frameworks/
 │   ├── lib*.dylib                the GTK closure — 43 files, load paths rewritten
 │   └── libpixbufloader-*.so      the 13 gdk-pixbuf loaders, FLAT (see below)
@@ -103,6 +104,13 @@ Scribobulate.app/Contents/
 │   └── THIRD-PARTY-LICENSES.md
 └── _CodeSignature/               written by the ad-hoc codesign
 ```
+
+**The session manager is an application of its own**, with its own identifier
+(`Manager-Info.plist.in`) and no Dock tile. An editor starts it with `open`. As a program the
+editor starts itself, it kept the Dock showing Scribobulate as running after the editor had
+quit; as a bare program in `Contents/MacOS/`, a file opened from Finder could go to it and be
+lost (both measured). It has no libraries of its own: its one rpath leads to the
+`Frameworks/` below, `@loader_path/../../../../Frameworks`.
 
 **The loaders are flat in `Frameworks/`, and that is a constraint rather than a
 preference.** `codesign --deep` treats any *directory* under `Frameworks/` as a nested

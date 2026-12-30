@@ -14,6 +14,7 @@ pub(crate) const MAY_USE: &[(&str, &[&str])] = &[
     ("fetch", &["support"]),
     ("updater", &["fetch", "support"]),
     ("sessions", &["support"]),
+    ("manager", &["sessions", "support"]),
 ];
 
 /// The workspace members that are not under the application in this sense, each for its

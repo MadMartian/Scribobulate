@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 742" width="1000" height="742" role="img" aria-label="Sessions architecture: every launch goes to one Manager process, which starts or brings forward one editor process for each open session and exchanges messages with it; the Manager uses the updater and sessions crates, the editor uses the sessions and fetch crates, and the updater uses fetch. All of them use the support crate.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 742" width="1000" height="742" role="img" aria-label="Sessions architecture: every launch starts an editor process, one for each open session; the editors make sure that one separate Manager process runs, which watches their locks and exchanges messages with them; the Manager uses the updater and sessions crates, the editor uses the sessions and fetch crates, and the updater uses fetch. All of them use the support crate.">
   <title>Sessions architecture</title>
   <style>
     .group  { fill: #f4f6f8; stroke: #9aa4b2; }
@@ -41,21 +41,21 @@
   <rect class="store" x="865" y="12" width="14" height="14" rx="3" stroke-width="1"/>
   <text class="lbl" x="885" y="23" font-size="11">Outside / on disk</text>
   <rect class="store" x="14" y="44" width="446" height="46" rx="5" stroke-width="1"/>
-  <text class="t" x="24" y="63" font-size="12" font-weight="bold">A launch</text>
-  <text class="lbl" x="24" y="80" font-size="11">command line, launcher, file manager, Finder</text>
+  <text class="t" x="24" y="63" font-size="12" font-weight="bold">Each session's lock</text>
+  <text class="lbl" x="24" y="80" font-size="11">held by its editor; the Manager waits on it</text>
   <rect class="store" x="540" y="44" width="446" height="46" rx="5" stroke-width="1"/>
-  <text class="t" x="550" y="63" font-size="12" font-weight="bold">A launch with --new-instance</text>
-  <text class="lbl" x="550" y="80" font-size="11">goes straight to an editor, without the Manager</text>
+  <text class="t" x="550" y="63" font-size="12" font-weight="bold">A launch</text>
+  <text class="lbl" x="550" y="80" font-size="11">command line, launcher, file manager, Finder</text>
   <path class="flow" d="M 237 90 V 120" stroke-width="1.6" marker-end="url(#a)"/>
   <path class="flow" d="M 763 90 V 120" stroke-width="1.6" marker-end="url(#a)"/>
   <rect class="group" x="14" y="122" width="446" height="300" rx="6" stroke-width="1.5"/>
   <text class="t" x="26" y="144" font-size="14" font-weight="bold">Manager</text>
-  <text class="lbl" x="100" y="144" font-size="11">program scribobulate, crate manager</text>
-  <text class="lbl" x="26" y="160" font-size="11">One process. Ends with the last session.</text>
+  <text class="lbl" x="100" y="144" font-size="11">program scrib-manager, crate manager</text>
+  <text class="lbl" x="26" y="160" font-size="11">One process, started by an editor. Ends with the last session.</text>
   <rect class="new" x="26" y="172" width="422" height="50" rx="5" stroke-width="1"/>
-  <text class="t" x="36" y="190" font-size="12" font-weight="bold">Launches</text>
-  <text class="lbl" x="438" y="190" font-size="10" text-anchor="end">stage 2</text>
-  <text class="lbl" x="36" y="206" font-size="11">finds or starts the right editor, and brings it to the front</text>
+  <text class="t" x="36" y="190" font-size="12" font-weight="bold">Starting sessions</text>
+  <text class="lbl" x="438" y="190" font-size="10" text-anchor="end">stage 5</text>
+  <text class="lbl" x="36" y="206" font-size="11">starts an editor, or brings it to the front</text>
   <rect class="new" x="26" y="232" width="422" height="50" rx="5" stroke-width="1"/>
   <text class="t" x="36" y="250" font-size="12" font-weight="bold">Open sessions</text>
   <text class="lbl" x="438" y="250" font-size="10" text-anchor="end">stage 2</text>
@@ -73,7 +73,7 @@
   <rect class="group" x="546" y="128" width="434" height="300" rx="6" stroke-width="1"/>
   <rect class="group" x="540" y="122" width="434" height="300" rx="6" stroke-width="1.5"/>
   <text class="t" x="552" y="144" font-size="14" font-weight="bold">Editor</text>
-  <text class="lbl" x="608" y="144" font-size="11">program scribobulate-editor</text>
+  <text class="lbl" x="608" y="144" font-size="11">program scribobulate, as before</text>
   <text class="lbl" x="552" y="160" font-size="11">One process for each open session.</text>
   <rect class="new" x="552" y="172" width="410" height="50" rx="5" stroke-width="1"/>
   <text class="t" x="562" y="190" font-size="12" font-weight="bold">Sessions menu</text>
@@ -96,7 +96,8 @@
   <text class="t" x="772" y="370" font-size="12" font-weight="bold">Windows and tabs</text>
   <text class="lbl" x="772" y="386" font-size="11">editing, preview, export</text>
   <path class="flow" d="M 462 262 H 538" stroke-width="1.6" marker-end="url(#a)" marker-start="url(#a)"/>
-  <text class="lbl" x="500" y="250" font-size="11" text-anchor="middle">messages</text>
+  <text class="lbl" x="500" y="250" font-size="11" text-anchor="middle">starts it,</text>
+  <text class="lbl" x="500" y="282" font-size="11" text-anchor="middle">messages</text>
   <text class="t" x="14" y="466" font-size="12" font-weight="bold">Shared crates, all without GTK</text>
   <rect class="moved" x="14" y="480" width="300" height="112" rx="5" stroke-width="1"/>
   <text class="t" x="24" y="499" font-size="13" font-weight="bold">updater</text>

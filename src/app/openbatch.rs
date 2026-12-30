@@ -42,6 +42,43 @@ use gtk::{Application, ApplicationWindow};
 /// alike) opens AT MOST ONE new window, with every specified file that isn't
 /// already open elsewhere landing as a tab in that one window.
 pub(super) fn on_open(app: &Application, files: &[gtk::gio::File], hint: &str) {
+    #[cfg(target_os = "macos")]
+    if crate::platform::mac::launchevents::belongs_to_the_everyday_session() {
+        pass_on(app, files, hint, |paths, not_opened| {
+            sessions::manager::open_in_everyday_session(paths, not_opened);
+        });
+        return;
+    }
+    open_here(app, files, hint);
+}
+
+/// Give `files` to `pass`, which opens them in another session, and open them in this one
+/// if it calls back that it could not: better in the wrong session than nowhere.
+///
+/// The application is held until that is known, in case its last window closes meanwhile.
+#[cfg(target_os = "macos")]
+fn pass_on(
+    app: &Application,
+    files: &[gtk::gio::File],
+    hint: &str,
+    pass: impl FnOnce(&[std::path::PathBuf], Box<dyn FnOnce()>),
+) {
+    let paths: Vec<_> = files.iter().filter_map(gtk::gio::File::path).collect();
+    let (hold, app) = (app.hold(), app.clone());
+    let (files, hint) = (files.to_vec(), hint.to_owned());
+    let not_opened = move || {
+        let _hold = hold;
+        log::warn!(
+            "opening {} document(s) in this session instead",
+            files.len()
+        );
+        open_here(&app, &files, &hint);
+    };
+    pass(&paths, Box::new(not_opened));
+}
+
+/// Open `files` in this session.
+fn open_here(app: &Application, files: &[gtk::gio::File], hint: &str) {
     // Claimed BEFORE any window is created, and before the first await — every line
     // below can create a window, and the reads further down hand the main loop back to
     // GTK, which is where a second launch arrives. Counting windows here used to answer
@@ -579,6 +616,67 @@ mod gtk_integration_tests {
             for w in app.windows() {
                 w.destroy();
             }
+        });
+    }
+
+    /// **A document the everyday session cannot be given opens here, and only then (TDD
+    /// 33.16).** Mutations: without `open_here` in `pass_on` the refused one opens nowhere;
+    /// with it called outright the accepted one opens twice; without the hold the
+    /// application ends with its last window, before the refusal is heard.
+    #[cfg(target_os = "macos")]
+    #[gtktest::test]
+    fn a_document_that_cannot_be_passed_on_opens_in_this_session() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let (kept, passed) = (dir.path().join("kept.md"), dir.path().join("passed.md"));
+            for file in [&kept, &passed] {
+                std::fs::write(file, "text\n").unwrap();
+            }
+            let app = crate::window::testkit::test_app_suffixed("openbatchpasson");
+            let window = crate::window::new_window(&app, "IT", "start\n", None);
+            window.present();
+            assert!(crate::docio::settle(|| app.active_window().is_some()));
+            let built = BATCHES_BUILT.with(std::cell::Cell::get);
+
+            let file = gtk::gio::File::for_path(&passed);
+            pass_on(&app, &[file], "", |paths, _| {
+                assert_eq!(paths, std::slice::from_ref(&passed));
+            });
+            // Refused only later, as when `open` has run and ended.
+            let refuse = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let keep = refuse.clone();
+            let file = gtk::gio::File::for_path(&kept);
+            pass_on(&app, &[file], "", move |_, not_opened| {
+                keep.replace(Some(not_opened));
+            });
+            assert_eq!(BATCHES_BUILT.with(std::cell::Cell::get), built);
+            let not_opened = refuse.take().expect("what to do when refused");
+            // The last window is closed before the refusal comes, as the reader may.
+            app.connect_activate(|_| {});
+            // Whether the one passed on is open here too, once the refused one is. Said
+            // after the run: a test that fails inside a callback ends the whole process.
+            let heard = std::rc::Rc::new(std::cell::Cell::new(None));
+            let (told, running, file) = (heard.clone(), app.clone(), kept.clone());
+            gtk::glib::idle_add_local_once(move || {
+                window.destroy();
+                let later = std::time::Duration::from_millis(200);
+                gtk::glib::timeout_add_local_once(later, move || {
+                    not_opened();
+                    gtk::glib::timeout_add_local(later, move || {
+                        if find_open_tab_for_path(&running, &file).is_none() {
+                            return gtk::glib::ControlFlow::Continue;
+                        }
+                        told.set(Some(find_open_tab_for_path(&running, &passed).is_some()));
+                        for w in running.windows() {
+                            w.destroy();
+                        }
+                        gtk::glib::ControlFlow::Break
+                    });
+                });
+            });
+            app.run_with_args::<&str>(&[]);
+            assert_eq!(heard.get(), Some(false), "the refused document opens here");
+            assert_eq!(BATCHES_BUILT.with(std::cell::Cell::get), built + 1);
         });
     }
 

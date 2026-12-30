@@ -62,12 +62,21 @@ htmlmark/src/work.rs
 htmlmark/src/write/escape.rs
 htmlmark/src/write/inline.rs
 htmlmark/src/write/mod.rs
+manager/src/diary.rs
+manager/src/resident.rs
 sessions/src/current.rs
 sessions/src/identity.rs
 sessions/src/lock.rs
+sessions/src/manager.rs
+sessions/src/messages.rs
 sessions/src/name.rs
+sessions/src/platform/answering.rs
 sessions/src/platform/bus.rs
+sessions/src/platform/manager_beside.rs
+sessions/src/platform/mod.rs
+sessions/src/platform/rendezvous/unix.rs
 sessions/src/platform/uri.rs
+sessions/src/statehome.rs
 sessions/src/store.rs
 src/a11y.rs
 src/accel.rs
@@ -348,6 +357,7 @@ src/winstate/writegate.rs
 src/words.rs
 src/workaround.rs
 support/src/atomic_io.rs
+support/src/detached.rs
 support/src/devicename.rs
 support/src/forensics/contain.rs
 support/src/forensics/identity.rs
@@ -359,6 +369,7 @@ support/src/forensics/signal.rs
 support/src/forensics/sink.rs
 support/src/forensics/timefmt.rs
 support/src/logrepeat.rs
+support/src/platform/unix/detach.rs
 support/src/privatedir.rs
 support/src/quoted.rs
 support/src/strbound.rs

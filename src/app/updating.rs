@@ -196,6 +196,8 @@ pub(crate) fn proceed_if_left(code: glib::ExitCode) {
         return;
     }
     log::info!("updates: leaving to be updated to {version}");
+    // The session manager is replaced too, and no new editor is to meet the old one.
+    sessions::manager::ask_to_leave();
     if let Err(state) = update.proceed() {
         log::error!("updates: the installer did not go on: {state:?}");
         start_again();

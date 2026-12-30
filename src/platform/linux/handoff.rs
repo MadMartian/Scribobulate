@@ -21,6 +21,9 @@ pub(crate) fn register(app: &gio::Application) {
     handoff::register(app, |app| app.register(Cancellable::NONE), || {});
 }
 
+/// Windows alone has copies that the bus does not know to ask for, and to be known to.
+pub(crate) fn claim_or_leave(_: &[&str], _: &str, _: bool) {}
+
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
     use super::*;

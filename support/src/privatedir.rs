@@ -3,6 +3,15 @@
 
 use std::path::Path;
 
+/// Where two copies of the application meet: a folder of the user's own under `base`, which
+/// may be a directory everyone can write to.
+#[cfg(unix)]
+pub fn rendezvous_dir(base: &Path) -> std::path::PathBuf {
+    // SAFETY: takes nothing and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    base.join(format!("scribobulate-{uid}"))
+}
+
 /// Create the state directory **private to the owning user**, and tighten it if an
 /// earlier version left it open.
 ///
@@ -112,6 +121,99 @@ pub fn create_state_dir(dir: &Path) -> std::io::Result<()> {
     {
         std::fs::create_dir_all(dir)
     }
+}
+
+#[cfg(unix)]
+/// Create, or validate a pre-existing, directory that only its owner can
+/// enter — the actual access-control boundary for the whole handoff.
+///
+/// QA round R1, finding R1-S01: a bare shared temp directory (`/tmp` when
+/// `$TMPDIR` is unset, and even a real per-user `$TMPDIR` is still just "not
+/// world-writable", not "world-unreadable") lets a local attacker pre-create
+/// the lock/socket filenames themselves, at a mode of their own choosing, and
+/// either hijack a forwarded document path or wedge every future launch by
+/// holding the lock. Putting both files one level down, inside a directory
+/// only `getuid()` can *traverse into*, removes that class of attack
+/// entirely: path resolution requires search (`x`) permission on every
+/// parent path component, so a `0700` directory makes everything inside it
+/// unreachable to every other local user — regardless of what mode ends up on
+/// the files themselves. This is also why R1-S02's socket-narrowing race is
+/// no longer the primary defence: it still happens (where each socket is bound,
+/// belt-and-braces), but the directory is what actually
+/// keeps other users out during the window before that narrowing runs.
+///
+/// A pre-existing entry is trusted only if it is *exactly* ours: a real
+/// directory — `symlink_metadata` does not follow links, so a symlink here
+/// reports its own type and fails `is_dir()`, never the target's — owned by
+/// us, with no group/other permission bits at all. Anything else is refused
+/// rather than reused: repairing a suspicious directory in place would just
+/// be R1-S02's original mistake (best-effort narrowing after the fact) one
+/// level up.
+///
+/// `/tmp` itself carries the sticky bit on macOS, so once this directory is
+/// created no other local user can unlink or replace it out from under a
+/// later check even though `/tmp` is world-writable — only its owner (or
+/// root) can remove an entry they don't own from a sticky directory.
+pub fn ensure_private_dir(dir: &Path) -> bool {
+    said(make_private_dir(dir))
+}
+
+#[cfg(unix)]
+fn said(made: std::io::Result<()>) -> bool {
+    made.map_err(|e| log::warn!("rendezvous: {e}")).is_ok()
+}
+
+#[cfg(unix)]
+/// [`ensure_private_dir`] for a caller that says for itself why not, or not every time.
+pub fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+    // Create first and verify on `AlreadyExists`, never look first and then create:
+    // launches started together (the default instance and a named one) race here, and
+    // the loser of a look-then-create gets `EEXIST` for a directory that did not exist
+    // when it looked. Refusing that left the process with its handoff off. An entry
+    // that appeared mid-race is held to exactly the same check as one that was there
+    // first, because nothing says it is the winner's and not an attacker's.
+    //
+    // `DirBuilder::mode` can only be narrowed by the process umask, never widened by
+    // it — umask clears requested bits, it never sets ones we didn't ask for — so a
+    // `0700` request can never produce a directory with group/other bits set,
+    // regardless of the ambient umask. No follow-up `chmod` is needed for correctness;
+    // unlike R1-S02's socket narrowing, there is no window here where the directory
+    // exists at a looser mode.
+    use std::os::unix::fs::DirBuilderExt;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700);
+    match builder.create(dir) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => check_private_dir(dir),
+        Err(e) => Err(std::io::Error::new(
+            e.kind(),
+            format!("cannot create {}: {e}", dir.display()),
+        )),
+    }
+}
+
+#[cfg(unix)]
+/// Whether the existing entry at `dir` is exactly ours: a real directory (not a
+/// symlink), owned by this uid, with no group/other bits. Creates nothing.
+pub fn check_private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let uid = unsafe { libc::getuid() };
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| {
+        std::io::Error::new(e.kind(), format!("cannot inspect {}: {e}", dir.display()))
+    })?;
+    let is_dir = meta.file_type().is_dir();
+    let owner_uid = meta.uid();
+    let mode = meta.mode();
+    if is_dir && owner_uid == uid && mode & 0o077 == 0 {
+        return Ok(());
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        format!(
+            "refusing pre-existing {} (is_dir={is_dir}, uid={owner_uid}, expected {uid}, mode={mode:#o}); not used",
+            dir.display()
+        ),
+    ))
 }
 
 #[cfg(test)]
@@ -238,6 +340,31 @@ mod tests {
                 0,
                 "no group/other bits on the directory is what protects {}",
                 inside.display()
+            );
+        }
+    }
+
+    /// An existing directory that others can enter is refused, whether it was there
+    /// first or appeared mid-race. Mutation: any existing entry accepted.
+    #[test]
+    fn an_existing_directory_others_can_enter_is_still_refused() {
+        #[cfg(not(unix))]
+        crate::testsymlink::skipped("TDD 33.19", "no POSIX modes on this platform");
+        #[cfg(unix)]
+        {
+            use super::ensure_private_dir;
+            use std::os::unix::fs::PermissionsExt;
+
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("open");
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(!ensure_private_dir(&dir));
+            let link = root.path().join("link");
+            std::os::unix::fs::symlink(root.path(), &link).unwrap();
+            assert!(
+                !ensure_private_dir(&link),
+                "a symlink is never the meeting place"
             );
         }
     }

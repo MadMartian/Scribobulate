@@ -48,6 +48,8 @@ if [ "${1:-}" = "--instance" ]; then
 fi
 
 rm -fv "$BIN_DIR/$PKG"
+# One still running ends by itself with the last open session.
+rm -fv "$BIN_DIR/scrib-manager"
 rm -fv "$APP_DIR/$PKG.desktop"
 # Every named instance's launcher: each one runs the binary removed above.
 rm -fv "$APP_DIR/$APP_ID".*.desktop

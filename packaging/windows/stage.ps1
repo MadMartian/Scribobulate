@@ -46,8 +46,12 @@ if (-not $RepoRoot) { $RepoRoot = (Resolve-Path "$PSScriptRoot\..\..").Path }
 if (-not $OutDir)   { $OutDir   = Join-Path $RepoRoot "build\stage\Scribobulate" }
 
 $exeSrc = Join-Path $RepoRoot "target\release\scribobulate.exe"
-if (-not (Test-Path $exeSrc)) {
-    throw "Release binary not found at $exeSrc. Run 'cargo build --release' first."
+# The session manager, which the app starts from beside itself.
+$managerSrc = Join-Path $RepoRoot "target\release\scrib-manager.exe"
+foreach ($built in $exeSrc, $managerSrc) {
+    if (-not (Test-Path $built)) {
+        throw "Release binary not found at $built. Run 'cargo build --release' first."
+    }
 }
 if (-not (Test-Path $GtkPrefix)) {
     throw "GTK prefix not found at $GtkPrefix. Build it with: gvsbuild build --configuration release gtk4 gtksourceview5 adwaita-icon-theme"
@@ -81,7 +85,7 @@ if ($missing.Count -gt 0) {
     throw "Missing DLLs in ${GtkPrefix}\bin: $($missing -join ', ')"
 }
 
-Copy-Item $exeSrc "$OutDir\bin\"
+Copy-Item $exeSrc, $managerSrc "$OutDir\bin\"
 
 # ---------------------------------------------------------------------------
 # THE MSVC RUNTIME IS NOT STAGED, AND THAT IS THE POINT.

@@ -13,7 +13,7 @@ use updater::platform::update::Failure;
 use updater::{failure_told, Notice};
 
 /// The application action a joining launch asks for, with the word as its parameter.
-const ACTION: &str = "update-failed";
+pub(crate) const ACTION: &str = "update-failed";
 
 thread_local! {
     /// What this launch was told, until it is shown or handed over.

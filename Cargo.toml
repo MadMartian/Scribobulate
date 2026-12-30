@@ -14,8 +14,8 @@
 # ordinary test cases. `gtktest` stays out because it has no tests of its own and is
 # compiled anyway, as the app's build dependency.
 [workspace]
-members = [".", "gtktest", "xtask", "richimg", "winplace", "htmlmark", "support", "fetch", "updater", "sessions"]
-default-members = [".", "xtask", "richimg", "winplace", "htmlmark", "support", "fetch", "updater", "sessions"]
+members = [".", "gtktest", "xtask", "richimg", "winplace", "htmlmark", "support", "fetch", "updater", "sessions", "manager"]
+default-members = [".", "xtask", "richimg", "winplace", "htmlmark", "support", "fetch", "updater", "sessions", "manager"]
 
 # What more than one of the application's crates depends on.
 [workspace.dependencies]
@@ -275,6 +275,12 @@ winresource = "0.1"
 # display-dependent test: `cargo test` alone must stay runnable with no display.
 [[test]]
 name = "icon_resolution"
+harness = false
+required-features = ["gtk-integration-tests"]
+
+# Same shape: it runs the built programs, and has nothing for libtest to do.
+[[test]]
+name = "editor_starts_manager"
 harness = false
 required-features = ["gtk-integration-tests"]
 

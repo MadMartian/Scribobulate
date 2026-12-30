@@ -136,6 +136,7 @@ root support
 root fetch
 root updater
 root sessions
+root manager
 root data
 # The hand-authored sections of THIRD-PARTY-LICENSES.md. They are INPUTS to
 # `src/notices.rs`'s generator, so the generated output at the repo root is not itself

@@ -1,7 +1,7 @@
 # Plan: Sessions
-> **Status**: Approved. Stage 1, the foundation, is built: the crates `support`, `fetch`, `updater` and `sessions`. Stage 2, the split into a Manager and editors, is being built on `feature/sessions-split`, whose copy of this plan is ahead of this one: read it there. Nothing from stage 2 on reaches master before the operator has used that build for a few hours.
+> **Status**: Approved. Stage 1, the foundation, is on `master`. Stage 2, the split into a Manager and editors, is built, reviewed and tested on `feature/sessions-split`; the operator uses that build for a few hours before it goes to `master`. Next: stage 3, on a branch of its own, beginning with [the security question](#security-to-judge-again-before-stage-3). Read [Recommendation](#recommendation), [Architecture](#architecture) and [Proposed TDD Rubrics](#proposed-tdd-rubrics).
 >
-> **Date/Time**: 2026-12-29 07:30
+> **Date/Time**: 2026-12-29 21:40
 
 ## Problem
 
@@ -23,9 +23,10 @@ Everything that depends on the name was free to assume it never changes.
   code runs one.
 - **Everyday session**: the one a plain launch opens, and the only one without a name. Files
   opened from the file manager go to it. Someone who ignores sessions only ever uses this one.
-- **Manager**: the process named `scribobulate`. Every launch reaches it first. It starts the
-  sessions and brings them forward, and shows the window that lists them.
-- **Editor**: the process named `scribobulate-editor`. There is one for each open session.
+- **Editor**: the process named `scribobulate`, which has the windows. There is one for each open
+  session. It is what every launch starts, as before.
+- **Manager**: the process named `scrib-manager`, one for all sessions. It is the one authority for updates
+  and for managing sessions, and shows the window that lists them.
 
 ## Decisions
 
@@ -116,20 +117,51 @@ and leaves one blank window, in the same process. Cancelling any question change
 In a named session, **New** goes to the everyday session, starting it or bringing it forward,
 and clears neither. Only **New** chosen in the everyday session itself clears anything.
 
-### ✅ Every launch goes through a resident Manager
+### ✅ One resident Manager, beside the editors
 
-`scribobulate` is the Manager. It starts or brings forward the session asked for, checks for
-updates, and quits with the last session. It leaves GTK alone until its window is wanted, which
-keeps it to between 2 and 8 MB.
+A launch starts `scribobulate`, the editor, which finds its session's running copy or becomes it, by the rules
+that hold today. An editor that has a session open makes sure a Manager is running, without waiting for
+it. The Manager quits with the last session. It leaves GTK alone until its window is wanted, which keeps it to
+between 2 and 8 MB.
 
-It wins because one process then owns the update answer, knows which sessions are open, and can
-send a file opened from Finder to the everyday session. Without it, macOS gives such a file to
-whichever copy has run longest (measured).
+One process then owns the update answer and knows which sessions are open.
 
-### ✅ The Manager is `scribobulate`, the editor `scribobulate-editor`
+**The Manager never depends on an editor's life.** It starts detached, not as an editor's child in any
+sense the system acts on (process group, terminal, job object). Deleting a session from the Manager ends that
+session's editor, and must not end the Manager, whichever editor started it. One exception: where the
+system is told to end everything a launch started, as stopping a systemd scope does, a Manager started
+by an editor of that launch ends with it, and the next launch starts another.
 
-Every existing command, launcher, file association and script already says `scribobulate`, so
-all of them reach the Manager unchanged.
+**It learns that a session ended from that session's lock**, by waiting for it, which the system ends
+however the session ends. It looks at every lock again before it quits. If waiting proves
+unsound on a platform, it looks once a second instead.
+
+**It is reached by a private lock and socket** (on Windows a mutex and a pipe), not by the session bus, so
+it works where there is no bus and stays small. The lock is in the state folder whose sessions it
+watches, so that there is one Manager for each folder whatever runtime folder a launch names. On Linux
+and macOS an idle Manager wakes once a second to keep its socket reachable: measured on macOS at 7 ms of
+processor time a minute.
+
+Rejected: a Manager that every launch reaches first and that starts the editors. It would have to pass on
+each launch's terminal, folder, environment, exit status and right to come to the front; the editor
+would need another name; and pinned icons, the Dock and the installers would see a different program.
+
+### ✅ The editor stays `scribobulate`, the Manager is `scrib-manager`
+
+Every existing command, launcher, pinned icon, file association and script already says `scribobulate`, and goes on
+meaning the program with the windows.
+
+### ✅ How it was started decides which session gets a file
+
+Started without a name, as Finder does when a document is opened, the file goes to the everyday session. Started with
+`--instance Work`, by whatever means, it goes to Work.
+
+macOS needs help with the first. It gives a file opened from Finder to whichever copy is already running and
+has run longest (measured), whatever that copy's session. So a named session's editor that is handed a
+document while running passes it to the everyday session, starting it if need be, as a launch of its own
+would. The documents that come with its own start belong
+to the name it was started with, and stay. They arrive as an event, not as arguments, so a start that will hand
+over to a running copy reads them first (`src/platform/mac/launchevents.rs`).
 
 ### ✅ The Manager is a crate of its own
 
@@ -139,12 +171,12 @@ the editor's code cannot reach it, and the two share only what is named below.
 
 | Crate | Holds | Used by |
 |---|---|---|
-| `manager` | The program `scribobulate`: launches, its window, when to check for updates | nobody |
+| `manager` | The program `scrib-manager`: which sessions are open, its window, when to check for updates | nobody |
 | `updater` | Checking, verifying, downloading, installing. No GTK | the Manager |
 | `sessions` | Names, folders, locks, and the messages between the two programs. No GTK | both |
 | `fetch` | Fetching over the network. No GTK | `updater`, and the editor for images |
 | `support` | Logging, crash reports, writing a file safely, bounded text. No GTK | all of them |
-| `scribobulate` (as now) | The program `scribobulate-editor` | nobody |
+| `scribobulate` (as now) | The program `scribobulate`, the editor | nobody |
 
 **Nothing is copied between crates.** Code that both programs need moves into a shared crate, in the
 change that first needs it twice.
@@ -155,8 +187,8 @@ until auto-update is finished, so that no branch is moved under anybody's work.
 ### ✅ The editor's windows still say "Scribobulate"
 
 The title, taskbar, Dock and macOS menu bar show "Scribobulate", since a file name there would look
-like a different application. `scribobulate-editor` appears only in process lists such as the task
-manager.
+like a different application. So does the Manager's window, once there is one; `scrib-manager` appears only
+in process lists such as the task manager.
 
 ### ✅ `--instance` stays, and the help says it names a session
 
@@ -237,10 +269,10 @@ before 4 leaves everything as it was:
 
 **What the Manager has to get right**
 
-- **Surroundings.** An editor is started with the environment, current folder and terminal of the
-  launch that asked for it, not with the Manager's.
-- **Focus.** It passes on the right to come to the front. Windows: works if passed on, never if not.
-  macOS: worked every time, not promised. Linux: untested.
+- **Surroundings.** It keeps nothing of the launch it was started from: no terminal, open files, folder,
+  environment secrets passed on, or activation token.
+- **Focus.** When it brings a session forward it passes on the right to do so. Windows: works if passed
+  on, never if not. macOS: worked every time, not promised. Linux: untested.
 - **Installers.** Installing, updating and removing wait for the application by the name of its one
   program and of the session bus it starts. They have to know both programs from stage 2 on, and
   the Manager may outlive the last window. The updates section of TDD (previous version kept, nothing
@@ -248,13 +280,19 @@ before 4 leaves everything as it was:
   together, and is part of the stage 2 gate.
 - **Its own update.** After an update it replaces itself before starting another session, so old and
   new never mix.
-- **Not answering.** A launch that gets no answer starts an editor directly, as a launch does today
-  when a running copy does not answer.
+- **Not answering.** An editor never waits for it. One that is missing is started, and one that is frozen
+  costs a launch nothing.
+- **Its name** is `com.extollit.scribobulate.session-manager`. No session's ID can equal it, since a session's
+  key holds no hyphen. Editors keep the IDs they have, so a copy from before the split is still found.
 - **Notices.** It has no window of its own to show one in, so it asks a session to.
-- **macOS packaging.** The editor is a second application inside the Manager's, with an identifier
-  of its own. Otherwise Finder's files go astray once the Manager has been restarted.
+- **macOS packaging.** It is a small background application inside ours, with an identifier of its own, started
+  through macOS (`open`) and not by the editor itself. Started directly, it keeps the Dock showing
+  Scribobulate as running after the editor has quit; and as a bare program in our bundle that uses macOS's
+  application services it is taken for Scribobulate, and a file opened from Finder is lost (all measured).
+- **An update replaces it.** The new version's editor would otherwise go on with the old Manager still running
+  (measured on macOS), so installing an update ends it, and the next editor starts the new one.
 
-`--new-instance` starts an editor directly and leaves the Manager out of it, since it exists to run
+`--new-instance` leaves the Manager out of it, since it exists to run
 a development build beside the installed one. `--help` and `--version` are answered on the spot.
 
 The QA reviewer verifies every stage before it is merged, and its blocking findings are fixed first.
@@ -277,8 +315,8 @@ passes when:
   that has to be edited to pass is a change in behaviour, and is explained before it is accepted.
 - **A subset of MANUAL-TEST gives the same results** on the last single-process build and on the split
   one.
-- **Each check shows that the Manager took part.** A launch that gets no answer starts an editor
-  directly, so a broken Manager could otherwise look like success.
+- **Each check shows that the Manager took part.** Sessions run without one, so a broken Manager could
+  otherwise look like success.
 - **It costs little**: at most 100 ms slower to start, and 10 MB more memory.
 - **The operator has used it for a few hours** and nothing went wrong.
 
@@ -286,8 +324,15 @@ The last point may be met later than the rest. Until it is, stages 3 to 5 are bu
 their own on top of the split, which stays available as a build by itself, and nothing from stage 2
 on is merged to master.
 
-Two differences are expected: a second process in the process list, and on macOS a file opened from
-Finder reaching the everyday session instead of the copy that has run longest.
+These differences are expected:
+
+- a second process in the process list;
+- on macOS, a file opened from Finder reaching the everyday session instead of the copy that has run
+  longest;
+- on macOS, a launch handed to a running copy bringing that copy to the front;
+- on Windows, a launch waiting up to 60 seconds for a copy that is still ending;
+- on Windows, open sessions going on when the session bus ends;
+- a relative `XDG_STATE_HOME` ignored, so that whoever sets one finds an empty session.
 
 ## Test plan for the split (stage 2)
 
@@ -315,14 +360,17 @@ first.
 
 ### New entries for the Manager
 
-- **It took part.** The log of each launch above shows the Manager handled it, except for
-  `--new-instance`, `--help` and `--version`. Without this, a launch that falls back to starting an
-  editor directly would hide a Manager that never worked.
+- **It took part.** The Manager's log shows each session above opening and ending, except for
+  `--new-instance`, `--help` and `--version`. Without this, a Manager that never worked would go unseen.
+- **An editor that ends takes nothing with it**: end the editor that started the Manager, by Quit, by a
+  kill, and by ending its whole process group or terminal. The Manager and the other sessions stay.
 - **Killed or frozen**: sessions carry on, the next launch opens its file once, and a new Manager
   finds every session.
 - **Two launches at the same moment with no Manager running**: one Manager, and both files open.
   Repeated many times, since one pass proves little.
-- **The last session closes**: the Manager ends too, and a launch made at that moment still opens.
+- **The last session closes**: the Manager ends too, and a launch made at that moment still opens, with a
+  Manager.
+- **Updating from a version before the split** installs both programs and brings the windows back.
 - **A copy from before the split is still running**: its windows and unsaved text are safe, and a
   launch still opens its file.
 - **Terminal launches**: relative paths, the current folder and environment variables reach the
@@ -346,7 +394,7 @@ the cost is within its limits, and everyday use raised nothing.
 
 ## Architecture
 
-![Sessions architecture: every launch goes to one Manager process, which starts or brings forward one editor process for each open session and exchanges messages with it; the Manager uses the updater and sessions crates, the editor uses the sessions and fetch crates, and the updater uses fetch. All of them use the support crate.](sessions-overview.svg)
+![Sessions architecture: every launch starts an editor process, one for each open session; the editors make sure that one separate Manager process runs, which watches their locks and exchanges messages with them; the Manager uses the updater and sessions crates, the editor uses the sessions and fetch crates, and the updater uses fetch. All of them use the support crate.](sessions-overview.svg)
 
 **Changed**
 
@@ -354,10 +402,9 @@ the cost is within its limits, and everyday use raised nothing.
 |---|---|
 | `src/app/mod.rs`, the manual page, `README.md`, `packaging/linux/` | The help and guides say that `--instance` names a session |
 | `src/instance.rs` | **Responsibility grows.** The current name can change, in one place and only through Save As or a rename. Spaces, hyphens and underscores are allowed, and each name maps to its own folder and ID |
-| `src/main.rs`, `src/lib.rs` | Become the editor's entry point. What decides between launches moves to the Manager |
-| `src/app/handoff.rs`, `src/platform/linux/handoff.rs`, `src/platform/win32/handoff.rs` | A launch hands over to the Manager, and the Manager to an editor |
+| `src/main.rs`, `src/lib.rs` | Stay the editor's entry point, and how a launch reaches a running copy stays as it is. An editor that opens a session sees that a Manager runs |
 | `src/platform/win32/foreground.rs` | Passes on the right to the front at both steps, and withdraws a name that was given up |
-| `src/platform/mac/single_instance.rs` | Our own lock and socket: take the new pair before dropping the old, and carry the new messages |
+| `src/platform/mac/single_instance.rs` | Our own lock and socket: take the new pair before dropping the old, and carry the new messages. A named session passes Finder's files to the everyday one |
 | `src/session/statedir.rs`, `src/session/mod.rs` | Already look the folder up each time, so they follow the name. The session file gains the name as typed |
 | `src/session/lent.rs` | Its lock on a borrowed session joins the new "this session is open" lock. It stays for `--new-instance` |
 | `src/window/swap.rs`, `src/swapfile/` | Finish any write under way, then move the unsaved work to the new folder |
@@ -368,13 +415,13 @@ the cost is within its limits, and everyday use raised nothing.
 | `src/update/`, `src/platform/update.rs` and its Windows and macOS halves | Become the crate `updater` in stage 1. It is given its folder, session name and limits, and reads none of the application's own |
 | `src/app/update.rs` | Stage 3: checking, the answer, the download and the installation move to the Manager; the notice and the Help menu items stay in the editor |
 | `src/app/menubar.rs`, `src/app/setup.rs` | The Sessions menu and its commands |
-| `packaging/` | Two programs on every platform. Launchers and file associations keep naming `scribobulate` |
+| `packaging/` | A second program, `scrib-manager`, on every platform, beside `scribobulate`. Nothing the user starts changes |
 
 **New**
 
 | Component | Responsibility |
 |---|---|
-| `manager/` (crate) | The Manager: receives launches, starts editors, brings them forward, checks for updates, and quits with the last session |
+| `manager/` (crate) | The Manager: watches the open sessions, later starts and brings them forward from its window, checks for updates, and quits with the last session |
 | `manager/src/window.rs` | Its window: the list, and add, rename and delete |
 | `sessions/src/store.rs` | The sessions on disk: list, whether open, create, rename, delete, replace. Used by the menu, Save As and the Manager |
 | `src/sessions/rebind.rs` | Save As's five steps, in order, and undoing them on failure |
@@ -383,22 +430,32 @@ the cost is within its limits, and everyday use raised nothing.
 
 **Retired**: nothing. `--instance NAME` keeps working, so existing launchers do too.
 
-A launch reaches the Manager, which asks `store` which session is meant and `identity` whether it is
-open, then starts an editor or sends it a message. `rebind` runs in the editor and uses the same
+A launch is an editor: it hands over to its session's running copy, or becomes it and sees that a Manager
+runs. The Manager asks `store` and `lock` which sessions are open, and sends an editor
+a message when something is wanted of it. `rebind` runs in the editor and uses the same
 two. The Manager never edits an open session's files.
 
 `manager` depends on `updater` and `sessions`, and the editor on `sessions` and `fetch`. All of them may use `support`, which uses none of them. Neither program's
 crate depends on the other, and a check in the pipeline refuses a change that makes one do so.
+
+## Security, to judge again before stage 3
+
+A hostile program running as the same user can take the Manager's names, or those the Windows editors
+publish under, before they do. It can then keep this user without a Manager, delay a launch on Windows
+by up to 60 seconds, and by 25 more where the name it gave is not answered, or name a running copy of
+another session, so that a launch leaves its own session alone and comes up empty. Other accounts of the
+machine can deny the Manager too: by its pipe's name, and, in the same logon session, by the mutex and
+the event. Every effect is a denial: no text is read or lost. Read from the code, not driven, but
+for the names, which such a program was seen to take. Not measured: an elevated editor, and an update
+for all users started by a second administrator. Accepted while nothing depends on the Manager's
+answers. Stage 3 makes it matter, and the owner check cannot tell such a program from the real one.
 
 ## Proposed TDD Rubrics
 
 A new section, 33, Sessions. TDD 8.10 and 8.11 change with the name rules, and 8.16 changes because a
 name can now arrive while running.
 
-### 33.1 Sessions stay out of the way
-- **Given** someone who has never used the Sessions menu
-- **When** they start, use and close the application
-- **Then** nothing asks about sessions, and their windows, titles and files are as they were without the feature
+33.1, 33.15 and 33.16 to 33.19a are built: their text is in [TDD.md](TDD.md#33-sessions), section 33.
 
 ### 33.2 New gives a blank everyday session
 - **Given** the everyday session, with any documents open
@@ -478,36 +535,11 @@ name can now arrive while running.
 - **When** any other session runs
 - **Then** the question is not asked again, and the same answer applies
 
-### 33.15 Existing ways of starting it still work
-- **Given** any command, launcher, script or file association that started the application before the Manager existed
-- **When** it is used
-- **Then** it does what it did: the same session, the same documents, the same switches answered
-
 ### 33.15a The command line says that an instance is a session
 - **Given** someone who knows sessions only from the menu
 - **When** they read the command-line help, or a message refusing a name they gave
 - **Then** it says that `--instance` takes the name of a session, and that `--new-instance` does not make one
 - **And** neither switch is reported as outdated
-
-### 33.16 A file goes to the everyday session, wherever it is opened from
-- **Given** any sessions running, started in any order
-- **When** a document is opened from the desktop's file manager without naming a session
-- **Then** it opens in the everyday session, started if need be, and that window comes to the front
-
-### 33.17 An editor starts with its launch's surroundings
-- **Given** a launch from a terminal or launcher with its own environment and current folder
-- **When** the Manager starts a session for it
-- **Then** the session behaves as if that launch had started it directly
-
-### 33.18 Losing the Manager loses nothing
-- **Given** open sessions, and a Manager that crashed, was ended or does not answer
-- **When** the user goes on working, or launches the application again
-- **Then** every session works as before, the launch opens what it asked for, and a new Manager finds every open session
-
-### 33.19 The Manager is not noticed
-- **Given** any session open
-- **When** the user looks at the taskbar, Dock or application switcher
-- **Then** the Manager appears there only while its window is open, and it ends when the last session closes
 
 ### 33.20 Updates are handled once for all sessions
 - **Given** any number of open sessions

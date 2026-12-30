@@ -17,7 +17,7 @@
 //!
 //! Primitive: an `flock`ed lock file elects the primary; a Unix domain socket
 //! beside it carries forwarded arguments to the winner. Both live inside a
-//! `0700`, owner-only directory under `$TMPDIR` (see [`ensure_private_dir`] for
+//! `0700`, owner-only directory under `$TMPDIR` (see [`support::privatedir::ensure_private_dir`] for
 //! why a bare shared directory is not a safe rendezvous point — that used to be
 //! the design here, and QA round R1 (S01/S02) is why it no longer is). The
 //! kernel releases the lock when the primary exits *however* it exits, so a
@@ -47,13 +47,14 @@
 use gio::prelude::*;
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::name::{short_tag, SessionName};
+use support::privatedir::{ensure_private_dir, rendezvous_dir};
 
 mod held;
 mod reception;
@@ -115,8 +116,9 @@ pub enum Launch {
     /// Another copy holds the name and could not be handed anything. This one runs, and
     /// leaves the saved session to it.
     Guest,
-    /// The arguments were handed to the already-running primary. Exit.
-    Forwarded,
+    /// The arguments were handed to the already-running primary, the process given where
+    /// macOS says which it is. Exit.
+    Forwarded(Option<libc::pid_t>),
 }
 
 /// Holds the primary's claim. Dropping it releases the lock and unlinks the
@@ -305,12 +307,12 @@ fn elect_at(
 
     match join(&lock, &sock_path, args, told, patience) {
         Joined::Elected => lead(lock, sock_path),
-        Joined::HandedOver => {
+        Joined::HandedOver(to) => {
             log::info!(
                 "single-instance: handed {} argument(s) to the running instance",
                 args.len()
             );
-            Launch::Forwarded
+            Launch::Forwarded(to)
         }
         Joined::GuestOfUnanswering => {
             log::warn!("single-instance: the running instance does not answer; continuing in a process of its own");
@@ -334,8 +336,8 @@ fn elect_at(
 enum Joined {
     /// The lock is ours.
     Elected,
-    /// The running primary has the arguments.
-    HandedOver,
+    /// The running primary, this process, has the arguments.
+    HandedOver(Option<libc::pid_t>),
     /// A primary is there and did not take them in the time allowed, or it has no socket to
     /// be reached by. The session is its own.
     GuestOfUnanswering,
@@ -365,9 +367,9 @@ fn join(
         let handed = ask(sock_path, deadline)
             .and_then(|confirms| forward(sock_path, args, told, confirms, deadline));
         match handed {
-            Ok(Receipt::Confirmed) => return Joined::HandedOver,
-            Ok(Receipt::Unconfirmed) if ends_shortly(lock) => return Joined::Elected,
-            Ok(Receipt::Unconfirmed) => return Joined::HandedOver,
+            Ok((Receipt::Confirmed, to)) => return Joined::HandedOver(to),
+            Ok((Receipt::Unconfirmed, _)) if ends_shortly(lock) => return Joined::Elected,
+            Ok((Receipt::Unconfirmed, to)) => return Joined::HandedOver(to),
             Err(Unserved::Withheld | Unserved::TooLong) => return Joined::GuestOfUnanswering,
             // It ends when it ends: its last writes must not be raced, and it is not what
             // `ELECTION_ATTEMPTS` is short for. One that never gets there is a frozen one.
@@ -413,7 +415,7 @@ fn ends_shortly(lock: &File) -> bool {
 /// launches are confirmed to share.
 ///
 /// The lock and socket themselves live one level down, inside a private
-/// owner-only directory — see [`ensure_private_dir`] for why a bare shared
+/// owner-only directory — see [`support::privatedir::ensure_private_dir`] for why a bare shared
 /// directory (which is all `$TMPDIR` guarantees, and *all* the `/tmp`
 /// fallback below it guarantees) is not a safe rendezvous point on its own.
 ///
@@ -425,8 +427,7 @@ pub(super) fn paths(name: Option<&SessionName>) -> Option<(PathBuf, PathBuf)> {
         .unwrap_or_else(|| PathBuf::from("/tmp"));
     // The uid keeps the directory name per-user under the `/tmp` fallback;
     // under a real `$TMPDIR` it is merely redundant.
-    let uid = unsafe { libc::getuid() };
-    let dir = base.join(format!("scribobulate-{uid}"));
+    let dir = rendezvous_dir(&base);
 
     if !ensure_private_dir(&dir) {
         return None;
@@ -469,88 +470,6 @@ pub(super) fn paths(name: Option<&SessionName>) -> Option<(PathBuf, PathBuf)> {
         return None;
     }
     Some((lock, sock))
-}
-
-/// Create, or validate a pre-existing, directory that only its owner can
-/// enter — the actual access-control boundary for the whole handoff.
-///
-/// QA round R1, finding R1-S01: a bare shared temp directory (`/tmp` when
-/// `$TMPDIR` is unset, and even a real per-user `$TMPDIR` is still just "not
-/// world-writable", not "world-unreadable") lets a local attacker pre-create
-/// the lock/socket filenames themselves, at a mode of their own choosing, and
-/// either hijack a forwarded document path or wedge every future launch by
-/// holding the lock. Putting both files one level down, inside a directory
-/// only `getuid()` can *traverse into*, removes that class of attack
-/// entirely: path resolution requires search (`x`) permission on every
-/// parent path component, so a `0700` directory makes everything inside it
-/// unreachable to every other local user — regardless of what mode ends up on
-/// the files themselves. This is also why R1-S02's socket-narrowing race is
-/// no longer the primary defence: it still happens (below, in
-/// `become_primary`, belt-and-braces), but the directory is what actually
-/// keeps other users out during the window before that narrowing runs.
-///
-/// A pre-existing entry is trusted only if it is *exactly* ours: a real
-/// directory — `symlink_metadata` does not follow links, so a symlink here
-/// reports its own type and fails `is_dir()`, never the target's — owned by
-/// us, with no group/other permission bits at all. Anything else is refused
-/// rather than reused: repairing a suspicious directory in place would just
-/// be R1-S02's original mistake (best-effort narrowing after the fact) one
-/// level up.
-///
-/// `/tmp` itself carries the sticky bit on macOS, so once this directory is
-/// created no other local user can unlink or replace it out from under a
-/// later check even though `/tmp` is world-writable — only its owner (or
-/// root) can remove an entry they don't own from a sticky directory.
-fn ensure_private_dir(dir: &Path) -> bool {
-    // Create first and verify on `AlreadyExists`, never look first and then create:
-    // launches started together (the default instance and a named one) race here, and
-    // the loser of a look-then-create gets `EEXIST` for a directory that did not exist
-    // when it looked. Refusing that left the process with its handoff off. An entry
-    // that appeared mid-race is held to exactly the same check as one that was there
-    // first, because nothing says it is the winner's and not an attacker's.
-    //
-    // `DirBuilder::mode` can only be narrowed by the process umask, never widened by
-    // it — umask clears requested bits, it never sets ones we didn't ask for — so a
-    // `0700` request can never produce a directory with group/other bits set,
-    // regardless of the ambient umask. No follow-up `chmod` is needed for correctness;
-    // unlike R1-S02's socket narrowing, there is no window here where the directory
-    // exists at a looser mode.
-    let mut builder = std::fs::DirBuilder::new();
-    builder.mode(0o700);
-    match builder.create(dir) {
-        Ok(()) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => is_private_dir(dir),
-        Err(e) => {
-            log::warn!("single-instance: cannot create {}: {e}", dir.display());
-            false
-        }
-    }
-}
-
-/// Whether the existing entry at `dir` is exactly ours: a real directory (not a
-/// symlink), owned by this uid, with no group/other bits. Logs and refuses anything else.
-fn is_private_dir(dir: &Path) -> bool {
-    let uid = unsafe { libc::getuid() };
-    match std::fs::symlink_metadata(dir) {
-        Ok(meta) => {
-            let is_dir = meta.file_type().is_dir();
-            let owner_uid = meta.uid();
-            let mode = meta.mode();
-            if is_dir && owner_uid == uid && mode & 0o077 == 0 {
-                true
-            } else {
-                log::warn!(
-                    "single-instance: refusing pre-existing {} (is_dir={is_dir}, uid={owner_uid}, expected {uid}, mode={mode:#o}); handoff disabled",
-                    dir.display()
-                );
-                false
-            }
-        }
-        Err(e) => {
-            log::warn!("single-instance: cannot inspect {}: {e}", dir.display());
-            false
-        }
-    }
 }
 
 // ── primary side ─────────────────────────────────────────────────────────────
@@ -611,6 +530,23 @@ struct Primary {
 }
 
 impl Primary {
+    /// Which process it is.
+    fn pid(&self) -> Option<libc::pid_t> {
+        let mut pid: libc::pid_t = 0;
+        let mut size = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
+        // SAFETY: `pid` and `size` are valid for the write, and `size` is `pid`'s.
+        let got = unsafe {
+            libc::getsockopt(
+                self.stream.as_raw_fd(),
+                libc::SOL_LOCAL,
+                libc::LOCAL_PEERPID,
+                std::ptr::addr_of_mut!(pid).cast(),
+                &mut size,
+            )
+        };
+        (got == 0 && pid > 0).then_some(pid)
+    }
+
     fn time_left(&self) -> std::io::Result<Duration> {
         self.deadline
             .checked_duration_since(Instant::now())
@@ -708,7 +644,7 @@ fn forward(
     told: Option<&str>,
     confirms: bool,
     deadline: Instant,
-) -> Result<Receipt, Unserved> {
+) -> Result<(Receipt, Option<libc::pid_t>), Unserved> {
     let mut line = String::from(if confirms {
         CONFIRMED_TAG
     } else {
@@ -737,6 +673,7 @@ fn forward(
     line.push('\n');
 
     let mut primary = connect(sock_path, deadline)?;
+    let to = primary.pid();
     // Without its newline a message is not acted on.
     primary
         .write_all(line.as_bytes())
@@ -744,10 +681,10 @@ fn forward(
     let said = hear_reply(primary);
     if !confirms {
         // The message is out of our hands whatever came of it.
-        return Ok(Receipt::Unconfirmed);
+        return Ok((Receipt::Unconfirmed, to));
     }
     if said? == TAKEN {
-        Ok(Receipt::Confirmed)
+        Ok((Receipt::Confirmed, to))
     } else {
         Err(Unserved::Leaving)
     }
@@ -789,7 +726,6 @@ pub mod testing {
 mod tests {
     use super::*;
     use std::os::fd::AsRawFd;
-    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
     use std::sync::{Arc, Barrier};
 
@@ -815,7 +751,7 @@ mod tests {
             deadline,
         );
 
-        assert_eq!(receipt, Ok(Receipt::Confirmed));
+        assert_eq!(receipt.map(|(receipt, _)| receipt), Ok(Receipt::Confirmed));
         assert_eq!(
             primary.join().unwrap(),
             format!("{CONFIRMED_TAG} update-failed:approval file:///nowhere/a.md\n")
@@ -1053,7 +989,7 @@ mod tests {
             heard(&listener).0.write_all(TAKEN).unwrap();
         });
         let joined = join(&asking, &path, &[], None, Duration::from_secs(20));
-        assert_eq!(joined, Joined::HandedOver);
+        assert!(matches!(joined, Joined::HandedOver(_)), "{joined:?}");
         primary.join().unwrap();
     }
 
@@ -1168,7 +1104,8 @@ mod tests {
             let expected = if ends {
                 Joined::Elected
             } else {
-                Joined::HandedOver
+                // The one that answers is this very process.
+                Joined::HandedOver(Some(std::process::id() as libc::pid_t))
             };
             assert_eq!(joined, expected);
             primary.join().unwrap();
@@ -1192,7 +1129,7 @@ mod tests {
             said
         });
         let joined = join(&asking, &path, &[], None, Duration::from_secs(20));
-        assert_eq!(joined, Joined::HandedOver);
+        assert!(matches!(joined, Joined::HandedOver(_)), "{joined:?}");
         assert!(primary.join().unwrap().starts_with(CONFIRMED_TAG));
     }
 
@@ -1240,7 +1177,7 @@ mod tests {
         );
         Outcome {
             leads,
-            runs: !matches!(launch, Launch::Forwarded),
+            runs: !matches!(launch, Launch::Forwarded(_)),
             leaves_session: matches!(launch, Launch::Guest),
         }
     }
@@ -1343,22 +1280,5 @@ mod tests {
         drop((first, second));
         let (_held, _) = held_and_asking(dir.path());
         assert!(leaves(&lock_path).0, "beside the instance launches join");
-    }
-
-    /// The race fix must not relax the check: an existing directory that others can
-    /// enter is still refused, whether it was there first or appeared mid-race.
-    #[test]
-    fn an_existing_directory_others_can_enter_is_still_refused() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("open");
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(!ensure_private_dir(&dir));
-        let link = root.path().join("link");
-        std::os::unix::fs::symlink(root.path(), &link).unwrap();
-        assert!(
-            !ensure_private_dir(&link),
-            "a symlink is never the rendezvous"
-        );
     }
 }

@@ -5,17 +5,22 @@
 /// application's manifest is its one owner; `manifest` is the path to it.
 #[allow(dead_code)] // The application reads its own `CARGO_PKG_VERSION`.
 fn emit_version(manifest: &str) {
+    println!("cargo:rustc-env=SCRIB_VERSION={}", version_in(manifest));
+}
+
+/// The application's version, out of the manifest at `manifest`.
+fn version_in(manifest: &str) -> String {
     println!("cargo:rerun-if-changed={manifest}");
     let text = std::fs::read_to_string(manifest).expect("the application's Cargo.toml");
-    let version = text
+    text
         .lines()
         .skip_while(|line| *line != "[package]")
         .skip(1)
         .take_while(|line| !line.starts_with('['))
         .find_map(|line| line.strip_prefix("version = "))
         .expect("Cargo.toml: no version under [package]")
-        .trim_matches('"');
-    println!("cargo:rustc-env=SCRIB_VERSION={version}");
+        .trim_matches('"')
+        .to_owned()
 }
 
 /// Say whether this is a published build, one the packaging workflow makes for a release in

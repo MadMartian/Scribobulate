@@ -30,10 +30,6 @@
 ;   /SCRIBWAIT=seconds     how long to wait for it, 1 to 3600
 ;   /SCRIBINSTANCE=name    the instance to start again; absent for the default one
 
-[UninstallDelete]
-; Copies an update set aside while another copy had them open.
-Type: filesandordirs; Name: "{app}\replaced"
-
 [Code]
 const
   UPD_SYNCHRONIZE = $00100000;
@@ -164,6 +160,12 @@ begin
   Result := UpdDir + '\bin\{#AppExeName}';
 end;
 
+{ Where the files go that another copy has open. One of our own folders (undo.iss). }
+function UpdAsideFolder: String;
+begin
+  Result := UpdDir + '\scribobulate-replaced-files';
+end;
+
 { Turn this process's debug privilege on or off. }
 procedure UpdDebugPrivilege(const Enable: Boolean);
 var
@@ -214,7 +216,7 @@ begin
   SetLength(Image, Size);
   { A copy that stayed open through another copy's update runs from where that put it. }
   Result := (CompareText(Image, UpdExe) = 0) or
-            (Pos(Lowercase(UpdDir + '\replaced\'), Lowercase(Image)) = 1);
+            (Pos(Lowercase(UpdAsideFolder + '\'), Lowercase(Image)) = 1);
 end;
 
 { Is this version, or a newer one, already completely installed? The program file and the
@@ -300,9 +302,11 @@ begin
   end;
 end;
 
-{ Become the only update of this installation, or say at once that there is another. For
-  all users the name is seen from every session. Any program could take it first and so
-  prevent updates, but not delay one: this never waits. Windows frees the name when Setup
+{ Become the only Setup of this installation, or say at once that there is another. The name
+  is seen from every session, since one user can be logged on in two; an installation of
+  their own has the user's name in it, in small letters, since two logons may have spelled it
+  differently. Any program could take it first and so prevent updates, but not delay one:
+  this never waits. Windows frees the name when Setup
   ends, however it does. }
 function UpdTakeTurn: Boolean;
 var
@@ -310,7 +314,8 @@ var
   Outcome: Cardinal;
 begin
   Name := 'com.extollit.scribobulate.update.installing';
-  if IsAdminInstallMode then Name := 'Global\' + Name else Name := 'Local\' + Name;
+  Name := 'Global\' + Name;
+  if not IsAdminInstallMode then Name := Name + '.' + AnsiLowercase(GetUserNameString);
   UpdMutex := UpdCreateMutex(0, False, Name);
   Result := False;
   if UpdMutex = 0 then exit;
@@ -436,8 +441,9 @@ begin
   if H <> THandle(UPD_INVALID_HANDLE) then UpdCloseHandle(H);
 end;
 
-{ Add to Found every file under Dir in use, but for the set-aside ones. Links to other
-  folders are not followed. }
+{ Add to Found every file under Dir that Setup may replace and that is in use. What else
+  lies in the installation's own folder is the user's, or one of our own folders (undo.iss).
+  Links are not followed. }
 procedure UpdFindInUse(const Dir: String; Found: TStringList);
 var
   F: TFindRec;
@@ -447,7 +453,7 @@ begin
     repeat
       if (F.Name = '.') or (F.Name = '..') or
          (F.Attributes and UPD_REPARSE_POINT <> 0) or
-         (Dir + '\' + F.Name = UpdDir + '\replaced') then continue;
+         ((Dir = UpdDir) and not UndoIsInstalled(F.Name)) then continue;
       if F.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
         UpdFindInUse(Dir + '\' + F.Name, Found)
       else if UpdInUse(Dir + '\' + F.Name) then
@@ -495,8 +501,15 @@ end;
 { Remove what earlier updates left. A file still open in some copy stays for a later run. }
 procedure UpdTidy;
 begin
-  DelTree(UpdDir + '\replaced', True, True, True);
+  OwnFolderRemove(UpdAsideFolder);
   UpdRemoveTemps(UpdDir);
+end;
+
+{ Called by the uninstaller before it removes anything, when it has taken its turn. }
+procedure UpdForget;
+begin
+  UpdDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  OwnFolderRemove(UpdAsideFolder);
 end;
 
 { Free Path's name, leaving a working file under it: copies share the old file with the
@@ -545,10 +558,15 @@ begin
       Sleep(200);
       Waited := Waited + 200;
     end;
+    if not OwnFolderIs(UpdAsideFolder) and not OwnFolderMake(UpdAsideFolder) then begin
+      Log('Update: ' + UpdAsideFolder + ' is not ours or cannot be made');
+      Result := False;
+      exit;
+    end;
     N := 0;
     repeat
       N := N + 1;
-      Aside := UpdDir + '\replaced\' + IntToStr(N);
+      Aside := UpdAsideFolder + '\' + IntToStr(N);
     until not DirExists(Aside);
     if not ForceDirectories(Aside) then begin
       Result := False;
@@ -562,6 +580,20 @@ begin
   end;
 end;
 
+{ Ask the session manager to end. It outlives the last window by a moment, and stays for
+  as long as another copy is open; the sessions go on without it, and the next one that
+  opens starts another. Its event is there only while one runs. }
+procedure UpdAskManagerToLeave;
+var
+  Event: THandle;
+begin
+  Event := UpdOpenEvent(UPD_EVENT_MODIFY, False, '{#LeaveEvent}');
+  if Event = 0 then exit;
+  Log('Asking the session manager to end');
+  UpdSetEvent(Event);
+  UpdCloseHandle(Event);
+end;
+
 { Called by PrepareToInstall in scribobulate.iss, after the runtime check. }
 function UpdPrepare: String;
 begin
@@ -572,6 +604,7 @@ begin
     Result := 'The update was started for another folder.';
     exit;
   end;
+  UpdAskManagerToLeave;
   UpdTidy;
   if not UpdFreeFiles then begin
     UpdFail('in-use');
@@ -585,6 +618,8 @@ begin
   if not UpdMode then exit;
   if CurStep = ssInstall then UpdInstalling := True;
   if CurStep = ssPostInstall then begin
+    { Again: a copy opened meanwhile may have started the old one. }
+    UpdAskManagerToLeave;
     UpdTidy;
     { Here and not at the end: the progress window is still up, and in front. }
     UpdStart('');

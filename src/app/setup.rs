@@ -119,6 +119,13 @@ pub(crate) fn setup_app(app: &Application) {
 /// desktop-theme-change signals, add the app-level actions, and register the
 /// keyboard accelerators. Runs once, before any window is built.
 fn on_startup(app: &Application) {
+    // Before the main loop, which is what receives the event it waits for.
+    #[cfg(target_os = "macos")]
+    crate::platform::mac::launchevents::hear_a_late_start();
+    // GLib gives the name up only after this signal.
+    #[cfg(windows)]
+    app.connect_shutdown(|_| sessions::platform::win32::withdraw());
+
     // FIRST, and before any tab or editor exists. Loading a `.lang` validates it against
     // an RNG read from the compile-time prefix, which a bundled app does not have; the
     // resolved path is cached on first use, so this has to win the race with the first
@@ -126,13 +133,20 @@ fn on_startup(app: &Application) {
     #[cfg(target_os = "macos")]
     crate::platform::mac::bundle::configure_language_path();
 
+    // GLib ends a process along with its session bus otherwise, whichever way the process
+    // came to run by itself (TDD 33.19a). An editor on Linux ends with its bus.
+    #[cfg(windows)]
+    if let Some(bus) = app.dbus_connection() {
+        bus.set_exit_on_close(false);
+    }
+
     // Lets a second launch find this process, to pass it the right to come to the front.
     // `startup` runs only in the instance that keeps the files, and a `--new-instance`
     // process is never handed any.
     #[cfg(windows)]
     if !app.flags().contains(gtk::gio::ApplicationFlags::NON_UNIQUE) {
         if let Some(id) = app.application_id() {
-            sessions::platform::win32::publish_primary(&id);
+            crate::platform::win32::handoff::take_or_leave_session(&id);
         }
     }
 
@@ -565,6 +579,85 @@ mod gtk_integration_tests {
             let is_open = sessions::lock::is_open(&folder).unwrap();
             sessions::lock::release();
             assert!(is_open);
+        });
+    }
+
+    /// TDD 33.19a: a copy the bus does not know has the session, so the one launches reach is
+    /// its guest; and no copy ends with its bus, one that runs by itself included. Mutations:
+    /// the pid published without asking; exit-on-close left on, or turned off only for a copy
+    /// that launches reach.
+    #[cfg(windows)]
+    #[gtktest::test]
+    fn a_start_leaves_the_session_to_a_copy_off_the_bus_and_outlives_its_own() {
+        use gtk::gio::ApplicationFlags;
+        use sessions::platform::win32::{owner_pid, primary_pid, testing::publish_as};
+        use std::os::windows::process::CommandExt;
+        const ID: &str = "com.extollit.scribobulate.integrationtest.offthebus";
+        const CREATE_SUSPENDED: u32 = 0x4;
+        /// A living process of our program that never runs a line of it.
+        struct Other(std::process::Child);
+        impl Drop for Other {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut other = std::process::Command::new(std::env::current_exe().unwrap());
+        let other = Other(other.creation_flags(CREATE_SUSPENDED).spawn().unwrap());
+        let _mark = publish_as(&format!("{ID}.off-the-bus"), other.0.id());
+
+        let _teardown = crate::window::testkit::Teardown::new();
+        let home = tempfile::tempdir().unwrap();
+        let by_itself = format!("{ID}.byitself");
+        for (id, flags) in [
+            (ID, ApplicationFlags::HANDLES_OPEN),
+            (&by_itself, ApplicationFlags::NON_UNIQUE),
+        ] {
+            let _held = crate::session::HeldElsewhereGuard;
+            crate::session::with_state_home_for_test(home.path(), || {
+                let bus =
+                    gtk::gio::bus_get_sync(gtk::gio::BusType::Session, gtk::gio::Cancellable::NONE)
+                        .expect("a session bus");
+                bus.set_exit_on_close(true);
+                let app = gtk::Application::new(Some(id), flags);
+                crate::app::setup_app(&app);
+                app.register(gtk::gio::Cancellable::NONE).expect("register");
+                let left = crate::session::is_held_elsewhere();
+                let published = (primary_pid(id), owner_pid(id));
+                crate::window::testkit::keep_gtk_from_shutting_down(&app);
+                app.emit_by_name::<()>("shutdown", &[]);
+                sessions::lock::release();
+                assert!(!bus.exits_on_close(), "{flags:?}");
+                let reached = flags == ApplicationFlags::HANDLES_OPEN;
+                assert_eq!(left, reached);
+                let us = reached.then(std::process::id);
+                assert_eq!(published, (None, us));
+            });
+        }
+    }
+
+    /// TDD 8.7a, 33.19a: the copy launches reach says which process it is from its start,
+    /// and no longer once it ends, before it gives up its name. Mutations: either call left
+    /// out of `on_startup`.
+    #[cfg(windows)]
+    #[gtktest::test]
+    fn the_running_copy_is_known_from_its_start_to_its_end() {
+        use sessions::platform::win32::primary_pid;
+        const ID: &str = "com.extollit.scribobulate.integrationtest.published";
+        let _teardown = crate::window::testkit::Teardown::new();
+        let _held = crate::session::HeldElsewhereGuard;
+        let home = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(home.path(), || {
+            let app = gtk::Application::new(Some(ID), gtk::gio::ApplicationFlags::HANDLES_OPEN);
+            crate::app::setup_app(&app);
+            assert_eq!(primary_pid(ID), None);
+            app.register(gtk::gio::Cancellable::NONE).expect("register");
+            let known = primary_pid(ID);
+            crate::window::testkit::keep_gtk_from_shutting_down(&app);
+            app.emit_by_name::<()>("shutdown", &[]);
+            sessions::lock::release();
+            assert_eq!(known, Some(std::process::id()));
+            assert_eq!(primary_pid(ID), None);
         });
     }
 

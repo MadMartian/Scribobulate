@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template for Contents/Helpers/ScribManager.app/Contents/Info.plist inside
+  Scribobulate.app: the session manager, which bundle.sh stages. @VERSION@ is substituted.
+
+  It is an application, not a bare program, because an editor has to start it through
+  Launch Services. Started by the editor itself it is counted as part of it, and the Dock
+  goes on showing Scribobulate as running until the manager ends (measured).
+-->
+<plist version="1.0">
+<dict>
+  <!-- Not "Scribobulate": `open -a Scribobulate` and Spotlight find applications by name. -->
+  <key>CFBundleName</key><string>Scribobulate Session Manager</string>
+  <key>CFBundleDisplayName</key><string>Scribobulate Session Manager</string>
+  <key>CFBundleExecutable</key><string>scrib-manager</string>
+
+  <!-- sessions::messages::MANAGER_ID. Its own, so that nothing meant for the editor
+       (a document, a permission, its Dock tile) is ever the manager's. -->
+  <key>CFBundleIdentifier</key><string>com.extollit.scribobulate.session-manager</string>
+
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
+
+  <!-- No Dock tile, no menu bar, no place in the application switcher. Once it has a
+       window this becomes LSUIElement, which allows one. -->
+  <key>LSBackgroundOnly</key><true/>
+</dict>
+</plist>

@@ -401,3 +401,89 @@ fn a_file_removed_before_it_is_locked_is_opened_afresh() {
     );
     drop(lock);
 }
+
+/// What the Manager does with an open session: it waits on the lock, and its wait takes
+/// nothing from the next owner.
+#[test]
+fn a_waiter_wakes_when_the_owner_lets_go_and_does_not_stand_in_the_next_ones_way() {
+    let folder = tempfile::tempdir().unwrap();
+    // Not `claim`, whose lock takes its file away with it.
+    let take = || SessionLock::try_take(folder.path(), || false).unwrap();
+    for round in 0..200 {
+        let owner = take().expect("free");
+        let held = held_locks(folder.path());
+        assert_eq!(held, [folder.path().join(OPEN_LOCK)]);
+        let (woke, woken) = std::sync::mpsc::channel();
+        let path = held[0].clone();
+        let waiter = std::thread::spawn(move || {
+            wait_while_held(&path).unwrap();
+            woke.send(()).unwrap();
+        });
+        assert!(
+            woken.recv_timeout(Duration::from_millis(1)).is_err(),
+            "round {round}: woke while the lock was held"
+        );
+        assert!(take().is_none());
+        drop(owner);
+        // At once, with the waiter waking.
+        let next = take();
+        assert!(next.is_some(), "round {round}: the waiter was in the way");
+        drop(next);
+        woken
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the waiter wakes");
+        waiter.join().unwrap();
+        assert!(held_locks(folder.path()).is_empty());
+    }
+}
+
+/// An abandoned claim removes its lock file, which may go before its waiter opens it.
+/// Mutation: every error read as no holder.
+#[test]
+fn only_a_lock_file_that_is_gone_is_waited_out_at_once() {
+    let folder = tempfile::tempdir().unwrap();
+    wait_while_held(&folder.path().join(OPEN_LOCK)).expect("nobody holds no file");
+    std::fs::create_dir(folder.path().join(OPEN_LOCK)).unwrap();
+    assert!(wait_while_held(&folder.path().join(OPEN_LOCK)).is_err());
+}
+
+/// TDD 33.19: a session a separate copy borrowed is held. TDD 33.18: one that cannot be
+/// told of counts as open. Mutations: `LENT_LOCK` left out; an error read as not held.
+#[test]
+fn both_locks_count_and_so_does_one_that_cannot_be_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let loan = elsewhere(folder.path(), LENT_LOCK);
+    assert_eq!(held_locks(folder.path()), [folder.path().join(LENT_LOCK)]);
+    drop(loan);
+    std::fs::create_dir(folder.path().join(OPEN_LOCK)).unwrap();
+    assert_eq!(held_locks(folder.path()), [folder.path().join(OPEN_LOCK)]);
+}
+
+/// The editor starts the Manager once its session's lock is its own, and a previous
+/// copy that is still ending holds that up.
+#[test]
+fn what_waits_for_the_lock_runs_once_it_is_held_and_no_sooner() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let folder = tempfile::tempdir().unwrap();
+    let ran = Arc::new(AtomicUsize::new(0));
+    let count = |ran: &Arc<AtomicUsize>| {
+        let ran = Arc::clone(ran);
+        move || {
+            ran.fetch_add(1, Ordering::SeqCst);
+        }
+    };
+    let previous = elsewhere(folder.path(), OPEN_LOCK);
+    on_a_main_context(|context| {
+        hold(folder.path());
+        once_held(count(&ran));
+        assert_eq!(ran.load(Ordering::SeqCst), 0);
+        drop(previous);
+        while ran.load(Ordering::SeqCst) == 0 {
+            context.iteration(true);
+        }
+        once_held(count(&ran));
+        assert_eq!(ran.load(Ordering::SeqCst), 2, "at once when already held");
+    });
+}

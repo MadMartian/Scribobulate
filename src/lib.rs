@@ -343,6 +343,14 @@ pub fn run() -> glib::ExitCode {
     // GDK then stops delivering clicks to. Process-wide; must precede the first window.
     #[cfg(target_os = "macos")]
     platform::mac::tabbing::disallow_native_window_tabs();
+    // The documents Finder starts this copy with come as an event, not as arguments, and a
+    // launch that hands over to a running copy would lose them. Before GTK init, whose
+    // NSApplication is the one that receives them here.
+    #[cfg(target_os = "macos")]
+    let argv = {
+        let documents = platform::mac::launchevents::documents_of_this_start();
+        app::with_documents(argv, &documents)
+    };
 
     // Snapshot the user config dir before anything touches XDG_CONFIG_HOME.
     //
@@ -423,6 +431,13 @@ pub fn run() -> glib::ExitCode {
     let app: Application = app::ScribobulateApplication::new(app_id.as_str(), flags).upcast();
 
     app::setup_app(&app);
+    // After the lock `setup_app` takes at startup, and here rather than there: the
+    // integration suite calls `setup_app` too, and must start no program.
+    sessions::manager::on_every_launch(
+        app.upcast_ref(),
+        &[app::UPDATE_FAILED_ACTION],
+        session::tell_the_manager,
+    );
     // GTK 4.6 emits `query-end`, at which the unsaved work is written, only to an
     // application that registers with the session (TDD 22.21).
     #[cfg(target_os = "linux")]
@@ -434,12 +449,12 @@ pub fn run() -> glib::ExitCode {
     // to it (TDD 8.5); alone, it restores and saves them like any launch. What is returned
     // tells the next separate copy that this one runs, so it lives to the end of `run`.
     let separate_copy = force_new.then(|| {
-        session::lent::borrow_unless_beside_another(|| {
-            #[cfg(target_os = "macos")]
-            return platform::mac::handoff::start_separate_copy();
-            #[cfg(not(target_os = "macos"))]
-            return app::handoff::start_separate_copy(&app_id);
-        })
+        #[cfg(target_os = "macos")]
+        return session::lent::borrow_unless_beside_another(
+            platform::mac::handoff::start_separate_copy,
+        );
+        #[cfg(not(target_os = "macos"))]
+        return app::handoff::borrow_or_stand_beside(&app_id);
     });
 
     // On macOS the application-ID registration `run_with_args` performs below is

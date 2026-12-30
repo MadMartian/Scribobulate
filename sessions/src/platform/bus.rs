@@ -414,6 +414,9 @@ impl Claim<'_> {
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
+        // Before the name: a pid published for one that nobody owns is a copy that lost the bus.
+        #[cfg(windows)]
+        drop(self.published.take());
         if let Some(taken) = self.taken.take() {
             self.identity.let_go(taken);
         }

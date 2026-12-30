@@ -7,9 +7,9 @@
 //! once could each recover the other's in-progress snapshot into a tab of its own. This
 //! module is the missing arm.
 //!
-//! Supplies a source only — never a liveness verdict of its own
-//! (`window::swaprecovery::owner_is_live` decides what a name match means), matching
-//! `platform::mac::process`.
+//! [`is_another_copy`] is the one answer to whether a pid is a copy of ours that goes on
+//! running, for crash recovery (`window::swaprecovery::owner_is_live`) and for a launch that
+//! reads a published pid (`sessions::platform::win32` says whose those are).
 //!
 //! # Why this is not a transcription of the macOS probe
 //!
@@ -436,6 +436,71 @@ extern "system" {
         size: *mut u32,
     ) -> i32;
     fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+    fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
+}
+
+/// `GetExitCodeProcess`'s answer for a process that has not begun to end.
+const STILL_ACTIVE: u32 = 259;
+/// `OpenProcess`'s error for a pid no process has.
+const ERROR_INVALID_PARAMETER: u32 = 87;
+
+/// Whether `pid` has ended or begun to. Windows gives a process its exit code first and
+/// signals it only once its last thread is gone, which can take many seconds
+/// (`platform::win32::handoff`); [`executable_name`] still answers for it meanwhile.
+///
+/// `false` where it cannot be told, and for a process that ends with the code 259: its end
+/// is then not noticed before it is over.
+pub(crate) fn is_ending(pid: u32) -> bool {
+    // SAFETY: no pointers in; the handle is closed below. The error is read straight after
+    // the call that sets it.
+    let (handle, error) = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid);
+        (handle, support::platform::win32::GetLastError())
+    };
+    if handle.is_null() {
+        return error == ERROR_INVALID_PARAMETER;
+    }
+    let mut code = STILL_ACTIVE;
+    // SAFETY: a live handle with the right the call needs, and `code` outlives it.
+    let known = unsafe { GetExitCodeProcess(handle, &mut code) } != 0;
+    // SAFETY: the handle opened above, not used again.
+    unsafe { CloseHandle(handle) };
+    known && code != STILL_ACTIVE
+}
+
+/// Whether `pid` is a copy of this application, other than this process, that goes on
+/// running: it looks after its session and its unsaved text.
+///
+/// Conservative as `window::swaprecovery::owner_is_live` has to be: `false` wherever it
+/// cannot be told. A copy that is ending is none, for up to a minute (TDD 8.7a).
+pub(crate) fn is_another_copy(pid: u32) -> bool {
+    runs_beside_us(
+        pid == std::process::id(),
+        is_ending(pid),
+        runs_our_program(pid),
+    )
+}
+
+fn runs_beside_us(is_us: bool, is_ending: bool, is_ours: bool) -> bool {
+    is_ours && !is_us && !is_ending
+}
+
+/// Whether `pid` runs our program, even while it is ending; not once it has ended.
+pub(crate) fn runs_our_program(pid: u32) -> bool {
+    executable_name(pid).is_some_and(|name| is_our_program(&name))
+}
+
+/// Whether a program of this name is ours: the name it is installed under, or that of the
+/// file this process runs from, which the user may have renamed.
+///
+/// Without case: a stock `ping` calls itself `PING.EXE` (MEASURED). Setup's `UpdSwap`
+/// (`packaging/windows/update.iss`) sets a running copy's program aside under the same name,
+/// so that it still matches here.
+fn is_our_program(image: &str) -> bool {
+    let this = std::env::current_exe().ok();
+    let this = this.as_deref().and_then(|path| path.file_name()?.to_str());
+    image.eq_ignore_ascii_case(concat!(env!("CARGO_PKG_NAME"), ".exe"))
+        || this.is_some_and(|this| image.eq_ignore_ascii_case(this))
 }
 
 /// The **running** `pid`'s executable basename, or `None` if `pid` is not running, or
@@ -495,10 +560,78 @@ fn running_image_name(handle: *mut c_void) -> Option<String> {
 }
 
 #[cfg(test)]
+pub(crate) mod testing {
+    use std::ffi::c_void;
+    use std::process::Child;
+
+    const INFINITE: u32 = u32::MAX;
+    const DBG_CONTINUE: u32 = 0x0001_0002;
+    const EXIT_PROCESS_DEBUG_EVENT: u32 = 5;
+
+    /// `DEBUG_EVENT`: what happened, to which process and thread, and 160 bytes about it.
+    #[repr(C, align(8))]
+    struct DebugEvent {
+        what: u32,
+        pid: u32,
+        thread: u32,
+        about: [u64; 20],
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn DebugActiveProcess(pid: u32) -> i32;
+        fn DebugActiveProcessStop(pid: u32) -> i32;
+        fn WaitForDebugEvent(event: *mut c_void, milliseconds: u32) -> i32;
+        fn ContinueDebugEvent(pid: u32, thread: u32, status: u32) -> i32;
+    }
+
+    /// A process that has been killed and is still ending, kept so until this is dropped:
+    /// it has its exit code and its program's name. Windows waits for a debugger there, and has
+    /// closed what it held (MEASURED: its bus name is free), which a slow end does not.
+    /// Not `Send`: the thread that debugs it has to let it go.
+    pub(crate) struct Ending(DebugEvent, std::marker::PhantomData<*const ()>);
+
+    impl Ending {
+        pub(crate) fn of(child: &mut Child) -> Self {
+            // SAFETY: a plain integer.
+            assert_ne!(unsafe { DebugActiveProcess(child.id()) }, 0);
+            child.kill().unwrap();
+            loop {
+                let mut event = DebugEvent {
+                    what: 0,
+                    pid: 0,
+                    thread: 0,
+                    about: [0; 20],
+                };
+                // SAFETY: `event` has the size and alignment of a `DEBUG_EVENT`.
+                let came = unsafe { WaitForDebugEvent((&raw mut event).cast(), INFINITE) };
+                assert_ne!(came, 0);
+                if event.what == EXIT_PROCESS_DEBUG_EVENT {
+                    return Self(event, std::marker::PhantomData);
+                }
+                // SAFETY: plain integers, of the event just received.
+                unsafe { ContinueDebugEvent(event.pid, event.thread, DBG_CONTINUE) };
+            }
+        }
+    }
+
+    impl Drop for Ending {
+        fn drop(&mut self) {
+            // SAFETY: plain integers, of the event this thread received last.
+            unsafe {
+                ContinueDebugEvent(self.0.pid, self.0.thread, DBG_CONTINUE);
+                DebugActiveProcessStop(self.0.pid);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::{
-        executable_name, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
-        SYNCHRONIZE, WAIT_TIMEOUT,
+        executable_name, is_another_copy, is_ending, is_our_program, runs_beside_us,
+        runs_our_program, testing::Ending, OpenProcess, WaitForSingleObject,
+        PROCESS_QUERY_LIMITED_INFORMATION, SYNCHRONIZE, WAIT_TIMEOUT,
     };
 
     // A DISCLOSURE ABOUT WHAT THESE TESTS DO NOT COVER, recorded because a passing suite
@@ -536,6 +669,68 @@ mod tests {
             .stderr(std::process::Stdio::null())
             .spawn()
             .expect("spawn ping.exe")
+    }
+
+    /// TDD 8.7a, 22.14. Mutations: any of the three answers left out.
+    #[test]
+    fn a_copy_beside_us_is_ours_not_us_and_not_ending() {
+        for (is_us, is_ending, is_ours) in (0..8).map(|n| (n & 1 != 0, n & 2 != 0, n & 4 != 0)) {
+            assert_eq!(
+                runs_beside_us(is_us, is_ending, is_ours),
+                (is_us, is_ending, is_ours) == (false, false, true)
+            );
+        }
+    }
+
+    /// TDD 8.7a. Mutation: `false` handed on for `is_ending`.
+    #[test]
+    fn a_copy_of_ours_that_is_ending_is_no_copy_beside_us() {
+        assert!(runs_our_program(std::process::id()));
+        assert!(!is_another_copy(std::process::id()), "this process");
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("Scribobulate.exe");
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let ping = std::path::Path::new(&system).join("System32\\ping.exe");
+        std::fs::copy(ping, &program).unwrap();
+        let mut copy = std::process::Command::new(&program)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(!is_ending(copy.id()));
+        assert!(is_another_copy(copy.id()));
+
+        let ending = Ending::of(&mut copy);
+        assert!(is_ending(copy.id()));
+        assert!(runs_our_program(copy.id()), "precondition: not over yet");
+        assert!(!is_another_copy(copy.id()));
+
+        drop(ending);
+        copy.wait().unwrap();
+        assert!(is_ending(copy.id()));
+        assert!(!runs_our_program(copy.id()), "over");
+
+        let mut other = spawn_ping(30);
+        let known = is_another_copy(other.id());
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert!(!known, "another program");
+    }
+
+    /// Mutations: the name without its extension; the case asked; either name left out.
+    #[test]
+    fn our_program_goes_by_its_installed_name_or_this_files() {
+        assert!(is_our_program("scribobulate.exe"));
+        assert!(is_our_program("SCRIBOBULATE.EXE"));
+        let this = std::env::current_exe().unwrap();
+        assert!(is_our_program(this.file_name().unwrap().to_str().unwrap()));
+        for other in [
+            env!("CARGO_PKG_NAME"),
+            "notepad.exe",
+            "scribobulate-helper.exe",
+        ] {
+            assert!(!is_our_program(other), "{other}");
+        }
     }
 
     #[test]
