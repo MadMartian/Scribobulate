@@ -6115,6 +6115,7 @@ that each release carries to say which version it is.
 - **Given** an update on macOS whose new version ends before it has opened a window
 - **When** the application restarts
 - **Then** the previous version, the original itself and not a copy, is back in its place and starts, and says that the update failed
+- **And** neither that start nor a later one is held up by a question from macOS about reopening windows
 
 ### 32.23 A release that copies could not follow is refused before it is published
 - **Given** a release that installed copies could not be told about or led to: it carries no key of the project, its tag is not its version, or its update information would be refused by its own copies or by those of the release before
