@@ -80,9 +80,9 @@ Read the named document before doing any of these:
 |---|---|
 | Writing an anti-pattern citation, or a lesson worth recording | POLICY § SDD register writes |
 | Holding an offset, line number or index into the document in a field, closure, widget or idle | CAM § Document-Reference CAM, and `src/docref.rs` |
-| Fetching anything over the network | `src/fetch.rs`'s header (POLICY § Architecture rules) |
+| Fetching anything over the network | `fetch/src/fetch.rs`'s header (POLICY § Architecture rules) |
 | Patching a security vulnerability, or touching a security workaround (the XInclude screen in `src/imagedecode/xinclude.rs`, the macOS bundle gates) | CVE.md's header and the matching entry; record the fix or leak there |
-| Touching crash handling or logging (`src/forensics/`, `src/logging.rs`) | `src/forensics/mod.rs`'s header |
+| Touching crash handling or logging (`support/src/forensics/`, `support/src/logging.rs`) | `support/src/forensics/mod.rs`'s header |
 | Touching the crash-recovery snapshot (`src/window/swap.rs`, `src/swapfile/`) | TDD §22 and SCHEMA § Crash-recovery swap file |
 | Renaming a file through GIO, or cancelling a `gio::FileMonitor` | `src/docio/rename.rs`'s header |
 | Building a second representation of a rendered document (export) | TECH's `export/` entry |
