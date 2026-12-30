@@ -335,10 +335,11 @@ pub fn run() -> glib::ExitCode {
     support::logging::init(handin::logging());
 
     // Keep AppKit from adding its own "Enter Full Screen" to the View menu, which already
-    // has the application's Full Screen (TDD 7.30). Must precede GTK init, which creates
-    // the NSApplication whose menu AppKit fills; after logging, so a failure is heard.
+    // has the application's Full Screen (TDD 7.30), and from stopping the launch with a
+    // question after a crash. Must precede GTK init, which creates the NSApplication; after
+    // logging, so a failure is heard.
     #[cfg(target_os = "macos")]
-    platform::mac::fullscreenmenu::suppress_appkit_full_screen_item();
+    platform::mac::fullscreenmenu::switch_off_what_we_do_ourselves();
     // Keep AppKit from turning a new window into a native tab of another, whose toolbar
     // GDK then stops delivering clicks to. Process-wide; must precede the first window.
     #[cfg(target_os = "macos")]

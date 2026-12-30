@@ -193,7 +193,7 @@ pub(crate) fn show_up_to_date_notice(window: &ApplicationWindow, text: &str) {
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
     use super::*;
-    use crate::window::testkit::{test_app_suffixed, Teardown};
+    use crate::window::testkit::{test_app_suffixed, ReaderBefore, Teardown};
 
     const RECOVERED: &str = "Recovered unsaved changes in 2 documents";
 
@@ -203,6 +203,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn the_question_covers_no_status_message() {
         let _teardown = Teardown::new();
+        let _reader = ReaderBefore::new(true);
         let app = test_app_suffixed("questionline");
         let window = crate::window::new_window(&app, "IT", "text\n", None);
         let chrome = winstate::chrome(&window).expect("chrome");
@@ -240,6 +241,7 @@ mod gtk_integration_tests {
     #[gtktest::test]
     fn a_switch_of_tabs_does_not_announce_a_question_still_waiting() {
         let _teardown = Teardown::new();
+        let _reader = ReaderBefore::new(true);
         let app = test_app_suffixed("questionswitch");
         let window = crate::window::new_window(&app, "IT", "one\n", None);
         let chrome = winstate::chrome(&window).expect("chrome");

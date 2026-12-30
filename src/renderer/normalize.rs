@@ -425,7 +425,6 @@ mod normalize_inline_tabs_tests {
             "renderer/normalize.rs",   // the seam itself, plus the pre-pass
             "renderer/frontmatter.rs", // the front-matter walk seam every site reads through
             "preview/build.rs",
-            "docio/mod.rs",
         ];
 
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

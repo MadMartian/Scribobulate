@@ -308,13 +308,19 @@ function Assert-LeftoverRemoved {
 function Assert-OneAtATime {
     Set-OldVersion $app # Or a file replaced by the same one would look untouched.
     $was = Get-Files $app
-    # Seen from every session of this user.
-    $turn = New-Object Threading.Mutex($true, "Global\com.extollit.scribobulate.update.installing.$([Environment]::UserName.ToLowerInvariant())")
-    try {
-        Assert ((Install-App) -ne 0) '32.32 an install during another is refused'
-        Assert ((Uninstall-App) -ne 0) '32.32 and so is an uninstall'
+    # Seen from every session. The first is held by any Setup for this user, the second by one
+    # for all users too, when it works in the same folder.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::Unicode.GetBytes($app.ToLowerInvariant()))).Replace('-', '').ToLowerInvariant()
+    $names = [ordered] @{ 'another of this user' = [Environment]::UserName.ToLowerInvariant(); 'one for all users in this folder' = "in.$digest" }
+    foreach ($whose in $names.Keys) {
+        $turn = New-Object Threading.Mutex($true, "Global\com.extollit.scribobulate.update.installing.$($names[$whose])")
+        try {
+            Assert ((Install-App) -ne 0) "32.32 an install during $whose is refused"
+            Assert ((Uninstall-App) -ne 0) '32.32 and so is an uninstall'
+        }
+        finally { $turn.ReleaseMutex(); $turn.Dispose() }
     }
-    finally { $turn.ReleaseMutex(); $turn.Dispose() }
     Assert (@(Compare-Files $was (Get-Files $app)).Count -eq 0) '32.32 and both change nothing'
 }
 

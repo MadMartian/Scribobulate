@@ -353,7 +353,7 @@ end;
   away what a Setup at work keeps. }
 function InitializeUninstall: Boolean;
 begin
-  while not UpdTakeTurn do begin
+  while not UpdTakeTurn(ExpandConstant('{app}')) do begin
     Log('Not going on: a Setup of Scribobulate is at work');
     if UninstallSilent or
        (MsgBox('An installation or update of Scribobulate is under way.' + #13#10 + #13#10 +
@@ -483,7 +483,7 @@ begin
   if Result <> '' then exit;
   { An update has had its turn since it began to wait. Held until this Setup ends, so that no
     other puts back, or takes away, what this one keeps. }
-  if not UpdMode and (UpdMutex = 0) and not UpdTakeTurn then begin
+  if not UpdMode and (UpdMutex = 0) and not UpdTakeTurn(ExpandConstant('{app}')) then begin
     Log('Not going on: another Setup of Scribobulate is at work');
     Result := 'Another installation or update of Scribobulate is under way.' + #13#10 +
               'Nothing has been installed. Try again when it has finished.';

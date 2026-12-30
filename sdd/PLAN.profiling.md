@@ -11,7 +11,7 @@ answered: *"did this change make something slower, or make something leak?"*
 The gap is not theoretical. This architecture produces two characteristic failures,
 and neither has an oracle:
 
-- **A main-loop turn that overruns.** The application owns no threads, so every
+- **A main-loop turn that overruns.** GTK work has one thread, so every
   render, parse and highlight runs on the GTK main thread; a turn that takes too
   long *is* a frozen window. This has already happened once in a shipped path — a
   synchronous startup burst of menu-model construction froze the UI for seconds

@@ -601,9 +601,40 @@ freeze after the first such word, not during it. The rest cannot be refused: Hun
 **Upstream**: [spellbook #22](https://github.com/helix-editor/spellbook/issues/22), filed by us on 2026-12-19 and open then: "Some `.aff` rules make `check` and `suggest` overflow the stack, run exponentially or panic".
 It also carries the crashes `spell/dictionary.rs` works around, and offers a pull request.
 
-**Next step**: watch the ticket; once a release limits the work one check may do, take it and
-remove the cut-offs and rewriting here that it makes needless. Checked 2026-12-20: no reply yet, and 0.4.2 is still the
-newest release.
+**A fix is offered upstream** (checked 2026-12-30; nothing merged, and 0.4.2 is what we build). On 2026-12-29
+`soezyxstt` [answered the ticket](https://github.com/helix-editor/spellbook/issues/22#issuecomment-8194988949) with a
+[branch](https://github.com/helix-editor/spellbook/compare/master...soezyxstt:spellbook:fix-pathological-aff-rules),
+said to fix all four reported cases with no step limit, and two more: a stack overflow through `CHECKCOMPOUNDPATTERN`
+replacements, and exponential `COMPOUNDRULE` checks. It does not mention many `BREAK` rows, which our report left out.
+
+**Do not take a `spellbook` release newer than 0.4.2 without that fix**, or without refusing `CHECKCOMPOUNDPATTERN` rows
+that have a replacement. 0.4.2 ignores those replacements, and the branch's own example does not overflow there (run
+2026-12-30); upstream's `master` applies them, and `spell/dictionary.rs` does not screen for them.
+
+**TODO: test-drive `soezyxstt`'s branch** (asked for by the operator). Gate 1 comes first; nothing of the branch is built
+or run until its first two checks pass.
+
+1. **Is it genuine, safe, and what it claims to be?**
+   - Genuine: the branch is in the account that answered the ticket and sits directly on upstream's `master`. Note its
+     newest commit and test only that; if the branch moves, start this gate again. On 2026-12-30 it was three unsigned
+     commits, the newest "docs: Add compound and suggester fixes to CHANGELOG", touching `CHANGELOG.md`, `src/aff.rs`,
+     `src/checker.rs` and `src/suggester.rs`.
+   - Safe: read every changed line. No new dependency, build script, macro, `unsafe`, or file, network or process
+     access; no new panic, unbounded recursion or unbounded memory (it now remembers results for each remainder).
+   - As claimed: trace each claimed fix to the code that makes it, and say which claims the code does not bear out.
+2. **Does it work?** In a scratch crate, never in this tree's `Cargo.toml`, against 0.4.2 and upstream's `master`, in a
+   release build and with a time limit on each case:
+   - The four cases of the ticket, the two the branch adds, and every slow shape under **Observed**, many `BREAK` rows
+     and `suggest` included, with none of the rewriting `spell/dictionary.rs` does.
+   - Time against word length, to the library's own limit, to show the growth is no longer exponential; peak memory too.
+   - The same answers as `master` from `check` and `suggest` on the published dictionaries, over correct, misspelled and
+     compound words, with every difference explained; and no slower on ordinary words.
+   - Upstream's own tests, and the stack needed on a 1 MiB thread (Windows' main thread).
+
+Report the figures to the operator, with which of our cut-offs and rewriting the branch would make needless. A reply on the
+ticket is the operator's to post.
+
+**Next step**: the test-drive; then, once a release carries a fix, take it and remove what it makes needless here.
 
 ## K. The GTK suite on CI intermittently dies on a finalized-object ref
 

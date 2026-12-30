@@ -14,6 +14,8 @@
 //! lint-references` check 27 refuses a `destroy()` in a window test anywhere else.
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) use super::cornernotice::ReaderBefore;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 use gtk::prelude::*;
 
 /// A registered, non-unique `gtk::Application` for a test that needs to build a window.

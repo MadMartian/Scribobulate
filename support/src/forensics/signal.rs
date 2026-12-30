@@ -218,12 +218,11 @@ fn prewarm_backtrace() {}
 ///
 /// * a thread this crate spawns itself would need its own alternate stack. **That
 ///   remedy is not currently offered**: `install_alternate_stack` below is private to
-///   this module, and deliberately stays private — MEASURED, the crate spawns no
-///   production thread today (the single `thread::spawn` in `src/` is inside a
-///   `#[cfg(test)]` module), so exporting it would add a `pub(crate)` item with no
-///   caller. Adding a real thread therefore means changing THIS module, not calling
-///   into it. Said explicitly because the previous wording instructed a reader to call
-///   a private function — advice that reads as actionable and does not compile at the
+///   this module, and deliberately stays private: the application
+///   starts only two threads, each for one short job (an import's conversion, and on
+///   macOS the clearing of what an update left), and neither calls it. Changing that
+///   means changing THIS module, not calling into it. Said explicitly because the
+///   previous wording instructed a reader to call a private function — advice that reads as actionable and does not compile at the
 ///   site it is addressed to, with a doc-link that resolved to the very item it was
 ///   written on (QA round 5, L-6). Note also that "idempotent" would be true of the
 ///   *effect* and not of the *cost*: each call leaks a fresh 64 KiB, which is correct

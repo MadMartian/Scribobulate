@@ -65,7 +65,8 @@ var
   UpdDir: String;        { the installation, from the registry }
   UpdInstance: String;
   UpdReason: String;     { why it failed, one of the words update.rs lists }
-  UpdMutex: THandle;
+  UpdMutex: THandle;     { our turn: the name for the uninstall entry }
+  UpdFolderMutex: THandle; { and the one for the folder }
 
 function UpdOpenProcess(Access: Cardinal; Inherit: BOOL; Pid: Cardinal): THandle;
   external 'OpenProcess@kernel32.dll stdcall';
@@ -252,6 +253,21 @@ begin
   Log('Update: the front went to process ' + IntToStr(Pid) + ' after ' + IntToStr(Tries * 50) + ' ms');
 end;
 
+procedure UpdGiveName(var Mutex: THandle);
+begin
+  if Mutex = 0 then exit;
+  UpdReleaseMutex(Mutex);
+  UpdCloseHandle(Mutex);
+  Mutex := 0;
+end;
+
+{ Let other Setups have their turn (UpdTakeTurn). }
+procedure UpdEndTurn;
+begin
+  UpdGiveName(UpdFolderMutex);
+  UpdGiveName(UpdMutex);
+end;
+
 { Start the copy that is there. The arguments are built only from a validated instance name
   and one of our own fixed words. }
 procedure UpdStart(const Reason: String);
@@ -260,11 +276,7 @@ var
   Code: Integer;
 begin
   UpdOwesStart := False;
-  if UpdMutex <> 0 then begin
-    UpdReleaseMutex(UpdMutex);
-    UpdCloseHandle(UpdMutex);
-    UpdMutex := 0;
-  end;
+  UpdEndTurn;
   if UpdInstance <> '' then Args := '--instance "' + UpdInstance + '"';
   if Reason <> '' then Args := Trim(Args + ' --update-failed=' + Reason);
   Log('Update: starting ' + UpdExe + ' ' + Args);
@@ -302,29 +314,40 @@ begin
   end;
 end;
 
-{ Become the only Setup of this installation, or say at once that there is another. The name
-  is seen from every session, since one user can be logged on in two; an installation of
-  their own has the user's name in it, in small letters, since two logons may have spelled it
-  differently. Any program could take it first and so prevent updates, but not delay one:
-  this never waits. Windows frees the name when Setup
-  ends, however it does. }
-function UpdTakeTurn: Boolean;
+{ Take the name Name, seen from every session, or say at once that another program has it. }
+function UpdTakeName(const Name: String; var Mutex: THandle): Boolean;
 var
-  Name: String;
   Outcome: Cardinal;
 begin
-  Name := 'com.extollit.scribobulate.update.installing';
-  Name := 'Global\' + Name;
-  if not IsAdminInstallMode then Name := Name + '.' + AnsiLowercase(GetUserNameString);
-  UpdMutex := UpdCreateMutex(0, False, Name);
   Result := False;
-  if UpdMutex = 0 then exit;
-  Outcome := UpdWaitOne(UpdMutex, 0);
+  Mutex := UpdCreateMutex(0, False, 'Global\com.extollit.scribobulate.update.installing' + Name);
+  if Mutex = 0 then exit;
+  Outcome := UpdWaitOne(Mutex, 0);
   Result := (Outcome = 0) or (Outcome = $80); { ours, or abandoned to us }
   if not Result then begin
-    UpdCloseHandle(UpdMutex);
-    UpdMutex := 0;
+    UpdCloseHandle(Mutex);
+    Mutex := 0;
   end;
+end;
+
+{ Become the only Setup at work on this installation, in Folder, or say at once that there is
+  another. That takes two names, seen from every session, since one user can be logged on in
+  two. One is for the uninstall entry, whichever folder it goes with; an installation of a
+  user's own has the user's name in it, in small letters, since two logons may have spelled
+  it differently. The other is for the folder, which one for a single user and one for all may
+  share: a digest of its path, since a name can hold no backslash. A folder reached by two
+  paths, through a link, counts as two. Any program could take a name first and so prevent
+  updates, but not delay one: this never waits. Windows frees both when Setup ends, however
+  it does. }
+function UpdTakeTurn(const Folder: String): Boolean;
+var
+  User, Path: String;
+begin
+  if not IsAdminInstallMode then User := '.' + AnsiLowercase(GetUserNameString);
+  Path := AnsiLowercase(RemoveBackslashUnlessRoot(Folder));
+  Result := UpdTakeName(User, UpdMutex) and
+            UpdTakeName('.in.' + GetSHA256OfUnicodeString(Path), UpdFolderMutex);
+  if not Result then UpdEndTurn;
 end;
 
 { Wait for the copy that started us. True only when it quit normally and was not cancelled;
@@ -387,7 +410,7 @@ begin
     Log('Update: refused, the installer file could not be held');
     exit;
   end;
-  if not UpdTakeTurn then begin
+  if not UpdTakeTurn(UpdDir) then begin
     Log('Update: refused, another update of this installation is under way');
     Busy := UpdOpenEvent(UPD_EVENT_MODIFY, False, Names + '.busy');
     UpdSetEvent(Busy);
@@ -479,6 +502,8 @@ begin
   Result := True;
 end;
 
+{ Remove those files under Dir. The user may have folders of their own beside ours in the
+  installation's folder; those are not looked into. }
 procedure UpdRemoveTemps(const Dir: String);
 var
   F: TFindRec;
@@ -488,9 +513,10 @@ begin
     repeat
       if (F.Name = '.') or (F.Name = '..') or
          (F.Attributes and UPD_REPARSE_POINT <> 0) then continue;
-      if F.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
-        UpdRemoveTemps(Dir + '\' + F.Name)
-      else if UpdIsSetupTemp(F.Name) then
+      if F.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then begin
+        if (Dir <> UpdDir) or UndoIsInstalled(F.Name) then
+          UpdRemoveTemps(Dir + '\' + F.Name);
+      end else if UpdIsSetupTemp(F.Name) then
         DeleteFile(Dir + '\' + F.Name);
     until not FindNext(F);
   finally

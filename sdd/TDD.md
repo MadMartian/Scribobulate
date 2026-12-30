@@ -5999,6 +5999,7 @@ that each release carries to say which version it is.
 - **When** a prompt or notice about a document, or about a file just exported, is in the same corner, whichever came first
 - **Then** the other is shown alone, and the one about updates is on screen once it goes
 - **And** standing aside answers nothing: the first-time question returns with its answers, and until it has been on screen it has not been put (32.2)
+- **And** a notice in a minimised or hidden window has not been on screen: it counts once its window is the one in use
 
 ### 32.6 A skipped version stays skipped
 - **Given** a reader who chose to skip a version
@@ -6108,11 +6109,13 @@ that each release carries to say which version it is.
 - **Given** two running copies of the same installation
 - **When** the reader chooses Update and Restart in both
 - **Then** one is updated, and the other goes on running and says that another update is in progress, or that the version is installed already (32.16)
+- **And** on Windows an installation for one user and one for all users that share a folder do not change it at the same time either: the later installer changes nothing
 
 ### 32.22 On macOS a new version that cannot start gives way to the previous one
 - **Given** an update on macOS whose new version ends before it has opened a window
 - **When** the application restarts
 - **Then** the previous version, the original itself and not a copy, is back in its place and starts, and says that the update failed
+- **And** neither that start nor a later one is held up by a question from macOS about reopening windows
 
 ### 32.23 A release that copies could not follow is refused before it is published
 - **Given** a release that installed copies could not be told about or led to: it carries no key of the project, its tag is not its version, or its update information would be refused by its own copies or by those of the release before
@@ -6168,6 +6171,7 @@ that each release carries to say which version it is.
 - **When** installing another over it fails part way or is cancelled, by an update or by hand
 - **Then** every file of the installed version is as it was, nothing of the other is left, and it starts
 - **And** a file of the user's own in the same folders is left as it is, also when it was saved meanwhile
+- **And** one in a folder of the user's own there stays through every installation and update, whatever it is called
 - **And** what could not be put back, a file, a shortcut or a file association, is named in a list in the installation, and the reader is told where that is and to install Scribobulate again
 - **And** what an installation cut off part way kept for this is gone after the next installation, and after an uninstall
 

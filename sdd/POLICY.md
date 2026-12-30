@@ -359,8 +359,10 @@ confident falsehood. MANUAL-TEST §A.2 and §A.3 each state their own rule.
   a command.
 - **All GTK access happens on the main thread.** The app starts no threads of its own;
   off-thread work goes to GLib's pool, carries only plain owned data, and has a stated
-  concurrency bound. One exception: an import converts on a thread its pool job starts
-  and waits for, because the pool's stacks are too small for a deeply nested page.
+  concurrency bound. Two exceptions: an import converts on a thread its pool job starts
+  and waits for, because the pool's stacks are too small for a deeply nested page; and on
+  macOS one thread clears what earlier updates left behind, because deleting a whole
+  bundle would hold a pool thread that opening and saving documents need.
 - **List styling is symmetric** across bulleted, numbered and task lists at every depth.
 - **No hard-coded styling.** Colour, typography and geometry come from the active
   theme, resolving selected theme → system theme → GTK probe. A theme chooses from a

@@ -76,38 +76,52 @@ fn resize(window: &ApplicationWindow, st: &TabState, width: i32) {
 /// the key, before GTK has measured the new width, is that much off the one read after.
 const TWO_ROWS: f64 = 50.0;
 
+/// Each pane in a test of its own: every round measures a long page several times over, and
+/// all three in one came near a test's time limit on a busy machine.
+fn check_a_key_straight_after_a_resize(mode: &str, narrow: i32) {
+    let _teardown = crate::window::testkit::Teardown::new();
+    let (window, st) = open(&format!("{mode}{narrow}"), mode);
+    for (step, count) in [
+        (MovementStep::Pages, 1),
+        (MovementStep::Pages, -1),
+        (MovementStep::DisplayLines, 1),
+        (MovementStep::DisplayLines, -1),
+    ] {
+        let [measured, early] = [false, true].map(|early| {
+            resize(&window, &st, WIDE);
+            settle_panes(&st);
+            go_to_the_middle(&st);
+            resize(&window, &st, narrow);
+            if !early {
+                settle_panes(&st);
+            }
+            preview(&st).emit_move_cursor(step, count, false);
+            settle_panes(&st);
+            let view = preview(&st);
+            view.vadjustment().expect("a scroller").value()
+        });
+        assert!(
+            (measured - early).abs() < TWO_ROWS,
+            "{mode} to {narrow}, {step:?} {count}: {measured} once measured, {early} before"
+        );
+    }
+    window.close();
+}
+
 #[gtktest::test]
 fn a_key_straight_after_a_resize_moves_from_the_readers_place() {
-    let _teardown = crate::window::testkit::Teardown::new();
-    // The narrower the pane ends up, the further out the old heights are.
-    for (mode, narrow) in [("preview", NARROW), ("split", NARROW), ("split", 640)] {
-        let (window, st) = open(&format!("{mode}{narrow}"), mode);
-        for (step, count) in [
-            (MovementStep::Pages, 1),
-            (MovementStep::Pages, -1),
-            (MovementStep::DisplayLines, 1),
-            (MovementStep::DisplayLines, -1),
-        ] {
-            let [measured, early] = [false, true].map(|early| {
-                resize(&window, &st, WIDE);
-                settle_panes(&st);
-                go_to_the_middle(&st);
-                resize(&window, &st, narrow);
-                if !early {
-                    settle_panes(&st);
-                }
-                preview(&st).emit_move_cursor(step, count, false);
-                settle_panes(&st);
-                let view = preview(&st);
-                view.vadjustment().expect("a scroller").value()
-            });
-            assert!(
-                (measured - early).abs() < TWO_ROWS,
-                "{mode} to {narrow}, {step:?} {count}: {measured} once measured, {early} before"
-            );
-        }
-        window.close();
-    }
+    check_a_key_straight_after_a_resize("preview", NARROW);
+}
+
+#[gtktest::test]
+fn a_key_straight_after_a_resize_in_split_moves_from_the_readers_place() {
+    check_a_key_straight_after_a_resize("split", NARROW);
+}
+
+/// The narrower the pane ends up, the further out the old heights are.
+#[gtktest::test]
+fn a_key_straight_after_a_resize_to_a_narrow_split_moves_from_the_readers_place() {
+    check_a_key_straight_after_a_resize("split", 640);
 }
 
 #[gtktest::test]
