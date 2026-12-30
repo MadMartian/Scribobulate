@@ -223,6 +223,14 @@ meets it before a recipient does — and when notarization does land, that warni
 out in the same change, since an artefact that is notarized and still says it is not is
 the same defect pointed the other way.
 
+The update helper must change with it. It checks a new bundle with `codesign --verify`, which
+finds damage and not forgery, because an ad-hoc signature names no signer to require
+(`updater/src/platform/mac/update/staging.rs`). A program of the same user can therefore run
+the helper with a bundle of its own. Today that is no extra way in: without the hardened
+runtime such a program can load its own code into the application itself. With a Developer ID
+and the hardened runtime it would be one, so the helper must then require our team's
+signature on what it installs.
+
 **So step 9's intent is partially met.** Self-containment: met. *An artefact a
 non-developer can install with no toolchain*: met only with the override above documented,
 which is why it is documented here rather than in a commit message.
