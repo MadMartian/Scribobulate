@@ -30,7 +30,7 @@ if [[ "${1:-}" != "--inner" ]]; then
         command -v "$tool" >/dev/null || { echo "winplace-rig: missing $tool" >&2; exit 2; }
     done
     [[ -x "$KAMD" ]] || { echo "winplace-rig: missing $KAMD" >&2; exit 2; }
-    (cd "$ROOT" && cargo build -q -p winplace --example probe && cargo build -q --bin scribobulate)
+    (cd "$ROOT" && cargo build -q -p winplace --example probe && cargo build -q -p manager -p scribobulate --bins)
     SCRATCH=$(mktemp -d /tmp/winplace-rig.XXXXXX)
     # A killed rig's own processes are still writing here when this runs, so end them
     # first: they are the ones carrying this run's runtime directory. gvfs may mount

@@ -562,6 +562,20 @@ begin
   end;
 end;
 
+{ Ask the session manager to end. It outlives the last window by a moment, and stays for
+  as long as another copy is open; the sessions go on without it, and the next one that
+  opens starts another. Its event is there only while one runs. }
+procedure UpdAskManagerToLeave;
+var
+  Event: THandle;
+begin
+  Event := UpdOpenEvent(UPD_EVENT_MODIFY, False, '{#LeaveEvent}');
+  if Event = 0 then exit;
+  Log('Asking the session manager to end');
+  UpdSetEvent(Event);
+  UpdCloseHandle(Event);
+end;
+
 { Called by PrepareToInstall in scribobulate.iss, after the runtime check. }
 function UpdPrepare: String;
 begin
@@ -572,6 +586,7 @@ begin
     Result := 'The update was started for another folder.';
     exit;
   end;
+  UpdAskManagerToLeave;
   UpdTidy;
   if not UpdFreeFiles then begin
     UpdFail('in-use');
@@ -585,6 +600,8 @@ begin
   if not UpdMode then exit;
   if CurStep = ssInstall then UpdInstalling := True;
   if CurStep = ssPostInstall then begin
+    { Again: a copy opened meanwhile may have started the old one. }
+    UpdAskManagerToLeave;
     UpdTidy;
     { Here and not at the end: the progress window is still up, and in front. }
     UpdStart('');

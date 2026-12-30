@@ -17,7 +17,8 @@ fn has_window(app: &gtk::gio::Application) -> bool {
 }
 
 /// Elect this process primary, or hand `args` to the running primary: `None` when it took
-/// them, and this launch is done. The guard is kept for as long as the process runs.
+/// them, and this launch is done: that copy comes to the front. The guard is kept for as
+/// long as the process runs.
 pub(crate) fn elect(app: &gtk::Application, args: &[String]) -> Option<Guard> {
     let told = crate::app::failed_update_to_tell().map(Failure::word);
     elected(single_instance::elect(app.upcast_ref(), args, told, SERVED))
@@ -31,7 +32,12 @@ fn elected(launch: Launch) -> Option<Guard> {
             crate::session::leave_to_running_instance();
             Some(Guard::default())
         }
-        Launch::Forwarded => None,
+        Launch::Forwarded(to) => {
+            if let Some(pid) = to {
+                super::giveway::the_front_to(pid);
+            }
+            None
+        }
     }
 }
 
@@ -62,7 +68,7 @@ mod tests {
     fn a_guest_of_a_running_copy_leaves_it_the_saved_session() {
         let _reset = HeldElsewhereGuard;
         assert!(elected(Launch::Primary(Guard::default())).is_some());
-        assert!(elected(Launch::Forwarded).is_none());
+        assert!(elected(Launch::Forwarded(None)).is_none());
         assert!(!is_held_elsewhere());
         assert!(elected(Launch::Guest).is_some(), "it runs");
         assert!(is_held_elsewhere());

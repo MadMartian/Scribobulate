@@ -72,9 +72,9 @@ fn a_manifest_that_does_not_parse_is_a_finding() {
 fn a_crate_nobody_listed_is_found() {
     let listed = "[workspace]\nmembers = [\".\", \"support\", \"sessions\", \"htmlmark\"]\n";
     assert_eq!(unlisted(listed), [""; 0]);
-    let found = unlisted("[workspace]\nmembers = [\"support\", \"manager\"]\n");
+    let found = unlisted("[workspace]\nmembers = [\"support\", \"stranger\"]\n");
     assert!(
-        matches!(&found[..], [one] if one.starts_with("manager:")),
+        matches!(&found[..], [one] if one.starts_with("stranger:")),
         "{found:?}"
     );
     assert_eq!(unlisted("[package]\n").len(), 1);

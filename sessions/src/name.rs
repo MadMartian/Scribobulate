@@ -193,6 +193,29 @@ pub fn app_id_for(base: &str, name: Option<&SessionName>) -> String {
     }
 }
 
+/// A name that stands beside an application ID and says one more thing about it, such as
+/// which process lost the bus. It is never the ID of another session: it has a hyphen, and
+/// no key holds one (GEP-119). One without does not compile where it is a constant.
+#[derive(Debug, Clone, Copy)]
+pub struct Beside(&'static str);
+
+impl Beside {
+    pub const fn new(what: &'static str) -> Self {
+        let bytes = what.as_bytes();
+        let mut at = 0;
+        while at < bytes.len() && bytes[at] != b'-' {
+            at += 1;
+        }
+        assert!(at < bytes.len(), "a session could have this ID");
+        Self(what)
+    }
+
+    /// The name beside `app_id`.
+    pub fn of(self, app_id: &str) -> String {
+        format!("{app_id}.{}", self.0)
+    }
+}
+
 /// The program name to set before the application runs, or `None` to leave GLib's
 /// own (the everyday session). `program` is `argv[0]`; GLib would use its file name.
 pub fn program_name_for(program: &str, name: Option<&SessionName>) -> Option<String> {
@@ -225,13 +248,16 @@ pub fn title_suffix(name: Option<&SessionName>) -> String {
 /// library's hasher, whose output may change between Rust releases, because two
 /// different builds must derive the same tag to find each other.
 pub fn short_tag(name: &SessionName) -> String {
+    format!("{:08x}", fnv1a(name.key().as_bytes()))
+}
+
+/// FNV-1a, 32 bits: fixed here rather than taken from the standard library's hasher.
+pub(crate) fn fnv1a(bytes: &[u8]) -> u32 {
     const OFFSET: u32 = 0x811c_9dc5;
     const PRIME: u32 = 0x0100_0193;
-    let hash = name
-        .key()
-        .bytes()
-        .fold(OFFSET, |h, b| (h ^ u32::from(b)).wrapping_mul(PRIME));
-    format!("{hash:08x}")
+    bytes
+        .iter()
+        .fold(OFFSET, |h, b| (h ^ u32::from(*b)).wrapping_mul(PRIME))
 }
 
 #[cfg(test)]

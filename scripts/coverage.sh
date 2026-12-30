@@ -674,8 +674,10 @@ leg_b_targets() {
         echo "coverage: no \`gtk_suite\` among the test targets to leave out: $all" >&2
         return 1
     fi
-    # `identity` is `sessions`' bus test: not a target of the root package, so not derived.
-    echo "--lib --bins --test identity $kept"
+    # Not targets of the root package, so not derived: `identity` is `sessions`' bus test,
+    # and `resident` the Manager's, without which Cargo builds no `scrib-manager` for
+    # `editor_starts_manager` to find (GEP-120).
+    echo "--lib --bins --test identity --test resident $kept"
 }
 
 # IGNORE — the scope. Excluded: GTK signal-wiring that cannot be exercised
@@ -993,10 +995,11 @@ IGNORE_TESTONLY='src[/\\](testpump|window[/\\]editbar[/\\]renumber[/\\]gtk_integ
 SCOPE_FILE="scripts/coverage.scope"
 
 # The crates measured: the application, and those that are application logic in a crate of
-# their own (`htmlmark`, `support`, `fetch`, `updater`, `sessions`). Named on every RUN and on every
-# `report`: each leaves out the files of any workspace crate it is not told to keep, so a
-# `report` without this drops a crate the run measured, and says nothing.
-PACKAGES=(-p scribobulate -p htmlmark -p support -p fetch -p updater -p sessions)
+# their own (`htmlmark`, `support`, `fetch`, `updater`, `sessions`), and `manager`, the
+# second program. Named on every RUN and on every `report`: each leaves out the files of
+# any workspace crate it is not told to keep, so a `report` without this drops a crate the
+# run measured, and says nothing.
+PACKAGES=(-p scribobulate -p manager -p htmlmark -p support -p fetch -p updater -p sessions)
 
 UPDATE_SCOPE=0
 UNIT_ONLY=0
@@ -1075,7 +1078,7 @@ measured_scope() {
                 gsub(/\\/, "/", p)
                 if (index(p, root) == 1)    p = substr(p, length(root) + 1)
                 else if (match(p, /.*\/src\//)) p = substr(p, RSTART + RLENGTH - 4)
-                if (p !~ /^((htmlmark|support|fetch|updater|sessions)\/)?src\//) {
+                if (p !~ /^((htmlmark|support|fetch|updater|sessions|manager)\/)?src\//) {
                     print "coverage: SCOPE CHECK REFUSED — cannot make this repo-relative: " p > "/dev/stderr"
                     exit 3
                 }

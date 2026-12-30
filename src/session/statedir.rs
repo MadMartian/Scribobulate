@@ -12,6 +12,9 @@
 
 use std::path::PathBuf;
 
+#[cfg(test)]
+use sessions::statehome::state_home_fallback_in;
+
 /// Where the session file lives, or `None` if no state directory can be located
 /// (in which case save and load both no-op and the app simply starts fresh).
 pub(super) fn session_path() -> Option<PathBuf> {
@@ -38,10 +41,7 @@ pub(super) fn session_path() -> Option<PathBuf> {
 /// Windows does not set — assuming it there left this returning `None` forever, so
 /// nothing persisted at all (GEP-42).
 pub(crate) fn state_directory() -> Option<PathBuf> {
-    let Some(base) = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(state_home_fallback)
-    else {
+    let Some(app_state) = sessions::statehome::app_state_directory() else {
         // Warn once, not per save/load. This hid for a whole port precisely
         // because the failure was silent — "nothing restored" is indistinguishable
         // from "nothing was ever saved" (GEP-42).
@@ -70,35 +70,9 @@ pub(crate) fn state_directory() -> Option<PathBuf> {
     // default instance's folder is the one it always used (TDD 8.12, 8.15). Applied
     // here, in the single lookup, so session, swap and forensics all follow it.
     Some(sessions::name::state_dir_for(
-        base.join("scribobulate"),
+        app_state,
         sessions::current(),
     ))
-}
-
-/// The platform fallback, read from the process environment.
-fn state_home_fallback() -> Option<PathBuf> {
-    state_home_fallback_in(|var| std::env::var_os(var))
-}
-
-/// POSIX fallback: `~/.local/state`, per the XDG Base Directory spec.
-///
-/// Takes the environment as a lookup so a test can assert the convention —
-/// `.cargo/config.toml` pins `XDG_STATE_HOME`, so no other test reaches this.
-#[cfg(unix)]
-fn state_home_fallback_in(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
-    env("HOME").map(|h| PathBuf::from(h).join(".local").join("state"))
-}
-
-/// Windows fallback: **Local** AppData, deliberately not Roaming. Session state is
-/// window geometry, open tabs and per-monitor layout — machine-specific things that
-/// should not follow a roaming profile onto a different machine with a different
-/// screen setup. User *configuration* takes the opposite decision; see
-/// `config::config_home_fallback_in`.
-#[cfg(windows)]
-fn state_home_fallback_in(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
-    env("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .or_else(|| env("USERPROFILE").map(|p| PathBuf::from(p).join("AppData").join("Local")))
 }
 
 #[cfg(test)]

@@ -141,7 +141,7 @@ done
 
 echo
 echo "Installed Scribobulate $VERSION."
-echo "  binary  : $BIN_PATH"
+echo "  binary  : $BIN_PATH (and $MANAGER_BIN beside it)"
 echo "  desktop : $DESKTOP_PATH"
 echo "  notices : $DATA_DIR/doc/$PKG/THIRD-PARTY-LICENSES.md"
 echo "  default : $(xdg-mime query default text/markdown 2>/dev/null || echo '?') for text/markdown"

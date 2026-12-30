@@ -6,7 +6,9 @@ use super::*;
 use crate::testpump::{drain_for, until, Clock};
 use gtk::prelude::*;
 use gtk::ApplicationWindow;
+use sessions::messages::{Address, Request};
 use std::cell::Cell;
+use std::sync::{Arc, Mutex};
 use updater::platform::update::testing::{Installer, StandIn, REFUSED_APPROVAL};
 use updater::platform::update::State;
 
@@ -121,8 +123,25 @@ fn wait_some_polls() {
     drain_for(Clock::Worker, POLL_INTERVAL * 4);
 }
 
-/// TDD 32.15. Mutations: leave while the installer is not ready; call `proceed` for an
-/// application that did not leave.
+/// What is asked of the session manager of this test's state folder, which this stands
+/// in for.
+fn asked_of_the_manager() -> Arc<Mutex<Vec<Request>>> {
+    let state = sessions::statehome::app_state_directory().expect("a state folder");
+    std::fs::create_dir_all(&state).unwrap();
+    let listener = Address::of(&state).unwrap().elect().unwrap().unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let heard = asked.clone();
+    listener
+        .serve(move |request| {
+            heard.lock().unwrap().push(request);
+            true
+        })
+        .unwrap();
+    asked
+}
+
+/// TDD 32.15, 33.18. Mutations: leave while the installer is not ready; call `proceed` for
+/// an application that did not leave; the session manager not asked to make way.
 #[gtktest::test]
 fn an_update_closes_the_application_once_it_is_ready_and_then_goes_on() {
     offered("updating.whole", |updating| {
@@ -138,8 +157,10 @@ fn an_update_closes_the_application_once_it_is_ready_and_then_goes_on() {
             "nor told to go on while the application still runs"
         );
         assert_eq!(crate::session::load().windows.len(), 1, "to come back to");
+        let asked = asked_of_the_manager();
         proceed_if_left(glib::ExitCode::SUCCESS);
         assert_eq!(updating.stand_in.installer(), Installer::Proceeded);
+        assert_eq!(*asked.lock().unwrap(), [Request::Leave]);
     });
 }
 
@@ -716,6 +737,7 @@ fn an_installer_that_will_not_go_on_leaves_the_application_started_again() {
 /// it would join. Mutations: no `let_go`; no instance name; drop what `proceed` returned.
 #[gtktest::test]
 fn the_copy_started_again_is_the_same_instance_and_finds_nobody_to_join() {
+    // A name that no session open on this machine is likely to have: the ID is held for real.
     #[cfg(any(windows, target_os = "linux"))]
     use crate::app::handoff::gtk_integration_tests::{hold, is_held};
     offered("updating.again", |updating| {
@@ -726,17 +748,17 @@ fn the_copy_started_again_is_the_same_instance_and_finds_nobody_to_join() {
         println!("SKIPPED [32.18 registration]: `run()` lets go of it here, by its guard");
         #[cfg(any(windows, target_os = "linux"))]
         let _bus = {
-            let id = format!("{}.work", crate::APP_ID);
+            let id = format!("{}.startedagain", crate::APP_ID);
             let bus = hold(&id);
             updating.stand_in.when_started_again(move || {
                 assert!(!is_held(&id), "it would join this process");
             });
             bus
         };
-        sessions::current::testing::as_session("Work", || {
+        sessions::current::testing::as_session("Startedagain", || {
             proceed_if_left(glib::ExitCode::SUCCESS);
         });
-        let told = ["--update-failed=failed", "--instance=Work"].map(str::to_owned);
+        let told = ["--update-failed=failed", "--instance=Startedagain"].map(str::to_owned);
         assert_eq!(updating.stand_in.started_again(), Some(told.to_vec()));
     });
 }

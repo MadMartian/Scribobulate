@@ -348,3 +348,21 @@ fn setup_judges_a_name_by_the_same_rule() {
         );
     }
 }
+
+/// Every name beside an ID is one of a [`Beside`], so no session can have it. Mutations: a
+/// hyphen kept in the key; `Beside::new` that takes one without.
+#[test]
+fn no_session_has_the_id_of_a_name_that_stands_beside_one() {
+    for c in (0..=0x7f_u8).map(char::from) {
+        for name in [format!("{c}ab"), format!("a{c}b"), format!("ab{c}")] {
+            if let Ok(name) = SessionName::parse_on(&name, false) {
+                assert!(!name.key().contains('-'), "{name:?}");
+            }
+        }
+    }
+    assert_eq!(
+        Beside::new("a-mark").of("org.example"),
+        "org.example.a-mark"
+    );
+    assert!(std::panic::catch_unwind(|| Beside::new("mark")).is_err());
+}

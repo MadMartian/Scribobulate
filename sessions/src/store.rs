@@ -32,21 +32,8 @@ pub struct Stored {
 /// The named sessions under `app_state`, sorted by key. A folder whose name is no key, one
 /// that is no session, and anything that is not a folder, is left out.
 pub fn list(app_state: &Path) -> io::Result<Vec<Stored>> {
-    let entries = match std::fs::read_dir(app_state.join(INSTANCES_DIR)) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
     let mut found = Vec::new();
-    for entry in entries {
-        let path = entry?.path();
-        let Some(keyed) = path
-            .file_name()
-            .and_then(|folder| folder.to_str())
-            .and_then(SessionName::from_key)
-        else {
-            continue;
-        };
+    for (keyed, path) in folders(app_state)? {
         if !is_session(&path) {
             continue;
         }
@@ -61,6 +48,29 @@ pub fn list(app_state: &Path) -> io::Result<Vec<Stored>> {
         });
     }
     found.sort_by(|a, b| a.name.key().cmp(b.name.key()));
+    Ok(found)
+}
+
+/// Every entry under `app_state` called by a session's key, with that name, in no order.
+/// It may be no session yet: a process can hold the locks of one that nothing has been
+/// saved in, which is what the Manager must not miss.
+pub fn folders(app_state: &Path) -> io::Result<Vec<(SessionName, PathBuf)>> {
+    let entries = match std::fs::read_dir(app_state.join(INSTANCES_DIR)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        let keyed = path
+            .file_name()
+            .and_then(|folder| folder.to_str())
+            .and_then(SessionName::from_key);
+        if let Some(keyed) = keyed {
+            found.push((keyed, path));
+        }
+    }
     Ok(found)
 }
 

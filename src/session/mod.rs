@@ -340,6 +340,17 @@ pub(crate) fn hold_open_lock() {
     }
 }
 
+/// Once this process holds its session's lock, see that a Manager runs and looks at it: at
+/// startup, and again for each launch handed to it.
+/// A guest and a separate copy hold no session of their own, and start none.
+pub(crate) fn tell_the_manager() {
+    if is_held_elsewhere() || lent::is_ours() {
+        return;
+    }
+    // Starting it waits for no answer; at idle, so that no window or file waits on it.
+    sessions::lock::once_held(sessions::manager::start_when_idle);
+}
+
 // Serialize tests (in THIS module and any other, e.g. a `gtk-integration-tests`
 // module elsewhere) that mutate the process-global `XDG_STATE_HOME`: Rust runs
 // tests on parallel (and, for the same worker pool, potentially reused) threads

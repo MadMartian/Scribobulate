@@ -2,5 +2,7 @@
 
 #[cfg(target_os = "macos")]
 pub mod mac;
+#[cfg(unix)]
+pub(crate) mod unix;
 #[cfg(windows)]
 pub mod win32;

@@ -339,7 +339,7 @@ en_GB = ["Scribobulate", "pango"]
 
 `session.toml` (in `$XDG_STATE_HOME/scribobulate/`, or `$XDG_STATE_HOME/scribobulate/instances/<name>/`
 for a named instance, `<name>` spelled as its key, TDD 8.11) is otherwise described by its own
-types in `src/session/schema.rs`. Each `[[windows]]` entry carries one `[windows.place]`
+types in `src/session/schema.rs`. A relative `XDG_STATE_HOME` is ignored. Each `[[windows]]` entry carries one `[windows.place]`
 table, the window's **window place** (PRODUCT.md vocabulary), written by session save and
 read only by session restore. Every key is optional; an absent key means "not recorded"
 and that part of the place is left to the window manager.
@@ -474,6 +474,33 @@ both are harmless when left behind.
 |------|---------|
 | `lent.lock` | Exclusively locked, for as long as it runs, by the separate copy that restored the session. Only the lock counts, never that the file exists. |
 | `lent.returned` | Made by the first ordinary launch that finds `lent.lock` locked: the session is its own again, and the separate copy no longer saves it. Removed when a separate copy next takes the lock. |
+
+## Session manager messages and log
+
+The Manager listens on a socket (Windows: a named pipe) of the user's own, one for each
+state folder. On Linux and macOS a lock on `manager.lock` in that state folder elects it, and
+the socket is in the user's private runtime folder (Windows: a mutex of the logon session). The
+elected Manager writes its socket's path, the bytes alone, into `manager.lock`; a launch connects
+there rather than where its own runtime folder would put it, and the Manager binds the socket again
+within a second of its being removed. One line goes each way, at most 256 bytes: `scrib 1 look` asks it to look at
+the sessions again, `scrib 1 leave` asks it to end because an update is about to replace
+it, and `ok 1` says it will. A line it does not know gets no answer. Windows also: the
+event `Local\com.extollit.scribobulate.session-manager.leave`, set, asks every Manager of
+the logon session to end, for Setup, which speaks no pipe.
+
+`session-manager.log`, in the everyday session's state folder, is private to the user and
+bounded; the one rotated file beside it is `session-manager.log.1`, and only a Manager rotates it. Each run that writes
+starts with `=== run start ===` and a header line, `scribobulate session manager <version>,
+pid <n>` for a Manager, or `scrib-manager <version>, pid <n>, not the Manager` for a program
+that gave up with something to say. Every other line is `<time> <LEVEL> <target>: <message>`,
+the target of the Manager's own being `scribobulate::manager`. The messages are
+`session <key>: open`, `session <key>: ended` (the everyday session is `(everyday)`),
+`ending: <why>`, and warnings: of a session or folder that cannot be asked about, and of what
+the shared code warns.
+
+`scrib-manager` takes two switches: `--detach`, first, with which it leaves whoever started
+it before anything else, and `--state-home <dir>`, which stands for `XDG_STATE_HOME` where
+that cannot be inherited.
 
 ## Reading-theme file (`themes.toml`)
 

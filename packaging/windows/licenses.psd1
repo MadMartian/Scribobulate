@@ -53,6 +53,17 @@
             Basis     = 'VersionInfo ProductName on the staged executable reads "Scribobulate".'
         },
         @{
+            # A row of its own, so that a third program must reach this table on purpose.
+            Id        = 'scribobulate-manager'
+            Component = 'Scribobulate (session manager)'
+            Match     = '^bin\\scrib-manager\.exe$'
+            License   = 'Apache-2.0'
+            Source    = 'repo:LICENSE'
+            Expect    = 'Apache License'
+            Evidence  = 'M'
+            Basis     = 'Built from the manager crate of this repository; stage.ps1 copies it to bin beside the editor.'
+        },
+        @{
             # Our own data file, staged to share\scribobulate\ because that is GTK's
             # derived prefix on Windows and search-path row 3, matching what the Linux
             # packages install to /usr/share/scribobulate/. Same licence as the

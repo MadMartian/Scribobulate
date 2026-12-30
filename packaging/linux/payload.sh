@@ -13,6 +13,8 @@
 # Forcing them into a common shape would be pretending two different formats are one.
 
 PKG="scribobulate"
+# The session manager, which an editor starts from beside itself: nothing a user starts.
+MANAGER_BIN="scrib-manager"
 APP_ID="com.extollit.scribobulate"
 
 # This file's own directory, two levels below the repository root. Every path below is
@@ -33,7 +35,7 @@ read_version() {
 # number would be a second copy of a fact the binary already states, and it would be
 # wrong the first time the toolchain moves.
 glibc_floor() {
-    objdump -T "$1" 2>/dev/null \
+    objdump -T "$@" 2>/dev/null \
         | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' \
         | sed 's/GLIBC_//' | sort -V | tail -1
 }
@@ -43,16 +45,31 @@ glibc_floor() {
 # fresh build at every later step.
 require_fresh_binary() {
     local bin="$1"
-    if [ ! -x "$bin" ]; then
-        echo "package: $bin not found — run 'cargo build --release' or pass --build" >&2
+    require_fresh "$bin" || return 1
+    require_fresh "$(dirname "$bin")/$MANAGER_BIN"
+}
+
+# Each program against what cargo lists as its inputs, in <program>.d beside it: cargo
+# relinks only the program one of whose inputs changed, so any other list calls a
+# program stale that no rebuild would make newer.
+require_fresh() {
+    local bin="$1" input newer
+    if [ ! -x "$bin" ] || [ ! -r "$bin.d" ]; then
+        echo "package: $bin or $bin.d not found — run 'cargo build --release' or pass --build" >&2
         return 1
     fi
-    local newer
-    newer="$(find "$REPO_DIR/src" "$REPO_DIR/Cargo.toml" -newer "$bin" -print -quit 2>/dev/null || true)"
-    if [ -n "$newer" ]; then
-        echo "package: $bin is older than $newer — rebuild before packaging" >&2
-        return 1
-    fi
+    # "<program>: <input> <input> …", a space within a name written "\ ".
+    while IFS= read -r input; do
+        if [ ! -e "$input" ]; then
+            echo "package: $bin was built from $input, which is gone — rebuild before packaging" >&2
+            return 1
+        fi
+        newer="$(find "$input" -newer "$bin" -print -quit)"
+        if [ -n "$newer" ]; then
+            echo "package: $bin is older than $newer — rebuild before packaging" >&2
+            return 1
+        fi
+    done < <(sed -e 's/^[^:]*: //' -e 's/\\ /\x01/g' "$bin.d" | tr ' ' '\n' | tr '\001' ' ')
 }
 
 # The manual pages' staging helpers, shared with every other platform that installs them.
@@ -66,6 +83,8 @@ require_fresh_binary() {
 # exactly this — the two package builders and install.sh.
 #
 #   stage_payload <root> <bin> <version> [prefix] [exec_path]
+#
+# `bin` is the built $PKG; the session manager is taken from beside it.
 #
 # `prefix` is the path segment between the root and the FHS directories, and it exists
 # because the user-local layout is the system one with a different anchor: the packages
@@ -85,6 +104,7 @@ stage_payload() {
     local base="$root${prefix:+/$prefix}"
 
     install -Dm755 "$bin" "$base/bin/$PKG"
+    install -Dm755 "$(dirname "$bin")/$MANAGER_BIN" "$base/bin/$MANAGER_BIN"
 
     install -Dm644 "data/$PKG.desktop" "$base/share/applications/$PKG.desktop"
     if [ -n "$exec_path" ]; then

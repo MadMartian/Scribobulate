@@ -40,10 +40,14 @@
 #endif
 #define AppPublisher   "Extollit"
 #define AppExeName     "scribobulate.exe"
+; The session manager, a program without a window that the app starts beside itself, and the
+; event that asks it to end: LEAVE_EVENT in sessions/src/manager.rs, whose test compares them.
+#define ManagerExeName "scrib-manager.exe"
+#define LeaveEvent     "Local\com.extollit.scribobulate.session-manager.leave"
 ; Our programs in {app}\bin that can stand in Setup's way, each name followed by a `|`: the
 ; ones a user closes, and the ones that end by themselves soon after.
 #define ClosedByUser   AppExeName + "|"
-#define EndAlone       "gdbus.exe|"
+#define EndAlone       ManagerExeName + "|gdbus.exe|"
 ; The version floor for the runtime check, READ OFF THE FILE WE EMBED rather
 ; than written here. A hardcoded floor is the same defect stage.ps1 records
 ; against hardcoding `Microsoft.VC143.CRT`: CI builds on a different Visual
@@ -283,9 +287,10 @@ const
   APP_SETTLE_MS = 3000;
 
 { GLib starts the session bus, gdbus.exe, from our own folder, and it ends by itself about
-  three seconds after the last program using it. Until then its files can be neither
-  deleted nor replaced. While the app is open the bus stays, so there is nothing to wait
-  for. }
+  three seconds after the last program using it. The session manager ends with the last
+  open session, or when asked: it may be watching sessions of a copy that runs from
+  elsewhere, which go on without it. Until then their files can be neither deleted nor
+  replaced. While the app is open both stay, so there is nothing to wait for. }
 procedure WaitForPrograms;
 var
   ForApp, ForBus: Integer;
@@ -295,6 +300,7 @@ begin
     Sleep(200);
     ForApp := ForApp + 200;
   end;
+  if not AnyInUse('{#ClosedByUser}') then UpdAskManagerToLeave;
   ForBus := 0;
   while AnyInUse('{#EndAlone}') and not AnyInUse('{#ClosedByUser}') and
         (ForBus < UPD_SETTLE_MS) do begin
@@ -302,7 +308,7 @@ begin
     ForBus := ForBus + 200;
   end;
   Log('Waited ' + IntToStr(ForApp) + ' ms for the app and ' + IntToStr(ForBus) +
-      ' ms for the session bus to end');
+      ' ms for the session bus and manager to end');
 end;
 
 { What of ours is still running, or an empty text. }

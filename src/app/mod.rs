@@ -57,7 +57,9 @@ pub(crate) use setup::{re_render_all_windows, reload_theme_css};
 pub(crate) use shortcuts::make_shortcuts_window;
 
 pub(crate) use application::ScribobulateApplication;
-pub(crate) use updatefailed::{remember as remember_failed_update, update_failed_argv};
+pub(crate) use updatefailed::{
+    remember as remember_failed_update, update_failed_argv, ACTION as UPDATE_FAILED_ACTION,
+};
 #[cfg(target_os = "macos")]
 pub(crate) use updatefailed::{
     report as report_failed_update, still_to_tell as failed_update_to_tell,
@@ -135,6 +137,19 @@ pub(crate) fn end_of_options_argv(args: Vec<String>) -> Vec<String> {
         }
     }));
     rest
+}
+
+/// `args` with `documents` behind them, as if they had been named there. macOS says in an
+/// event, not in argv, what Finder started this copy with (`platform::mac::launchevents`).
+/// They are absolute, so none can be taken for an option.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn with_documents(
+    mut args: Vec<String>,
+    documents: &[std::path::PathBuf],
+) -> Vec<String> {
+    let named = documents.iter().map(|p| p.to_string_lossy().into_owned());
+    args.extend(named);
+    args
 }
 
 /// The argv GLib parses: `instance::instance_argv`'s strip, then
@@ -688,6 +703,21 @@ mod shape_argv_tests {
         for rest in corpus {
             let once = shaped(rest);
             assert_eq!(shape_argv(once.clone()), once, "{rest:?}");
+        }
+    }
+
+    /// TDD 33.16: what Finder started this copy with is opened like a named file, whatever
+    /// the switches before it.
+    #[test]
+    fn documents_an_event_names_are_operands_like_any_other() {
+        let documents = [std::path::PathBuf::from("/a b/c.md")];
+        for before in [
+            &["scribobulate"][..],
+            &["scribobulate", "-n"],
+            &["scribobulate", "--"],
+        ] {
+            let args = super::with_documents(argv(before), &documents);
+            assert_eq!(shape_argv(args), argv(&["scribobulate", "/a b/c.md"]));
         }
     }
 }

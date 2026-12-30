@@ -78,6 +78,8 @@ struct LogFile {
     written: u64,
     /// Consecutive failed rotations — see [`MAX_ROTATE_FAILURES`].
     rotate_failures: u32,
+    /// `false` for a program that only adds to a log another one keeps.
+    rotates: bool,
 }
 
 /// The process-wide `log::Log`.
@@ -166,33 +168,7 @@ impl ForensicSink {
             .file
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(file) = guard.as_mut() else {
-            return;
-        };
-        let bytes = line.len() as u64 + 1;
-        if should_rotate(file.written, bytes, MAX_LOG_BYTES) {
-            match rotate(&file.path) {
-                Some(reopened) => *file = reopened,
-                None => {
-                    // Rotation failed (a read-only state dir, say). Keep writing to the
-                    // file we have — an oversized log beats a silent one — but keep
-                    // `written` at its TRUE value, so the next record re-attempts the
-                    // rename instead of being granted a fresh MAX_LOG_BYTES. Resetting
-                    // it to 0 here is what made the `2 ×` bound false (F-SEC5-008).
-                    file.rotate_failures += 1;
-                    if file.rotate_failures >= MAX_ROTATE_FAILURES {
-                        // Persistently refused. Give the file up rather than issue a
-                        // rename per record forever against a directory that has said
-                        // no eight times; the ring and stderr carry on.
-                        *guard = None;
-                        return;
-                    }
-                }
-            }
-        }
-        if writeln!(file.handle, "{line}").is_ok() {
-            file.written += bytes;
-        }
+        append(&mut guard, line);
     }
 }
 
@@ -287,6 +263,76 @@ pub(crate) fn format_line(timestamp: &str, level: Level, target: &str, message: 
     format!("{timestamp} {level:<5} {target}: {folded}")
 }
 
+/// Append `line` to the open log, rotating first when it would pass the cap. `guard` is
+/// emptied when rotation keeps failing.
+fn append(guard: &mut Option<LogFile>, line: &str) {
+    let Some(file) = guard.as_mut() else {
+        return;
+    };
+    let bytes = line.len() as u64 + 1;
+    // One that only adds to the log leaves it at the cap, for its keeper to rotate.
+    if !file.rotates && file.written + bytes > MAX_LOG_BYTES {
+        return;
+    }
+    if file.rotates && should_rotate(file.written, bytes, MAX_LOG_BYTES) {
+        match rotate(&file.path) {
+            Some(reopened) => *file = reopened,
+            None => {
+                // Rotation failed (a read-only state dir, say). Keep writing to the
+                // file we have — an oversized log beats a silent one — but keep
+                // `written` at its TRUE value, so the next record re-attempts the
+                // rename instead of being granted a fresh MAX_LOG_BYTES. Resetting
+                // it to 0 here is what made the `2 ×` bound false (F-SEC5-008).
+                file.rotate_failures += 1;
+                if file.rotate_failures >= MAX_ROTATE_FAILURES {
+                    // Persistently refused. Give the file up rather than issue a
+                    // rename per record forever against a directory that has said
+                    // no eight times; the ring and stderr carry on.
+                    *guard = None;
+                    return;
+                }
+            }
+        }
+    }
+    if writeln!(file.handle, "{line}").is_ok() {
+        file.written += bytes;
+    }
+}
+
+/// A private, size-bounded log in a file of its own, for a program that keeps one beside
+/// the application's: the same cap, rotation and permissions, and nothing else of the
+/// forensic sink.
+pub struct BoundedLog {
+    file: Mutex<Option<LogFile>>,
+}
+
+impl BoundedLog {
+    /// Open `path`, whose folder must exist, and write `header`.
+    pub fn open(path: &Path, header: &str) -> std::io::Result<Self> {
+        Ok(Self {
+            file: Mutex::new(Some(open_log(path, header)?)),
+        })
+    }
+
+    /// As [`Self::open`], for a program that adds to a log another one keeps: it never
+    /// rotates it, which would leave the keeper writing into the file renamed away, and
+    /// writes nothing that would take it past the cap.
+    pub fn append_to(path: &Path, header: &str) -> std::io::Result<Self> {
+        Ok(Self {
+            file: Mutex::new(Some(open_log_as(path, header, false)?)),
+        })
+    }
+
+    pub fn record(&self, level: Level, target: &str, message: &str) {
+        let line = format_line(&super::timefmt::now_iso8601(), level, target, message);
+        let mut guard = self
+            .file
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        append(&mut guard, &line);
+    }
+}
+
 /// Whether appending `incoming` bytes to a file already holding `written` should
 /// rotate first.
 ///
@@ -323,18 +369,23 @@ fn rotate(path: &Path) -> Option<LogFile> {
         handle,
         written: 0,
         rotate_failures: 0,
+        rotates: true,
     })
 }
 
 /// Open (creating the directory if needed) and stamp the log with `header`.
 fn open_log(path: &Path, header: &str) -> std::io::Result<LogFile> {
+    open_log_as(path, header, true)
+}
+
+fn open_log_as(path: &Path, header: &str, rotates: bool) -> std::io::Result<LogFile> {
     if let Some(parent) = path.parent() {
         crate::privatedir::create_state_dir(parent)?;
     }
     let mut written = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     // Rotate at *open* as well as on write, so a log left at the cap by the previous
     // run does not start this one already over it.
-    if written >= MAX_LOG_BYTES {
+    if rotates && written >= MAX_LOG_BYTES {
         let _ = std::fs::rename(path, rotated_path(path));
         #[cfg(unix)]
         super::make_path_private(&rotated_path(path));
@@ -351,7 +402,8 @@ fn open_log(path: &Path, header: &str) -> std::io::Result<LogFile> {
     #[cfg(unix)]
     super::make_private(&handle);
     let banner = format!("\n=== run start ===\n{header}");
-    if handle.write_all(banner.as_bytes()).is_ok() {
+    let fits = rotates || written + banner.len() as u64 <= MAX_LOG_BYTES;
+    if fits && handle.write_all(banner.as_bytes()).is_ok() {
         written += banner.len() as u64;
     }
     Ok(LogFile {
@@ -359,12 +411,32 @@ fn open_log(path: &Path, header: &str) -> std::io::Result<LogFile> {
         handle,
         written,
         rotate_failures: 0,
+        rotates,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mutations: the banner, or a record, added past the cap by one that only appends.
+    #[test]
+    fn one_that_only_appends_stops_at_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kept.log");
+        let length = || std::fs::metadata(&path).unwrap().len();
+        let append = || {
+            let log = BoundedLog::append_to(&path, "a header\n").unwrap();
+            log.record(Level::Warn, "test", &"x".repeat(100));
+        };
+        std::fs::write(&path, vec![b'x'; MAX_LOG_BYTES as usize]).unwrap();
+        append();
+        assert_eq!(length(), MAX_LOG_BYTES);
+        // Room for the banner and not for the record.
+        std::fs::write(&path, vec![b'x'; MAX_LOG_BYTES as usize - 60]).unwrap();
+        append();
+        assert!(length() > MAX_LOG_BYTES - 60 && length() <= MAX_LOG_BYTES);
+    }
 
     fn sink(dir: &Path) -> ForensicSink {
         ForensicSink::new(

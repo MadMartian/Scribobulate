@@ -119,6 +119,10 @@ pub(crate) fn setup_app(app: &Application) {
 /// desktop-theme-change signals, add the app-level actions, and register the
 /// keyboard accelerators. Runs once, before any window is built.
 fn on_startup(app: &Application) {
+    // Before the main loop, which is what receives the event it waits for.
+    #[cfg(target_os = "macos")]
+    crate::platform::mac::launchevents::hear_a_late_start();
+
     // FIRST, and before any tab or editor exists. Loading a `.lang` validates it against
     // an RNG read from the compile-time prefix, which a bundled app does not have; the
     // resolved path is cached on first use, so this has to win the race with the first

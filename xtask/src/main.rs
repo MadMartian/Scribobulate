@@ -16,6 +16,8 @@
 
 mod lint;
 mod update;
+#[cfg(test)]
+mod walls;
 
 use std::process::ExitCode;
 use update::rehearsal;

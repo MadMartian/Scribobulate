@@ -38,12 +38,15 @@ use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, IntoRawHandle};
 use std::path::{Path, PathBuf};
 
 use super::{privacy, wide, CloseHandle};
 use crate::platform::update::{Failure, State};
 use crate::{Host, SessionName};
+use support::platform::win32::spawn;
+#[cfg(test)]
+use support::platform::win32::spawn::StartupInfo;
 
 /// The uninstall entry Setup writes: `AppId` in `scribobulate.iss`, plus Inno's suffix.
 const UNINSTALL_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\\
@@ -94,38 +97,8 @@ extern "system" {
     fn GetFinalPathNameByHandleW(file: *mut c_void, out: *mut u16, len: u32, flags: u32) -> u32;
 }
 
-/// `STARTUPINFOW`, of which only the size is set.
-#[repr(C)]
-struct StartupInfo {
-    size: u32,
-    reserved: [*mut c_void; 3],
-    geometry_and_flags: [u32; 8],
-    show_and_reserved: [u16; 2],
-    handles: [*mut c_void; 4],
-}
-
-#[repr(C)]
-struct ProcessInformation {
-    process: *mut c_void,
-    thread: *mut c_void,
-    process_id: u32,
-    thread_id: u32,
-}
-
 #[link(name = "kernel32")]
 extern "system" {
-    fn CreateProcessW(
-        application: *const u16,
-        command_line: *mut u16,
-        process_security: *const c_void,
-        thread_security: *const c_void,
-        inherit_handles: i32,
-        flags: u32,
-        environment: *const c_void,
-        directory: *const u16,
-        startup: *const StartupInfo,
-        information: *mut ProcessInformation,
-    ) -> i32;
     fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
 }
 
@@ -327,52 +300,10 @@ fn arguments(
     args
 }
 
-/// Start `program` in its own folder with `args`, joined as they are: each is spelled for the
-/// command line already.
-///
-/// Not `std::process::Command`, which lets the child inherit handles. MEASURED: Setup then
-/// held this process's connection to GLib's session bus, so the bus never saw its last
-/// client go, kept running from the folder being replaced, and every update waited its
-/// full time limit and swapped files nobody had open.
+/// [`spawn::start_inheriting_nothing`], holding the process as this module does.
 fn start_inheriting_nothing(program: &Path, args: &[String]) -> io::Result<Handle> {
-    let text = |path: &Path| path.to_str().map(wide).ok_or(io::ErrorKind::InvalidInput);
-    let application = text(program)?;
-    let directory = text(program.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
-    let mut line = wide(&format!("\"{}\" {}", program.display(), args.join(" ")));
-    let startup = StartupInfo {
-        size: std::mem::size_of::<StartupInfo>() as u32,
-        reserved: [std::ptr::null_mut(); 3],
-        geometry_and_flags: [0; 8],
-        show_and_reserved: [0; 2],
-        handles: [std::ptr::null_mut(); 4],
-    };
-    let mut started = ProcessInformation {
-        process: std::ptr::null_mut(),
-        thread: std::ptr::null_mut(),
-        process_id: 0,
-        thread_id: 0,
-    };
-    // SAFETY: every string is NUL-terminated and outlives the call, `line` is writable as
-    // the API requires, and `startup` states its own size.
-    let ok = unsafe {
-        CreateProcessW(
-            application.as_ptr(),
-            line.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            0,
-            std::ptr::null(),
-            directory.as_ptr(),
-            &startup,
-            &mut started,
-        )
-    };
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    drop(Handle(started.thread));
-    Ok(Handle(started.process))
+    let process = spawn::start_inheriting_nothing(program, args)?;
+    Ok(Handle(process.into_raw_handle()))
 }
 
 /// Start the program this process runs, with `args`, none of which holds a quote or ends in

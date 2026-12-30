@@ -5,8 +5,9 @@
 //! process ends. A separate copy that borrowed the session holds `lent.lock` instead (TDD
 //! 8.5, the application's `session::lent`), so a session is open when either is held.
 //!
-//! Nothing here waits for an owner or starts a thread: a lock found owned is tried for
-//! again from a timer on the main loop. The lock only reports: which process may start, and which one
+//! Nothing here starts a thread. An editor waits for no owner: a lock it finds owned is
+//! tried for again from a timer on its main loop. Only the Manager waits, in
+//! [`wait_while_held`], on threads of its own. The lock only reports: which process may start, and which one
 //! answers launches, is decided by the application ID as before.
 //!
 //! The few things here that differ by platform stay beside the protocol they are part of,
@@ -301,6 +302,36 @@ pub fn is_open(folder: &Path) -> io::Result<bool> {
     Ok(is_held(&folder.join(OPEN_LOCK))? || is_held(&lent_lock_path(folder))?)
 }
 
+/// The lock files of the session in `folder` that a process holds now: what to
+/// [`wait_while_held`] on. Empty when the session is not open. One that cannot be asked
+/// about counts as held.
+pub fn held_locks(folder: &Path) -> Vec<PathBuf> {
+    [OPEN_LOCK, LENT_LOCK]
+        .into_iter()
+        .map(|lock| folder.join(lock))
+        .filter(|path| {
+            is_held(path).unwrap_or_else(|e| {
+                log::warn!("cannot tell whether a session is open, so it counts as open: {e}");
+                true
+            })
+        })
+        .collect()
+}
+
+/// Block until nobody holds the lock at `path` exclusively: its holder let it go or ended,
+/// however it ended. Asked with a shared lock, held for an instant, so it takes nothing
+/// from anybody and any number may wait. For a thread of its own: it waits as long as the
+/// holder lives. No file is no holder: an abandoned claim takes its lock file with it.
+pub fn wait_while_held(path: &Path) -> io::Result<()> {
+    let file = match File::options().read(true).write(true).open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    file.lock_shared()?;
+    file.unlock()
+}
+
 /// The lock this process holds on its own session.
 struct Own {
     /// Counts changes of mind, so that a retry for an earlier one gives up.
@@ -308,12 +339,15 @@ struct Own {
     lock: Option<SessionLock>,
     /// The timer of the next try, while the lock is being waited for.
     retry: Option<glib::Source>,
+    /// What [`once_held`] was asked to run.
+    then: Option<Box<dyn FnOnce() + Send>>,
 }
 
 static OWN: Mutex<Own> = Mutex::new(Own {
     generation: 0,
     lock: None,
     retry: None,
+    then: None,
 });
 
 fn own() -> std::sync::MutexGuard<'static, Own> {
@@ -352,6 +386,18 @@ pub fn hold(folder: &Path) {
             FIRST_PAUSE,
             deadline,
         );
+    }
+}
+
+/// Run `then` once this process holds its session's lock: now, or when a try that
+/// [`hold`] has pending succeeds, on the thread that try runs on. Never, if it gives up.
+pub fn once_held(then: impl FnOnce() + Send + 'static) {
+    let mut own = own();
+    if own.lock.is_some() {
+        drop(own);
+        then();
+    } else {
+        own.then = Some(Box::new(then));
     }
 }
 
@@ -410,6 +456,11 @@ fn try_again(generation: u64, folder: &Path, pause: Duration, deadline: Instant)
     }
     own.retry = None;
     let Some(why) = try_hold(&mut own, folder) else {
+        let then = own.then.take();
+        drop(own);
+        if let Some(then) = then {
+            then();
+        }
         return;
     };
     if Instant::now() < deadline {

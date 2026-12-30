@@ -1,5 +1,10 @@
 # Linux packaging
 
+**Two programs are installed side by side**: `scribobulate`, the editor, which every
+launcher, file association and command names, and `scrib-manager`, the session
+manager, which the editor starts from beside itself. One still running when the package
+is upgraded or removed ends by itself with the last open session.
+
 **Three ways to install on Linux**, all defined here. Two produce a transferable
 artefact for someone with no Rust toolchain and no GTK development packages; the third
 builds from source into `~/.local` and needs both.
@@ -105,7 +110,7 @@ own `packaging/<os>/` directory rather than in a shared script's branches.
 the root file is a `uname -s` router and running this one directly is equivalent.
 
 **It removes exactly what `install.sh` put there**, and the list is kept in step with
-`payload.sh` by hand: the binary from `$XDG_BIN_HOME`, the icon, the desktop entry,
+`payload.sh` by hand: both programs from `$XDG_BIN_HOME`, the icon, the desktop entry,
 `themes.toml`, and the `sprites/` directory. It then `rmdir`s
 `$XDG_DATA_HOME/scribobulate` **only if emptying it left nothing** — a file of your
 own in there is not ours to delete, which is why that one is `rmdir` and not `rm -rf`.

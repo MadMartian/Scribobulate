@@ -34,6 +34,7 @@
 | 30 | Importing a document | 30.1 – 30.10 |
 | 31 | Spell checking | 31.1 – 31.24 |
 | 32 | Updates, installing and removing | 32.1 – 32.31 |
+| 33 | Sessions | 33.1 – 33.19a |
 
 ---
 
@@ -1592,6 +1593,7 @@
 - **Then** the window containing that tab is focused and that tab becomes the active one, rather than a duplicate window opening
 - **And given** the second launch instead comes from a bare shell command with no activation token (e.g. `scribobulate path` typed directly into a terminal)
 - **Then** the window-manager's focus-stealing prevention may legitimately substitute a taskbar/demands-attention flash for an actual raise-and-focus — this is desktop-level behavior common to virtually every application, not an app bug, and is not something `gtk_window_present()` can or should override (researcher-verified, GTK4Rs/AP-54); verify this rubric via a tokened launch method, not a bare terminal command
+- **And given** macOS, where the launch can bring the running copy forward, **then** its window comes to the front for a bare shell command as well
 
 ### 8.2a A launch arriving during startup is never a second startup
 - **Given** the process has been launched once and is still starting up — session restore reads each tab's document one at a time, so for the whole of that interval no window exists yet
@@ -1647,8 +1649,6 @@
 - **And** at whatever point it froze, that wait is one, not one for each step of the handoff; and a running instance that later launches cannot reach at all keeps its saved windows in the same way
 - **And** an instance that is only shutting down is never taken for a frozen one: a launch made meanwhile takes its place: without a file it brings the saved windows back, with one it opens that file, once; no launch is reported as handed over unless the running instance took it
 - *(This rubric exists because a hand-rolled rendezvous can strand state in a way GIO's D-Bus registration cannot: a bus name vanishes with its process, whereas a lock file and socket outlive theirs. It is numbered 8.7 rather than 8.6 because `tests/MANUAL-TEST.md` already uses 8.6 for the per-window memory-reclamation gate.)*
-
----
 
 ### 8.8 A command-line switch is never opened as a document
 
@@ -6154,3 +6154,48 @@ that each release carries to say which version it is.
 - **When** another version is installed over it, with questions asked or without
 - **Then** those changes are still open, or come back at the next start
 - **And** an installation that cannot be done says so, and leaves the installed version working
+
+---
+
+## 33. Sessions
+
+### 33.1 Sessions stay out of the way
+- **Given** someone who has never used the Sessions menu
+- **When** they start, use and close the application
+- **Then** nothing asks about sessions, and their windows, titles and files are as they were without the feature
+
+### 33.15 Existing ways of starting it still work
+- **Given** any command, launcher, script or file association that started the application before the Manager existed
+- **When** it is used
+- **Then** it does what it did: the same session, the same documents, the same switches answered
+
+### 33.16 A file goes to the everyday session, wherever it is opened from
+- **Given** any sessions running, started in any order
+- **When** a document is opened from the desktop's file manager without naming a session
+- **Then** it opens in the everyday session, started if need be, and that window comes to the front
+- **And** one opened by starting the application with `--instance NAME`, from the file manager or anywhere else, opens in that session
+- **And** on macOS, where the system hands a document to the copy that has run longest, a separate copy started without a name (`-n`) in that place keeps it
+- **And** if the everyday session cannot be started, it opens once, in the session that was handed it
+
+### 33.17 An editor starts with its launch's surroundings
+- **Given** a launch from a terminal or launcher with its own environment and current folder
+- **When** it starts a session
+- **Then** the session has that environment and folder, and the Manager started with it keeps neither its terminal nor its files open
+
+### 33.18 Losing the Manager loses nothing
+- **Given** open sessions, and a Manager that crashed, was ended or does not answer
+- **When** the user goes on working, or launches the application again
+- **Then** every session works as before and the launch opens what it asked for
+- **And** a Manager that crashed or was ended is followed by a new one, which finds every open session; one that only does not answer is neither waited for nor replaced
+
+### 33.19 The Manager is not noticed
+- **Given** any session open
+- **When** the user looks at the taskbar, Dock or application switcher
+- **Then** the Manager appears there only while its window is open, and it ends when the last session closes
+- **And** a session whose lock cannot be read counts as open
+
+### 33.19a No session takes the Manager with it
+- **Given** several open sessions
+- **When** any of them ends, however it ends, the one that started the Manager included
+- **Then** the Manager goes on, and so do the other sessions
+- **And** where the system is told to end everything a launch started, as stopping a systemd scope does, a Manager started by an editor of that launch ends with it, and the next launch starts another
