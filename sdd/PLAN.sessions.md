@@ -1,7 +1,9 @@
 # Plan: Sessions
-> **Status**: In progress. Stages 1 to 3 are on `master`: the foundation, the split into a Manager and editors, and updates in the Manager. Next: [updating a copy that runs as administrator](#after-stage-3-updating-a-copy-that-runs-as-administrator-on-windows), then stage 4, the Sessions menu, and stage 5, the Manager's window. It is blocked on nothing. Before the next release two things of stage 3 need a person: a real download on macOS (MANUAL-TEST 26.8) and an update for all users on Windows (MANUAL-TEST 32.15). Read [How stage 3 works](#-how-stage-3-works), [the security rules](#security-judged-again-for-stage-3), then [Architecture](#architecture).
+> **Status**: In progress. Stages 1 and 2, the foundation and the split into a Manager and editors, are on `master`. Stage 3, updates in the Manager, is built, reviewed and driven on all three platforms on `feature/sessions-updates`; it is merged once its pipeline run is green. Next: [updating a copy that runs as administrator](#after-stage-3-updating-a-copy-that-runs-as-administrator-on-windows), then stage 4, the Sessions menu, and stage 5, the Manager's window; the first is being built on `feature/sessions-elevated`, the other two are not begun. It is blocked on nothing. Before the next release two things of stage 3 need a person: a real download on macOS (MANUAL-TEST 26.8) and an update for all users on Windows (MANUAL-TEST 32.15). Read [How stage 3 works](#-how-stage-3-works), [the security rules](#security-judged-again-for-stage-3), then [Architecture](#architecture).
 >
-> **Date/Time**: 2026-12-30 20:38
+> **Branches**: stage 3 is `feature/sessions-updates` on GitHub and `feature/sessions-updates-2` in the local worktree `Scrib-Sessions`, the same commits. `backup-sessions-updates-prefold` (local) is stage 3 before its commits were folded; it is not to be merged, and is deleted once stage 3 is on `master`. `bug/issue-batch-12` (local, worktree `Scrib-Master`) is separate work that also starts from `master`.
+>
+> **Date/Time**: 2026-12-30 23:13
 
 ## Problem
 
@@ -339,7 +341,8 @@ Build it in five stages:
    can tell it is open. On `master`.
 2. ✅ **The split**: Manager and editor, with nothing new to see. Every launch rule from before still holds.
    On `master`. Its manual checks are in [MANUAL-TEST.md](../tests/MANUAL-TEST.md), section 33.
-3. **Updates move to the Manager**, before anything new is added. Built, being reworked and reviewed.
+3. **Updates move to the Manager**, before anything new is added. Built on `feature/sessions-updates`. After it,
+   on its own: [updating a copy that runs as administrator](#after-stage-3-updating-a-copy-that-runs-as-administrator-on-windows).
 4. **The Sessions menu**: New, Open and Save As.
 5. **The Manager's window.**
 
@@ -367,7 +370,7 @@ Build it in five stages:
 | `src/forensics/`, `src/logging.rs`, `src/atomic_io.rs`, `src/strbound.rs` | Become the crate `support` in stage 1. What only an editor can report, such as its windows, is handed in by the editor |
 | `src/fetch.rs`, `src/fetch/` | Become the crate `fetch` in stage 1 |
 | `src/update/`, `src/platform/update.rs` and its Windows and macOS halves | Become the crate `updater` in stage 1. It is given its folder, session name and limits, and reads none of the application's own |
-| `src/app/update.rs` | Stage 3: checking, the answer, the download and the installation move to the Manager; the notice and the Help menu items stay in the editor |
+| `src/app/update.rs` | Stage 3: checking, the answer, the download and the installation move to the Manager; the notice and the Help menu items stay in the editor. `without_a_manager` is the one place that switches off what needs a Manager; the Sessions menu's commands join it in stage 4 |
 | `src/app/menubar.rs`, `src/app/setup.rs` | The Sessions menu and its commands |
 | `packaging/` | A second program, `scrib-manager`, on every platform, beside `scribobulate`. Nothing the user starts changes |
 
@@ -411,7 +414,8 @@ crate depends on the other, and a check in the pipeline refuses a change that ma
   first, and close nothing: questions of several sessions at once would cover each other. One that is
   done says so and freezes: its windows take no input and say why. Only when all have agreed does the Manager tell them to close. One
   refusal, one that does not answer, one that crashes, or one that is open but not connected calls it
-  off for all, and thaws them. Cancel is offered in the session where the update was chosen
+  off for all, and thaws them. The last is looked for before the download too: a session that is only
+  starting has 30 seconds to join, and one that goes on without a Manager has to be closed first. Cancel is offered in the session where the update was chosen
   until the sessions are told to close. A session whose reader quits it takes its answer back, saying that
   it is asking again, so that none closes while the quit asks. Once it has quit it is simply closed, unless
   the update was chosen there.
@@ -424,7 +428,9 @@ crate depends on the other, and a check in the pipeline refuses a change that ma
   the new Manager removes the list and starts the others, behind that one. So the installers' own way of
   restarting, and of going back to the old version, stays as it is. A calling off removes the list and
   starts again whatever closed, also a session that closes only afterwards; one its reader quit stays
-  closed. Should the Manager die while sessions close, the list is there for the next launch, for an hour.
+  closed. Should the Manager die while sessions close, the list is there for the next launch, for an hour,
+  a session its reader quit meanwhile included. Where the new version's Manager cannot run, only the
+  session where the update was chosen comes back by itself.
 
 A copy started with `--new-instance` starts no Manager and is asked nothing. Its Check for Updates asks a
 Manager if one runs, and is a failed check with a link to the release page if none does.
@@ -448,10 +454,49 @@ back to, so every session, also those opened normally, would come back with admi
 nobody asked. The list of sessions stays, so that the reader's own start brings them back with the
 rights of that start.
 
-To settle while building it: what the notice offers before the update, so that nobody waits for a
-restart that does not come; and whether an ordinary editor may start an update that an elevated Manager
-installs without Windows' prompt. It changes how an update is installed, so it has a security
-review of its own (POLICY).
+An ordinary editor may not start an update that an elevated Manager would install: Windows would not
+prompt, so an ordinary program could set off an installation with administrator rights unasked. The
+Manager refuses the request, and that editor offers the release page.
+
+**Design** (being built on `feature/sessions-elevated`)
+
+- **Windows says which editor is elevated, not the editor.** An ordinary program can pose as an editor, so
+  no message carries it. Editors open the pipe at identification level, by which the Manager may learn who
+  they are and do nothing as them. After the join line it impersonates the caller, reads whether that token
+  is elevated, and reverts. Whatever cannot be read counts as ordinary. A process ID is not
+  enough: it can be reused, and a pipe can be handed on. The shared code sees `Editor::is_elevated()`, false
+  on Linux and macOS.
+- **Whether the Manager is elevated** is `Platform::is_elevated()` of `updater`, false on Linux and macOS.
+  `can_update_itself` no longer refuses an elevated copy.
+- **Who may update.** Under an elevated Manager only an elevated editor is offered the update, and a request
+  from any other is refused whatever it was shown. An ordinary editor is shown the version as available on
+  its release page. An ordinary Manager is as before, whoever asks.
+- **What the notice offers** the elevated editor: "Update and Close", and that Scribobulate closes and has to
+  be opened again once the installer says that it is done. The last step says "Every session closes".
+- **Setup** gets `/SCRIBNOSTART=1`, from an elevated Manager only. With it an elevated Setup is
+  accepted without an ordinary one before it, starts nothing whatever comes of the update, and says how it ended in a message. Without it
+  every rule stands as it is, and an ordinary Setup given it refuses. No log is written.
+- **The list of sessions stays** when Setup is done, and holds every session, the one where the update was
+  chosen too.
+- **Called off after some have closed**, an elevated Manager starts again only those whose editor was
+  elevated. An ordinary one stays closed, since it would come back with administrator rights, and the notice
+  says that sessions have to be opened again.
+
+It changes how an update is installed, so it has a security review of its own (POLICY). That is to judge above
+all an installation for one user: an elevated Setup then writes to a folder which ordinary programs can
+change. They could already change the program that runs elevated from there, so it should give them nothing
+new; if the review finds otherwise, such a copy goes on offering the release page.
+
+**Rubrics**
+
+- *Given* a Manager and an editor that both run as administrator, *when* the reader chooses Update and Close,
+  *then* the new version is installed, nothing is started, and a message says that Scribobulate can be opened
+  again; opened within the hour, every session comes back with the rights of that start.
+- *Given* a Manager that runs as administrator, *when* an ordinary editor, or a program posing as one, asks
+  for the update, *then* nothing is downloaded or installed; an ordinary editor's notice leads to the release page.
+- *Given* an update by such a Manager that is called off after sessions closed, *then* no session that was
+  ordinary comes back as administrator.
+- *Given* such an update whose installation fails, *then* the message says so and nothing is started.
 
 ### Slices of stage 3
 
