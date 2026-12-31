@@ -199,7 +199,7 @@ pub(crate) use tabs::update_window_title;
 pub(crate) use tabs::TabMenuItem;
 pub(crate) use tabs::{host_window, window_of_content_box};
 pub(crate) use toast::{
-    show_keymap_notice, show_unmatched_patterns_notice, sync_backing_loss_toast,
+    show_startup_notice, show_unmatched_patterns_notice, sync_backing_loss_toast,
     sync_recovery_toast,
 };
 pub(crate) use updatetoast::{

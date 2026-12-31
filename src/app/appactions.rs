@@ -274,6 +274,11 @@ pub(super) fn add_about_action(app: &Application) {
             // scrollbar appears whenever a line overflows the viewport.
             configure_about_text_areas(dialog.upcast_ref());
 
+            // By the one route that opens an address, not GTK's own.
+            dialog.connect_activate_link(|_, address| {
+                crate::links::open_url(address);
+                gtk::glib::Propagation::Stop
+            });
             dialog.set_transient_for(active_win.as_ref());
             // GtkWindow's default close-request handling only hides the window;
             // without an explicit destroy() each About invocation leaks a new

@@ -101,7 +101,14 @@ fn is_ours(name: &str) -> bool {
 /// still has its file open. **Blocks**; not for the main thread.
 #[must_use]
 pub fn sweep(host: Host) -> bool {
-    (host.state_directory)().is_none_or(|state| sweep_under(&state.join(FOLDER)))
+    sweep_as(host, support::privatedir::outranks_the_user())
+}
+
+fn sweep_as(host: Host, outranks_the_user: bool) -> bool {
+    // With rights the user's programs lack, nothing is removed by a path they can change
+    // meanwhile. The next ordinary start does it.
+    outranks_the_user
+        || (host.state_directory)().is_none_or(|state| sweep_under(&state.join(FOLDER)))
 }
 
 fn sweep_under(root: &Path) -> bool {
@@ -194,5 +201,25 @@ mod tests {
         assert!(!killed.exists() && !unlocked.exists());
         assert!(running.folder.exists() && not_ours.exists());
         assert!(sweep_under(&dir.path().join("absent")));
+    }
+
+    /// Mutation: a sweep by a process with rights the user's programs lack.
+    #[test]
+    fn with_more_rights_than_the_user_nothing_is_removed() {
+        fn state() -> Option<PathBuf> {
+            Some(std::env::temp_dir().join(format!("scrib-sweep-{}", std::process::id())))
+        }
+        let host = Host {
+            state_directory: state,
+            ..crate::testing::host()
+        };
+        let root = state().unwrap();
+        let left = root.join(FOLDER).join("ab".repeat(NAME_BYTES));
+        std::fs::create_dir_all(&left).unwrap();
+        assert!(sweep_as(host, true));
+        assert!(left.exists());
+        assert!(sweep_as(host, false));
+        assert!(!left.exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

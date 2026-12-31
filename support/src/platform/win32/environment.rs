@@ -33,7 +33,13 @@ type Variables = Vec<(OsString, OsString)>;
 /// when Windows does not say.
 pub(crate) fn of_the_user_with(ours: Variables) -> Variables {
     match of_the_user() {
-        Ok(users) => laid_over(users, ours),
+        Ok(mut users) => {
+            // Else what it starts would have to start itself again without them.
+            if super::privacy::outranks_the_user() {
+                users.retain(|(name, _)| !super::planted::is_a_librarys(name));
+            }
+            laid_over(users, ours)
+        }
         Err(e) => {
             log::warn!("cannot read the user's environment: {e}");
             ours

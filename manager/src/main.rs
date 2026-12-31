@@ -43,6 +43,10 @@ fn main() -> ExitCode {
         println!("{}", updater::STARTUP_PROBE_MARKER);
         return ExitCode::SUCCESS;
     }
+    #[cfg(windows)]
+    if let Some(again) = support::platform::win32::planted::start_again_without_them() {
+        return ExitCode::from(u8::from(again.is_err()));
+    }
     #[cfg(target_os = "macos")]
     {
         let argv: Vec<String> = args

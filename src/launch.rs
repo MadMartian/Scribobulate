@@ -110,8 +110,42 @@ fn address_of(path: &Path) -> String {
 /// deprecated on our target — the deprecation is `v4_10`-gated and we do not enable that
 /// feature (GTK4Rs/AP-114's version trap).
 #[cfg(not(test))]
-#[expect(clippy::disallowed_methods)] // this module IS the sanctioned route
 pub(crate) fn show(address: &str, done: impl FnOnce(Result<(), gtk::glib::Error>) + 'static) {
+    #[cfg(windows)]
+    opener::<fn(&str, _)>(
+        support::privatedir::outranks_the_user(),
+        by_the_shell,
+        by_the_toolkit,
+    )(address, done);
+    #[cfg(not(windows))]
+    by_the_toolkit(address, done);
+}
+
+/// Which of the two opens an address. Any program of the user's can say what that starts:
+/// a process with rights those programs lack has the desktop do it, with its own.
+#[cfg(windows)]
+fn opener<F>(outranks_the_user: bool, by_the_shell: F, by_the_toolkit: F) -> F {
+    if outranks_the_user {
+        by_the_shell
+    } else {
+        by_the_toolkit
+    }
+}
+
+#[cfg(all(windows, not(test)))]
+fn by_the_shell(address: &str, done: impl FnOnce(Result<(), gtk::glib::Error>) + 'static) {
+    use support::platform::win32::spawn;
+    let file = address.starts_with("file:");
+    let opened = match gio::File::for_uri(address).path().filter(|_| file) {
+        Some(path) => spawn::open_file_from_the_shell(&path),
+        None => spawn::open_from_the_shell(address),
+    };
+    done(opened.map_err(|e| gtk::glib::Error::new(gio::IOErrorEnum::Failed, &e.to_string())));
+}
+
+#[cfg(not(test))]
+#[expect(clippy::disallowed_methods)] // this module IS the sanctioned route
+fn by_the_toolkit(address: &str, done: impl FnOnce(Result<(), gtk::glib::Error>) + 'static) {
     gtk::show_uri_full(
         None::<&gtk::Window>,
         address,
@@ -171,6 +205,14 @@ pub(crate) mod desktop {
 mod tests {
     use super::*;
     use gtk::glib;
+
+    /// Mutation: the toolkit asked by a process with rights the user's programs lack.
+    #[cfg(windows)]
+    #[test]
+    fn with_more_rights_than_the_user_the_desktop_opens_an_address() {
+        assert_eq!(opener(true, "the shell", "the toolkit"), "the shell");
+        assert_eq!(opener(false, "the shell", "the toolkit"), "the toolkit");
+    }
 
     /// TDD 25.32: an address in which any of these stood for itself would name another file.
     #[test]

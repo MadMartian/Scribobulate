@@ -94,7 +94,10 @@ pub(super) fn start_from_the_shell(
     // SAFETY: the window may be null, and `shell_id` is valid for the write.
     unsafe { GetWindowThreadProcessId(GetShellWindow(), &mut shell_id) };
     if shell_id == 0 {
-        return Err(io::ErrorKind::NotFound.into());
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "the desktop is not running",
+        ));
     }
     // SAFETY: takes plain integers.
     let shell = unsafe { OpenProcess(PROCESS_CREATE_PROCESS, 0, shell_id) };
@@ -142,6 +145,55 @@ pub(super) fn start_from_the_shell(
     // SAFETY: initialised above, and deleted once.
     unsafe { DeleteProcThreadAttributeList(attributes) };
     started
+}
+
+/// Have the desktop shell open `address`, which is not a file's, as its own child and with
+/// its rights, in the program the user has for it. Not by this process, which looks up that program where any
+/// other of the user's could have put one, and would give it our rights.
+pub fn open_from_the_shell(address: &str) -> io::Result<()> {
+    run_from_the_shell("url.dll,FileProtocolHandler", escaped(address))
+}
+
+/// [`open_from_the_shell`] for the file at `path`: that way does not find every name again
+/// in a `file:` address (MEASURED: not `Dir%20%C3%BC`).
+pub fn open_file_from_the_shell(path: &Path) -> io::Result<()> {
+    // No name on Windows holds a quote.
+    let path = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    run_from_the_shell("shell32.dll,ShellExec_RunDLL", format!("\"{path}\""))
+}
+
+fn run_from_the_shell(entry: &str, with: String) -> io::Result<()> {
+    let system = std::env::var_os("SystemRoot").ok_or(io::ErrorKind::NotFound)?;
+    let opener = Path::new(&system).join("System32\\rundll32.exe");
+    let environment = environment::of_the_user_with(std::env::vars_os().collect());
+    let args = [entry.to_owned(), with];
+    start_from_the_shell(
+        &opener,
+        &args,
+        CREATE_UNICODE_ENVIRONMENT,
+        &environment::block(&environment),
+        None,
+    )
+    .map(drop)
+    .map_err(|e| {
+        io::Error::other(format!(
+            "with administrator rights the Windows desktop has to open it, which failed: {e}"
+        ))
+    })
+}
+
+/// `address` with what a command line does not keep whole, or an address does not have,
+/// written as an address writes it.
+fn escaped(address: &str) -> String {
+    let mut escaped = String::with_capacity(address.len());
+    for byte in address.bytes() {
+        if byte.is_ascii_graphic() && byte != b'"' {
+            escaped.push(char::from(byte));
+        } else {
+            escaped.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    escaped
 }
 
 /// Start `program` in its own folder with `args`, joined as they are: each is spelled for the
@@ -253,6 +305,16 @@ fn create(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mutations: a blank or a quote left as it is, which would end the address; a percent
+    /// sign escaped again.
+    #[test]
+    fn an_address_is_one_word_on_the_command_line() {
+        assert_eq!(
+            escaped("https://e.com/a b\"c?q=1,2&r=%20#\u{fc}"),
+            "https://e.com/a%20b%22c?q=1,2&r=%20#%C3%BC"
+        );
+    }
 
     /// Set where this test program was started by the test below.
     const AGAIN: &str = "SCRIB_TEST_STARTS_SETUP";

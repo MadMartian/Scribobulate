@@ -98,7 +98,13 @@ fn an_abandoned_claim_leaves_a_linked_folder() {
         .status()
         .unwrap()
         .success());
-    drop(SessionLock::claim(&link).unwrap().expect("free"));
+    match SessionLock::claim(&link) {
+        // Windows: `support::platform::win32::privacy` has why.
+        Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied => {
+            support::testsymlink::skipped("a linked session", "an elevated process refuses links");
+        }
+        claimed => drop(claimed.unwrap().expect("free")),
+    }
     assert!(link.is_symlink());
 }
 

@@ -236,6 +236,7 @@ fn on_startup(app: &Application) {
     once_windows_exist(app, crate::window::save_a_new_session);
     once_windows_exist(app, super::update::begin);
     install_keymap(app);
+    tell_of_a_refused_state_folder(app);
     register_accelerators(app);
 
     // ── menu bar ─────────────────────────────────────────────────────────
@@ -378,13 +379,33 @@ fn install_keymap(app: &Application) {
     let Some(notice) = crate::keymap::load::install_for_startup(&super::command_label) else {
         return;
     };
-    show_keymap_notice_once_windows_exist(app, notice);
+    show_notice_once_windows_exist(app, notice);
 }
 
-fn show_keymap_notice_once_windows_exist(app: &Application, notice: String) {
+/// Say that nothing is kept, where the state folder is refused (Windows, as administrator).
+/// Asked once the windows exist: a folder that was not there is made and judged by then.
+fn tell_of_a_refused_state_folder(app: &Application) {
+    once_windows_exist(app, |app| {
+        let Some((folder, why)) = support::privatedir::refused() else {
+            return;
+        };
+        log::error!("nothing is kept of this session: {why}");
+        if let Some(window) = front_window(app) {
+            let detail = format!(
+                "Open tabs and unsaved text are not being kept: as administrator, \
+                 Scribobulate cannot safely use the folder {}",
+                folder.display()
+            );
+            let notice = "Open tabs and unsaved text are not being kept.";
+            crate::window::show_startup_notice(&window, notice, &detail);
+        }
+    });
+}
+
+fn show_notice_once_windows_exist(app: &Application, notice: String) {
     once_windows_exist(app, move |app| {
         if let Some(window) = front_window(app) {
-            crate::window::show_keymap_notice(&window, &notice);
+            crate::window::show_startup_notice(&window, &notice, &notice);
         }
     });
 }
@@ -736,7 +757,7 @@ mod gtk_integration_tests {
         let _teardown = crate::window::testkit::Teardown::new();
         let notice = "Keymap moved 1 shortcut; see the log.";
         let app = crate::window::testkit::test_app_suffixed("keymapnotice");
-        show_keymap_notice_once_windows_exist(&app, notice.to_string());
+        show_notice_once_windows_exist(&app, notice.to_string());
         let windows: Vec<ApplicationWindow> = ["first", "second", "last"]
             .into_iter()
             .map(|title| new_window(&app, title, "body\n", None))
