@@ -104,6 +104,7 @@ reused, and run in a series of their own apart from the IDs above.
 | [CLSD-14](#clsd-14-enter-is-slow-in-a-crafted-list-above-thousands-of-unindented-lines) | Any | Upstream | With thousands of list markers on one line above thousands of unindented lines, every parse, so every Enter, takes about 2 s: `pulldown-cmark` walks every open list for each of those lines |
 | [CLSD-15](#clsd-15-a-list-indented-with-tabs-can-very-rarely-stay-unnumbered) | Any | Production | In a deeply nested list indented with tabs that holds code blocks, about 1 random edit in 10 million leaves the numbers as they were |
 | [CLSD-16](#clsd-16-on-macos-a-freshly-copied-app-can-start-without-the-file-it-was-given) | Mac | Upstream | Opening a file with an application bundle just copied to disk now and then shows the welcome page instead: macOS starts the app and never tells it about the file |
+| [CLSD-17](#clsd-17-the-macos-update-helper-does-not-check-whose-application-it-installs) | Mac | Production | The macOS update helper checks that the application it installs is undamaged, not that it is ours, so another program of the same user could have it install something else; the build has no signer to require |
 
 ## CLSD-01. Tables are selection islands
 
@@ -1282,3 +1283,24 @@ goes out only after the operator's review.
 **Why not fixed**: the event is the same one a start without any file gets, so the app cannot tell the
 two apart, and waiting longer gains nothing because no second event comes. Reopen if macOS offers
 another way to learn what a start was for.
+
+## CLSD-17. The macOS update helper does not check whose application it installs
+
+**Status**: Closed (accepted by the operator, 2026-12-30, until the application has a Developer ID).
+
+**Platform**: Mac. **Scope**: Production. Read from the code; not tried on a Mac.
+
+The application checks a download's digest, then hands the open file to a helper, which replaces the
+application's bundle (`updater/src/platform/mac/update/`). The helper takes that file from whoever
+started it and runs `codesign --verify --deep --strict` on the new bundle, which finds damage and not
+forgery. A program of the same user can therefore start the helper with a bundle of its own.
+
+**What it is worth to such a program**: normally nothing, since it can replace the application
+directly. It could matter only where macOS's protection of installed applications would stop the
+program and not the helper.
+
+**Why not fixed**: the build is signed ad-hoc, which names no signer the helper could require. It also
+lacks the hardened runtime, so the same program could load its code into the application itself and
+have the same standing; closing the helper alone would gain nothing. Both need a Developer ID, which
+`packaging/macos/README.md` records as missing. Reopen when it lands: the helper must then require our
+team's signature.
