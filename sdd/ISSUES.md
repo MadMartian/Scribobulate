@@ -1245,7 +1245,7 @@ its risk to ordinary lists. **Reopen** if one is met in a real document.
 
 ## CLSD-16. On macOS a freshly copied app can start without the file it was given
 
-**Status**: Closed (macOS loses the document; the app is never told of it).
+**Status**: Closed by the operator (2026-12-30). macOS loses the document; the app is never told of it.
 
 **Platform**: Mac. **Scope**: Upstream. Measured on macOS 27.3.1, Apple M4 Pro.
 
