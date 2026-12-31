@@ -40,6 +40,16 @@ pub fn refused() -> Option<(std::path::PathBuf, String)> {
     None
 }
 
+/// Create the new folder `name` where only administrators can put anything in its place, and
+/// say where it is: for a process of which [`outranks_the_user`] is true, and no other.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn create_administrators_dir(name: &str) -> std::io::Result<std::path::PathBuf> {
+    #[cfg(windows)]
+    return crate::platform::win32::privacy::create_administrators_directory(name);
+    #[cfg(not(windows))]
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// Create the state directory **private to the owning user**, and tighten it if an
 /// earlier version left it open.
 ///

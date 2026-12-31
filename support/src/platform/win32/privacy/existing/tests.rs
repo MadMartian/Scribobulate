@@ -207,3 +207,29 @@ fn what_cannot_be_judged_is_refused() {
     assert!(!is_usable_as(&file, true));
     assert!(!is_usable_as(&file, true), "nor the second time");
 }
+
+/// Mutation: a folder its maker owns, who could open it again.
+#[test]
+fn a_folder_of_the_administrators_is_theirs_alone() {
+    /// The token of an administrator who has not asked for the rights.
+    const LIMITED: u32 = 3;
+    const ERROR_INVALID_OWNER: i32 = 1307;
+    let parent = parent();
+    let folder = parent.path().join("theirs");
+    let ours = parent.path().join("ours");
+    let made = create_administrators_directory_at(&folder, "O:BA");
+    if elevation_type() == LIMITED {
+        // Only an administrator can give a folder to the administrators.
+        let refusal = made.expect_err("made by one who is none");
+        assert_eq!(refusal.raw_os_error(), Some(ERROR_INVALID_OWNER));
+        assert!(!folder.exists());
+    }
+    create_administrators_directory_at(&ours, "").unwrap();
+    let sddl = directory_dacl_sddl(&ours).expect("its owner may read that");
+    assert!(sddl.starts_with("D:P"), "{sddl}");
+    assert_eq!(sddl.matches("(A;").count(), 2, "{sddl}");
+    for who in [";;;SY)", ";;;BA)"] {
+        assert!(sddl.contains(who), "{sddl}");
+    }
+    icacls(&ours, &["/reset"]);
+}

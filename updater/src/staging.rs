@@ -4,6 +4,9 @@
 //! It is gone when its [`Staging`] is, unless the installer in it is to run after this
 //! process ([`Staging::leave`]). [`sweep`] removes what a crash, or that, left behind; the
 //! lock each folder holds keeps it away from the download of another running copy.
+//!
+//! A process with rights the user's own programs lack keeps it where those cannot change it
+//! (`support::privatedir::create_administrators_dir`), which [`sweep`] does not reach.
 
 use crate::Host;
 use std::fs::File;
@@ -27,6 +30,16 @@ pub(super) struct Staging {
 
 impl Staging {
     pub(super) fn new(host: Host) -> io::Result<Self> {
+        Self::new_as(host, support::privatedir::outranks_the_user())
+    }
+
+    fn new_as(host: Host, outranks_the_user: bool) -> io::Result<Self> {
+        // The user's programs lack the rights the installer will run with, and can change
+        // everything in the state directory, between the check and the start too.
+        if outranks_the_user {
+            let name = format!("scribobulate-update-{}", unguessable_name()?);
+            return Self::held(support::privatedir::create_administrators_dir(&name)?);
+        }
         let state = (host.state_directory)().ok_or(io::ErrorKind::NotFound)?;
         support::privatedir::create_state_dir(&state)?;
         Self::under(&state.join(FOLDER))
@@ -37,6 +50,11 @@ impl Staging {
         // Each private to this user from its first moment.
         support::privatedir::create_state_dir(root)?;
         support::privatedir::create_state_dir(&folder)?;
+        Self::held(folder)
+    }
+
+    /// The staging in `folder`, which is new.
+    fn held(folder: PathBuf) -> io::Result<Self> {
         // Held by a `Staging` from here, so that a failure below removes the folder.
         let mut staging = Self { folder, lock: None };
         let lock = File::create_new(staging.folder.join(LOCK))?;
@@ -201,6 +219,29 @@ mod tests {
         assert!(!killed.exists() && !unlocked.exists());
         assert!(running.folder.exists() && not_ours.exists());
         assert!(sweep_under(&dir.path().join("absent")));
+    }
+
+    /// Mutation: a download kept in the state directory by a process with rights the user's
+    /// programs lack.
+    #[test]
+    fn with_more_rights_than_the_user_a_download_is_not_kept_among_their_files() {
+        fn state() -> Option<PathBuf> {
+            Some(std::env::temp_dir().join(format!("scrib-kept-{}", std::process::id())))
+        }
+        let host = Host {
+            state_directory: state,
+            ..crate::testing::host()
+        };
+        let root = state().unwrap();
+        match Staging::new_as(host, true) {
+            Ok(staging) => assert!(!staging.folder.starts_with(&root)),
+            // Only an administrator can make that folder.
+            Err(e) => println!("SKIPPED [32.13 elevated]: this process may not: {e}"),
+        }
+        assert!(!root.exists());
+        assert!(Staging::new_as(host, false).is_ok());
+        assert!(root.exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// Mutation: a sweep by a process with rights the user's programs lack.

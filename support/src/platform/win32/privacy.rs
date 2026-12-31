@@ -216,6 +216,7 @@ pub(crate) fn inherits_only_from(
 extern "system" {
     fn GetCurrentProcess() -> *mut c_void;
     fn CreateDirectoryW(path: *const u16, security: *const SecurityAttributes) -> i32;
+    fn GetSystemWindowsDirectoryW(out: *mut u16, length: u32) -> u32;
     fn LocalFree(mem: *mut c_void) -> *mut c_void;
 }
 
@@ -426,13 +427,48 @@ fn create_private_directory_as(dir: &std::path::Path, elevated: bool) -> std::io
 
 /// Create `dir`, which must not exist, private from its first moment.
 fn create_new(dir: &std::path::Path) -> std::io::Result<()> {
+    with_private_security(|security| create_new_with(dir, security))?
+}
+
+fn create_new_with(dir: &std::path::Path, security: &SecurityAttributes) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     let path: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
-    with_private_security(|security| {
-        // SAFETY: the path is NUL-terminated, and it and `security` outlive the call.
-        if unsafe { CreateDirectoryW(path.as_ptr(), security) } == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
+    // SAFETY: the path is NUL-terminated, and it and `security` outlive the call.
+    if unsafe { CreateDirectoryW(path.as_ptr(), security) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Create the new folder `name`, which only administrators and the system may open or put
+/// anything in the place of, and say where it is. For a process that runs as administrator;
+/// Windows refuses any other.
+///
+/// It is in the temporary folder of Windows itself, asked of Windows and not of the
+/// environment: others may add to that one, but touch nothing in it that is not theirs. The
+/// folder belongs to the administrators and not to the user, since an owner may always
+/// change the permissions.
+pub(crate) fn create_administrators_directory(name: &str) -> std::io::Result<std::path::PathBuf> {
+    let dir = windows_directory()?.join("Temp").join(name);
+    create_administrators_directory_at(&dir, "O:BA")?;
+    Ok(dir)
+}
+
+fn create_administrators_directory_at(dir: &std::path::Path, owner: &str) -> std::io::Result<()> {
+    let sddl = format!("{owner}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+    with(descriptor_of(sddl), |security| {
+        create_new_with(dir, security)
     })?
+}
+
+fn windows_directory() -> std::io::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut buffer = [0u16; 260];
+    // SAFETY: `buffer` holds the length given.
+    let length =
+        unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if length == 0 || length >= buffer.len() {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(std::ffi::OsString::from_wide(&buffer[..length]).into())
 }
