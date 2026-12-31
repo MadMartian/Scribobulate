@@ -102,8 +102,23 @@ pub(super) fn add_actions(app: &Application) {
     ));
     app.add_action(&check);
 
-    // Off and unavailable until the Manager says what the standing answer is.
-    let automatic = SimpleAction::new_stateful(AUTOMATIC, None, &false.to_variant());
+    add_automatic(app);
+
+    // The notice of a failed update goes with its window too.
+    app.connect_window_removed(|app, _| release_later(app));
+
+    let weak = app.downgrade();
+    managerlink::listen(move |what| {
+        if let Some(app) = weak.upgrade() {
+            hear(&app, what);
+        }
+    });
+}
+
+fn add_automatic(app: &Application) {
+    // Unavailable until the Manager says what stands; until then, the choice on record.
+    let on = recorded_choice().unwrap_or(false);
+    let automatic = SimpleAction::new_stateful(AUTOMATIC, None, &on.to_variant());
     automatic.set_enabled(false);
     automatic.connect_change_state(glib::clone!(
         #[weak]
@@ -115,16 +130,25 @@ pub(super) fn add_actions(app: &Application) {
         }
     ));
     app.add_action(&automatic);
+}
 
-    // The notice of a failed update goes with its window too.
-    app.connect_window_removed(|app, _| release_later(app));
+/// The reader's last known choice about automatic checks, read without a Manager.
+fn recorded_choice() -> Option<bool> {
+    let folder = sessions::statehome::app_state_directory()?;
+    updater::recorded_choice(&folder.join(sessions::statehome::UPDATE_RECORD))
+}
 
-    let weak = app.downgrade();
-    managerlink::listen(move |what| {
-        if let Some(app) = weak.upgrade() {
-            hear(&app, what);
+/// No Manager ever said what the reader chose: go on showing the choice on record. Where
+/// there is none to show, the item loses its tick box, which would say that checks are off.
+fn show_recorded_choice(app: &Application) {
+    match recorded_choice() {
+        Some(on) => {
+            if let Some(action) = app.lookup_action(AUTOMATIC).and_downcast::<SimpleAction>() {
+                action.set_state(&on.to_variant());
+            }
         }
-    });
+        None => app.add_action(&SimpleAction::new(AUTOMATIC, None)),
+    }
 }
 
 /// What a launch does about updates, once it has a window to say anything in.
@@ -199,6 +223,9 @@ fn without_a_manager(app: &Application, had_one: bool) {
     // First: what was discarded for an update is unsaved work again, and the thaw turns
     // back on what the freeze turned off.
     let was_updating = updateclose::manager_gone();
+    if !GREETED.get() {
+        show_recorded_choice(app);
+    }
     for name in [CHECK, AUTOMATIC] {
         if let Some(action) = app.lookup_action(name).and_downcast::<SimpleAction>() {
             action.set_enabled(false);
@@ -790,3 +817,59 @@ pub(super) fn notices_for_test(app: &Application) -> Vec<Notice> {
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(super) mod gtk_integration_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn version(text: &str) -> Version {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn a_version_is_the_same_in_a_message_and_out_of_it() {
+        for text in ["1.4.0", "0.12.345", "20.0.7"] {
+            let said = said_version(version(text)).unwrap();
+            assert_eq!(said.to_string(), text);
+            assert_eq!(theirs(said), Some(version(text)));
+        }
+    }
+
+    /// Mutation: this copy's own version taken for a newer one.
+    #[test]
+    fn only_a_later_version_than_this_copy_is_newer() {
+        let running = said_version(version(updater::running_version())).unwrap();
+        assert!(!is_newer(running));
+        let mut later = running;
+        later.patch += 1;
+        assert!(is_newer(later));
+        let mut earlier = later;
+        (earlier.major, earlier.minor) = (0, 0);
+        assert!(!is_newer(earlier));
+    }
+
+    #[test]
+    fn a_notice_that_offers_a_version_says_which() {
+        let version = version("9.1.0");
+        let origin = Origin::Published;
+        for notice in [
+            Notice::Available { version, origin },
+            Notice::AlreadyInstalled { version },
+            Notice::Updatable { version },
+            Notice::UpdatableToClose { version },
+        ] {
+            assert_eq!(news_of(&notice), Some(version));
+        }
+        assert_eq!(news_of(&Notice::Question), None);
+        assert_eq!(news_of(&Notice::Failed { why: "x".into() }), None);
+    }
+
+    /// TDD 32.19. Mutation: a copy built from source offered the update.
+    #[test]
+    fn a_copy_built_from_source_is_offered_the_download_page_alone() {
+        for install in [Install::AndRestart, Install::AndClose] {
+            let offered = news(version("9.1.0"), install, Origin::FromSource);
+            assert!(matches!(offered, Notice::Available { .. }));
+        }
+    }
+}

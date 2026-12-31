@@ -46,7 +46,7 @@ pub use host::{Host, SessionName};
 pub use manifest::Version;
 pub use offer::{Download, Offer};
 pub use origin::Origin;
-pub use record::UpdateSession;
+pub use record::{read_record, recorded_choice, UpdateSession};
 pub use run::{installed_at_least, Now, Outcome, Update};
 pub use schedule::{
     check_is_due, is_worth_announcing, opening, remember, Opening, RECHECK_INTERVAL,

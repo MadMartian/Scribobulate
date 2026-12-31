@@ -376,8 +376,9 @@ made harmless where it is used (TDD 20.21).
 ## The update record (`updates.toml`)
 
 What is remembered about updates (TDD §32), one record for every session, in the everyday
-session's state folder. The session manager alone reads and writes it (`manager/src/record.rs`),
-replacing it whole. The keys are at the top level. A record whose content does not read is
+session's state folder. The session manager alone writes it (`manager/src/record.rs`),
+replacing it whole; an editor reads `automatic` from it, to show the choice while no Manager has
+told it. The keys are at the top level. A record whose content does not read is
 logged and starts again, which also withdraws consent. Where the record, or the session file
 it would be taken over from, is there but cannot be read, the Manager writes nothing by
 itself: only an answer of the reader's (automatic checks on or off, a skipped version) writes,

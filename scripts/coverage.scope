@@ -408,6 +408,7 @@ updater/src/platform/update.rs
 updater/src/platform/update/absent.rs
 updater/src/platform/update/driven.rs
 updater/src/platform/update/testing.rs
+updater/src/record.rs
 updater/src/rehearsal.rs
 updater/src/run.rs
 updater/src/schedule.rs

@@ -6347,6 +6347,7 @@ that each release carries to say which version it is.
 - **When** the Manager crashes or is ended, or none can be started within 30 seconds of a launch
 - **Then** every session stays open with nothing asked, and can be edited, saved and quit as before
 - **And** what needs the Manager is unavailable in it until it is started again: Check for Updates, the choice of automatic checks, the commands of the Sessions menu, and the news and questions about updates that were on screen
+- **And** the choice of automatic checks still shows as the reader last made it, also where no Manager ever came, and with no tick box at all where it is not known
 - **And** the status bar of each of its windows says so briefly, as soon as the Manager's end is seen or the 30 seconds are over, and covers no standing report of a lost file
 - **And** an update that was under way in a session still open is off: the reader can go on typing at once, and text given up for the update is unsaved text again
 - **And** a check or an update the reader waited for is answered, by a notice that it failed
