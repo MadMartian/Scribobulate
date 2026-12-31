@@ -658,8 +658,12 @@ FLOOR_FULL=95
 # RAISED 1800 -> 2700, 2026-12-24: MEASURED on GitHub's Linux runner, 799 s + 679 s on one
 # run, and 933 s for the first half on a slower one, which was killed at 1800 s in the last
 # few tests of the second half with nothing failed. The suite ran twice then; it runs once
-# now (`leg_b_targets`), and no run on that machine has measured that yet.
-FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-2700}"
+# now (`leg_b_targets`).
+#
+# RAISED 2700 -> 4500, 2026-12-31: MEASURED on GitHub's Linux runner, 36, 43, 44 and 40
+# minutes on four runs that finished, and a fifth, on a machine some 20% slower, killed at
+# 45 minutes in its last test groups with nothing failed.
+FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-4500}"
 
 # What leg B runs: every target `cargo test` would, but `gtk_suite`. That one is a second
 # crate root over the same modules, there for the platforms whose GTK runs only on the main
