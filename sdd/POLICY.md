@@ -221,6 +221,9 @@ project's reason to exist.
 - Measure on a release build after any change to a rendering dependency, a rendering
   path, the process model, or how the renderer is selected. How to read the measurement
   on each platform is in TDD §6.
+- The session manager costs at most 10 MB of memory of its own, pages shared with other
+  programs not counted, and a launch with it starts at most 100 ms slower than one process
+  would.
 - Over the ceiling: stop, revert, pivot. Never keep the number down in a contrived
   measurement while it climbs in realistic use.
 
@@ -327,8 +330,24 @@ confident falsehood. MANUAL-TEST §A.2 and §A.3 each state their own rule.
   platform, and keep the setting that disables client-side decorations Windows-only.
 - **One source of truth for desktop light/dark.** Whatever detects a change writes GTK's
   prefer-dark setting; never re-theme a surface directly from a platform signal.
-- **One process, many windows.** A platform without GTK's single-instance transport gets
+- **One process for each session, many windows.** A platform without GTK's single-instance transport gets
   a substitute feeding the same open/activate handlers, not an exemption.
+- **The editor and the session manager share code only through the crates under both.**
+  Neither uses the other's, and nothing is copied: code both need moves into a shared
+  crate, in the change that first needs it twice.
+- **What needs the session manager is switched off in one function**,
+  `without_a_manager` (`src/app/update.rs`). A new command that needs it is added there.
+- **The session manager tells an editor fixed words, versions and numbers.** The editor
+  writes every sentence and makes every address itself; add no message carrying text or
+  an address.
+- **Neither the session manager nor an editor can prove itself to the other**, since a
+  program of the same user can read or copy any proof. This is accepted: such a program can
+  already change the user's settings, and what it gains here is only to hide or invent a
+  newer version, switch updates off, or ask sessions to close. These keep it so: the fixed
+  words above; a request to close is a Quit, which asks about unsaved documents; the
+  installer is started only by the process that checked its signature and digest; no answer
+  is a failed check, never "you have the latest version". What a session manager with
+  administrator rights does for an ordinary program is bounded by TDD 33.23 and 33.36.
 - **Never silently overwrite unsaved edits.** An external change to a dirty buffer asks
   the user; a clean buffer reloads.
 - **One action per command.** Every surface showing a command — menu bar, toolbar,

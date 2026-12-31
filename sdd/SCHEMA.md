@@ -484,7 +484,8 @@ not update it. It is not in `--help`.
 A named session's file starts with its name as typed, so that whoever lists the sessions
 on disk can show it (`sessions::store`). It is the only key read without knowing the rest of
 the file. An older version ignores it, and a file without it is listed under the name its
-folder spells.
+folder spells. No name starts with a hyphen, or `--instance --help` would open a session
+called "--help" (the rules: TDD 8.10, 8.11).
 
 | Key | Type | Meaning |
 |---|---|---|
@@ -541,7 +542,8 @@ state folder. On Linux and macOS a lock on `manager.lock` in that state folder e
 (Windows: on `manager-<session>-<tag>.lock` there, one for each logon session, which nobody
 can delete while it is held). Every message is one line of fixed words, versions,
 numbers, a session's name and the token below, at most 256 bytes with its newline; no free
-text crosses but a name its rules bound. A request is one line each way: `scrib 1 look` asks it to look at
+text crosses but a name its rules bound. Messages may be added, and one that exists keeps
+its meaning: after an upgrade under open sessions an older Manager serves newer editors. A request is one line each way: `scrib 1 look` asks it to look at
 the sessions again, and `ok 1` says it will. A line it does not know gets no answer. Windows
 also: the event `Local\com.extollit.scribobulate.session-manager.leave`, set, asks every
 Manager of the logon session with no session open and no update under way to end, for

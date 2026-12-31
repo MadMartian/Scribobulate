@@ -58,6 +58,10 @@ is to show formatted text, that trade-off is indefensible.
   feedback travels with the document and the agent reads it directly — no
   side-channel, no separate review tool.
 
+- **Several jobs at once**: the documents of one get mixed up with those of another. A
+  **session** keeps each set of windows apart and easy to return to, from the Sessions
+  menu or the command line. Someone who never uses them sees no difference.
+
 ## Who is it for?
 
 - Developers who collaborate with AI agents that frequently rewrite Markdown
@@ -162,6 +166,10 @@ editor with the resource footprint of a native desktop application.
 | **Window** | A titled top-level GTK window holding one or more tabs; many windows share one Scribobulate process. |
 | **Window place** | Everything about where and how a window sits on the desktop: its virtual desktop, its KDE activities, its monitor and position on that monitor, its size, and its window states (maximized, full screen, shaded, kept above or below other windows, shown without titlebar and frame). Saved with the session and restored by it; off X11 only size, maximized and full screen apply. |
 | **Single instance** | The guarantee that launching Scribobulate again reuses the running process instead of starting a new one. |
+| **Session** | A set of windows, their documents and their settings, kept together and running in a process of its own, so each open one costs a whole copy of the application. The word users see; the code runs one as a *named instance*. |
+| **Everyday session** | The one a plain launch opens, and the only one without a name. |
+| **Editor** | The process with the windows, `scribobulate`, one for each open session. |
+| **Session manager** | The one process for all sessions, `scrib-manager`: updates, and the window that lists sessions. On screen it says Scribobulate, since a file name there would look like another application. |
 | **Annotation** | A reviewer's mark on a document — a highlight, a point comment or a suggested edit — stored inline in the Markdown file as CriticMarkup so it travels with the file. |
 | **Highlight** | An annotation on a span of text, its **claim**, shown with a coloured background in the preview, usually with a comment about it (`{==claim==}{>>comment<<}`). A **bare highlight** has no comment yet. |
 | **Comment** | The words a reviewer writes on an annotation. On a suggested edit it is called the **note**, and it is optional. |

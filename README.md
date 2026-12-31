@@ -163,7 +163,9 @@ mostly ⌘ for Ctrl on macOS — and Help ▸ Keyboard Shortcuts lists them all.
 - **Tabs and windows that stay out of the way**
   - Several documents per window; drag tabs to reorder, between windows, or
     out to a new window
-  - One process for the whole session — open more files without spawning more apps
+  - Open more files without spawning more apps
+- **Sessions** — keep the windows and documents of one job apart from another's: start,
+  open, save and manage them from the Sessions menu
   - Back and Forward through the documents you have been reading — and the
     sections within them, so following a table-of-contents link is a step you can
     take back — on the keys and mouse buttons your browser uses (Alt+←/→, or the
@@ -333,14 +335,17 @@ A second launch reuses the running process. To force a **separate** instance
 Started beside a running copy, the separate one leaves the saved windows and unsaved work
 alone, and does not remember its own windows.
 
-To keep a second **reusable** copy — say one for work and one for personal notes,
-each with its own windows and session — give it a name. Launches with the same name
-reuse each other; the copy without a name is unaffected:
+To open a **session** from the command line — say one for work and one for personal notes,
+each with its own windows and documents — give it a name. Launches with the same name
+reuse each other; the everyday session, which has none, is unaffected:
 
 ```bash
 scribobulate --instance work notes.md
 packaging/linux/install.sh --instance work   # Linux: a launcher for it in the app menu
 ```
+
+A launcher names its session: after you rename or delete that session, the old launcher
+starts a new, empty one.
 
 To check spelling in another language, put its Hunspell dictionary (`cy.aff` and
 `cy.dic`, say) in `~/.config/scribobulate/dictionaries/`, or
