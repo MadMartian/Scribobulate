@@ -25,6 +25,7 @@
 //! focus to where it was after the handler returns, which would take it straight back
 //! (GTK4Rs/AP-116).
 
+use super::focusplace;
 use super::*;
 use crate::preview::scrib_render_data;
 use crate::span::{CleanedByteOffset, OriginalByteOffset};
@@ -129,6 +130,14 @@ fn preview_has_selection(view: &CodePreviewView) -> bool {
     view.buffer().has_selection() || crate::preview::annotate::selected_cell_label(view).is_some()
 }
 
+/// The character of the table holding `label`, or the preview's start if it has none.
+fn cell_anchor(view: &CodePreviewView, label: &gtk::Label) -> i32 {
+    crate::preview::cell_search_targets(view)
+        .into_iter()
+        .find(|(_, cell)| cell == label)
+        .map_or(0, |(anchor, _)| anchor)
+}
+
 /// Preview selection → the same span in the editor.
 fn to_editor(window: &ApplicationWindow) {
     let Some(st) = state(window) else { return };
@@ -139,8 +148,13 @@ fn to_editor(window: &ApplicationWindow) {
         return;
     };
     // The buffer's selection, or else a table cell's, through that cell's own map.
-    let (tree, a, b) = match view.buffer().selection_bounds() {
-        Some((a, b)) => (None, a.offset(), b.offset()),
+    let (tree, a, b, in_preview) = match view.buffer().selection_bounds() {
+        Some((a, b)) => (
+            None,
+            a.offset(),
+            b.offset(),
+            focusplace::Spot::Text(a.offset()),
+        ),
         None => {
             let Some((label, a, b)) = crate::preview::annotate::selected_cell_label(&view) else {
                 return;
@@ -148,7 +162,11 @@ fn to_editor(window: &ApplicationWindow) {
             let Some(tree) = crate::preview::cell_sourcemap(&label) else {
                 return;
             };
-            (Some(tree), a, b)
+            let at = focusplace::Spot::Cell {
+                anchor: cell_anchor(&view, &label),
+                label: label.downgrade(),
+            };
+            (Some(tree), a, b, at)
         }
     };
     let (span, original) = {
@@ -189,7 +207,14 @@ fn to_editor(window: &ApplicationWindow) {
     );
     let buf = &st.editor_buf;
     buf.select_range(&buf.iter_at_offset(e), &buf.iter_at_offset(s));
-    panescroll::editor_to_mark(&st, &buf.get_insert(), panescroll::Placement::MIDDLE);
+    let target = focusplace::Target {
+        pane: ScrollDriver::Editor,
+        spot: focusplace::Spot::Text(s),
+        other: in_preview,
+    };
+    focusplace::place(window, &st, target, || {
+        panescroll::editor_to_mark(&st, &buf.get_insert(), panescroll::Placement::MIDDLE);
+    });
     defer_with_tab(
         window,
         &st,
@@ -257,7 +282,8 @@ fn to_preview(window: &ApplicationWindow) {
     // Text in a table lives in the cells' labels, not the buffer: select it there.
     // Cloned, not borrowed: the scroll below may re-enter the render data (GTK4Rs/AP-61).
     let md = rd.borrow().md_owned.clone();
-    if to_cell(window, &st, &view, &md, cs, ce) {
+    let in_editor = focusplace::Spot::Text(a.offset().min(b.offset()));
+    if to_cell(window, &st, &view, &md, (cs, ce), in_editor.clone()) {
         return;
     }
     let span = {
@@ -274,7 +300,14 @@ fn to_preview(window: &ApplicationWindow) {
         &buf.iter_at_offset(span.start),
         &buf.iter_at_offset(span.end),
     );
-    panescroll::preview_to_offset(&st, &view, span.start);
+    let target = focusplace::Target {
+        pane: ScrollDriver::Preview,
+        spot: focusplace::Spot::Text(span.start),
+        other: in_editor,
+    };
+    focusplace::place(window, &st, target, || {
+        panescroll::preview_to_offset(&st, &view, span.start);
+    });
     defer_with_tab(
         window,
         &st,
@@ -303,8 +336,8 @@ fn to_cell(
     st: &Rc<crate::winstate::TabState>,
     view: &CodePreviewView,
     md: &str,
-    cs: usize,
-    ce: usize,
+    (cs, ce): (usize, usize),
+    in_editor: focusplace::Spot,
 ) -> bool {
     let hit = crate::preview::cell_search_targets(view)
         .into_iter()
@@ -319,7 +352,17 @@ fn to_cell(
     // The buffer's own selection would be a second, stale one.
     let buf = view.buffer();
     buf.place_cursor(&buf.iter_at_offset(anchor_off));
-    panescroll::preview_to_cell(st, view, anchor_off, &label);
+    let target = focusplace::Target {
+        pane: ScrollDriver::Preview,
+        spot: focusplace::Spot::Cell {
+            anchor: anchor_off,
+            label: label.downgrade(),
+        },
+        other: in_editor,
+    };
+    focusplace::place(window, st, target, || {
+        panescroll::preview_to_cell(st, view, anchor_off, &label);
+    });
     let view = view.clone();
     defer_with_tab(
         window,

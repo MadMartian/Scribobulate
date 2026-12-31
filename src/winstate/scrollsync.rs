@@ -96,6 +96,10 @@ pub(crate) struct ScrollSync {
     /// The command still taking a pane somewhere, `None` once it is there. What the panes
     /// show until then is not where the reader is going.
     pub(crate) navigating: Cell<Option<u64>>,
+    /// The "Focus Here" whose place is still to be solved for again once the panes are
+    /// measured; `None` once another command or the reader has taken a pane
+    /// (`window::focusplace`).
+    pub(crate) focusing: Cell<Option<u64>>,
     /// Whether a read of the panes' tops is already queued.
     pub(crate) tops_queued: Cell<bool>,
     /// The render the preview is still catching up with the editor after, `None` once it
@@ -196,6 +200,7 @@ impl Default for ScrollSync {
             ed_top: Cell::new(None),
             pv_top: Cell::new(None),
             navigating: Cell::new(None),
+            focusing: Cell::new(None),
             tops_queued: Cell::new(false),
             following_render: Cell::new(None),
             input_since_hold: Cell::new(false),

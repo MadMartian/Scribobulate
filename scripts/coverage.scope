@@ -169,6 +169,7 @@ src/farscroll.rs
 src/farscroll/measuring.rs
 src/farscroll/retire.rs
 src/farscroll/settle.rs
+src/focussolve.rs
 src/fold.rs
 src/fold/carry.rs
 src/format/codeblock.rs

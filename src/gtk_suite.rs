@@ -97,6 +97,7 @@ mod docref;
 mod export;
 mod farscroll;
 mod focusrelease;
+mod focussolve;
 mod fold;
 mod format;
 mod grabrelease;

@@ -230,6 +230,9 @@ mod export_pdf;
 mod exporttoast;
 mod findbar;
 pub(crate) mod focushere;
+mod focusplace;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod focussplit_tests;
 mod imagerefusal;
 mod import;
 mod lifecycle;

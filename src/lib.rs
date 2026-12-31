@@ -54,6 +54,7 @@ pub(crate) mod farscroll;
 /// Clears a window's focus before the widget holding it is unrealized, so GTK 4.24's
 /// Win32 input method can remove its message filter (a GTK use-after-free otherwise).
 pub(crate) mod focusrelease;
+mod focussolve;
 pub(crate) mod fold;
 pub(crate) mod format;
 /// Gives up the input grab of a popover closed while it was opening, which would otherwise

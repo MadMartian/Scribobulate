@@ -152,10 +152,12 @@ fn follower_range_established(upper: f64, page_size: f64) -> bool {
 
 /// Where the driver pane says the follower belongs: the follower's scroller and view, and
 /// the place in it that goes at the top edge. `None` outside split mode or before the
-/// preview has rendered.
+/// preview has rendered. `leader_top` asks about a buffer y at the driver's top edge
+/// other than the one it is at.
 fn follower_target(
     window: &ApplicationWindow,
     st: &TabState,
+    leader_top: Option<i32>,
 ) -> Option<(gtk::ScrolledWindow, gtk::TextView, splitplace::Place)> {
     let (editor_sw, preview_sw) = split_scrollers(window)?;
     let preview_view = preview_sw
@@ -169,16 +171,65 @@ fn follower_target(
     // built from, so the two stay mutually consistent even while a debounced re-render
     // lags the editor by a keystroke or two.
     let rd = rd.borrow();
+    let top = |view: &gtk::TextView| match leader_top {
+        Some(y) => (crate::preview::lineanchor::anchor_at_y(view, y), y),
+        None => (
+            crate::preview::lineanchor::viewport_anchor(view),
+            view.visible_rect().y(),
+        ),
+    };
     Some(match st.scroll.driver.get() {
         ScrollDriver::Editor => {
-            let place = splitplace::in_preview(&rd, &editor, &preview);
+            let (at, _) = top(&editor);
+            let place = splitplace::in_preview(&rd, &editor, &preview, at);
             (preview_sw.clone(), preview, place)
         }
         ScrollDriver::Preview => {
-            let place = splitplace::in_editor(&rd, &preview);
+            let (at, y) = top(&preview);
+            let place = splitplace::in_editor(&rd, &preview, at, y);
             (editor_sw.clone(), editor, place)
         }
     })
+}
+
+/// The adjustment value that puts `place` at the top edge of the follower `view`, whose
+/// adjustment reads `current` and goes up to `max`.
+fn follower_value(view: &gtk::TextView, place: splitplace::Place, current: f64, max: f64) -> f64 {
+    let iter = view.buffer().iter_at_offset(place.offset);
+    let (y, _) = view.line_yrange(&iter);
+    let row_y = splitplace::row_y(view, &iter, y) + place.below;
+    let line_flush =
+        crate::saferizer::viewport::ViewportTopIter::value_for_top_y(view, row_y).clamp(0.0, max);
+    // The page's top margin goes with its first line, which put flush would hide it: a page
+    // showing some of that margin stays, and any other goes to the very top (TDD 7.15d).
+    match (iter.line(), row_y == y) {
+        (0, true) if current <= line_flush => current,
+        (0, true) => 0.0,
+        _ => line_flush,
+    }
+}
+
+/// Where the follower would be with buffer y `leader_top` at the driver's top edge,
+/// moving nothing: where it is, when it has nothing to scroll. `None` before it has a
+/// viewport. Never call it from a snapshot or a `size_allocate` (`splitplace::row_y`).
+pub(super) fn follower_value_at(
+    window: &ApplicationWindow,
+    st: &TabState,
+    leader_top: i32,
+) -> Option<f64> {
+    let (sw, view, place) = follower_target(window, st, Some(leader_top))?;
+    let adj = sw.vadjustment();
+    if follower_range_established(adj.upper(), adj.page_size()) {
+        let max = adj.upper() - adj.page_size();
+        Some(follower_value(&view, place, adj.value(), max))
+    } else {
+        (adj.page_size() > 0.0).then(|| adj.value())
+    }
+}
+
+/// Project the driver onto the follower at once, not on the next frame.
+pub(super) fn sync_now(window: &ApplicationWindow) {
+    project_scroll(window);
 }
 
 /// Re-project the driver pane onto the follower, LINE-ACCURATELY via the render's
@@ -197,7 +248,7 @@ fn project_scroll(window: &ApplicationWindow) {
         return;
     }
     let driver = st.scroll.driver.get();
-    let Some((dst_sw, dst_view, place)) = follower_target(window, &st) else {
+    let Some((dst_sw, dst_view, place)) = follower_target(window, &st, None) else {
         return;
     };
 
@@ -245,16 +296,7 @@ fn project_scroll(window: &ApplicationWindow) {
     if height == 0 && st.scroll.awaits_measuring.get() {
         return;
     }
-    let row_y = splitplace::row_y(&dst_view, &iter, y) + place.below;
-    let line_flush = crate::saferizer::viewport::ViewportTopIter::value_for_top_y(&dst_view, row_y)
-        .clamp(0.0, max);
-    // The page's top margin goes with its first line, which put flush would hide it: a page
-    // showing some of that margin stays, and any other goes to the very top (TDD 7.15d).
-    let target = match (iter.line(), row_y == y) {
-        (0, true) if dst_adj.value() <= line_flush => dst_adj.value(),
-        (0, true) => 0.0,
-        _ => line_flush,
-    };
+    let target = follower_value(&dst_view, place, dst_adj.value(), max);
 
     // One-stack-frame guard: set_value emits the follower's value-changed
     // synchronously; the guard makes note_adj_change ignore exactly that echo.
@@ -392,6 +434,9 @@ fn set_driver(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
 /// is heard as a scroll when it is pressed again.
 fn note_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver, scrolls: bool) {
     set_driver(pane, driver);
+    if let Some(st) = tab_of_pane(pane) {
+        st.scroll.focusing.set(None);
+    }
     let view = pane.child().and_downcast::<gtk::TextView>();
     let early = view.is_some_and(|v| crate::preview::place_still_to_come(&v).is_some());
     let Some(st) = tab_of_pane(pane) else {
@@ -677,7 +722,8 @@ pub(super) fn rerender_split_preview_driven_by_editor(window: &ApplicationWindow
 pub(super) fn rerender_split_preview_after_edit(window: &ApplicationWindow, md: &str) {
     rerender_split_preview_driven_by_editor(window, md);
     let Some(st) = state(window) else { return };
-    let Some((_, view, splitplace::Place { offset, below })) = follower_target(window, &st) else {
+    let Some((_, view, splitplace::Place { offset, below })) = follower_target(window, &st, None)
+    else {
         return;
     };
     if let Some(preview) = view.downcast_ref::<crate::codeview::CodePreviewView>() {
@@ -693,7 +739,7 @@ pub(super) fn rerender_split_preview_after_edit(window: &ApplicationWindow, md: 
             let window = window.upgrade()?;
             let st = state(&window)?;
             (st.id == tab && st.scroll.driver.get() == ScrollDriver::Editor)
-                .then(|| follower_target(&window, &st))?
+                .then(|| follower_target(&window, &st, None))?
                 .map(|(_, _, place)| (window, place.offset))
         }
     };

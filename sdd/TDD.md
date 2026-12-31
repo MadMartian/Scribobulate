@@ -2186,6 +2186,8 @@
 - **And** the Edit menu offers one **Focus Here** item beneath Select All, with the shortcut **Ctrl+J** (Cmd+J on macOS), whose label always names the pane it would lead to now — **in Editor** or **in Preview** — and the toolbar's Edit section a **Focus Here** button beside Select All that does the same; they lead away from the pane holding the selection, or, with a selection in both panes, away from the pane the reader was last working in
 - **When** the reader invokes it
 - **Then** the other pane selects the same text — the words the reader selected, not the Markdown around them, inside the same table cell when they are in a table — scrolls it into view and takes the keyboard
+- **And** the place is as near the middle of that pane as the document allows; in Side by Side it is also in view in the pane the reader came from, as near the middle of both as can be, and another scroll sync leaves it there
+- **And** where no scroll position shows the place in both panes, it is centred in the pane it went to and the other pane follows as it does for any scroll
 - **And** in Preview mode Focus Here in Editor switches to Edit, and in Edit mode Focus Here in Preview switches to Preview
 - **And** a brief golden glow, about a second and a half, blooms and fades once around the selected text so the eye finds it; it does not play when the desktop asks for no animation, and the selection alone marks the place
 

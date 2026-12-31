@@ -6,7 +6,7 @@
 //! line or the table it is in; the editor's character-to-byte conversions alone go through
 //! the document.
 
-use crate::preview::lineanchor::viewport_anchor;
+use crate::preview::lineanchor::LineAnchor;
 use crate::preview::qdata::RenderData;
 use crate::readingpos;
 use crate::widgets::table::ScribTableWidget;
@@ -58,15 +58,16 @@ fn table_source_start(rd: &RenderData, at: i32) -> usize {
         .map_or(0, |newline| newline + 1)
 }
 
-/// Where the preview goes for the editor's top.
+/// Where the preview goes for `top` at the editor's top edge.
 pub(super) fn in_preview(
     rd: &RenderData,
     editor: &gtk::TextView,
     preview: &gtk::TextView,
+    top: LineAnchor,
 ) -> Place {
     let original = &rd.original_owned;
     let buffer = editor.buffer();
-    let top = viewport_anchor(editor).iter_in(&buffer);
+    let top = top.iter_in(&buffer);
     let pos = readingpos::from_editor_char(original, top.offset());
     let offset = if top.starts_line() {
         // A heading's own waypoint sits after its `#`s, so a line start takes the first
@@ -99,13 +100,18 @@ pub(super) fn in_preview(
     Place { offset, below: 0 }
 }
 
-/// Where the editor goes for the preview's top.
-pub(super) fn in_editor(rd: &RenderData, preview: &gtk::TextView) -> Place {
+/// Where the editor goes for `top` at the preview's top edge, the buffer y `top_y`.
+pub(super) fn in_editor(
+    rd: &RenderData,
+    preview: &gtk::TextView,
+    top: LineAnchor,
+    top_y: i32,
+) -> Place {
     let buffer = preview.buffer();
-    let top = viewport_anchor(preview).iter_in(&buffer);
+    let top = top.iter_in(&buffer);
     let pos = match table_at(&top) {
         Some(table) => {
-            let into = preview.visible_rect().y() - preview.line_yrange(&top).0;
+            let into = top_y - preview.line_yrange(&top).0;
             let row = table.row_at(into.max(0));
             // Row 0 is the header, on the first line; the delimiter line follows it.
             let lines = if row == 0 { 0 } else { row + 1 };
