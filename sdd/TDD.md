@@ -1350,6 +1350,16 @@
 - **Then** the other pane shows at its top the same text, to within a row of either pane; in a table, the same row
 - **And** scrolling one way through the block and past its edges never moves the other pane back, and never moves the pane being scrolled
 
+### 7.5i The split goes through a picture
+- **Given** Side by Side, and a picture written on a line of its own, taller than the pane
+- **When** the editor's top edge is part of the way down that line
+- **Then** the preview's top edge is the same part of the way down the picture, and the other way about; clicking into the other pane there moves neither
+- **And** with a blank line under the picture at the editor's top edge, the preview is at the bottom of the picture, not back at its top
+- **And when** the reader's scroll of the editor would carry the preview past the picture in one step
+- **Then** the preview goes there over about a fifth of a second, so the picture is seen to pass, while the editor moves at once; scrolling on keeps it going without falling further behind
+- **And** so it does however long that scroll has gone on, a flick still coasting included
+- **And** it is there at once when animations are off or reduced motion is asked for, and for any move the reader did not make by scrolling the editor; taking hold of the preview stops it where it is
+
 ### 7.5g A scroll made just before leaving a tab reaches both panes
 - **Given** Side by Side, in one of several tabs
 - **When** the reader scrolls either pane and goes to another tab at once

@@ -87,6 +87,8 @@ mod splitplace;
 mod suggest_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod tallblock_scroll_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod tallsync_tests;
 #[cfg(test)]
 pub(crate) mod testkit;
 mod typingview;
@@ -233,6 +235,7 @@ pub(crate) mod focushere;
 mod focusplace;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod focussplit_tests;
+mod glide;
 mod imagerefusal;
 mod import;
 mod lifecycle;

@@ -6,6 +6,7 @@
 //! line or the table it is in; the editor's character-to-byte conversions alone go through
 //! the document.
 
+use crate::pictureglide;
 use crate::preview::lineanchor::LineAnchor;
 use crate::preview::qdata::RenderData;
 use crate::readingpos;
@@ -18,6 +19,111 @@ use gtk::prelude::*;
 pub(super) struct Place {
     pub(super) offset: i32,
     pub(super) below: i32,
+    /// Places as good as this one, in pixels below the top of its line: a follower already
+    /// at one of them stays there. Only a picture has any.
+    pub(super) keep: Option<(i32, i32)>,
+}
+
+/// Whether the preview line starting at `start` holds pictures and nothing else: a block
+/// with no text to name a place inside it.
+fn is_picture_line(rd: &RenderData, start: gtk::TextIter) -> bool {
+    let mut iter = start;
+    let mut pictures = false;
+    while !iter.ends_line() {
+        match iter.child_anchor() {
+            Some(anchor) if rd.image_tints.iter().any(|(at, _)| *at == anchor) => pictures = true,
+            _ if iter.char().is_whitespace() => {}
+            _ => return false,
+        }
+        if !iter.forward_char() {
+            break;
+        }
+    }
+    pictures
+}
+
+/// The first and last characters of `line` that are not blank, `None` for a blank line.
+/// Looked at from each end, so that a long line is not read through on every scroll.
+fn ends_of(buffer: &gtk::TextBuffer, line: i32) -> Option<(char, char)> {
+    let mut first = buffer.iter_at_line(line)?;
+    while !first.ends_line() && first.char().is_whitespace() {
+        first.forward_char();
+    }
+    if first.ends_line() {
+        return None;
+    }
+    let mut last = first;
+    last.forward_to_line_end();
+    while last.backward_char() && last.char().is_whitespace() {}
+    Some((first.char(), last.char()))
+}
+
+/// The preview line holding only the picture the editor's line `line` is written as, if it
+/// is one: an image on a line of its own.
+fn picture_of(
+    rd: &RenderData,
+    editor: &gtk::TextView,
+    preview: &gtk::TextView,
+    line: i32,
+) -> Option<gtk::TextIter> {
+    let buffer = editor.buffer();
+    let start = buffer.iter_at_line(line)?;
+    // Text beside the image has places of its own, which the line's height must not hide.
+    let (first, last) = ends_of(&buffer, line)?;
+    if !(matches!(first, '!' | '[' | '<') && matches!(last, ')' | ']' | '>')) {
+        return None;
+    }
+    let original = &rd.original_owned;
+    let pos = readingpos::from_editor_char(original, start.offset());
+    let offset = readingpos::line_to_preview_char(&rd.waypoint_map_inv, &rd.shifts, original, pos);
+    let mut picture = preview.buffer().iter_at_offset(offset);
+    picture.set_line_offset(0);
+    is_picture_line(rd, picture).then_some(picture)
+}
+
+/// How many blank lines under a picture are still looked through for it: a bound on the
+/// work of one scroll.
+const BLANKS_UNDER: i32 = 32;
+
+/// The picture just above the editor's line `line`, when that line and any between are
+/// blank.
+fn picture_above(
+    rd: &RenderData,
+    editor: &gtk::TextView,
+    preview: &gtk::TextView,
+    line: i32,
+) -> Option<gtk::TextIter> {
+    let buffer = editor.buffer();
+    if ends_of(&buffer, line).is_some() {
+        return None;
+    }
+    let above = (line - BLANKS_UNDER..line)
+        .rev()
+        .take_while(|&above| above >= 0)
+        .find(|&above| ends_of(&buffer, above).is_some())?;
+    picture_of(rd, editor, preview, above)
+}
+
+/// The editor line the picture on the preview line starting at `picture` is written on,
+/// when [`picture_of`] takes it back there.
+fn line_of_picture(
+    rd: &RenderData,
+    editor: &gtk::TextView,
+    preview: &gtk::TextView,
+    picture: gtk::TextIter,
+) -> Option<i32> {
+    if !is_picture_line(rd, picture) {
+        return None;
+    }
+    let pos = readingpos::inside_run_from_preview_char(
+        &rd.waypoint_map,
+        &rd.shifts,
+        &rd.md_owned,
+        picture.offset(),
+    );
+    let at = readingpos::to_editor_char(&rd.original_owned, pos);
+    let line = editor.buffer().iter_at_offset(at).line();
+    (picture_of(rd, editor, preview, line)? == picture).then_some(line)
 }
 
 /// The top y of the display row `iter` is on, given `line_y`, the top of its line. The
@@ -64,10 +170,32 @@ pub(super) fn in_preview(
     editor: &gtk::TextView,
     preview: &gtk::TextView,
     top: LineAnchor,
+    top_y: i32,
 ) -> Place {
     let original = &rd.original_owned;
     let buffer = editor.buffer();
     let top = top.iter_in(&buffer);
+    // A blank line under a picture stands for no text, and would go back to its top.
+    if let Some(picture) = picture_above(rd, editor, preview, top.line()) {
+        let (_, tall) = preview.line_yrange(&picture);
+        return Place {
+            offset: picture.offset(),
+            below: tall,
+            keep: None,
+        };
+    }
+    // A picture's one line of source stands for its whole height: match the fraction passed.
+    if let Some(picture) = picture_of(rd, editor, preview, top.line()) {
+        let (y, height) = editor.line_yrange(&top);
+        let into = (top_y - y).clamp(0, (height - 1).max(0));
+        let (_, tall) = preview.line_yrange(&picture);
+        let places = pictureglide::places_for(into, height, tall);
+        return Place {
+            offset: picture.offset(),
+            below: pictureglide::same_fraction(into, height, tall),
+            keep: (tall > height).then_some((places.start, places.end)),
+        };
+    }
     let pos = readingpos::from_editor_char(original, top.offset());
     let offset = if top.starts_line() {
         // A heading's own waypoint sits after its `#`s, so a line start takes the first
@@ -94,21 +222,41 @@ pub(super) fn in_preview(
             return Place {
                 offset: coarse,
                 below,
+                keep: None,
             };
         }
     }
-    Place { offset, below: 0 }
+    Place {
+        offset,
+        below: 0,
+        keep: None,
+    }
 }
 
 /// Where the editor goes for `top` at the preview's top edge, the buffer y `top_y`.
 pub(super) fn in_editor(
     rd: &RenderData,
+    editor: &gtk::TextView,
     preview: &gtk::TextView,
     top: LineAnchor,
     top_y: i32,
 ) -> Place {
     let buffer = preview.buffer();
-    let top = top.iter_in(&buffer);
+    let mut top = top.iter_in(&buffer);
+    let mut start = top;
+    start.set_line_offset(0);
+    if let Some(line) = line_of_picture(rd, editor, preview, start) {
+        top = start;
+        let (y, tall) = preview.line_yrange(&top);
+        if let Some(at) = editor.buffer().iter_at_line(line) {
+            let (_, height) = editor.line_yrange(&at);
+            return Place {
+                offset: at.offset(),
+                below: pictureglide::same_fraction(top_y - y, tall, height),
+                keep: None,
+            };
+        }
+    }
     let pos = match table_at(&top) {
         Some(table) => {
             let into = top_y - preview.line_yrange(&top).0;
@@ -137,5 +285,6 @@ pub(super) fn in_editor(
     Place {
         offset: readingpos::to_editor_char(&rd.original_owned, pos),
         below: 0,
+        keep: None,
     }
 }

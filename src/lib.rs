@@ -130,6 +130,7 @@ pub(crate) mod palette;
 /// reached from two unrelated directions (a table cell's `GtkLabel`, and the PDF sink's
 /// layout) that were each building it independently.
 pub(crate) mod pangospan;
+pub(crate) mod pictureglide;
 /// Per-platform seams, one directory per target OS. Each child module is
 /// `#[cfg]`-gated inside `platform/mod.rs`, at its own declaration.
 pub(crate) mod platform;

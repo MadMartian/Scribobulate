@@ -130,6 +130,7 @@ mod outline;
 mod outline_view;
 mod palette;
 mod pangospan;
+mod pictureglide;
 mod platform;
 mod popoverrelease;
 mod preview;

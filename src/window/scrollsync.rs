@@ -48,6 +48,9 @@ fn note_adj_change(window: &ApplicationWindow, adj: &gtk::Adjustment, is_editor:
         return;
     }
     if is_editor {
+        if (cur.0 - last.0).abs() >= 0.5 {
+            super::glide::note_editor_moved(&st);
+        }
         st.scroll.ed_last.set(cur);
     } else {
         st.scroll.pv_last.set(cur);
@@ -180,13 +183,13 @@ fn follower_target(
     };
     Some(match st.scroll.driver.get() {
         ScrollDriver::Editor => {
-            let (at, _) = top(&editor);
-            let place = splitplace::in_preview(&rd, &editor, &preview, at);
+            let (at, y) = top(&editor);
+            let place = splitplace::in_preview(&rd, &editor, &preview, at, y);
             (preview_sw.clone(), preview, place)
         }
         ScrollDriver::Preview => {
             let (at, y) = top(&preview);
-            let place = splitplace::in_editor(&rd, &preview, at, y);
+            let place = splitplace::in_editor(&rd, &editor, &preview, at, y);
             (editor_sw.clone(), editor, place)
         }
     })
@@ -200,6 +203,12 @@ fn follower_value(view: &gtk::TextView, place: splitplace::Place, current: f64, 
     let row_y = splitplace::row_y(view, &iter, y) + place.below;
     let line_flush =
         crate::saferizer::viewport::ViewportTopIter::value_for_top_y(view, row_y).clamp(0.0, max);
+    if let Some((from, to)) = place.keep {
+        let top = crate::saferizer::viewport::ViewportTopIter::value_for_top_y(view, y);
+        if current >= top + f64::from(from) && current < top + f64::from(to) && current <= max {
+            return current;
+        }
+    }
     // The page's top margin goes with its first line, which put flush would hide it: a page
     // showing some of that margin stays, and any other goes to the very top (TDD 7.15d).
     match (iter.line(), row_y == y) {
@@ -229,6 +238,9 @@ pub(super) fn follower_value_at(
 
 /// Project the driver onto the follower at once, not on the next frame.
 pub(super) fn sync_now(window: &ApplicationWindow) {
+    if let Some(st) = state(window) {
+        let _ = super::glide::stop(&st);
+    }
     project_scroll(window);
 }
 
@@ -298,6 +310,11 @@ fn project_scroll(window: &ApplicationWindow) {
     }
     let target = follower_value(&dst_view, place, dst_adj.value(), max);
 
+    // A picture the reader scrolls past in the editor is crossed where they can see it.
+    if driver == ScrollDriver::Editor && super::glide::carry(&st, &dst_sw, &dst_view, target) {
+        return;
+    }
+
     // One-stack-frame guard: set_value emits the follower's value-changed
     // synchronously; the guard makes note_adj_change ignore exactly that echo.
     st.scroll.guard.set(true);
@@ -322,6 +339,7 @@ fn project_scroll(window: &ApplicationWindow) {
 ///
 /// See `ScrollSync::held` for why a disclosure toggle needs this.
 pub(super) fn hold_split_sync(st: &TabState) -> u64 {
+    let _ = super::glide::stop(st);
     let generation = next_generation(st);
     st.scroll.held.set(Some(generation));
     generation
@@ -355,10 +373,15 @@ pub(super) fn release_split_sync(tab: crate::winstate::TabId, generation: u64) {
     st.scroll.held.set(None);
     st.scroll.ed_last.set((-1.0, -1.0));
     st.scroll.pv_last.set((-1.0, -1.0));
+    queue_sync_of(&st);
+}
+
+/// [`queue_scroll_sync`] for `st`, if it is the tab in front.
+pub(super) fn queue_sync_of(st: &TabState) {
     let Some(window) = super::tabs::window_of_content_box(&st.content_box) else {
         return;
     };
-    if state(&window).is_some_and(|front| front.id == tab) {
+    if state(&window).is_some_and(|front| front.id == st.id) {
         queue_scroll_sync(&window);
     }
 }
@@ -455,6 +478,7 @@ fn note_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver, scrolls: bool) {
         if scrolls {
             st.scroll.input_since_hold.set(true);
         }
+        super::glide::note_input(&st, driver, scrolls);
         // Wherever a command was taking a pane, the reader is going elsewhere.
         st.scroll.navigating.set(None);
     }
@@ -478,6 +502,11 @@ fn mark_driver_on_input(pane: &gtk::ScrolledWindow, driver: ScrollDriver) {
     );
 
     let scroll_ctrl = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+    if driver == ScrollDriver::Editor {
+        // Before the scroller, which on macOS lets only the first step of a trackpad's scroll
+        // through. Not on the preview: a block in it that takes a scroll has not moved it.
+        scroll_ctrl.set_propagation_phase(gtk::PropagationPhase::Capture);
+    }
     let f = on_input.clone();
     scroll_ctrl.connect_scroll(move |_, _, _| {
         f(true);
@@ -722,7 +751,8 @@ pub(super) fn rerender_split_preview_driven_by_editor(window: &ApplicationWindow
 pub(super) fn rerender_split_preview_after_edit(window: &ApplicationWindow, md: &str) {
     rerender_split_preview_driven_by_editor(window, md);
     let Some(st) = state(window) else { return };
-    let Some((_, view, splitplace::Place { offset, below })) = follower_target(window, &st, None)
+    let Some((_, view, splitplace::Place { offset, below, .. })) =
+        follower_target(window, &st, None)
     else {
         return;
     };
