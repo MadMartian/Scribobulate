@@ -13,6 +13,9 @@
 //! quit it. Every open session is listed (`restart.rs`) before any is told to close, and
 //! one that is called off while still closing is started again once it lets go.
 //!
+//! **A Manager that runs as administrator** installs for an elevated editor alone, and its
+//! calling off starts only such again (`editors.rs`).
+//!
 //! **The installer is started by this process**, which checked its signature and digest,
 //! and is told to go on as the last thing this process does.
 //!
@@ -165,6 +168,9 @@ enum Answer {
 }
 
 struct Closing {
+    version: Version,
+    /// Those of `sessions` whose editor ran as administrator.
+    elevated: Vec<Session>,
     /// The sessions that were open when they were told to close.
     sessions: Vec<Session>,
     until: Instant,
@@ -255,6 +261,16 @@ fn as_joined<C: Told>(editors: &Editors<C>, session: Session) -> Session {
     theirs.find(|one| same(one, &session)).unwrap_or(session)
 }
 
+/// Whether `session`'s editor runs as administrator. One of two that does not counts.
+fn is_elevated_session<C: Told>(editors: &Editors<C>, session: &Session) -> bool {
+    let mut theirs = editors.ids().into_iter().filter(|id| {
+        let theirs = editors.who(*id).and_then(session_of);
+        theirs.is_some_and(|theirs| same(&theirs, session))
+    });
+    let first = theirs.next();
+    first.is_some_and(|id| editors.is_elevated(id)) && theirs.all(|id| editors.is_elevated(id))
+}
+
 /// Whether an editor of `session` is connected.
 fn is_joined<C: Told>(editors: &Editors<C>, session: &Session) -> bool {
     editors.ids().into_iter().any(|id| {
@@ -316,6 +332,12 @@ impl Updating {
             log::warn!(target: LOG_TARGET, "updates: only a session can ask for an update");
             return;
         };
+        // Whatever it was shown: nothing is fetched for it.
+        if !editors.may_update(id) {
+            log::warn!(target: LOG_TARGET, "updates: refused to an editor that is not elevated");
+            editors.tell(id, &Tell::Notice(Notice::Available(version)));
+            return;
+        }
         let is_removing = self.sweeping.as_ref().is_some_and(|s| !s.is_finished());
         if self.running.is_some() || self.held_back.is_some() || is_removing {
             let notice = Notice::NotUpdated {
@@ -662,6 +684,11 @@ impl Updating {
                 sessions.push(session);
             }
         }
+        let elevated = sessions
+            .iter()
+            .filter(|session| is_elevated_session(editors, session))
+            .cloned()
+            .collect();
         // Before anyone is told: a session that closed is on it, whatever happens next.
         if let Err(e) = restart::save(&self.app_state, &sessions, unix_now) {
             log::warn!(target: LOG_TARGET, "updates: cannot list the sessions to start: {e}");
@@ -673,6 +700,8 @@ impl Updating {
         };
         log::info!(target: LOG_TARGET, "updates: closing {} sessions", sessions.len());
         running.phase = Phase::Closing(Closing {
+            version: running.version,
+            elevated,
             sessions,
             until: now + CLOSE_LIMIT,
             failed: None,
@@ -795,7 +824,8 @@ impl Updating {
     }
 
     /// Start each session that was told to close and has, and keep watch on those that
-    /// still may. Tell `who` the `notice`, in the editor `clicked` or once it is back.
+    /// still may. Tell `who` the `notice`, in the editor `clicked` or once it is back; where
+    /// one is left closed, that sessions have to be opened again instead.
     fn start_again<C: Told>(
         &mut self,
         editors: &mut Editors<C>,
@@ -808,20 +838,35 @@ impl Updating {
         let theirs = session_of(who).unwrap_or_default();
         // Whether the editor that asked has ended, or may yet.
         let (mut has_ended, mut may_end) = (false, false);
+        let mut left_closed = false;
         for session in &closing.sessions {
             if closing.quit.iter().any(|one| same(one, session)) {
                 continue;
             }
-            if !lock::is_owned(&folder(&self.app_state, session)) {
+            let is_open = lock::is_owned(&folder(&self.app_state, session));
+            if is_open && closing.refused.iter().any(|one| same(one, session)) {
+                continue;
+            }
+            let was_elevated = closing.elevated.iter().any(|one| same(one, session));
+            if !editors.may_start_again(was_elevated) {
+                left_closed = true;
+            } else if !is_open {
                 self.start_one(session, !same(session, &theirs));
                 has_ended |= same(session, &theirs);
-            } else if !closing.refused.iter().any(|one| same(one, session)) {
+            } else {
                 let behind = !same(session, &theirs);
                 self.awaited
                     .push((session.clone(), now + CLOSE_LIMIT, behind));
                 may_end |= !behind;
             }
         }
+        let notice = match left_closed {
+            true => Notice::NotUpdated {
+                version: Some(closing.version),
+                why: Reason::Reopen,
+            },
+            false => notice,
+        };
         // Its connection can outlast its session by a moment.
         let is_told = !has_ended && editors.is_connected(clicked);
         if is_told {

@@ -19,7 +19,9 @@ mod lines;
 mod vocabulary;
 
 pub(crate) use lines::Lines;
-pub use vocabulary::{Consent, Notice, Reason, Say, Tell, Version, Who};
+pub use vocabulary::{
+    Consent, FrontToken, Moment, NotRenamed, Notice, Reason, Say, Tell, Version, Who,
+};
 
 pub use rendezvous::{Leaving, Listener};
 
@@ -105,6 +107,12 @@ impl Editor {
     /// editor has gone, or has stopped reading.
     pub fn tell(&self, tell: &Tell) -> io::Result<()> {
         self.0.send(&tell.line())
+    }
+
+    /// Whether this editor runs as administrator, as the system says of the connection and
+    /// never as the editor does. Only Windows has such an editor.
+    pub fn is_elevated(&self) -> bool {
+        self.0.is_elevated()
     }
 }
 

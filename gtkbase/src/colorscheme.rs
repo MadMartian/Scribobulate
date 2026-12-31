@@ -2,7 +2,7 @@
 //! `palette::desktop_is_dark()`, which reads the resolved answer back out.
 //!
 //! **Nothing on Linux calls this**, which is why the module is `#[cfg]`-gated at its
-//! declaration in `lib.rs`, exactly as `workaround` is: there the desktop writes
+//! declaration in `lib.rs`: there the desktop writes
 //! `gtk-application-prefer-dark-theme` itself and GTK reads it. This
 //! exists for the two platforms where GTK supplies no *source* for that channel and
 //! a thin platform module has to — `platform/win32/appearance.rs` (the registry) and
@@ -87,7 +87,7 @@ const INTERFACE_COLOR_SCHEME: &str = "gtk-interface-color-scheme";
 /// is safe for the colour scheme too, because this is the only writer of either —
 /// they move together or not at all, and the one state it can skip from is a fresh
 /// process, where `UNSUPPORTED` and a light preference already agree.
-pub(crate) fn apply_desktop_lightness(dark: bool) -> bool {
+pub fn apply_desktop_lightness(dark: bool) -> bool {
     let Some(settings) = gtk::Settings::default() else {
         return false;
     };
@@ -115,7 +115,7 @@ pub(crate) fn apply_desktop_lightness(dark: bool) -> bool {
 /// actually existing, so a build against a pre-4.20 GTK silently skips it instead of
 /// emitting a `g_object_set` critical for an unknown property. The Linux reference
 /// platform is GTK 4.6.9, so that branch is live, not theoretical.
-pub(crate) fn set_interface_color_scheme(settings: &gtk::Settings, dark: bool) {
+pub fn set_interface_color_scheme(settings: &gtk::Settings, dark: bool) {
     use gtk::glib::translate::ToGlibPtrMut;
     use gtk::prelude::ObjectExt;
 

@@ -461,7 +461,7 @@ const WINDOW_AFTER: usize = 40;
 /// round 6 this was "any 16 characters", so *"the SHA-256 fix in `4b97c84`"* was exempt
 /// — a few words of prose fit inside a window, never inside this grammar. The
 /// backslash is a separator too, for the escaped quote of a value inside a Rust string
-/// literal — `src/swapfile/codec.rs` holds a swap-file fixture written exactly that way.
+/// literal — `sessions/src/swapfile/codec.rs` holds a swap-file fixture written exactly that way.
 fn data_gap_rx() -> &'static Regex {
     static RX: OnceLock<Regex> = OnceLock::new();
     rx(&RX, r#"^[\s:=(`"'\\]*(?:(?:is|of)[\s:=(`"'\\]+)*$"#)

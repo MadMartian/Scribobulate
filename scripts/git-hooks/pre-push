@@ -445,7 +445,7 @@ scope_check() {
         return 1
     fi
     added="$(git diff-tree --root --no-commit-id -r --diff-filter=A --name-only "$oid" -- \
-        'src/*.rs' 'htmlmark/src/*.rs' 'support/src/*.rs' 'fetch/src/*.rs' 'updater/src/*.rs' 'sessions/src/*.rs' 'manager/src/*.rs')"
+        'src/*.rs' 'htmlmark/src/*.rs' 'support/src/*.rs' 'fetch/src/*.rs' 'updater/src/*.rs' 'sessions/src/*.rs' 'gtkbase/src/*.rs' 'manager/src/*.rs')"
     [ -n "$added" ] || return 0
     local scope
     scope="$(git show "$oid:scripts/coverage.scope" | sed '/^#/d;/^[[:space:]]*$/d')"

@@ -108,7 +108,7 @@ const MAX_HEADER_LINES: usize = 64;
 /// it is damaged*. Collapsing them would make the recovery scan either a shredder or a
 /// no-op.
 #[derive(Debug, PartialEq)]
-pub(crate) enum SwapDecodeError {
+pub enum SwapDecodeError {
     /// The first line is not our magic. Somebody else's file, or not a file at all.
     NotOurs,
     /// Ours, but written by a format version this build does not understand.
@@ -234,7 +234,7 @@ fn from_wire(header: SwapHeader) -> SwapHeader {
 }
 
 /// Serialise a header and body into a complete swap file.
-pub(crate) fn encode(header: &SwapHeader, body: &str) -> Result<Vec<u8>, String> {
+pub fn encode(header: &SwapHeader, body: &str) -> Result<Vec<u8>, String> {
     let toml = toml::to_string(&to_wire(header)).map_err(|e| e.to_string())?;
     // The backstop half of the codec's one invariant — see the module doc. Unreachable
     // while `to_wire` holds, and a real error rather than a `debug_assert` precisely
@@ -265,7 +265,7 @@ pub(crate) fn encode(header: &SwapHeader, body: &str) -> Result<Vec<u8>, String>
 ///
 /// The body is returned verbatim — byte-identical to what [`encode`] was handed, which
 /// is what makes a round trip lossless even when the document itself contains fences.
-pub(crate) fn decode(bytes: &[u8]) -> Result<(SwapHeader, String), SwapDecodeError> {
+pub fn decode(bytes: &[u8]) -> Result<(SwapHeader, String), SwapDecodeError> {
     let text = std::str::from_utf8(bytes).map_err(|_| SwapDecodeError::NotOurs)?;
 
     let (first_line, rest) = split_line(text).ok_or(SwapDecodeError::NotOurs)?;
@@ -293,12 +293,6 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<(SwapHeader, String), SwapDecodeErr
             "header carries a malformed document id".to_string(),
         ));
     }
-
-    // The document readers refuse a NUL (TDD 1.4a, 5.5) because a NUL is valid UTF-8 yet
-    // truncates GLib's text handling; a snapshot body feeds the same buffer, so it takes the
-    // same screen rather than a second definition of "binary".
-    crate::docio::content::screen(body.as_bytes())
-        .map_err(|refusal| SwapDecodeError::Malformed(format!("body {refusal}")))?;
 
     Ok((header, body.to_string()))
 }
@@ -355,15 +349,6 @@ mod tests {
         let (got_header, got_body) = decode(&bytes).expect("decodes");
         assert_eq!(got_header, header());
         assert_eq!(got_body, body);
-    }
-
-    #[test]
-    fn a_nul_in_the_body_is_malformed_not_recovered() {
-        let bytes = encode(&header(), "before\0after\n").expect("encodes");
-        assert!(
-            matches!(decode(&bytes), Err(SwapDecodeError::Malformed(why)) if why.contains("NUL")),
-            "a snapshot body is refused a NUL as a document is"
-        );
     }
 
     #[test]

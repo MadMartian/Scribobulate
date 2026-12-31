@@ -91,6 +91,11 @@ cp "$MANAGER_BIN" "$MANAGER"
 sed "s/@VERSION@/$VERSION/g" "$REPO_ROOT/packaging/macos/Manager-Info.plist.in" \
     > "$MANAGER_APP/Contents/Info.plist"
 plutil -lint "$MANAGER_APP/Contents/Info.plist" >/dev/null
+mkdir -p "$MANAGER_APP/Contents/Resources/en.lproj"
+cp "$APP/Contents/Resources/scribobulate.icns" "$MANAGER_APP/Contents/Resources/"
+cp "$REPO_ROOT/packaging/macos/Manager-InfoPlist.strings" \
+    "$MANAGER_APP/Contents/Resources/en.lproj/InfoPlist.strings"
+plutil -lint "$MANAGER_APP/Contents/Resources/en.lproj/InfoPlist.strings" >/dev/null
 
 # --- Bundled GTK runtime ------------------------------------------------------
 #

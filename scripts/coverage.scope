@@ -45,6 +45,9 @@ fetch/src/certificate.rs
 fetch/src/deadline.rs
 fetch/src/download.rs
 fetch/src/fetch.rs
+gtkbase/src/a11y.rs
+gtkbase/src/focusrelease.rs
+gtkbase/src/workaround.rs
 htmlmark/src/destination.rs
 htmlmark/src/model.rs
 htmlmark/src/rawhtml/lex.rs
@@ -65,11 +68,14 @@ htmlmark/src/write/mod.rs
 manager/src/diary.rs
 manager/src/editors.rs
 manager/src/inbox.rs
+manager/src/managing.rs
 manager/src/record.rs
 manager/src/resident.rs
 manager/src/restart.rs
 manager/src/updates.rs
 manager/src/updating.rs
+sessions/src/alter.rs
+sessions/src/contents.rs
 sessions/src/current.rs
 sessions/src/identity.rs
 sessions/src/lock.rs
@@ -84,8 +90,13 @@ sessions/src/platform/manager_beside.rs
 sessions/src/platform/mod.rs
 sessions/src/platform/rendezvous/unix.rs
 sessions/src/platform/uri.rs
+sessions/src/reach.rs
+sessions/src/replace.rs
 sessions/src/statehome.rs
 sessions/src/store.rs
+sessions/src/swapfile/codec.rs
+sessions/src/swapfile/mod.rs
+sessions/src/swapfile/naming.rs
 src/a11y.rs
 src/accel.rs
 src/affordance.rs
@@ -113,6 +124,10 @@ src/app/managerlink.rs
 src/app/mnemonics.rs
 src/app/mod.rs
 src/app/openselection.rs
+src/app/rebind.rs
+src/app/sessionsaveas.rs
+src/app/sessionsmanage.rs
+src/app/sessionsmenu.rs
 src/app/shortcuts.rs
 src/app/spellmenu.rs
 src/app/update.rs
@@ -154,7 +169,6 @@ src/farscroll.rs
 src/farscroll/measuring.rs
 src/farscroll/retire.rs
 src/farscroll/settle.rs
-src/focusrelease.rs
 src/fold.rs
 src/fold/carry.rs
 src/format/codeblock.rs
@@ -278,6 +292,7 @@ src/saferizer/qdata_key.rs
 src/saferizer/regex_match.rs
 src/saferizer/scrollpos.rs
 src/saferizer/viewport.rs
+src/session/hold.rs
 src/session/lent.rs
 src/session/migrate.rs
 src/session/mod.rs
@@ -295,10 +310,8 @@ src/spell/ranges.rs
 src/spell/skip.rs
 src/spell/suggest.rs
 src/sprite.rs
-src/swapfile/codec.rs
 src/swapfile/digest.rs
 src/swapfile/mod.rs
-src/swapfile/naming.rs
 src/swapfile/recovery.rs
 src/tags/spec.rs
 src/tags/wrap.rs
@@ -365,7 +378,6 @@ src/winstate/tab.rs
 src/winstate/viewmode.rs
 src/winstate/writegate.rs
 src/words.rs
-src/workaround.rs
 support/src/atomic_io.rs
 support/src/detached.rs
 support/src/devicename.rs

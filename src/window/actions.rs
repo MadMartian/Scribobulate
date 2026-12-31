@@ -573,6 +573,32 @@ pub(crate) fn nested_submenu_app_stateful_action(
     ));
     action
 }
+/// `app.`-scoped sibling of [`nested_submenu_action`], for a stateless nested-submenu
+/// action that owns no window (`app.session-open`). The GTK4Rs/AP-108 dismissal goes to
+/// the window that is active **at emission**, the one whose menu was clicked: looked up
+/// before `handler` runs, which may bring another window, or another process, forward.
+pub(crate) fn nested_submenu_app_action(
+    app: &gtk::Application,
+    name: &str,
+    parameter_type: Option<&glib::VariantTy>,
+    handler: impl Fn(&gtk::Application, Option<&glib::Variant>) + 'static,
+) -> SimpleAction {
+    let action = SimpleAction::new(name, parameter_type);
+    action.connect_activate(glib::clone!(
+        #[weak]
+        app,
+        move |_, param| {
+            if let Some(win) = app
+                .active_window()
+                .and_then(|w| w.downcast::<ApplicationWindow>().ok())
+            {
+                dismiss_stray_menubar_popovers(&win);
+            }
+            handler(&app, param);
+        }
+    ));
+    action
+}
 /// Recompute the `win.save` action's enabled state, the single source of truth
 /// for every Save surface (menu bar, toolbar). Save writes the buffer to disk —
 /// a file-side operation, not a buffer mutation — so unlike the editor-only

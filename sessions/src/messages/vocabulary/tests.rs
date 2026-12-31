@@ -41,7 +41,9 @@ fn every_reason() -> Vec<Reason> {
             R::Refused => R::NoAnswer,
             R::NoAnswer => R::NotConnected,
             R::NotConnected => R::DidNotClose,
-            R::DidNotClose => return None,
+            R::DidNotClose => R::Reopen,
+            R::Reopen => R::Managing,
+            R::Managing => return None,
         })
     })
     .collect()
@@ -66,7 +68,23 @@ fn every_message_of_an_editor_has_one_spelling() {
         (Say::Quitting, "quitting"),
         (Say::Ready, "ready"),
         (Say::NotClosing, "not-closing"),
+        (Say::Shared, "shared"),
         (Say::Dismiss(V), "dismiss 1.20.0"),
+        (Say::Manage(None), "manage"),
+        (
+            Say::Manage(FrontToken::new("a|b-7_TIME123")),
+            "manage a|b-7_TIME123",
+        ),
+        (
+            Say::NotRenamed(NotRenamed::NameTaken),
+            "not-renamed name-taken",
+        ),
+        (Say::NotRenamed(NotRenamed::Busy), "not-renamed busy"),
+        (Say::NotRenamed(NotRenamed::Late), "not-renamed late"),
+        (
+            Say::NotRenamed(NotRenamed::WentWrong),
+            "not-renamed went-wrong",
+        ),
     ] {
         let line = format!("scrib 1 {words}\n");
         assert_eq!(say.line(), line);
@@ -86,6 +104,14 @@ fn every_message_of_the_manager_has_one_spelling() {
             },
             "updatable 1.20.0 7",
         ),
+        (
+            Notice::UpdatableToClose {
+                version: V,
+                size: 7,
+            },
+            "updatable-to-close 1.20.0 7",
+        ),
+        (Notice::LeavingToClose(V), "leaving-to-close 1.20.0"),
         (
             Notice::Downloading {
                 version: V,
@@ -134,9 +160,19 @@ fn every_message_of_the_manager_has_one_spelling() {
                 "failed-quietly unreachable",
             ),
             (Tell::AskUnsaved, "ask-unsaved"),
+            (Tell::AskToDelete, "ask-to-delete"),
             (Tell::Close, "close"),
             (Tell::GoOn, "go-on"),
             (Tell::Withdraw(V), "withdraw 1.20.0"),
+            (Tell::Window(true), "window shown"),
+            (Tell::Window(false), "window unavailable"),
+            (
+                Tell::Rename {
+                    before: Moment(90210),
+                    to: SessionName::parse("My  Book").unwrap(),
+                },
+                "rename 90210 My  Book",
+            ),
         ]
         .map(|(tell, words)| (tell, words.to_owned())),
     );
@@ -183,6 +219,17 @@ fn whatever_is_spelled_otherwise_is_refused() {
         "notice check-failed github-error 70000",
         "notice check-failed github-error 0500",
         "failed-quietly in use",
+        "manage ",
+        "manage two tokens",
+        "manage caf\u{e9}",
+        "not-renamed",
+        "not-renamed because",
+        "window",
+        "window open",
+        "rename My book",
+        "rename 090210 My book",
+        "rename -1 My book",
+        "rename 90210 ../../etc",
         "shut down",
     ] {
         let line = format!("scrib 1 {words}\n");
@@ -216,8 +263,25 @@ fn no_message_is_longer_than_the_limit() {
         size: u64::MAX,
     });
     let name = SessionName::parse(&format!("1{}", "-".repeat(31))).unwrap();
-    for line in [longest.line(), Say::Join(Who::Named(name)).line()] {
+    let rename = Tell::Rename {
+        before: Moment(u64::MAX),
+        to: name.clone(),
+    };
+    let token = "t".repeat(FrontToken::MAX_BYTES);
+    assert_eq!(FrontToken::new(&format!("{token}t")), None);
+    let manage = Say::Manage(Some(FrontToken::new(&token).unwrap()));
+    let join = Say::Join(Who::Named(name));
+    for line in [longest.line(), join.line(), rename.line(), manage.line()] {
         assert!(line.len() <= MAX_MESSAGE_BYTES, "{line}");
     }
     assert_eq!(Tell::parse(&longest.line()), Some(longest));
+}
+
+/// TDD 33.11: a time limit is the same moment to every process. Mutation: `Instant`'s own
+/// start, or one that has always passed.
+#[test]
+fn a_moment_passes_once() {
+    let now = Moment::now();
+    assert!(now.has_passed());
+    assert!(!now.plus(std::time::Duration::from_secs(60)).has_passed());
 }

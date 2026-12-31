@@ -5,9 +5,10 @@
 //! process ends. A separate copy that borrowed the session holds `lent.lock` instead (TDD
 //! 8.5, the application's `session::lent`), so a session is open when either is held.
 //!
-//! Nothing here starts a thread. An editor waits for no owner: a lock it finds owned is
-//! tried for again from a timer on its main loop. Only the Manager waits, in
-//! [`wait_while_held`], on threads of its own. The lock only reports: which process may start, and which one
+//! Nothing here starts a thread. An editor that starts waits for an owner for a moment and no
+//! longer ([`hold_within`], [`is_free_within`]), since it reads the session next; after that
+//! a lock it finds owned is tried for again from a timer on its main loop. The Manager waits
+//! as long as it takes, in [`wait_while_held`], on threads of its own. The lock only reports: which process may start, and which one
 //! answers launches, is decided by the application ID as before.
 //!
 //! The few things here that differ by platform stay beside the protocol they are part of,
@@ -21,7 +22,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Held by the process that owns the session.
-const OPEN_LOCK: &str = "open.lock";
+pub(crate) const OPEN_LOCK: &str = "open.lock";
 
 /// Held by a separate copy that borrowed the session.
 const LENT_LOCK: &str = "lent.lock";
@@ -215,7 +216,15 @@ impl SessionLock {
             return Ok(None);
         };
         lock.unused = Some(folder.to_owned());
-        Ok((!is_held(&lent_lock_path(folder))?).then_some(lock))
+        Ok((!is_lent(folder)?).then_some(lock))
+    }
+
+    /// Let go of the lock of the session that was in `folder` and is no more, leaving
+    /// nothing of it: the lock file goes, and the folder if that leaves it empty.
+    pub fn leave_nothing(mut self, folder: &Path) {
+        // Where a separate copy had borrowed the session. Nobody holds it: this lock is had.
+        let _ = std::fs::remove_file(lent_lock_path(folder));
+        self.unused = Some(folder.to_owned());
     }
 }
 
@@ -227,6 +236,13 @@ pub(crate) fn is_lock_file(name: &std::ffi::OsStr) -> bool {
 /// The lock a separate copy that borrowed the session in `folder` holds.
 pub fn lent_lock_path(folder: &Path) -> PathBuf {
     folder.join(LENT_LOCK)
+}
+
+/// Whether a separate copy has borrowed the session in `folder`. One that borrows takes its
+/// lock and then looks for the session's name, so whoever takes both the lock and the name
+/// of a session asks this again once it has the name: one of the two then sees the other.
+pub fn is_lent(folder: &Path) -> io::Result<bool> {
+    is_held(&lent_lock_path(folder))
 }
 
 /// How long a lock held only by those asking about it, or a lock file being removed, is
@@ -398,6 +414,74 @@ pub fn hold(folder: &Path) {
     }
 }
 
+/// What came of [`hold_within`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found {
+    /// This process holds the lock.
+    Free,
+    /// Another process still does.
+    Held,
+    /// The lock cannot be used there at all, by anybody.
+    Unusable,
+}
+
+/// [`hold`], blocking until the lock is had, for `patience` at most: for a start, which has
+/// no window yet and is about to read the session. Only an owner is waited for.
+pub fn hold_within(folder: &Path, patience: Duration) -> Found {
+    // Held already, it would be waited for as another's.
+    release();
+    let deadline = Instant::now() + patience;
+    let mut found = Found::Held;
+    // On Windows a file on its way out and one nobody may open fail alike: only the first
+    // is gone in a moment.
+    let mut going = None;
+    let is_over = until(deadline, || {
+        match SessionLock::try_take(folder, || false) {
+            Ok(Some(lock)) => {
+                adopt(lock);
+                found = Found::Free;
+            }
+            Ok(None) => {
+                going = None;
+                return false;
+            }
+            Err(e) if is_being_removed(&e) && going.get_or_insert_with(self::patience)() => {
+                return false;
+            }
+            Err(_) => found = Found::Unusable,
+        }
+        true
+    });
+    if !is_over || found == Found::Unusable {
+        // Says why, and goes on trying.
+        hold(folder);
+        if is_had() {
+            return Found::Free;
+        }
+    }
+    found
+}
+
+/// Block until no editor and no Manager holds the session in `folder` as its own, for
+/// `patience` at most, taking nothing; whether that is so.
+pub fn is_free_within(folder: &Path, patience: Duration) -> bool {
+    until(Instant::now() + patience, || !is_owned(folder))
+}
+
+/// Ask `is_so` until it is, or it is `deadline`; whether it is.
+fn until(deadline: Instant, mut is_so: impl FnMut() -> bool) -> bool {
+    loop {
+        if is_so() {
+            return true;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        std::thread::sleep(left.min(FIRST_PAUSE));
+    }
+}
+
 /// Run `then` once this process holds its session's lock: now, or when a try that
 /// [`hold`] has pending succeeds, on the thread that try runs on. Never, if it gives up.
 pub fn once_held(then: impl FnOnce() + Send + 'static) {
@@ -410,13 +494,23 @@ pub fn once_held(then: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// Whether this process holds its session's lock now.
+pub fn is_had() -> bool {
+    own().lock.is_some()
+}
+
 /// Take `lock`, claimed for another session, as this process's own, giving up the one held
 /// before: the step that moves a process from one session to another.
-pub fn adopt(mut lock: SessionLock) {
+pub fn adopt(lock: SessionLock) {
+    drop(exchange(lock));
+}
+
+/// [`adopt`], keeping the lock held before for as long as the caller needs it.
+pub fn exchange(mut lock: SessionLock) -> Option<SessionLock> {
     lock.unused = None;
     let mut own = own();
     own.supersede();
-    own.lock = Some(lock);
+    own.lock.replace(lock)
 }
 
 /// Give up this process's session. A process ending does this first, so that a child it

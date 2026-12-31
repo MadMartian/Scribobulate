@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Print the `--test <name>` arguments naming EVERY integration-test target the crate
-# declares, for step 5's macOS command body.
+# declares, and every one of another workspace member that needs `gtk-integration-tests`, for step 5's macOS command body.
 #
 # WHY THIS EXISTS AT ALL — macOS cannot use the other two ports' selection.
 #
@@ -79,10 +79,14 @@ root_manifest = os.path.realpath(sys.argv[1])
 md = json.load(sys.stdin)
 names, matched = set(), False
 for pkg in md.get("packages", []):
-    if os.path.realpath(pkg.get("manifest_path", "")) != root_manifest:
-        continue
-    matched = True
+    is_root = os.path.realpath(pkg.get("manifest_path", "")) == root_manifest
+    matched = matched or is_root
     for tgt in pkg.get("targets", []):
+        # Another member of the workspace has one here only if it needs the feature, as the
+        # window of the session manager does: step 4 has run all the others.
+        needs = tgt.get("required-features") or []
+        if not is_root and "gtk-integration-tests" not in needs:
+            continue
         # "test" is the kind Cargo gives a [[test]] target. A lib is kind "lib" and a
         # binary "bin", so neither can arrive here — which is the point: this selection
         # can never widen to --lib however the manifest grows.

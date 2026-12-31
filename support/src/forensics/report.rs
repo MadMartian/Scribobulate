@@ -16,7 +16,7 @@ use super::timefmt;
 
 /// Prefix and extension of a crash report, shared by the writer and the
 /// next-launch scan so a rename cannot desynchronise them.
-const REPORT_PREFIX: &str = "crash-";
+pub(super) const REPORT_PREFIX: &str = "crash-";
 const REPORT_SUFFIX: &str = ".log";
 
 /// Name of the marker recording the newest report already announced, so TDD 21.9's

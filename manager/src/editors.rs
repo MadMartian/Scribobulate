@@ -1,11 +1,18 @@
 //! The editors that are connected, and which of them had a window last in front. A
 //! connection says nothing about whether a session is open: the locks do
 //! (`resident.rs`).
+//!
+//! **What a Manager that runs as administrator withholds is decided here** (TDD 33.23,
+//! 33.24). Only an editor that runs so too may update, is offered it, or is started again:
+//! an ordinary one could otherwise install, or come back, with those rights unasked. An
+//! ordinary Manager treats every editor alike.
 
 use std::collections::BTreeMap;
 use std::io;
 
-use sessions::messages::{Editor, FromEditor, Say, Tell, Who};
+use sessions::messages::{Editor, FromEditor, Notice, Say, Tell, Who};
+use sessions::SessionName;
+use updater::platform::update::Platform;
 
 use crate::resident::{EVERYDAY, LOG_TARGET};
 
@@ -13,11 +20,17 @@ use crate::resident::{EVERYDAY, LOG_TARGET};
 pub(crate) trait Told {
     /// Without ever waiting. An error means the connection is of no more use.
     fn tell(&self, tell: &Tell) -> io::Result<()>;
+    /// Whether it runs as administrator, by the system's word and never its own.
+    fn is_elevated(&self) -> bool;
 }
 
 impl Told for Editor {
     fn tell(&self, tell: &Tell) -> io::Result<()> {
         Editor::tell(self, tell)
+    }
+
+    fn is_elevated(&self) -> bool {
+        Editor::is_elevated(self)
     }
 }
 
@@ -25,11 +38,15 @@ pub(crate) struct Editors<C> {
     joined: BTreeMap<u64, Joined<C>>,
     /// Those whose window came to the front, the last one last.
     front: Vec<u64>,
+    /// Whether this Manager runs as administrator.
+    elevated: bool,
 }
 
 struct Joined<C> {
     who: Who,
     connection: C,
+    /// Asked of the connection once, as it joined.
+    elevated: bool,
     /// A line of its own was not understood, and the log has said so.
     refused: bool,
     quitting: bool,
@@ -49,7 +66,73 @@ impl<C: Told> Editors<C> {
         Self {
             joined: BTreeMap::new(),
             front: Vec::new(),
+            elevated: false,
         }
+    }
+
+    /// The editors of a Manager that runs on `platform`.
+    pub(crate) fn under(platform: &Platform) -> Self {
+        Self {
+            elevated: platform.is_elevated(),
+            ..Self::new()
+        }
+    }
+
+    /// Whether this Manager runs as administrator.
+    pub(crate) fn runs_elevated(&self) -> bool {
+        self.elevated
+    }
+
+    /// The connected editor that has the session `name`: the newest, where an older
+    /// connection has yet to end.
+    pub(crate) fn of_the_session(&self, name: &SessionName) -> Option<u64> {
+        let mut joined = self.joined.iter().rev();
+        joined
+            .find(|(_, editor)| crate::managing::is(&editor.who, name))
+            .map(|(id, _)| *id)
+    }
+
+    /// The names of the sessions that are connected, as typed: one that has saved nothing yet
+    /// has its name nowhere else.
+    pub(crate) fn names(&self) -> Vec<SessionName> {
+        let all = self.joined.values().map(|editor| &editor.who);
+        all.filter_map(|who| match who {
+            Who::Named(name) => Some(name.clone()),
+            Who::Everyday | Who::Separate => None,
+        })
+        .collect()
+    }
+
+    /// Whether `id` may have an update installed by this Manager.
+    pub(crate) fn may_update(&self, id: u64) -> bool {
+        !self.elevated || self.is_elevated(id)
+    }
+
+    /// Whether `id` is connected and runs as administrator.
+    pub(crate) fn is_elevated(&self, id: u64) -> bool {
+        self.joined.get(&id).is_some_and(|editor| editor.elevated)
+    }
+
+    /// Whether this Manager may start again a session whose editor did, or did not, run as
+    /// administrator.
+    pub(crate) fn may_start_again(&self, was_elevated: bool) -> bool {
+        !self.elevated || was_elevated
+    }
+
+    /// `tell` as an editor that is, or is not, elevated is to hear it.
+    fn suited(&self, elevated: bool, tell: Tell) -> Tell {
+        if !self.elevated {
+            return tell;
+        }
+        Tell::Notice(match tell {
+            Tell::Notice(Notice::Updatable { version, size }) if elevated => {
+                Notice::UpdatableToClose { version, size }
+            }
+            // The release page, which is all it is offered.
+            Tell::Notice(Notice::Updatable { version, .. }) => Notice::Available(version),
+            Tell::Notice(Notice::Leaving(version)) => Notice::LeavingToClose(version),
+            other => return other,
+        })
     }
 
     /// `id` is new with every connection.
@@ -57,6 +140,7 @@ impl<C: Told> Editors<C> {
         log::info!(target: LOG_TARGET, "{}: editor joined", named(&who));
         let joined = Joined {
             who,
+            elevated: connection.is_elevated(),
             connection,
             refused: false,
             quitting: false,
@@ -131,14 +215,15 @@ impl<C: Told> Editors<C> {
         self.front.retain(|other| *other != id);
     }
 
-    /// The editor to give news to: the one whose window was last in front, or else any
+    /// The editor to give news to: one this Manager may update before one it may only point
+    /// to the release page, and of those the one whose window was last in front, or else any
     /// that is connected. Never a separate copy, which is asked nothing.
     pub(crate) fn recipient(&self) -> Option<u64> {
-        let takes = |id: &u64| self.is_session(*id);
-        let mut front = self.front.iter().rev().copied();
-        front
-            .find(takes)
-            .or_else(|| self.joined.keys().copied().find(takes))
+        let by_front = || self.front.iter().rev().chain(self.joined.keys()).copied();
+        let sessions = || by_front().filter(|id| self.is_session(*id));
+        sessions()
+            .find(|id| self.may_update(*id))
+            .or_else(|| sessions().next())
     }
 
     /// Tell one editor, letting it go if it cannot be told.
@@ -146,7 +231,8 @@ impl<C: Told> Editors<C> {
         let Some(editor) = self.joined.get(&id) else {
             return;
         };
-        if let Err(e) = editor.connection.tell(tell) {
+        let tell = self.suited(editor.elevated, tell.clone());
+        if let Err(e) = editor.connection.tell(&tell) {
             log::warn!(target: LOG_TARGET, "{}: cannot be told: {e}", named(&editor.who));
             self.forget(id);
         }
@@ -170,6 +256,7 @@ mod tests {
     struct Fake {
         told: Rc<RefCell<Vec<Tell>>>,
         deaf: bool,
+        elevated: bool,
     }
 
     impl Told for Fake {
@@ -177,8 +264,12 @@ mod tests {
             if self.deaf {
                 return Err(io::ErrorKind::WouldBlock.into());
             }
-            self.told.borrow_mut().push(*tell);
+            self.told.borrow_mut().push(tell.clone());
             Ok(())
+        }
+
+        fn is_elevated(&self) -> bool {
+            self.elevated
         }
     }
 
@@ -257,6 +348,55 @@ mod tests {
         assert_eq!(last(&editors), None);
     }
 
+    /// TDD 33.23. Mutations: an ordinary editor offered the update; an elevated one offered
+    /// the restarting kind; an ordinary Manager changing anything; a separate copy, or
+    /// news told to all, passed by.
+    #[test]
+    fn an_elevated_manager_offers_the_update_to_an_elevated_editor_alone() {
+        use sessions::messages::Version;
+        use updater::platform::update::testing::StandIn;
+        let version = Version {
+            major: 9,
+            minor: 9,
+            patch: 9,
+        };
+        let updatable = Tell::Notice(Notice::Updatable { version, size: 7 });
+        let leaving = Tell::Notice(Notice::Leaving(version));
+        for manager_elevated in [false, true] {
+            let stand_in = StandIn::new();
+            if manager_elevated {
+                stand_in.be_elevated();
+            }
+            let mut editors = Editors::under(&stand_in.platform());
+            let ordinary = Fake::default();
+            let elevated = Fake {
+                elevated: true,
+                ..Fake::default()
+            };
+            editors.join(1, Who::Everyday, ordinary.clone());
+            editors.join(2, Who::Separate, elevated.clone());
+            editors.tell_all(&updatable);
+            editors.tell_all(&leaving);
+            editors.tell_all(&Tell::Close);
+            let heard = |fake: &Fake| fake.told.borrow().clone();
+            assert_eq!(editors.may_update(1), !manager_elevated);
+            assert!(editors.may_update(2));
+            assert_eq!(editors.may_start_again(false), !manager_elevated);
+            assert!(editors.may_start_again(true));
+            if !manager_elevated {
+                let both = [updatable.clone(), leaving.clone(), Tell::Close];
+                assert_eq!(heard(&ordinary), both);
+                assert_eq!(heard(&elevated), both);
+                continue;
+            }
+            let left = Tell::Notice(Notice::LeavingToClose(version));
+            let page = Tell::Notice(Notice::Available(version));
+            let offer = Tell::Notice(Notice::UpdatableToClose { version, size: 7 });
+            assert_eq!(heard(&ordinary), [page, left.clone(), Tell::Close]);
+            assert_eq!(heard(&elevated), [offer, left, Tell::Close]);
+        }
+    }
+
     /// Mutations: none but the one in front; a separate copy given the news.
     #[test]
     fn news_goes_to_the_one_in_front_or_else_to_any_but_a_separate_copy() {
@@ -270,5 +410,29 @@ mod tests {
         editors.hear(3, FromEditor::Gone);
         editors.hear(2, FromEditor::Gone);
         assert_eq!(editors.recipient(), None);
+    }
+
+    /// TDD 33.23. Mutations: the ordinary one in front given it all the same; nobody given
+    /// it when none is elevated; the one in front passed over by an ordinary Manager.
+    #[test]
+    fn an_elevated_manager_gives_news_to_an_elevated_session_before_the_one_in_front() {
+        use updater::platform::update::testing::StandIn;
+        for manager_elevated in [false, true] {
+            let stand_in = StandIn::new();
+            if manager_elevated {
+                stand_in.be_elevated();
+            }
+            let mut editors = Editors::under(&stand_in.platform());
+            editors.join(1, Who::Everyday, Fake::default());
+            front(&mut editors, 1);
+            assert_eq!(editors.recipient(), Some(1));
+            let elevated = Fake {
+                elevated: true,
+                ..Fake::default()
+            };
+            editors.join(2, Who::Everyday, elevated);
+            let wanted = if manager_elevated { 2 } else { 1 };
+            assert_eq!(editors.recipient(), Some(wanted));
+        }
     }
 }

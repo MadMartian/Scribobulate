@@ -10,7 +10,7 @@
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
 | 8 | Single-instance lifecycle | 8.1 – 8.23 |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.50 |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.51 |
 | 10 | Markdown formatting commands | 10.1 – 10.32 |
 | 11 | Find & replace | 11.1 – 11.28 |
 | 12 | Document outline | 12.1 – 12.30 |
@@ -34,7 +34,7 @@
 | 30 | Importing a document | 30.1 – 30.10 |
 | 31 | Spell checking | 31.1 – 31.24 |
 | 32 | Updates, installing and removing | 32.1 – 32.34 |
-| 33 | Sessions | 33.1 – 33.19a |
+| 33 | Sessions | 33.1 – 33.39 |
 
 ---
 
@@ -1752,7 +1752,7 @@
 - **When** any process that owns it is alive, a frozen one included, and a separate copy (8.5) that borrowed it included
 - **Then** it is found to be open, and once the last such process has ended, however it ended, it is found closed
 - **And** a launch that only hands its documents to a running copy owns nothing
-- **And** finding out creates and changes nothing, and no launch waits for or is refused by it
+- **And** finding out creates and changes nothing, and no launch is refused by it or waits for it, but for one: a launch that is to own the session, or to borrow it, waits before it reads anything until no other process holds it as its own, for at most 2 seconds
 
 ### 8.22 A running copy can take another name
 - **Given** a running copy of one session
@@ -2517,6 +2517,12 @@
 - **And** a paste and its renumbering are one undo step
 - **And** the page shows the caret after a Paste that changes numbers, however much was pasted and however many changed. A middle click leaves the page where it is
 - **And** any other text lands as it is: text put inside a line, text with no numbered item, and a numbered list with no list there to join
+
+### 9.51 Choosing from a submenu opens no other menu
+- **Given** a menu-bar menu with a submenu, on a platform whose menu bar is in the window
+- **When** the user clicks an item of the submenu, wherever on the item the pointer is
+- **Then** every menu closes, and no other menu of the bar opens in their place
+- **And** moving the pointer from an open menu along the bar still opens the menu it reaches
 
 ---
 
@@ -6214,6 +6220,7 @@ that each release carries to say which version it is.
 - **But** one quit in the very moment the sessions close comes back all the same, and so does one that was quit later, where the Manager was lost while they closed and another starts within the hour
 - **And** the one where the update was chosen is in front with the keyboard, and the others open behind it, unless the reader has gone on to another program
 - **And** a list of them that is more than an hour old starts nothing
+- **But** an update by a copy that runs as administrator starts nothing when it is installed, and starts no ordinary session again when it is called off (33.22, 33.24)
 - **But** where the new version's Manager cannot run, only the one where the update was chosen returns by itself; the others open when their reader opens them, or with the next Manager within the hour
 
 ---
@@ -6224,6 +6231,80 @@ that each release carries to say which version it is.
 - **Given** someone who has never used the Sessions menu
 - **When** they start, use and close the application
 - **Then** nothing asks about sessions, and their windows, titles and files are as they were without the feature
+
+### 33.2 New gives a blank everyday session
+- **Given** the everyday session, with any documents open
+- **When** the user chooses Sessions ▸ New
+- **Then** it asks about unsaved changes as closing does, and ends with one blank window
+- **And** cancelling leaves every window and document as it was
+- **And** a window opened while it asks stays open, and the blank window keeps the zoom and the chrome
+- **And** a quit or an update that begins to ask gives New up, and New does nothing while an update asks
+
+### 33.3 New in a named session clears nothing
+- **Given** a named session, whether or not the everyday session is open
+- **When** the user chooses Sessions ▸ New
+- **Then** the everyday session comes forward with the windows it has or remembers, and the named session stays as it is
+
+### 33.4 Save As turns the running copy into the named session
+- **Given** any running session, with or without unsaved changes
+- **When** the user saves it under a name no session has
+- **Then** the same windows stay open with their text, unsaved changes and undo history, and their titles show the new name
+- **And** launches for the new name reach this copy, launches for its old name do not, and it can be saved under another name again
+
+### 33.5 Save As never replaces an open session
+- **Given** a session with the chosen name is open in another process, even one that is not responding
+- **When** the user saves under that name
+- **Then** an error says that session is open, and neither session changes
+
+### 33.6 Replacing a closed session is confirmed
+- **Given** a closed session with the chosen name
+- **When** the user saves under that name
+- **Then** they are asked first, and told if that session holds recoverable unsaved work
+- **And** declining changes nothing
+
+### 33.7 A failed Save As changes nothing
+- **Given** the new session cannot be written, for whatever reason
+- **When** the user saves under its name
+- **Then** an error says why, and the running copy is still the session it was, with its unsaved work still protected
+
+### 33.8 The old session keeps the right things
+- **Given** a session that is saved under a new name
+- **When** the old one is next opened
+- **Then** the everyday session opens blank, and a named one opens the windows it had at that moment
+- **And** neither offers unsaved work that went to the new session
+- **But** if the application dies in the moment between the new session being whole and the everyday one being cleared, the everyday session opens the windows it last saved, and still none of the unsaved work that had gone to the new one
+
+### 33.9 A crash after Save As belongs to the new session
+- **Given** a copy that was saved under a new name
+- **When** it crashes with unsaved work
+- **Then** the new session offers that work and reports the crash, and the old one does neither
+
+### 33.10 The Manager's window lists the sessions
+- **Given** any number of named sessions, however they were created
+- **When** the user chooses Sessions ▸ Manage
+- **Then** the Manager's window lists the everyday session and each named one by its name as typed, says which are open, and stays right as they open and close; choosing it again brings that window forward
+- **And** opening a session starts it, or brings it forward if it is already open
+
+### 33.11 The Manager adds, renames and deletes sessions
+- **Given** the Manager's window
+- **When** the user adds, renames or deletes a session
+- **Then** the change is there at once and is kept, and a name already in use or not allowed is refused with the reason
+- **And** deleting asks first, mentions any recoverable unsaved work, and never touches the documents themselves
+- **And** renaming an open session changes it where it runs, with its windows, unsaved changes and undo history, and leaves no session of the old name
+- **And** the everyday session can be neither renamed nor deleted
+
+### 33.11a Deleting an open session closes it first
+- **Given** a session that is open
+- **When** the user deletes it in the Manager and confirms
+- **Then** it closes, asking about unsaved documents as Quit does, with the question in front, and only then is it deleted
+- **And** if the user cancels, or the session does not answer, it stays as it was, open and undeleted, and the Manager says so
+- **And** a session in which a separate copy works is neither asked nor closed, and the Manager says why
+
+### 33.12 The menu opens a session directly
+- **Given** at least one session besides the running one
+- **When** the user opens Sessions ▸ Open
+- **Then** the sessions are listed, and choosing one starts it or brings it forward
+- **And** choosing one again while it is starting starts no second copy
 
 ### 33.15 Existing ways of starting it still work
 - **Given** any command, launcher, script or file association that started the application before the Manager existed
@@ -6247,7 +6328,7 @@ that each release carries to say which version it is.
 - **Given** open sessions, some with unsaved documents
 - **When** the Manager crashes or is ended, or none can be started within 30 seconds of a launch
 - **Then** every session stays open with nothing asked, and can be edited, saved and quit as before
-- **And** what needs the Manager is unavailable in it until it is started again: Check for Updates, the choice of automatic checks, and the news and questions about updates that were on screen
+- **And** what needs the Manager is unavailable in it until it is started again: Check for Updates, the choice of automatic checks, the commands of the Sessions menu, and the news and questions about updates that were on screen
 - **And** the status bar of each of its windows says so briefly, as soon as the Manager's end is seen or the 30 seconds are over, and covers no standing report of a lost file
 - **And** an update that was under way in a session still open is off: the reader can go on typing at once, and text given up for the update is unsaved text again
 - **And** a check or an update the reader waited for is answered, by a notice that it failed
@@ -6270,3 +6351,73 @@ that each release carries to say which version it is.
 - **And** where the system is told to end everything a launch started, as stopping a systemd scope does, a Manager started by an editor of that launch ends with it, and the next launch starts another
 - **And** on Windows, where the sessions share a session bus that the first of them started, they go on when that ends too, with it or by itself: each can be edited, saved and quit as before
 - **And** such a session is never opened a second time meanwhile: a launch for it, which cannot reach it, opens its file in a copy of its own that neither restores nor saves the session, and a session that was not open starts as usual
+
+### 33.22 A copy run as administrator installs an update and starts nothing
+- **Given** a copy on Windows whose editor and session manager both run as administrator, with a newer version found
+- **When** the reader chooses Update and Close, which the notice offers with word that the application closes and has to be opened again once the installer says that it is done
+- **Then** every session asks and agrees as for any update, the last step says that every session closes, the new version is installed, and nothing is started
+- **And** the installer says in a message how it ended, its failure too
+- **And** opened within the hour, every session that was open comes back with the rights of that start, the one where the update was chosen included
+
+### 33.23 An ordinary program cannot start an update that would install as administrator
+- **Given** a session manager that runs as administrator
+- **When** an editor that does not, or a program posing as one, asks for the update
+- **Then** nothing is downloaded or installed
+- **And** an ordinary editor's notice of a newer version leads to its release page
+- **And** news nobody asked for goes to a session that runs as administrator, where one is open, before any other
+- **But** a session manager that does not run as administrator treats every editor alike
+
+### 33.24 Calling such an update off brings nothing back as administrator
+- **Given** an update by a session manager that runs as administrator
+- **When** it is called off, or its installer does not go on, after sessions have closed
+- **Then** only the sessions that ran as administrator are started again
+- **And** where one stays closed, the reader is told that the sessions that closed have to be opened again
+
+### 33.25 The list names every other session
+- **Given** named sessions on disk, or a named session running
+- **When** the user opens Sessions ▸ Open
+- **Then** it lists every session but the one running, the everyday one first and each named one by its name as typed, one still open for the first time included
+- **And** a start that was refused or crashed before anything was saved is not listed
+- **And** the submenu is greyed while there is none to list
+
+### 33.26 Quitting while New is asking asks again
+- **Given** New asking about unsaved changes in the everyday session, some already answered with Discard
+- **When** the user quits, or the system ends the application
+- **Then** New is given up, nothing it was told to discard is lost, and the quit asks about it as it would have
+
+### 33.27 A copy that depends on no Manager offers no session commands
+- **Given** a copy started with `--new-instance`, or one whose session another copy holds
+- **When** its Sessions menu is opened
+- **Then** its commands are greyed
+
+### 33.28 A session that cannot be reached is said
+- **Given** a session chosen from the Sessions menu
+- **When** it cannot be started, or is running and does not come forward when asked
+- **Then** the status bar of the window where it was chosen says so for a while, by the session's name, with no dialog
+- **And** no other copy is started beside one that is running
+
+### 33.36 A Manager that runs as administrator changes no session
+- **Given** a session manager on Windows that runs as administrator
+- **When** its window is opened
+- **Then** it lists the sessions and brings open ones forward, and says why it starts, adds, renames and deletes none
+- **And** a change that a crash cut short is left for a Manager that does not
+
+### 33.37 A change that is cut short loses nothing
+- **Given** a session being renamed or deleted
+- **When** the session manager or the session ends partway, or the session does not answer in time
+- **Then** the session is found whole under its old name or its new one, never under both and never in part, and a delete that had not begun leaves it as it was
+- **And** a session that was not answering does not rename itself once the Manager has said that it was not renamed
+
+### 33.38 A session opened meanwhile is never deleted or replaced
+- **Given** a closed session the user has chosen to rename or delete
+- **When** it is opened, or a session takes the new name, before that is done
+- **Then** the Manager says that nothing was changed and why, and both sessions are as they were
+- **And** a session holding more unsaved work than the question mentioned is not deleted
+- **And** a session started while its rename or delete is being done opens as it is afterwards, and one that could not wait for that (8.21) neither replaces what has changed since with its own windows nor brings back a session that is gone
+
+### 33.39 The Manager's window holds nothing up
+- **Given** the Manager's window open
+- **When** it cannot be shown, is closed, or the last session closes while it is open
+- **Then** open sessions and updates go on as without it, and a window that cannot be shown is said in the status bar of the one where it was asked for
+- **And** the Manager stays while its window is open, and ends when that is closed and no session is open
+

@@ -25,12 +25,16 @@ const SPACED: u64 = 4;
 const UNIX_NOW: i64 = 1_000_000;
 
 #[derive(Clone, Default)]
-struct Fake(Rc<RefCell<Vec<Tell>>>);
+struct Fake(Rc<RefCell<Vec<Tell>>>, bool);
 
 impl Told for Fake {
     fn tell(&self, tell: &Tell) -> io::Result<()> {
-        self.0.borrow_mut().push(*tell);
+        self.0.borrow_mut().push(tell.clone());
         Ok(())
+    }
+
+    fn is_elevated(&self) -> bool {
+        self.1
     }
 }
 
@@ -1156,6 +1160,42 @@ fn setup_takes_this_program_for_one_of_its_own() {
     assert!(setup.contains(&format!("#define ManagerExeName \"{name}.exe\"")));
 }
 
+/// TDD 33.22. Mutations: Setup goes on to the start after its message; a second way to start a
+/// program; the finished page's launch in a silent run; no word where the Manager is gone; an
+/// installation for all users taken for one user's.
+#[test]
+fn a_setup_told_to_start_nothing_ends_at_its_message() {
+    let setup = include_str!("../../../packaging/windows/update.iss").replace("\r\n", "\n");
+    let start = setup
+        .split("procedure UpdStart(")
+        .nth(1)
+        .expect("the start");
+    let start = start.split("\nend;").next().unwrap_or_default();
+    let ends = "  if UpdNoStart then begin\n    UpdTell(Reason);\n    exit;\n  end;\n";
+    let told = start.find(ends).expect("it ends there");
+    assert!(told < start.find("ExecAsOriginalUser(").expect("the control"));
+    assert_eq!(setup.matches("ExecAsOriginalUser(").count(), 1);
+    assert!(!setup.contains(" Exec(") && !setup.contains("ShellExec("));
+
+    let gone =
+        "if UpdTellsRefusal and ((UpdAsked = 0) or (UpdWaitOne(UpdAsked, 0) = 0)) then\n      \
+                UpdStart('failed');";
+    assert!(setup.contains(gone));
+    let whose = setup.find("  if UpdNoStart and UpdMistakesWhose(Handles[1]) then begin");
+    assert!(whose.is_some() && whose < setup.find("  UpdSetEvent(Ready);"));
+
+    let installer = include_str!("../../../packaging/windows/scribobulate.iss");
+    let installer = installer.replace("\r\n", "\n");
+    let run = installer.split("\n[Run]\n").nth(1).expect("the section");
+    let run = run.split("\n;").next().unwrap_or_default();
+    assert!(run.contains("Filename:"), "the control");
+    assert_eq!(
+        run.matches("Filename:").count(),
+        run.matches("skipifsilent").count()
+    );
+}
+
+mod elevated_tests;
 mod late_tests;
 
 /// TDD 32.15. Mutation: a `ready` kept once its reader's quit asks again, so that the others

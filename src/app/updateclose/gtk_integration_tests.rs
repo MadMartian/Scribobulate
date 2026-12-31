@@ -204,6 +204,31 @@ fn a_session_closes_only_when_it_is_told_to() {
     }
 }
 
+/// TDD 33.11a: a session a separate copy works in is not asked about for a delete, which could
+/// not be made; an update asks it as ever. Mutations: asked all the same; an update refused.
+#[gtktest::test]
+fn a_session_a_separate_copy_works_in_is_not_closed_to_be_deleted() {
+    updating("updating.shared", |updating| {
+        let folder = crate::session::state_directory().unwrap();
+        let lent = sessions::lock::open_lent_lock(&folder).unwrap();
+        assert!(sessions::lock::lock_alone(&lent).unwrap(), "precondition");
+        updating.window(true);
+        updating.manager.tells(Tell::AskToDelete);
+        updating.manager.hears(Say::Shared, 1);
+        assert!(prompt().is_none() && !has_a_part());
+        updating.asked();
+        updating.answers(gtk::ResponseType::Cancel);
+        updating.is_refused();
+        updating.goes_on();
+        lent.unlock().unwrap();
+        updating.manager.tells(Tell::AskToDelete);
+        updating.manager.hears(Say::Asking, 2);
+        updating.answers(gtk::ResponseType::Cancel);
+        updating.manager.hears(Say::NotClosing, 2);
+        updating.goes_on();
+    });
+}
+
 /// TDD 32.15: one Cancel and everything is as it was. Mutations: quit without asking first;
 /// keep the discards of the windows already asked about; a refusal not said.
 #[gtktest::test]
@@ -267,6 +292,30 @@ fn cancel_is_gone_once_the_sessions_close() {
             updating.shows_step(Step::Leaving)
         });
         assert!(find_button(&root(), "Cancel").is_none());
+    });
+}
+
+/// TDD 33.22: offered and told as closing, to the same end. Mutations: the Manager's word
+/// taken for the restarting kind, at the offer or the last step; the answer not passed on.
+#[gtktest::test]
+fn an_update_that_starts_nothing_is_offered_and_told_as_that() {
+    updating("updating.toclose", |updating| {
+        updating.manager.tells(Tell::Notice(Told::UpdatableToClose {
+            version: NEW,
+            size: 1,
+        }));
+        updating.rig.shows("the offer", |notice| {
+            matches!(notice, Some(Notice::UpdatableToClose { .. }))
+        });
+        updating.rig.click_anywhere("Update and Close");
+        updating.manager.hears(Say::Update(NEW), 1);
+        updating.manager.tells(Tell::Notice(Told::Preparing(NEW)));
+        updating
+            .manager
+            .tells(Tell::Notice(Told::LeavingToClose(NEW)));
+        until(Clock::Worker, "the step", || {
+            updating.shows_step(Step::LeavingToClose)
+        });
     });
 }
 
@@ -1098,5 +1147,44 @@ fn a_close_with_the_managers_end_behind_it_closes_nothing() {
         heard_the_loss(updating);
         wait_some_polls();
         assert!(is_open(&edited) && takes_input(&edited) && !is_discarded(&edited));
+    });
+}
+
+use crate::app::sessionsmenu;
+/// TDD 32.33, 33.26. Mutation: New is given up after the quit has begun.
+#[gtktest::test]
+fn a_quit_that_gives_up_new_does_not_refuse_the_update() {
+    updating("updating.quitnew", |updating| {
+        let app = &updating.rig.app;
+        sessionsmenu::add_actions(app);
+        let _edited = updating.window(true);
+        app.activate_action(sessionsmenu::NEW, None);
+        until(Clock::Worker, "New's question", || prompt().is_some());
+        updating.asked();
+        crate::window::quit_all_windows(app);
+        until(Clock::Worker, "the quit's question", || prompt().is_some());
+        wait_some_polls();
+        assert!(!updating.manager.heard().contains(&Say::NotClosing));
+        updating.answers(gtk::ResponseType::Cancel);
+    });
+}
+/// TDD 33.2, 32.33. Mutation: New goes on asking beside the update.
+#[gtktest::test]
+fn an_update_that_asks_gives_up_new() {
+    updating("updating.overnew", |updating| {
+        let app = &updating.rig.app;
+        sessionsmenu::add_actions(app);
+        let (one, two) = (updating.window(true), updating.window(true));
+        app.activate_action(sessionsmenu::NEW, None);
+        until(Clock::Worker, "New's question", || prompt().is_some());
+        updating.asked();
+        updating.answers(gtk::ResponseType::Reject);
+        tick(app); // The update's poll comes before New's.
+        updating.answers(gtk::ResponseType::Reject);
+        wait_some_polls();
+        assert!(
+            is_open(&one) && is_open(&two),
+            "New closed what the update asked about"
+        );
     });
 }

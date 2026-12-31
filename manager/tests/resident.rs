@@ -12,6 +12,8 @@ mod host;
 mod host;
 #[path = "resident/updates.rs"]
 mod updates;
+#[path = "resident/window.rs"]
+mod window;
 
 #[cfg(unix)]
 use std::io::Write;

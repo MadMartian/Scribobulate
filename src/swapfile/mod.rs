@@ -8,8 +8,9 @@
 //! file finds it and warns. These are neither incremental nor a lock — they are simpler,
 //! never partially applied, and carry no mutual-exclusion claim.
 //!
-//! This module is the **display-free core**: the header codec, the naming scheme, the
-//! content digest, and the recovery decisions. Everything here is a pure function over
+//! This module is the **display-free core**: the content digest and the recovery decisions,
+//! over the header codec and the naming scheme, which the session manager reads too
+//! (`sessions::swapfile`). Everything here is a pure function over
 //! plain data and is unit-tested with no display (gtk4-rs guardrail #4). The GTK and
 //! filesystem edges live in `window/swap.rs` (writing, the debounce, the invariant) and
 //! `window/swaprecovery.rs` (the startup pass).
@@ -49,110 +50,17 @@
 //! principle decides the recovery algorithm's shape: **header first, session as a
 //! hint** — never session-first with the header as confirmation.
 
-pub(crate) mod codec;
 pub(crate) mod digest;
-pub(crate) mod naming;
 pub(crate) mod recovery;
 
 use std::path::{Path, PathBuf};
 
-pub(crate) use codec::{decode, encode, SwapDecodeError};
 pub(crate) use digest::content_digest;
-pub(crate) use naming::{is_stray_temp_name, looks_like_swap_file, swap_file_name, TEMP_SUFFIX};
 pub(crate) use recovery::{claim_doc_id, sync_action, DocIdClaim, SwapDisposition, SwapSync};
-
-/// Directory under the user state directory holding every swap file.
-const SWAP_DIR_NAME: &str = "swap";
-
-/// Number of hex characters in a [`DocId`] — 128 bits.
-const DOC_ID_HEX_LEN: usize = 32;
-
-/// A document's identity for the life of its tab: 128 random bits, lowercase hex.
-///
-/// Allocated when a tab is created and carried unchanged through everything that would
-/// otherwise break a path-derived identity — a save, a Save As, a rename on disk, a move
-/// to another window. It is persisted in the session so a restored tab can be correlated
-/// with its swap file, and written into the swap header, which is the authoritative copy.
-///
-/// **Random, not sequential.** A counter would be shorter, but two instances started
-/// independently (via `--new-instance`, or on a platform with no single-instance
-/// transport) would both begin at 1 and collide in a shared directory — silently, and
-/// only for users who had a crash, which is the worst possible audience for a rare bug.
-#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub(crate) struct DocId(String);
-
-impl DocId {
-    /// Allocate a fresh identity.
-    ///
-    /// Sourced from GLib's UUID generator rather than a hand-rolled RNG or a new
-    /// dependency: it is already linked, it is seeded from the platform's random source,
-    /// and 128 bits of it is exactly what is wanted. The dashes are stripped because the
-    /// value lands in a filename, where a shorter unbroken token reads better.
-    pub(crate) fn generate() -> Self {
-        Self(glib::uuid_string_random().replace('-', "").to_lowercase())
-    }
-
-    /// Parse an id read back from a session file or a swap header, rejecting anything
-    /// that is not exactly 32 lowercase hex characters.
-    ///
-    /// Validated rather than trusted because the value is interpolated into a filename:
-    /// an id carrying `../` or a path separator would otherwise let a hand-edited (or
-    /// corrupted) session file steer a write outside the swap directory. The swap
-    /// directory is under the user's own state directory so this is a robustness
-    /// boundary rather than a privilege one — but it costs one comparison.
-    pub(crate) fn from_hex(text: &str) -> Option<Self> {
-        let ok = text.len() == DOC_ID_HEX_LEN
-            && text
-                .chars()
-                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
-        ok.then(|| Self(text.to_string()))
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-/// A swap file's frontmatter header: everything needed to recover the document it
-/// belongs to, without consulting the session file or anything else.
-///
-/// Field order is the order it serialises in, and it is chosen for a human reading the
-/// first few lines of a recovered file — identity, then what it is, then when.
-#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SwapHeader {
-    /// Identity; correlates to a restored tab.
-    pub doc_id: DocId,
-    /// The twin's absolute path. `None` for an untitled buffer — and also for the rare
-    /// document whose path is not representable as text, which is why `untitled` is
-    /// carried separately rather than inferred from this being absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    /// Whether the document was never saved. **Explicit, not inferred**: a header that
-    /// lost its `path` must not silently become an untitled recovery, because that turns
-    /// "we could not name your file" into "you never had one".
-    pub untitled: bool,
-    /// [`content_digest`] of the twin's content as of the last load or save. Lets
-    /// recovery detect that the file changed on disk since the crash.
-    pub baseline_digest: String,
-    /// Whether this process ever saw a file at `path`. The digest alone cannot say: an
-    /// empty file and a name never written both digest empty. Absent from snapshots of
-    /// earlier builds (see [`recovery::had_file_on_disk`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on_disk: Option<bool>,
-    /// Unix epoch seconds. Drives the recovery notice's wording and stale-swap pruning.
-    pub written_at: i64,
-    /// The pid that wrote this snapshot — the liveness guard's input (see
-    /// [`recovery::disposition`]).
-    pub owner_pid: u32,
-    /// Which build wrote it. Costs one line and is worth having in a post-crash forensic
-    /// read, where the swap file may be the only artefact with a version stamp on it.
-    pub app_version: String,
-}
-
-/// How many leading bytes of a swap file are enough to read its header (the codec's
-/// terminator search is bounded to about 8 KiB).
-pub(crate) const HEADER_PEEK_BYTES: usize = 16 * 1024;
+pub(crate) use sessions::swapfile::{
+    decode_head, encode, is_stray_temp_name, looks_like_swap_file, swap_file_name, DocId,
+    SwapDecodeError, SwapHeader, HEADER_PEEK_BYTES, SWAP_DIR_NAME, TEMP_SUFFIX,
+};
 
 /// The swap directory, `<state dir>/swap`, or `None` where no state directory resolves.
 ///
@@ -188,49 +96,59 @@ pub(crate) fn swap_temp_path(path: Option<&Path>, doc_id: &DocId) -> Option<Path
     })
 }
 
+/// Parse a complete swap file back into its header and body, as `sessions::swapfile` does,
+/// with the body screened.
+///
+/// The document readers refuse a NUL (TDD 1.4a, 5.5) because a NUL is valid UTF-8 yet
+/// truncates GLib's text handling; a snapshot body feeds the same buffer, so it takes the
+/// same screen rather than a second definition of "binary".
+pub(crate) fn decode(bytes: &[u8]) -> Result<(SwapHeader, String), SwapDecodeError> {
+    let (header, body) = sessions::swapfile::decode(bytes)?;
+    crate::docio::content::screen(body.as_bytes())
+        .map_err(|refusal| SwapDecodeError::Malformed(format!("body {refusal}")))?;
+    Ok((header, body))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::DocId;
+    use super::*;
 
     #[test]
-    fn a_generated_id_is_32_lowercase_hex_characters() {
+    fn a_nul_in_the_body_is_malformed_not_recovered() {
+        let header = SwapHeader {
+            doc_id: DocId::generate(),
+            path: None,
+            untitled: true,
+            baseline_digest: String::new(),
+            on_disk: None,
+            written_at: 1,
+            owner_pid: 1,
+            app_version: "1".into(),
+        };
+        let bytes = encode(&header, "before\0after\n").expect("encodes");
+        assert!(
+            matches!(decode(&bytes), Err(SwapDecodeError::Malformed(why)) if why.contains("NUL")),
+            "a snapshot body is refused a NUL as a document is"
+        );
+    }
+
+    #[test]
+    fn a_temp_is_co_located_with_the_snapshot_it_will_replace() {
+        // rename(2) is atomic only within one filesystem, so the temp must be a sibling
+        // of its destination — asserted on the shape, since a future refactor that put
+        // it in a temp directory would silently degrade the promote into a copy.
+        // The real paths, from the functions the writer calls — comparing the parents of
+        // two bare file names compares `Some("")` with `Some("")` and proves nothing.
+        let doc = Path::new("notes.md");
         let id = DocId::generate();
-        assert_eq!(id.as_str().len(), 32);
-        assert!(DocId::from_hex(id.as_str()).is_some());
-    }
-
-    #[test]
-    fn two_generated_ids_differ() {
-        assert_ne!(DocId::generate(), DocId::generate());
-    }
-
-    #[test]
-    fn a_valid_id_round_trips() {
-        let doc_id = "3f2ac91b4d5e6f708192a3b4c5d6e7f8";
-        assert_eq!(DocId::from_hex(doc_id).expect("valid").as_str(), doc_id);
-    }
-
-    #[test]
-    fn ids_that_could_steer_a_write_out_of_the_directory_are_rejected() {
-        assert!(DocId::from_hex("../../../etc/passwd").is_none());
-        assert!(DocId::from_hex("3f2ac91b4d5e6f70/192a3b4c5d6e7f8").is_none());
-    }
-
-    #[test]
-    fn wrong_length_or_case_or_alphabet_is_rejected() {
-        assert!(DocId::from_hex("3f2a").is_none(), "too short");
-        assert!(
-            DocId::from_hex("3f2ac91b4d5e6f708192a3b4c5d6e7f80").is_none(),
-            "too long"
+        let dest = swap_path(Some(doc), &id).expect("a state directory");
+        let temp = swap_temp_path(Some(doc), &id).expect("a temp path");
+        assert_eq!(
+            temp.parent(),
+            dest.parent(),
+            "the temp and its destination must be siblings"
         );
-        assert!(
-            DocId::from_hex("3F2AC91B4D5E6F708192A3B4C5D6E7F8").is_none(),
-            "uppercase — one id must have exactly one spelling, or a case-insensitive \
-             filesystem gets two files for one document"
-        );
-        assert!(
-            DocId::from_hex("g2ac91b4d5e6f708192a3b4c5d6e7f8z").is_none(),
-            "non-hex"
-        );
+        assert_ne!(dest.parent(), Some(Path::new("")), "a real directory");
+        assert!(temp.to_string_lossy().starts_with(&*dest.to_string_lossy()));
     }
 }

@@ -182,6 +182,8 @@ impl Updates {
             | Say::NotClosing
             | Say::Quitting => {}
             Say::Join(_) | Say::Front => {}
+            // The window and the sessions are `resident.rs`'s and `managing.rs`'s.
+            Say::Manage(_) | Say::NotRenamed(_) | Say::Shared => {}
         }
         self.settle(editors);
         fetch

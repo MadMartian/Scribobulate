@@ -22,6 +22,10 @@ pub(crate) use openbatch::open_interactively_for_test;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use openbatch::BATCHES_BUILT;
 mod openselection;
+pub(crate) mod rebind;
+mod sessionsaveas;
+mod sessionsmanage;
+pub(crate) mod sessionsmenu;
 mod setup;
 mod shortcuts;
 pub(crate) mod spellmenu;
@@ -33,6 +37,10 @@ pub(crate) use managerlink::this_is_a_separate_copy;
 mod updateclose;
 #[cfg(test)]
 pub(crate) use commands::command_names;
+pub(crate) use sessionsmenu::{
+    give_up_new as give_up_new_session, is_being_cleared_by_new,
+    watch_menu_bar as refresh_sessions_on_menu_use,
+};
 
 pub(crate) use commands::{
     accel_hint, command_label, heading_command, heading_label, inline_cmd, shortcut_for,

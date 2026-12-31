@@ -376,6 +376,11 @@ pub(crate) mod testing {
         .unwrap()
     }
 
+    /// The dictionaries in `folder` alone.
+    pub(crate) fn found_in(folder: &Path) -> Vec<Found> {
+        discover(&[folder.to_path_buf()])
+    }
+
     /// Write [`small`]'s files as `tag` in `folder`.
     pub(crate) fn write_small(folder: &Path, tag: &str) {
         std::fs::create_dir_all(folder).unwrap();

@@ -1,6 +1,6 @@
-# The program `scrib-manager`: the one resident Manager beside the editors. Its own crate,
-# so that it cannot reach the editor's code and nothing of GTK is loaded with it; `xtask`'s
-# `walls.rs` holds both.
+# The program `scrib-manager`: the one resident Manager beside the editors, and its window.
+# Its own crate, so that it cannot reach the editor's code; `xtask`'s `walls.rs` holds that.
+# GTK is linked, and started only once the window is asked for.
 [package]
 name = "manager"
 version = "0.1.0"
@@ -13,11 +13,29 @@ description = "Scribobulate's session manager"
 name = "scrib-manager"
 path = "src/main.rs"
 
+# The window's tests, for a GTK that runs on the process's main thread alone: `main()` is
+# theirs. As the editor's `gtk_suite`, and under the same feature's name, so that the
+# pipeline's step runs both.
+[[test]]
+name = "manager_window"
+path = "src/window_suite.rs"
+harness = false
+required-features = ["gtk-integration-tests"]
+
+[features]
+gtk-integration-tests = ["gtkbase/test-support"]
+
 [dependencies]
 sessions = { path = "../sessions" }
 support = { path = "../support" }
 # Is there a newer version. No GTK.
 updater = { path = "../updater" }
+# What its window shares with the editor's.
+gtkbase = { path = "../gtkbase" }
+# The floor is the application's: see its own manifest on `v4_6`.
+gtk = { package = "gtk4", version = "0.10", features = ["v4_6"] }
+# The main loop, which runs whether or not GTK is started.
+glib = { workspace = true }
 log = { workspace = true }
 toml = { workspace = true }
 
@@ -32,7 +50,6 @@ updater = { path = "../updater", features = ["test-support"] }
 tempfile = { workspace = true }
 # What a stand-in editor is handed a launch through.
 gio = { workspace = true }
-glib = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = { workspace = true }

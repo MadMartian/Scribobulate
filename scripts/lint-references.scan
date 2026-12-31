@@ -135,6 +135,7 @@ root htmlmark
 root support
 root fetch
 root updater
+root gtkbase
 root sessions
 root manager
 root data

@@ -74,7 +74,7 @@ fn the_session_clicked_in_that_closes_late_comes_back_in_front_and_says_why() {
         rig.later(CLOSE_LIMIT);
         assert!(rig.is_over());
         let why = not_updated(Reason::DidNotClose);
-        assert_eq!(every.heard(), [Tell::GoOn, why]);
+        assert_eq!(every.heard(), [Tell::GoOn, why.clone()]);
         rig.closed(EVERY);
         rig.closed(WORK);
         rig.tick();

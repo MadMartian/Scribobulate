@@ -98,7 +98,7 @@ fn end_refusal() {
     }
 }
 
-/// The reader answered "Update and Restart".
+/// The reader answered "Update and Restart", or "Update and Close".
 pub(super) fn start(app: &Application, version: Version) {
     let Some(told_of) = super::update::said_version(version) else {
         return;
@@ -133,9 +133,20 @@ pub(super) fn cancel() {
     clear_shown();
 }
 
+/// Whether an update is asking this session about its unsaved documents, or has been
+/// answered and is yet to close it.
+pub(super) fn is_asking() -> bool {
+    PART.with_borrow(|part| matches!(part, Part::Asked(_) | Part::Closing(_) | Part::Ending(_)))
+}
+
 /// Whether this session is shown an update under way.
 pub(super) fn is_underway() -> bool {
     UNDER.get().is_some()
+}
+
+/// Whether an update has asked anything of this session, shown here or not.
+pub(super) fn has_a_part() -> bool {
+    is_underway() || PART.with_borrow(|part| !matches!(part, Part::Idle))
 }
 
 fn notice() -> Option<Notice> {
@@ -237,11 +248,24 @@ fn give_back(asked: Asked) -> Poll {
     poll
 }
 
+/// `ask-to-delete`: as [`ask`], unless a separate copy works in this session: it could not be
+/// deleted then, and would have been closed for nothing. Only an editor can tell that before
+/// it is closed, since to anybody else its own unsaved work looks the same.
+pub(super) fn ask_to_delete(app: &Application) {
+    if crate::session::is_worked_in_elsewhere() {
+        managerlink::say(&Say::Shared);
+    } else {
+        ask(app);
+    }
+}
+
 /// `ask-unsaved`: put the questions, close nothing.
 pub(super) fn ask(app: &Application) {
     match take() {
         // Said at once: the reader may take as long as they like after it.
         Part::Idle if managerlink::say(&Say::Asking) => {
+            // New gives way: the two would take each other's answers.
+            crate::app::give_up_new_session();
             put(Part::Asked(departure(app)));
             tick(app);
         }

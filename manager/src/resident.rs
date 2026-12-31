@@ -11,7 +11,13 @@
 //!
 //! **It carries an update out** (`updating.rs`), and does not end while it has one.
 //!
-//! **It ends with the last session, and never while one is open**: no editor outlives its
+//! **It is on a thread of its own** ([`run`]): the process's main thread is the window's
+//! (`window.rs`), which it hands things to and never waits for. The process ends when the
+//! Manager does, however the window is.
+//!
+//! **It ends with the last session, and never while one is open**, nor while its window is:
+//! a reader who deletes the last open session there still has the others in front of them.
+//! Closing the window then ends it. No editor outlives its
 //! Manager, so one replaced by an upgrade goes on serving, and a newer editor joins it.
 //! Windows: Setup, which speaks no pipe, sets
 //! [`LEAVE_EVENT`](sessions::manager::LEAVE_EVENT), heeded only while no session is open:
@@ -24,9 +30,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender, SyncSender};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use sessions::messages::{Address, Editor, FromEditor, Listener, Request, Say, Who};
+use sessions::alter::Unaltered;
+use sessions::messages::{
+    Address, Editor, FromEditor, Listener, Notice, Reason, Request, Say, Tell, Who,
+};
 use sessions::statehome::app_state_directory;
 use sessions::{lock, store};
 use updater::platform::update::Platform;
@@ -34,10 +44,12 @@ use updater::platform::update::Platform;
 use crate::diary;
 use crate::editors::Editors;
 use crate::inbox::{self, Handled, Inbox, Queued};
+use crate::managing::{self, Change, Managing, Outcome};
 use crate::record::Record;
 use crate::restart::Session;
 use crate::updates::{Fetched, Updates};
 use crate::updating::{self, Updating};
+use crate::window::{self, Desk, Order};
 
 #[cfg(windows)]
 #[path = "leave.rs"]
@@ -62,6 +74,10 @@ const WAITER_STACK: usize = 64 * 1024;
 const LAST_LINES_QUIET: Duration = Duration::from_millis(200);
 const LAST_LINES_LIMIT: Duration = Duration::from_secs(1);
 
+/// How long the main thread has to end by itself once the Manager has. A window that is held
+/// up is not to keep the process: an installer may be waiting for its end.
+const WINDOW_LIMIT: Duration = Duration::from_secs(2);
+
 /// How long the thread answering waits for the decision.
 const DECIDING_LIMIT: Duration = Duration::from_millis(400);
 
@@ -78,6 +94,10 @@ enum Event {
     Released(PathBuf),
     /// A check's fetch is back, and whether this installation can replace itself.
     Checked(Fetched, bool),
+    /// What the window, or its reader, says.
+    Ordered(Order),
+    /// The thread that changed a session on the disk is done.
+    Changed(Result<(), Unaltered>),
     /// An installer set the event.
     #[cfg(windows)]
     Leave,
@@ -93,7 +113,10 @@ impl Event {
     /// Whether the sessions' locks may be held otherwise than at the last look: a new
     /// holder asks for one, and a lock let go of may be held again.
     fn may_change_the_locks(&self) -> bool {
-        matches!(self, Self::Asked(Request::Look, _) | Self::Released(_))
+        matches!(
+            self,
+            Self::Asked(Request::Look, _) | Self::Released(_) | Self::Changed(_)
+        )
     }
 }
 
@@ -122,9 +145,36 @@ fn manage(app_state: &Path) -> io::Result<()> {
     let address = Address::of(app_state)
         .ok_or_else(|| io::Error::other("there is no private place to be reached in"))?;
     match elected(&address)? {
-        Some(listener) => serve(app_state, listener),
+        Some(listener) => beside_the_window(app_state.to_owned(), listener),
         None => Ok(()),
     }
+}
+
+/// Serve on a thread of its own, this one being the window's until that has ended.
+fn beside_the_window(app_state: PathBuf, listener: Listener) -> io::Result<()> {
+    // For GTK, which may never start: it reads the environment, which only a process of one
+    // thread may change.
+    gtkbase::prepare();
+    let main_loop = glib::MainLoop::new(None, false);
+    let (served, is_served) = mpsc::sync_channel(1);
+    let until = main_loop.clone();
+    std::thread::Builder::new()
+        .name("manager".into())
+        .spawn(move || {
+            let served_out = catch_unwind(AssertUnwindSafe(|| serve(&app_state, listener)))
+                .unwrap_or_else(|_| Err(io::Error::other("something went wrong")));
+            let is_ok = served_out.is_ok();
+            let _ = served.send(served_out);
+            // Also where the loop has not begun yet: it quits as soon as it does.
+            glib::MainContext::default().invoke(move || until.quit());
+            std::thread::sleep(WINDOW_LIMIT);
+            log::warn!(target: LOG_TARGET, "the window: held up, so it is ended");
+            std::process::exit(i32::from(!is_ok));
+        })?;
+    main_loop.run();
+    is_served
+        .recv()
+        .unwrap_or_else(|_| Err(io::Error::other("the Manager is gone")))
 }
 
 /// Windows: start the Manager that stays, as no child of the editor that started this one.
@@ -199,17 +249,62 @@ fn serve(app_state: &Path, listener: Listener) -> io::Result<()> {
     );
     let mut updating = Updating::new(app_state, updating::host(), starter());
     updating.resume(Instant::now(), unix_now());
+    let ordered = events.clone();
+    let desk = Desk::new(app_state, move |order| {
+        let _ = ordered.send(Event::Ordered(order));
+    });
+    tidy(app_state, &Platform::current(updating::host()));
     Manager {
         app_state,
         updates,
         updating,
-        events,
         watched: BTreeMap::new(),
         open: BTreeSet::new(),
-        editors: Editors::new(),
+        editors: Editors::under(&Platform::current(updating::host())),
+        managing: Managing::new(app_state, on_disk(app_state, events.clone())),
+        desk,
+        window: Window::default(),
+        events,
     }
     .run(Inbox::new(arriving));
     Ok(())
+}
+
+/// What is waited for, and whether that can be given up.
+type Waiting = (Option<String>, bool);
+
+/// What the Manager knows of its window.
+#[derive(Default)]
+struct Window {
+    /// From when it is asked for until it is closed.
+    is_open: bool,
+    /// The editors that asked for it and have had no answer.
+    asked_by: Vec<u64>,
+    /// What it was last told is waited for.
+    waiting: Waiting,
+    /// All it was told of that.
+    #[cfg(test)]
+    told: Vec<Waiting>,
+}
+
+impl Window {
+    /// It was asked for, and could be shown or not. It may be a new one, which has been told
+    /// nothing.
+    fn answered(&mut self, is_shown: bool) {
+        self.is_open &= is_shown;
+        self.waiting = Waiting::default();
+    }
+
+    /// `waiting`, if it has not been told that.
+    fn is_to_be_told(&mut self, waiting: Waiting) -> Option<Waiting> {
+        if waiting == self.waiting {
+            return None;
+        }
+        self.waiting.clone_from(&waiting);
+        #[cfg(test)]
+        self.told.push(waiting.clone());
+        Some(waiting)
+    }
 }
 
 struct Manager<'a> {
@@ -222,10 +317,13 @@ struct Manager<'a> {
     editors: Editors<Editor>,
     updates: Updates,
     updating: Updating,
+    managing: Managing,
+    desk: Desk,
+    window: Window,
 }
 
 impl Manager<'_> {
-    /// Until no session is open and no reader waits for a check. What asks after that gets
+    /// Until no session is open, no reader waits for a check and the window is closed. What asks after that gets
     /// no answer, and becomes the next Manager.
     fn run(mut self, mut inbox: Inbox<Event>) {
         self.serve_until_done(&mut inbox);
@@ -264,13 +362,19 @@ impl Manager<'_> {
             if self.updating.has_left() {
                 break;
             }
-            let event = if self.has_a_session() || self.updating.is_busy() {
+            let outcome = self.managing.tick(&mut self.editors, Instant::now());
+            self.tell_the_window(outcome);
+            if let Some(name) = self.managing.asks(Instant::now()) {
+                self.desk.bring_forward(name);
+            }
+            let is_working = self.updating.is_busy() || self.managing.is_busy();
+            let event = if self.has_a_session() || is_working || self.window.is_open {
                 let tick = self.updates.tick(&self.editors, Instant::now(), unix_now());
                 if let Some(source) = tick {
                     self.fetch(source);
                 }
                 let wait = self.updates.wait(&self.editors, Instant::now());
-                match self.updating.is_busy() {
+                match is_working {
                     true => inbox.wait(Some(wait.unwrap_or(updating::POLL).min(updating::POLL))),
                     false => inbox.wait(wait),
                 }
@@ -300,6 +404,11 @@ impl Manager<'_> {
                 Some(Event::Released(lock)) => {
                     self.watched.remove(&lock);
                 }
+                Some(Event::Ordered(order)) => self.obey(order),
+                Some(Event::Changed(result)) => {
+                    let outcome = self.managing.done(result);
+                    self.tell_the_window(outcome);
+                }
                 #[cfg(windows)]
                 Some(Event::Leave) if self.heeds_the_installer() => break,
                 // Not heeded: `heeds_the_installer` has said why.
@@ -324,6 +433,8 @@ impl Manager<'_> {
                 self.editors.join(id, who.clone(), editor);
                 self.updates.joined(&mut self.editors, id, &who);
                 self.updating.joined(&mut self.editors, id, &who);
+                // It may be a session that has another name now.
+                self.desk.refresh(self.editors.names());
             }
             // Its thread goes on once `_handled` is dropped, at the end of this.
             Event::Heard(id, from, _handled) => match self.editors.hear(id, from) {
@@ -339,7 +450,24 @@ impl Manager<'_> {
     /// Do what the editor `id` asked.
     fn heed(&mut self, id: u64, said: Say) {
         let now = Instant::now();
+        let outcome = self.managing.said(&mut self.editors, id, &said, now);
+        self.tell_the_window(outcome);
         let said = match said {
+            Say::Manage(right) => {
+                self.window.is_open = true;
+                self.window.asked_by.push(id);
+                let right = right.map(|right| right.as_str().to_owned());
+                let may_change = !self.editors.runs_elevated();
+                self.desk.show(right, may_change, self.editors.names());
+                return;
+            }
+            Say::Update(version) if self.managing.is_busy() => {
+                let why = Reason::Managing;
+                let version = Some(version);
+                let refused = Tell::Notice(Notice::NotUpdated { version, why });
+                self.editors.tell(id, &refused);
+                return;
+            }
             Say::Update(version) => match self.updates.installable(version) {
                 Some((offer, source)) => {
                     let platform = Platform::current(updating::host());
@@ -362,13 +490,57 @@ impl Manager<'_> {
         }
     }
 
+    /// Do what the window says.
+    fn obey(&mut self, order: Order) {
+        match order {
+            Order::Shown(is_shown) => {
+                self.window.answered(is_shown);
+                self.tell_the_window(None);
+                for id in std::mem::take(&mut self.window.asked_by) {
+                    self.editors.tell(id, &Tell::Window(is_shown));
+                }
+            }
+            Order::Closed => self.window.is_open = false,
+            Order::Change(change) => {
+                let is_updating = self.updating.is_busy();
+                let now = Instant::now();
+                let outcome = self
+                    .managing
+                    .begin(&mut self.editors, change, is_updating, now);
+                self.tell_the_window(outcome);
+            }
+            Order::Stop => {
+                let outcome = self.managing.stop(&mut self.editors);
+                self.tell_the_window(outcome);
+            }
+        }
+    }
+
+    /// Hand the window what came of a change, and what is waited for now.
+    fn tell_the_window(&mut self, outcome: Option<Outcome>) {
+        if let Some(outcome) = outcome {
+            let is_there = match (&outcome.failed, &outcome.change) {
+                (None, Change::Add(name) | Change::Rename { to: name, .. }) => Some(name.clone()),
+                _ => None,
+            };
+            self.window.waiting = (None, false);
+            self.desk.over(outcome.to_string(), is_there);
+        }
+        let waiting = (self.managing.waits_for(), self.managing.can_stop());
+        if let Some((what, can_stop)) = self.window.is_to_be_told(waiting) {
+            self.desk.waiting(what, can_stop);
+        }
+    }
+
     /// Whether an installer that asks this process to end is heeded: while no session is
-    /// open, since every editor would be left without a Manager, and no update is under way,
-    /// which this process has yet to tell its own installer to go on with.
+    /// open, since every editor would be left without a Manager, no update is under way,
+    /// which this process has yet to tell its own installer to go on with, and no session is
+    /// being changed. Its window alone does not keep it.
     #[cfg(any(windows, test))]
     fn heeds_the_installer(&mut self) -> bool {
         self.look();
-        let is_free = !self.has_a_session() && !self.updating.is_busy();
+        let is_working = self.updating.is_busy() || self.managing.is_busy();
+        let is_free = !self.has_a_session() && !is_working;
         if is_free {
             log::info!(target: LOG_TARGET, "ending: asked to by an installer's event");
         } else {
@@ -407,6 +579,9 @@ impl Manager<'_> {
         }
         for session in open.difference(&self.open) {
             log::info!(target: LOG_TARGET, "session {session}: open");
+        }
+        if open != self.open {
+            self.desk.refresh(self.editors.names());
         }
         self.open = open;
     }
@@ -455,7 +630,6 @@ impl Manager<'_> {
     }
 }
 
-/// Seconds since 1970.
 /// What a fetch comes back as, however it ended: a panic in it is a check that failed.
 fn came_back(
     fetch: impl FnOnce() -> Result<Vec<u8>, updater::FetchError>,
@@ -466,6 +640,7 @@ fn came_back(
     Event::Checked(fetched, can_update)
 }
 
+/// Seconds since 1970.
 fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -487,16 +662,51 @@ fn await_release(mut wait: impl FnMut() -> io::Result<()>, mut pause: impl FnMut
     }
 }
 
-/// Starts the editor installed beside this program, as it was found at this start: after an
-/// update that is the installed one, under the same name.
+/// The editor installed beside this program, as this was found at its start: after an upgrade
+/// or an update that is the installed one, under the same name.
+pub(crate) fn editor_program() -> io::Result<PathBuf> {
+    match sessions::manager::this_program() {
+        Ok(manager) => Ok(window::beside(manager)),
+        Err(e) => Err(io::Error::new(e.kind(), e.to_string())),
+    }
+}
+
+/// Clear away, off this thread, what a crash left of a change. A Manager that runs as
+/// administrator changes no session (TDD 33.36), and leaves that to the next one.
+fn tidy(app_state: &Path, platform: &Platform) -> Option<std::thread::JoinHandle<()>> {
+    if platform.is_elevated() {
+        return None;
+    }
+    let app_state = app_state.to_owned();
+    std::thread::Builder::new()
+        .name("tidy".into())
+        .spawn(move || sessions::alter::tidy(&app_state))
+        .inspect_err(|e| log::warn!(target: LOG_TARGET, "cannot look for what a crash left: {e}"))
+        .ok()
+}
+
+/// Changes sessions on a thread of its own, which comes back as an event however it ends.
+fn on_disk(app_state: &Path, events: Sender<Event>) -> managing::OnDisk {
+    let app_state: Arc<Path> = Arc::from(app_state);
+    Box::new(move |change| {
+        let (app_state, done) = (Arc::clone(&app_state), events.clone());
+        let spawned = std::thread::Builder::new()
+            .name("change".into())
+            .spawn(move || {
+                let work = || managing::carry_out(&app_state, &change);
+                let result = catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| {
+                    Err(Unaltered::Failed(io::Error::other("something went wrong")))
+                });
+                let _ = done.send(Event::Changed(result));
+            });
+        if let Err(e) = spawned {
+            let _ = events.send(Event::Changed(Err(Unaltered::Failed(e))));
+        }
+    })
+}
+
 fn starter() -> updating::Start {
-    let editor = std::env::current_exe().map(|manager| {
-        manager.with_file_name(if cfg!(windows) {
-            "scribobulate.exe"
-        } else {
-            "scribobulate"
-        })
-    });
+    let editor = editor_program();
     Box::new(move |session: &Session, behind| {
         let editor = editor
             .as_ref()
@@ -509,6 +719,41 @@ fn starter() -> updating::Start {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sessions::SessionName;
+
+    /// TDD 33.36: a Manager that runs as administrator changes no session, not even one that a
+    /// crash left out of order. Mutation: put in order by any Manager.
+    #[test]
+    fn a_manager_that_runs_as_administrator_puts_nothing_in_order() {
+        use updater::platform::update::testing::StandIn;
+        let dir = tempfile::tempdir().unwrap();
+        let name = SessionName::parse("Vet notes").unwrap();
+        let aside = store::folder(dir.path(), &name).join("save-as.part");
+        std::fs::create_dir_all(&aside).unwrap();
+        std::fs::write(aside.join("session.toml"), "windows = []\n").unwrap();
+        let elevated = StandIn::new();
+        elevated.be_elevated();
+        assert!(tidy(dir.path(), &elevated.platform()).is_none());
+        assert!(aside.exists());
+        let tidied = tidy(dir.path(), &StandIn::new().platform()).unwrap();
+        tidied.join().unwrap();
+        assert!(!aside.exists(), "the control");
+    }
+
+    fn a_manager(app_state: &Path, events: Sender<Event>) -> Manager<'_> {
+        Manager {
+            app_state,
+            updates: Updates::new(Record::open(app_state), None, Instant::now()),
+            updating: Updating::new(app_state, updating::host(), starter()),
+            events,
+            watched: BTreeMap::new(),
+            open: BTreeSet::new(),
+            editors: Editors::new(),
+            managing: Managing::new(app_state, Box::new(|_| {})),
+            desk: Desk::new(app_state, |_| {}),
+            window: Window::default(),
+        }
+    }
 
     /// Mutations: a look for every line an editor writes; none for a session that asks.
     #[test]
@@ -531,23 +776,58 @@ mod tests {
     #[test]
     fn an_installers_event_is_heeded_only_while_no_session_is_open() {
         let dir = tempfile::tempdir().unwrap();
-        let manager = |events| Manager {
-            app_state: dir.path(),
-            updates: Updates::new(Record::open(dir.path()), None, Instant::now()),
-            updating: Updating::new(dir.path(), updating::host(), starter()),
-            events,
-            watched: BTreeMap::new(),
-            open: BTreeSet::new(),
-            editors: Editors::new(),
-        };
+        let manager = |events| a_manager(dir.path(), events);
         let (events, _arriving) = mpsc::channel();
         assert!(manager(events.clone()).heeds_the_installer());
         let mut updating = manager(events.clone());
         updating.updating.await_for_test(None);
         assert!(!updating.heeds_the_installer(), "an update under way");
+        let mut windowed = manager(events.clone());
+        windowed.window.is_open = true;
+        assert!(windowed.heeds_the_installer(), "its window alone");
+        let work = SessionName::parse("Work").unwrap();
+        windowed.obey(Order::Change(Change::Add(work)));
+        assert!(!windowed.heeds_the_installer(), "a session being changed");
         let held = lock::SessionLock::claim(dir.path()).unwrap();
         assert!(!manager(events).heeds_the_installer());
         drop(held);
+        // TDD 33.11. Mutation: `begin` not told that an update is under way.
+        let name = SessionName::parse("Work").unwrap();
+        updating.obey(Order::Change(Change::Delete { name, unsaved: 0 }));
+        assert!(!updating.managing.is_busy());
+    }
+
+    /// TDD 33.11a. Mutation: a window opened anew taken to show what the last was told.
+    #[test]
+    fn a_window_opened_anew_is_told_of_the_wait() {
+        struct Silent;
+        impl crate::editors::Told for Silent {
+            fn tell(&self, _: &Tell) -> io::Result<()> {
+                Ok(())
+            }
+            fn is_elevated(&self) -> bool {
+                false
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let name = SessionName::parse("Vet notes").unwrap();
+        let _open = lock::SessionLock::claim(&store::folder(dir.path(), &name)).unwrap();
+        let (events, _arriving) = mpsc::channel();
+        let mut manager = a_manager(dir.path(), events);
+        let mut editors = Editors::new();
+        editors.join(1, Who::Named(name.clone()), Silent);
+        let delete = Change::Delete { name, unsaved: 0 };
+        let begun = manager
+            .managing
+            .begin(&mut editors, delete, false, Instant::now());
+        assert!(begun.is_none(), "it waits for the editor");
+        manager.tell_the_window(None);
+        manager.tell_the_window(None);
+        let told = std::mem::take(&mut manager.window.told);
+        assert!(matches!(&told[..], [(Some(_), true)]), "{told:?}");
+        manager.obey(Order::Closed);
+        manager.obey(Order::Shown(true));
+        assert_eq!(manager.window.told, told);
     }
 
     /// TDD 32.7. Mutations: a fetch that panics takes its thread with it, and nothing comes

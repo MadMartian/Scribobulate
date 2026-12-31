@@ -62,6 +62,21 @@ fn every_way_of_naming_a_forbidden_crate_is_found() {
     }
 }
 
+/// A crate with a window may have GTK, by that name alone.
+#[test]
+fn gtk_is_allowed_only_where_its_row_names_it() {
+    let manifest = "\
+[dependencies]
+widgets = { workspace = true }
+sourceview5 = \"0.10\"
+";
+    let found = against_the_grain(manifest, ROOT, &["gtk4"]);
+    assert!(
+        matches!(&found[..], [one] if one.contains("sourceview5")),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn a_manifest_that_does_not_parse_is_a_finding() {
     assert!(!against_the_grain("[dependencies", ROOT, &[]).is_empty());

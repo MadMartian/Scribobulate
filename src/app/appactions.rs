@@ -498,6 +498,8 @@ mod tests {
             for question in crate::window::testkit::dialogs_over(&window) {
                 question.destroy();
             }
+            // Real processes are gone by now; the next test is not to count as ending.
+            crate::app::updateclose::reset_for_test();
         });
     }
 

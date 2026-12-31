@@ -904,11 +904,14 @@ leg_b_targets() {
 # hook, a timeout and an `unrealize`; its pending-release bookkeeping holds `WeakRef`s
 # and `SourceId`s and has no meaning without them. It is exercised in leg B by its own
 # `#[gtktest::test]` bodies, which assert the release, the reopen and a GTK-built popover.
+# `window` and `window_suite`, and `window/ask` by the editor's term, are the session
+# manager's window (`manager/src/window.rs`): widgets and the main thread's wiring, which run
+# in leg B by `manager_window`. What is done to a session is decided in `managing.rs`.
 # ⚠ Excluding these is the thing POLICY § Build pipeline warns about, so it is worth being explicit:
 # what is excluded is the WIRING, and every decision any of them takes was extracted into
 # a file that stayed in scope. If a future change puts logic back into one of these, the
 # answer is to extract it again, not to widen this term.
-IGNORE='src[/\\](window[/\\](tabs[/\\]|editbar[/\\]|navhistory[/\\])?[a-z_]+|window[/\\]find[/\\](show|editorhit|keepselection)|app[/\\](appactions|application|menubar|openbatch|open|setup|startfront)|clipboard([/\\]paste)?|main|lib|gtk_suite|suite_registry|logging|tags|codeview[/\\][a-z_]+|outline_view|preview[/\\]annotate[/\\]overlay|animation[/\\](tick|sprites[/\\]mod|paintable[/\\](mod|drive)|visibility[/\\]watch)|imagecache[/\\](loader|remote|shown)|saferizer[/\\]owned_mark|popoverrelease|widgets[/\\](sprite_icon|table[/\\]mod|tab[/\\](imp|bar|ops|view|mod)))\.rs'
+IGNORE='src[/\\](window|window_suite|window[/\\](tabs[/\\]|editbar[/\\]|navhistory[/\\])?[a-z_]+|window[/\\]find[/\\](show|editorhit|keepselection)|app[/\\](appactions|application|menubar|openbatch|open|setup|startfront)|clipboard([/\\]paste)?|main|lib|gtk_suite|suite_registry|logging|tags|codeview[/\\][a-z_]+|outline_view|preview[/\\]annotate[/\\]overlay|animation[/\\](tick|sprites[/\\]mod|paintable[/\\](mod|drive)|visibility[/\\]watch)|imagecache[/\\](loader|remote|shown)|saferizer[/\\]owned_mark|popoverrelease|widgets[/\\](sprite_icon|table[/\\]mod|tab[/\\](imp|bar|ops|view|mod)))\.rs'
 
 # IGNORE_TESTONLY — leg B's extra filter, and ONLY leg B's.
 #
@@ -986,7 +989,11 @@ IGNORE='src[/\\](window[/\\](tabs[/\\]|editbar[/\\]|navhistory[/\\])?[a-z_]+|win
 # `window/editbar/renumber/gtk_integration_tests/page.rs` is the same kind again: the
 # `#[gtktest::test]` bodies for where the page rests once a list is renumbered, a child of
 # the test module that `IGNORE` already names and split from it for size.
-IGNORE_TESTONLY='src[/\\](testpump|window[/\\]editbar[/\\]renumber[/\\]gtk_integration_tests[/\\]page|testmotion|animation[/\\]sprites[/\\]testkit|preview[/\\]markertests|preview[/\\]cellmarkertests|preview[/\\]linebreaks|preview[/\\]longpara|preview[/\\]itemsplittests|preview[/\\]altsuppression|preview[/\\]adjacenttests|preview[/\\]htmlordertests|preview[/\\]bmptests|preview[/\\]lateimagetests|preview[/\\]sectionordertests|preview[/\\]refusalnotice|preview[/\\]scripttests|preview[/\\]splice[/\\]excursion([/\\][a-z_]+)*|animation[/\\]visibility[/\\]gtk_tests([/\\][a-z_]+)*|window[/\\]tabs[/\\]documents[/\\]gtk_integration_tests|window[/\\]filter_escape_tests|window[/\\]frontmost_tests|window[/\\]find[/\\](parity|bartests|replacetests|splittests|foldtests|foldlandtests|navtests|navcelltests|annotatetests|showtests|selectiontests|looktests|testkit)|widgets[/\\]spritetests|gtk_log_harness|logrepeat_reproduce)\.rs'
+# `focusrelease/gtk_integration_tests.rs` is the same kind again: the `#[gtktest::test]`
+# bodies for `gtkbase`'s `focusrelease`, which need the editor's suite.
+# `app/sessionsmenu/testing.rs` is the stand-in for starting editors and for the
+# application ID, which that menu's `#[gtktest::test]` bodies set.
+IGNORE_TESTONLY='src[/\\](focusrelease[/\\]gtk_integration_tests|app[/\\]sessionsmenu[/\\]testing|testpump|window[/\\]editbar[/\\]renumber[/\\]gtk_integration_tests[/\\]page|testmotion|animation[/\\]sprites[/\\]testkit|preview[/\\]markertests|preview[/\\]cellmarkertests|preview[/\\]linebreaks|preview[/\\]longpara|preview[/\\]itemsplittests|preview[/\\]altsuppression|preview[/\\]adjacenttests|preview[/\\]htmlordertests|preview[/\\]bmptests|preview[/\\]lateimagetests|preview[/\\]sectionordertests|preview[/\\]refusalnotice|preview[/\\]scripttests|preview[/\\]splice[/\\]excursion([/\\][a-z_]+)*|animation[/\\]visibility[/\\]gtk_tests([/\\][a-z_]+)*|window[/\\]tabs[/\\]documents[/\\]gtk_integration_tests|window[/\\]filter_escape_tests|window[/\\]frontmost_tests|window[/\\]find[/\\](parity|bartests|replacetests|splittests|foldtests|foldlandtests|navtests|navcelltests|annotatetests|showtests|selectiontests|looktests|testkit)|widgets[/\\]spritetests|gtk_log_harness|logrepeat_reproduce)\.rs'
 
 # SCOPE_FILE — the measured set, recorded. Its own header states its role; the one thing
 # worth repeating HERE, where the enforcement lives, is what keeps the two files from
@@ -995,11 +1002,11 @@ IGNORE_TESTONLY='src[/\\](testpump|window[/\\]editbar[/\\]renumber[/\\]gtk_integ
 SCOPE_FILE="scripts/coverage.scope"
 
 # The crates measured: the application, and those that are application logic in a crate of
-# their own (`htmlmark`, `support`, `fetch`, `updater`, `sessions`), and `manager`, the
+# their own (`htmlmark`, `support`, `fetch`, `updater`, `sessions`, `gtkbase`), and `manager`, the
 # second program. Named on every RUN and on every `report`: each leaves out the files of
 # any workspace crate it is not told to keep, so a `report` without this drops a crate the
 # run measured, and says nothing.
-PACKAGES=(-p scribobulate -p manager -p htmlmark -p support -p fetch -p updater -p sessions)
+PACKAGES=(-p scribobulate -p manager -p htmlmark -p support -p fetch -p updater -p sessions -p gtkbase)
 
 UPDATE_SCOPE=0
 UNIT_ONLY=0
@@ -1078,7 +1085,7 @@ measured_scope() {
                 gsub(/\\/, "/", p)
                 if (index(p, root) == 1)    p = substr(p, length(root) + 1)
                 else if (match(p, /.*\/src\//)) p = substr(p, RSTART + RLENGTH - 4)
-                if (p !~ /^((htmlmark|support|fetch|updater|sessions|manager)\/)?src\//) {
+                if (p !~ /^((htmlmark|support|fetch|updater|sessions|gtkbase|manager)\/)?src\//) {
                     print "coverage: SCOPE CHECK REFUSED — cannot make this repo-relative: " p > "/dev/stderr"
                     exit 3
                 }

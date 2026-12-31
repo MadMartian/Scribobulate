@@ -410,6 +410,10 @@ Every published artefact carries the notices its dependencies require (POLICY
     [CAM.md](CAM.md) matrices it falls under name the surfaces it reaches, and every
     item testing one of those surfaces runs.
 
+- **Owed to the next release, at either tier, by a person:** MANUAL-TEST 26.8 with the
+  `.dmg` downloaded in a browser, and 32.15's update of a Windows copy installed for all
+  users. Delete this point once both have passed.
+
   Each pass records every item's verdict in its run-sheet
   (`tests/reports/MANUAL-TEST-REPORT.md`, per its §7); a pass with an un-verdicted item
   of its tier is not complete.

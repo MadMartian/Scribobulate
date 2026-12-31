@@ -3,9 +3,10 @@
 //! its own crate.
 
 use super::*;
+use crate::app::sessionsaveas;
 use crate::testpump::{drain_for, until, Clock};
 use crate::window::testkit::{test_app_suffixed, ReaderBefore, Teardown};
-use messages::{Address, Editor, FromEditor, Leaving, Notice as Told, Reason, Who};
+use messages::{Notice as Told, Reason, Who};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use updater::platform::update::testing::StandIn;
@@ -47,86 +48,8 @@ impl Server {
 }
 
 /// Who joined, each with the way to answer it.
-type Joins = Arc<Mutex<Vec<(Who, Option<Editor>)>>>;
-
-/// The session manager, stood in for: who joined, what each said, and a way to answer.
-pub(in crate::app) struct Manager {
-    joins: Joins,
-    said: Arc<Mutex<Vec<Say>>>,
-    _leaving: Leaving,
-}
-
-impl Manager {
-    pub(in crate::app) fn listening() -> Self {
-        let state = sessions::statehome::app_state_directory().expect("a state folder");
-        std::fs::create_dir_all(&state).unwrap();
-        let listener = Address::of(&state).unwrap().elect().unwrap().unwrap();
-        let joins: Joins = Arc::default();
-        let said: Arc<Mutex<Vec<Say>>> = Arc::default();
-        let (joined, heard) = (Arc::clone(&joins), Arc::clone(&said));
-        let leaving = listener
-            .serve(
-                |_| true,
-                move |who, editor| {
-                    joined.lock().unwrap().push((who, Some(editor)));
-                    let heard = Arc::clone(&heard);
-                    Box::new(move |from| {
-                        if let FromEditor::Said(say) = from {
-                            heard.lock().unwrap().push(say);
-                        }
-                    })
-                },
-            )
-            .unwrap();
-        Self {
-            joins,
-            said,
-            _leaving: leaving,
-        }
-    }
-
-    fn joined(&self) -> Vec<Who> {
-        let joins = self.joins.lock().unwrap();
-        joins.iter().map(|(who, _)| who.clone()).collect()
-    }
-
-    /// To the editor that joined last.
-    pub(in crate::app) fn tells(&self, tell: Tell) {
-        until(Clock::Worker, "an editor to have joined", || {
-            !self.joins.lock().unwrap().is_empty()
-        });
-        let joins = self.joins.lock().unwrap();
-        joins
-            .last()
-            .unwrap()
-            .1
-            .as_ref()
-            .unwrap()
-            .tell(&tell)
-            .unwrap();
-    }
-
-    pub(in crate::app) fn drops_the_connection(&self) {
-        self.joins.lock().unwrap().last_mut().unwrap().1 = None;
-    }
-
-    /// What was said, less the news that a window came to the front, which the display
-    /// decides.
-    pub(in crate::app) fn heard(&self) -> Vec<Say> {
-        let said = self.said.lock().unwrap();
-        said.iter()
-            .filter(|say| **say != Say::Front)
-            .cloned()
-            .collect()
-    }
-
-    /// Wait until `say` has been said `times` times.
-    pub(in crate::app) fn hears(&self, say: Say, times: usize) {
-        until(Clock::Worker, &format!("{say:?}"), || {
-            self.heard().iter().filter(|said| **said == say).count() >= times
-        });
-    }
-}
+/// The stand-in for the Manager, shared with the tests of the connection itself.
+pub(in crate::app) use crate::app::managerlink::tests::Manager;
 
 /// Everything a test needs, in a state folder of its own.
 pub(in crate::app) struct Rig {
@@ -512,13 +435,16 @@ fn an_editor_with_no_manager_to_be_had_goes_on_without_updates() {
     rig("update.unreachable", |rig| {
         let log = support::testlog::capture();
         begin(&rig.app);
+        sessionsaveas::add_action(&rig.app);
         rig.check();
         assert!(is_waiting() && rig.is_on(CHECK), "the control");
+        assert!(rig.is_on(sessionsaveas::SAVE_AS), "the control");
         managerlink::give_up_for_test();
         rig.shows("the check answered", |notice| {
             matches!(notice, Some(Notice::Unanswered { .. }))
         });
         assert!(!rig.is_on(CHECK) && !rig.is_on(AUTOMATIC));
+        assert!(!rig.is_on(sessionsaveas::SAVE_AS));
         assert!(rig.status_holds("The session manager could not be started. Updates are off"));
         assert!(!rig.status_holds("stopped unexpectedly"));
         assert!(log
@@ -777,7 +703,7 @@ fn a_scheduled_check_that_failed_says_so_in_the_status_bar_alone() {
         let chrome = crate::winstate::chrome(&rig.window).unwrap();
         let status = rig.status();
         let other = chrome.status.borrow_mut().push("Not being backed up");
-        manager.tells(quiet);
+        manager.tells(quiet.clone());
         crate::testpump::drain_for(Clock::Worker, Duration::from_millis(200));
         assert_eq!(rig.status(), "Not being backed up");
         chrome.status.borrow_mut().pop(other);
@@ -792,14 +718,14 @@ fn a_scheduled_check_that_failed_says_so_in_the_status_bar_alone() {
             .set(Some(crate::winstate::BackingLoss::Deleted));
         let lost = "The file was deleted";
         chrome.status.borrow_mut().set_base(lost);
-        manager.tells(quiet);
+        manager.tells(quiet.clone());
         crate::testpump::drain_for(Clock::Worker, Duration::from_millis(200));
         assert_eq!(rig.status(), lost, "a lost file stays reported");
         tab.backing_loss.set(None);
         chrome.status.borrow_mut().set_base(&status);
 
         manager.tells(Tell::Automatic(Consent::Off));
-        manager.tells(quiet);
+        manager.tells(quiet.clone());
         crate::testpump::drain_for(Clock::Worker, Duration::from_millis(200));
         assert_eq!(rig.status(), status, "turned off, nothing is said");
     });
@@ -1093,19 +1019,27 @@ fn an_editor_with_no_session_bus_still_keeps_its_connection() {
 fn the_update_is_offered_only_to_a_copy_the_next_start_brings_back() {
     let version: Version = "98.0.0".parse().unwrap();
     rig("update.offered", |_| {
-        let offered = news(version, true, Origin::Published);
+        let offered = news(version, Install::AndRestart, Origin::Published);
         assert_eq!(offered, Notice::Updatable { version });
-        for (installable, origin) in [(false, Origin::Published), (true, Origin::FromSource)] {
+        let closing = news(version, Install::AndClose, Origin::Published);
+        assert_eq!(closing, Notice::UpdatableToClose { version });
+        for (install, origin) in [
+            (Install::No, Origin::Published),
+            (Install::AndRestart, Origin::FromSource),
+            (Install::AndClose, Origin::FromSource),
+        ] {
             assert_eq!(
-                news(version, installable, origin),
+                news(version, install, origin),
                 Notice::Available { version, origin }
             );
         }
         managerlink::this_is_a_separate_copy();
-        assert!(matches!(
-            news(version, true, Origin::Published),
-            Notice::Available { .. }
-        ));
+        for install in [Install::AndRestart, Install::AndClose] {
+            assert!(matches!(
+                news(version, install, Origin::Published),
+                Notice::Available { .. }
+            ));
+        }
     });
 }
 
@@ -1121,7 +1055,7 @@ fn a_check_whose_manager_goes_during_the_look_at_the_disk_has_failed() {
         // Lost, and not yet acted on: that is queued behind this.
         until(Clock::Worker, "the loss", managerlink::is_over);
         assert!(is_waiting() && rig.is_on(CHECK), "the control");
-        found(&rig.app, NEW, true);
+        found(&rig.app, NEW, Install::AndRestart);
         let why = "the session manager is not running";
         rig.shows("that it failed", |notice| {
             notice == Some(Notice::Unanswered { why })

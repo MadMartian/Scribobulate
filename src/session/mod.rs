@@ -38,11 +38,13 @@
 //! What stays HERE is the traffic between them: the read/write entry points, the
 //! parse that decides which shape a file is, and the save freeze.
 
+mod hold;
 pub(crate) mod lent;
 mod migrate;
 mod schema;
 mod statedir;
 
+pub(crate) use hold::{hold_open_lock, may_write};
 pub(crate) use schema::{
     sidebar_divider_position, sidebar_split_fraction, ChromeSession, Session, TabSession,
     ToolbarSections, WindowSession,
@@ -52,7 +54,7 @@ pub(crate) use statedir::state_directory;
 pub(crate) use statedir::with_state_home_for_test;
 pub(crate) use support::privatedir::create_state_dir;
 
-use statedir::session_path;
+use statedir::{session_path, SESSION_FILE};
 use std::cell::{Cell, RefCell};
 
 thread_local! {
@@ -205,6 +207,14 @@ pub(crate) fn prune_open_tabs<D>(
         .collect()
 }
 
+/// Whether there is a session file, of any kind or content. One that cannot be looked
+/// for is taken to be there.
+pub(crate) fn is_saved() -> bool {
+    session_path().is_some_and(|path| {
+        !matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
 /// Load the saved session, falling back to defaults when missing or unparseable.
 pub(crate) fn load() -> Session {
     let Some(path) = session_path() else {
@@ -219,11 +229,32 @@ pub(crate) fn load() -> Session {
 /// Change one app-wide setting in the saved session now, leaving the rest as it is on
 /// disk. For a choice that must outlive a crash, and that a second process sharing this
 /// session must not undo when it quits. Not held back by [`FROZEN`]: it writes back the
-/// windows it read, so it cannot shrink the set.
+/// windows it read, so it cannot shrink the set. A session that has been renamed or deleted
+/// is not made anew by it.
 pub(crate) fn amend(change: impl FnOnce(&mut Session)) {
+    // One that has become another's is amended as any that is another's.
+    if !(may_write() || is_held_elsewhere()) || is_gone() {
+        return;
+    }
     let mut session = load();
     change(&mut session);
     write(&session);
+}
+
+/// Whether the session this process was started beside is there no more.
+fn is_gone() -> bool {
+    is_held_elsewhere()
+        && sessions::current().is_some()
+        && state_directory().is_some_and(|folder| {
+            !folder.join(SESSION_FILE).exists() && !sessions::lock::is_open(&folder).unwrap_or(true)
+        })
+}
+
+/// Whether a separate copy works in the session this process keeps: one that had borrowed it
+/// and still runs, or one with unsaved work there.
+pub(crate) fn is_worked_in_elsewhere() -> bool {
+    lent::is_lent()
+        || state_directory().is_some_and(|folder| sessions::contents::is_shared(&folder))
 }
 
 /// A document was saved to `path`. Outside a quit there is nothing to do, because the
@@ -260,7 +291,9 @@ pub(crate) fn save(session: &Session) {
         log::info!("session not saved: another instance holds it");
         return;
     }
-    write(session);
+    if may_write() {
+        write(session);
+    }
 }
 
 /// Whether `[updates]` is to be left out of what is written: the session manager has its
@@ -274,6 +307,26 @@ fn is_recorded_elsewhere(session: &Session) -> bool {
 }
 
 fn write(session: &Session) {
+    let Some(folder) = state_directory() else {
+        return;
+    };
+    if let Err(e) = write_to(&folder, sessions::current(), session) {
+        log::warn!(
+            "session::save: could not write in {}: {e}",
+            folder.display()
+        );
+        return;
+    }
+    hold::note_written();
+}
+
+/// Write `session` as that of `name`, whose state folder is `folder`: this process's own, or
+/// the one it is about to become or has just left.
+pub(crate) fn write_to(
+    folder: &std::path::Path,
+    name: Option<&sessions::SessionName>,
+    session: &Session,
+) -> std::io::Result<()> {
     let without;
     let session = if is_recorded_elsewhere(session) {
         without = Session {
@@ -318,24 +371,12 @@ fn write(session: &Session) {
          scratch directory (see session::with_state_home_for_test)."
     );
 
-    let Some(path) = session_path() else { return };
-    if let Some(dir) = path.parent() {
-        // Through the one seam, so `session.toml` lands inside a private directory —
-        // it records the paths of every open document.
-        if let Err(e) = create_state_dir(dir) {
-            log::warn!("session::save: could not create {}: {e}", dir.display());
-            return;
-        }
-    }
-    match toml::to_string(session) {
-        Ok(text) => {
-            let text = named(text, sessions::current());
-            if let Err(e) = support::atomic_io::write_atomic(&path, &text) {
-                log::warn!("session::save: could not write {}: {e}", path.display());
-            }
-        }
-        Err(e) => log::warn!("session::save: could not serialize the session: {e}"),
-    }
+    // Through the one seam, so `session.toml` lands inside a private directory —
+    // it records the paths of every open document.
+    create_state_dir(folder)?;
+    let text = toml::to_string(session).map_err(std::io::Error::other)?;
+    support::atomic_io::write_atomic(&folder.join(SESSION_FILE), &named(text, name))
+        .map_err(std::io::Error::other)
 }
 
 /// `text`, a session serialized, with a named session's name as typed ahead of it, for
@@ -343,20 +384,8 @@ fn write(session: &Session) {
 /// come before the first table; [`parse`] ignores it, as an older version does.
 fn named(text: String, name: Option<&sessions::SessionName>) -> String {
     match name {
-        Some(name) => format!("name = {}\n{text}", toml::Value::from(name.shown())),
+        Some(name) => sessions::store::name_line(name) + &text,
         None => text,
-    }
-}
-
-/// Hold the lock that says this process's session is open (TDD 8.21), if the session is
-/// this process's: a guest owns nothing, and a separate copy that borrowed the session
-/// holds the lock of its loan, which counts just as well.
-pub(crate) fn hold_open_lock() {
-    if is_held_elsewhere() || lent::is_ours() {
-        return;
-    }
-    if let Some(folder) = state_directory() {
-        sessions::lock::hold(&folder);
     }
 }
 
@@ -385,6 +414,33 @@ mod tests {
     use super::*;
     use schema::sample_session;
     use statedir::with_state_home_for_test as with_state_home;
+
+    /// TDD 33.7: a start puts back a session that a crash left half replaced, before it reads
+    /// anything, but only once the session is its own. Mutations: not settled at a start;
+    /// settled whoever holds the lock.
+    #[test]
+    fn a_start_settles_what_a_crash_left_of_a_save_as() {
+        let dir = tempfile::tempdir().unwrap();
+        with_state_home(dir.path(), || {
+            let folder = state_directory().unwrap();
+            let aside = folder.join("save-as.undo");
+            std::fs::create_dir_all(&aside).unwrap();
+            let themed = |name: &str| Session {
+                preview_theme: name.to_owned(),
+                ..Session::default()
+            };
+            write_to(&aside, None, &themed("closed")).unwrap();
+            write_to(&folder, None, &themed("new")).unwrap();
+            let other = sessions::lock::SessionLock::claim(&folder).unwrap();
+            hold_open_lock();
+            assert_eq!(load().preview_theme, "new", "another process has it");
+            std::mem::drop(other);
+            hold_open_lock();
+            assert_eq!(load().preview_theme, "closed");
+            assert!(!aside.exists());
+            sessions::lock::release();
+        });
+    }
 
     /// Every file and folder under `root`, with each file's bytes, in a stable order.
     fn tree(root: &std::path::Path) -> Vec<(std::path::PathBuf, Option<Vec<u8>>)> {

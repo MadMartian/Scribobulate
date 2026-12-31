@@ -42,13 +42,6 @@ pub(crate) mod annotations_view;
 pub(crate) mod app;
 pub(crate) mod clipboard;
 pub(crate) mod codeview;
-// The write side of the desktop light/dark channel, shared by the two platform
-// modules that have to supply that channel's missing SOURCE (both under `platform/`).
-// Gated at the module for the same reason those are: on Linux the desktop writes the
-// setting itself, so nothing here has a caller and the `-D warnings` clippy gate would
-// have to be bought off with an `#[allow]`.
-#[cfg(any(windows, target_os = "macos"))]
-pub(crate) mod colorscheme;
 pub(crate) mod config;
 pub(crate) mod cssfrag;
 pub(crate) mod datapaths;
@@ -197,13 +190,6 @@ pub(crate) mod widgets;
 pub(crate) mod window;
 pub(crate) mod winstate;
 pub(crate) mod words;
-// Linux-only by construction: every path in it is XDG/X11 desktop plumbing —
-// `~/.XCompose`, `$XDG_CONFIG_HOME`, `mimeapps.list`, `/etc/keyd` — wired together
-// with `std::os::unix` symlinks that do not exist on other targets. Gating the
-// module rather than its internals keeps the non-unix build free of dead code, so
-// the `-D warnings` clippy gate stays satisfiable without an `#[allow]`.
-#[cfg(unix)]
-pub(crate) mod workaround;
 
 use gtk::gio::ApplicationFlags;
 use gtk::prelude::*;
@@ -330,7 +316,7 @@ pub fn run() -> glib::ExitCode {
     // the crash-forensics identity stamp *records* the active renderer, and a stamp
     // written before this line reported `(unset)` on every run, which is precisely
     // the sort of quietly-wrong field that gets believed in a post-mortem.
-    std::env::set_var("GSK_RENDERER", "cairo");
+    gtkbase::draw_on_the_cpu();
 
     // Initialise logging next, so startup diagnostics (and any glib/GTK messages)
     // are captured. Single `RUST_LOG`-controlled sink; see support/src/logging.rs. This also
@@ -389,7 +375,7 @@ pub fn run() -> glib::ExitCode {
     // Nothing is lost by omitting it — the function already returns immediately on
     // GTK >= 4.12, and the Windows build is 4.22 (GTK4Rs/AP-3).
     #[cfg(unix)]
-    workaround::workaround_gtk46_compose_crash();
+    gtkbase::workaround::workaround_gtk46_compose_crash();
 
     // `--new-instance` / `-n`: force a separate process instead of reusing the
     // running one (e.g. dev build alongside the installed app).  This MUST be
@@ -474,7 +460,8 @@ pub fn run() -> glib::ExitCode {
     // exists to run a dev build alongside the everyday one (TDD 8.5).
     //
     // The guard must outlive `run_with_args` — dropping it releases the lock and
-    // unlinks the socket — so it is bound to a local that lives to the end of `run`.
+    // unlinks the socket — so it goes to what keeps this copy's identity, which a session
+    // saved under another name changes, and is given up at the end of `run`.
     //
     // AND NEVER WHEN argv CARRIES AN OPTION. The handoff sends its arguments to the primary,
     // which opens what it receives as documents, so an unrecognised switch became a file
@@ -483,18 +470,18 @@ pub fn run() -> glib::ExitCode {
     // and it is why the two platforms disagreed at all, since GIO parses options before it
     // forwards and Linux therefore never showed the defect.
     #[cfg(target_os = "macos")]
-    let single_instance = if force_new || app::carries_option_argument(&args) {
-        None
-    } else {
+    if !force_new && !app::carries_option_argument(&args) {
         let args = args.get(1..).unwrap_or_default();
         match platform::mac::handoff::elect(&app, args) {
             None => {
                 updater::platform::mac::update::launch_was_forwarded();
                 return glib::ExitCode::SUCCESS;
             }
-            guard => guard,
+            Some(guard) => {
+                app::rebind::answer_through(platform::mac::handoff::identity(&app, guard));
+            }
         }
-    };
+    }
 
     #[cfg(target_os = "macos")]
     platform::mac::update::once_a_window_is_built(&app, || {
@@ -512,10 +499,14 @@ pub fn run() -> glib::ExitCode {
 
     // What was answered for an update is answered: nothing takes it back from here.
     app::departed_for_update(code != glib::ExitCode::SUCCESS);
+    // A name taken since the start is given up before the application is, whose own GLib has
+    // released by now.
+    #[cfg(not(target_os = "macos"))]
+    app::rebind::answer_no_more();
     drop(app);
     sessions::lock::release();
     drop(separate_copy);
     #[cfg(target_os = "macos")]
-    drop(single_instance);
+    app::rebind::answer_no_more();
     code
 }

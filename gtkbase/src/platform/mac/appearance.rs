@@ -209,7 +209,7 @@ unsafe fn cf_string_to_owned(value: CFTypeRef) -> Option<String> {
 ///
 /// Reads the *effective* style, so the "Auto" appearance is handled for free: when
 /// it switches at sunset macOS sets this key exactly as an explicit choice would.
-pub(crate) fn macos_prefers_dark() -> bool {
+pub fn macos_prefers_dark() -> bool {
     // Belt: CFPreferences may serve a cached copy of a domain. Measured on
     // 4.22.4/macOS here, the unsynchronized read already returned the NEW value
     // at notification time in both directions — this call was not needed to make
@@ -310,6 +310,10 @@ extern "C" fn on_appearance_changed(
         } else {
             glib::idle_add_once(move || apply(dark));
         }
+        // What GTK has to draw for it waits for the main loop, which may be asleep in the very
+        // call that delivered this (GTK4Rs/AP-185): the session manager's window, where
+        // nothing else wakes it, stayed as it was until the pointer moved.
+        glib::MainContext::default().wakeup();
     });
 }
 
@@ -319,7 +323,7 @@ extern "C" fn on_appearance_changed(
 ///
 /// Named to match `platform::win32::track_system_dark_mode` on purpose: it is the same job,
 /// against the same GTK gap, and the symmetry is the point.
-pub(crate) fn track_system_dark_mode() {
+pub fn track_system_dark_mode() {
     apply(macos_prefers_dark());
 
     let Some(name) = CfString::new(APPEARANCE_CHANGED) else {

@@ -104,6 +104,11 @@ pub fn installed_version() -> Option<String> {
     plist::Info::of(&own_bundle()?).map(|info| info.version)
 }
 
+/// macOS has no copy that runs as administrator.
+pub fn is_elevated() -> bool {
+    false
+}
+
 /// Whether this copy is a bundle that this account can replace.
 ///
 /// Runs `diskutil` the first time, so not on the main thread.

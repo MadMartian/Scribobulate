@@ -18,8 +18,10 @@ pub(crate) enum Step {
     Preparing,
     /// The open sessions are asked about unsaved work, for as long as their readers take.
     Asking,
-    /// Every session is closing.
+    /// Every session is closing, to be started again.
     Leaving,
+    /// Every session is closing, and the reader opens them again.
+    LeavingToClose,
 }
 
 /// A notice about updates.
@@ -31,6 +33,8 @@ pub(crate) enum Notice {
     Available { version: Version, origin: Origin },
     /// One is out that can be installed from here.
     Updatable { version: Version },
+    /// The same, after which nothing is started again.
+    UpdatableToClose { version: Version },
     /// It is being installed. `size` is its installer's, in bytes.
     Updating {
         version: Version,
@@ -59,6 +63,7 @@ pub(crate) enum Answer {
     ReadNotes(Version),
     Skip(Version),
     UpdateAndRestart(Version),
+    UpdateAndClose(Version),
     /// Stop the update under way.
     Cancel,
     /// Open the release's page, or the latest one's, to update by hand.
@@ -74,6 +79,7 @@ impl Answer {
             Answer::ReadNotes(_) => "Release Notes",
             Answer::Skip(_) => "Skip This Version",
             Answer::UpdateAndRestart(_) => "Update and Restart",
+            Answer::UpdateAndClose(_) => "Update and Close",
             Answer::Cancel => "Cancel",
             Answer::OpenReleasePage(_) => "Release Page",
             Answer::Dismiss => "Dismiss",
@@ -144,6 +150,8 @@ pub(crate) fn reason_text(why: Reason) -> String {
             "another Scribobulate session has to be closed and opened again first"
         }
         Reason::DidNotClose => "a session did not close in time",
+        Reason::Managing => "a session is being renamed or deleted",
+        Reason::Reopen => "it was called off, and the sessions that closed have to be opened again",
     };
     words.to_owned()
 }
@@ -170,6 +178,9 @@ fn progress(version: Version, size: u64, step: Step) -> String {
              the open sessions."
         ),
         Step::Leaving => format!("Scribobulate {version} is ready. Every session restarts."),
+        Step::LeavingToClose => {
+            format!("Scribobulate {version} is ready. Every session closes.")
+        }
     }
 }
 
@@ -192,6 +203,10 @@ impl Notice {
                 rebuilding(cfg!(windows))
             ),
             Notice::Updatable { version } => format!("Scribobulate {version} is available."),
+            Notice::UpdatableToClose { version } => format!(
+                "Scribobulate {version} is available. Updating closes Scribobulate, which you \
+                 open again once the installer says that it is done."
+            ),
             Notice::Updating {
                 version,
                 size,
@@ -222,9 +237,15 @@ impl Notice {
                 Answer::Skip(*version),
                 Answer::Dismiss,
             ],
+            Notice::UpdatableToClose { version } => vec![
+                Answer::UpdateAndClose(*version),
+                Answer::ReadNotes(*version),
+                Answer::Skip(*version),
+                Answer::Dismiss,
+            ],
             // Once the sessions close, nothing can be called off cleanly.
             Notice::Updating {
-                step: Step::Leaving,
+                step: Step::Leaving | Step::LeavingToClose,
                 ..
             } => Vec::new(),
             Notice::Updating { .. } => vec![Answer::Cancel],
@@ -278,6 +299,32 @@ mod tests {
         let version = "1.5.0".parse().unwrap();
         let notice = Notice::Updatable { version };
         assert_eq!(notice.answers()[0], Answer::UpdateAndRestart(version));
+    }
+
+    /// TDD 33.22. Mutations: the restart promised; Cancel offered once the sessions close.
+    #[test]
+    fn an_update_that_starts_nothing_says_so() {
+        let version = "1.5.0".parse().unwrap();
+        let offer = Notice::UpdatableToClose { version };
+        assert_eq!(offer.answers()[0], Answer::UpdateAndClose(version));
+        assert_eq!(offer.answers()[0].label(), "Update and Close");
+        assert!(offer.text().contains("open again"), "{}", offer.text());
+        let last = Notice::Updating {
+            version,
+            size: 0,
+            step: Step::LeavingToClose,
+        };
+        assert_eq!(
+            last.text(),
+            "Scribobulate 1.5.0 is ready. Every session closes."
+        );
+        assert!(last.answers().is_empty());
+    }
+
+    /// TDD 33.24.
+    #[test]
+    fn sessions_left_closed_are_to_be_opened_again() {
+        assert!(reason_text(Reason::Reopen).contains("opened again"));
     }
 
     /// TDD 32.14.

@@ -106,6 +106,7 @@ use zoom::*;
 // Cross-module entry points keep their `crate::window::NAME` paths.
 pub(crate) use actions::connect_buf_to_copy_action;
 pub(crate) use actions::focus_in_text_entry;
+pub(crate) use actions::nested_submenu_app_action;
 pub(crate) use actions::nested_submenu_app_stateful_action;
 pub(crate) use actions::refresh_theme_button;
 pub(crate) use actions::update_annotate_action_state;
@@ -125,7 +126,7 @@ use annotate::{register_annotate_action, register_annotation_step_actions};
 pub(crate) use annotations_nav::{reconcile_sidebar_visibility, refresh_annotations};
 pub(crate) use chrome::render_and_wire_preview;
 pub(crate) use contextmenu::attach_context_menu;
-pub(crate) use freeze::Freeze;
+pub(crate) use freeze::{is_held as is_held_for_an_update, Freeze};
 pub(crate) use rename::update_rename_action_state;
 // The two find types `TabState` stores. The module itself stays private — the engine is
 // window-internal; only the shapes the per-tab state has to *hold* are named crate-wide.
@@ -144,8 +145,8 @@ pub(crate) use import::{ADDRESS as IMPORT_ADDRESS, HTML as IMPORT_HTML};
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use lifecycle::persist_all_windows_session as persist_for_test;
 pub(crate) use lifecycle::{
-    close_for_the_system, commit_unsaved_work, is_on_its_way_out, quit_all_windows, quit_now,
-    wire_system_close,
+    close_for_the_system, commit_unsaved_work, is_on_its_way_out, open_session,
+    persist_all_windows_session, quit_all_windows, quit_now, save_a_new_session, wire_system_close,
 };
 pub(crate) use outline_nav::apply_scroll_spy;
 pub(crate) use outline_nav::refresh_outline;
@@ -159,7 +160,7 @@ pub(crate) use reload::check_and_reload_tab;
 pub(crate) use reload::write_loaded_text;
 #[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
 pub(crate) use restore::is_restoring_session;
-#[cfg(all(test, unix, feature = "gtk-integration-tests"))]
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use restore::Restoring;
 pub(crate) use restore::{apply_tab_layout, restore_session};
 pub(crate) use rewatch::follow as follow_document_folder;
@@ -172,7 +173,12 @@ pub(crate) use swap::{clear_snapshot_failure_for_test, report_snapshot_failure_f
 #[cfg(test)]
 pub(crate) use swap::{close_windows_opened_since_for_test, toplevels_for_test};
 pub(crate) use swap::{discard_tab_swap, sync_tab_swap, wire_swap_snapshots};
-pub(crate) use swaprecovery::{close_blank_beside_recovery, recover_after_restore};
+pub(crate) use swapmove::{
+    flush_every_window, is_a_write_out, move_snapshots, protect_now, snapshots_were_moved,
+};
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) use swaprecovery::Recovering;
+pub(crate) use swaprecovery::{close_blank_beside_recovery, is_recovering, recover_after_restore};
 pub(crate) use tabs::add_new_document_tab;
 pub(crate) use tabs::badge_tab_label;
 /// Reached directly only by `farscroll`'s integration tests, so they exercise the
@@ -234,6 +240,8 @@ mod navhistory;
 pub(crate) mod pointergrab;
 mod restore;
 mod rewatch;
+mod sessiondialogs;
+pub(crate) use sessiondialogs::{ask_session_name, ask_to_replace_session, say_session_not_saved};
 mod sidebar;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod sidebar_split_tests;
@@ -252,6 +260,7 @@ pub(crate) use statusbar::{
 mod paste_caret_tests;
 mod splitview;
 mod swap;
+mod swapmove;
 mod swaprecovery;
 mod tabs;
 pub(crate) mod toast;

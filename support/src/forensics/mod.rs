@@ -78,6 +78,14 @@ use std::path::{Path, PathBuf};
 
 use ring::Ring;
 
+/// Whether `name` is a file kept here about a run (a log, a crash report or what has been
+/// read of them), not anything the reader saved.
+pub fn is_forensic_file(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|name| {
+        name.starts_with(sink::LOG_FILE_NAME) || name.starts_with(report::REPORT_PREFIX)
+    })
+}
+
 /// The `OpenOptions` every forensic artifact must be created through — owner-only
 /// (`0600`) on unix, platform default elsewhere.
 ///

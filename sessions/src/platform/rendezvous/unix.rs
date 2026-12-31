@@ -552,6 +552,11 @@ impl Peer {
     pub(crate) fn send(&self, line: &str) -> io::Result<()> {
         send_now(&self.0, line)
     }
+
+    /// Linux and macOS have no editor that runs as administrator.
+    pub(crate) fn is_elevated(&self) -> bool {
+        false
+    }
 }
 
 impl Drop for Peer {

@@ -15,10 +15,13 @@ use std::path::PathBuf;
 #[cfg(test)]
 use sessions::statehome::state_home_fallback_in;
 
+/// The session file in a session's state folder.
+pub(super) const SESSION_FILE: &str = "session.toml";
+
 /// Where the session file lives, or `None` if no state directory can be located
 /// (in which case save and load both no-op and the app simply starts fresh).
 pub(super) fn session_path() -> Option<PathBuf> {
-    Some(state_directory()?.join("session.toml"))
+    Some(state_directory()?.join(SESSION_FILE))
 }
 
 /// The application's state directory (`…/scribobulate`, or

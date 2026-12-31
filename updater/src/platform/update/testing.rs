@@ -35,6 +35,7 @@ pub struct Started {
 struct Shared {
     installed: Option<String>,
     can_update: bool,
+    is_elevated: bool,
     installer: Installer,
     started: Option<Started>,
     /// How often the right to come to the front was passed on.
@@ -87,6 +88,7 @@ impl StandIn {
         Self(Arc::new(Mutex::new(Shared {
             installed: None,
             can_update: true,
+            is_elevated: false,
             installer: Installer::NotStarted,
             started: None,
             fronted: 0,
@@ -116,6 +118,11 @@ impl StandIn {
 
     pub fn install(&self, version: &str) {
         self.0.lock().unwrap().installed = Some(version.to_owned());
+    }
+
+    /// Have this process run as administrator.
+    pub fn be_elevated(&self) {
+        self.0.lock().unwrap().is_elevated = true;
     }
 
     pub fn set(&self, state: State) {
@@ -149,6 +156,10 @@ impl Supplies for StandIn {
 
     fn can_update_itself(&self) -> bool {
         self.0.lock().unwrap().can_update
+    }
+
+    fn is_elevated(&self) -> bool {
+        self.0.lock().unwrap().is_elevated
     }
 
     fn lock_installer(&self, path: &Path) -> io::Result<Box<dyn Startable>> {

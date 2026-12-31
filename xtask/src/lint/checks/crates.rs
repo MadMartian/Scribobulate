@@ -2,19 +2,23 @@
 //!
 //! Cargo refuses only a cycle. `support` reaching for `fetch`, or any of them reaching for
 //! GTK, builds cleanly and quietly undoes what the split is for: a program that draws
-//! nothing can be built on these crates.
+//! nothing can be built on these crates. What the two programs share of GTK is `gtkbase`'s.
 
 use super::{fail, header, pass};
 use crate::lint::Tree;
 
-/// Each crate under the application, and the workspace crates it may depend on. A new one
-/// is a row here.
+/// Each crate under the application, and what it may depend on of the workspace's crates and
+/// of GTK's. A new one is a row here.
 pub(crate) const MAY_USE: &[(&str, &[&str])] = &[
     ("support", &[]),
     ("fetch", &["support"]),
     ("updater", &["fetch", "support"]),
     ("sessions", &["support"]),
-    ("manager", &["sessions", "support", "updater"]),
+    ("gtkbase", &["gtk4", "support"]),
+    (
+        "manager",
+        &["gtk4", "gtkbase", "sessions", "support", "updater"],
+    ),
 ];
 
 /// The workspace members that are not under the application in this sense, each for its
@@ -88,7 +92,7 @@ pub(crate) fn unlisted(root: &str) -> Vec<String> {
 }
 
 /// The dependencies of `manifest` it may not have: a crate of the workspace (one with a
-/// `path`) outside `may_use`, or anything of GTK's. `root` is the workspace's manifest,
+/// `path`) or a package of GTK's, outside `may_use`. `root` is the workspace's manifest,
 /// where a `workspace = true` entry is spelled out.
 pub(crate) fn against_the_grain(manifest: &str, root: &str, may_use: &[&str]) -> Vec<String> {
     let parse = |text: &str| toml::from_str::<toml::Table>(text);
@@ -121,7 +125,10 @@ pub(crate) fn against_the_grain(manifest: &str, root: &str, may_use: &[&str]) ->
                     .and_then(toml::Value::as_str)
                     .unwrap_or(key);
                 let is_ours = spelled.get("path").is_some();
-                if is_ours && !may_use.contains(&package) {
+                if may_use.contains(&package) {
+                    continue;
+                }
+                if is_ours {
                     findings.push(format!("[{table}] {package}"));
                 } else if GTK.iter().any(|start| package.starts_with(start)) {
                     findings.push(format!("[{table}] {package} (GTK)"));

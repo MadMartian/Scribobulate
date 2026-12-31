@@ -2,6 +2,7 @@
 //! a socket: what the application hands that handoff, and what it does with the answer.
 
 use gtk::prelude::*;
+use sessions::identity::Identity;
 use sessions::platform::mac::single_instance::{self, Guard, Held, Launch, Separate, Served};
 use updater::platform::update::Failure;
 
@@ -22,6 +23,11 @@ fn has_window(app: &gtk::gio::Application) -> bool {
 pub(crate) fn elect(app: &gtk::Application, args: &[String]) -> Option<Guard> {
     let told = crate::app::failed_update_to_tell().map(Failure::word);
     elected(single_instance::elect(app.upcast_ref(), args, told, SERVED))
+}
+
+/// What this copy answers launches through, from the guard its election gave.
+pub(crate) fn identity(app: &gtk::Application, guard: Guard) -> Identity {
+    Identity::new(app.upcast_ref(), guard, SERVED)
 }
 
 /// What the election's result means for this process.

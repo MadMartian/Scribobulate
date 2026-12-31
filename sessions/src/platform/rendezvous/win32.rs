@@ -34,6 +34,9 @@ use crate::platform::answering::{self, Places};
 #[path = "win32_waiting.rs"]
 mod waiting;
 
+#[path = "win32_caller.rs"]
+mod caller;
+
 use waiting::{source_of, Pipe, Reader, FILE_FLAG_OVERLAPPED};
 
 const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
@@ -46,9 +49,6 @@ const FILE_SHARE_READ_WRITE: u32 = 0x0000_0003;
 const ERROR_PIPE_BUSY: i32 = 231;
 /// How long an answer is waited for. A frozen Manager gives none.
 const PATIENCE: Duration = Duration::from_millis(500);
-/// The client may be named and not impersonated, so a pipe squatted under the Manager's
-/// name can do nothing as the user.
-const SECURITY_ANONYMOUS: u32 = 0;
 /// The pause before a pipe whose every instance is taken is tried again.
 const BUSY_PAUSE: Duration = Duration::from_millis(5);
 /// Room for what is said and not yet read, each way: several messages, since one there is
@@ -200,7 +200,8 @@ fn open(name: &str, deadline: Instant) -> io::Result<Pipe> {
         .read(true)
         .write(true)
         .custom_flags(FILE_FLAG_OVERLAPPED)
-        .security_qos_flags(SECURITY_ANONYMOUS);
+        // So a pipe squatted under the Manager's name can do nothing as the user.
+        .security_qos_flags(caller::IDENTIFICATION);
     let pipe = loop {
         match options.open(name) {
             // Every instance is taken for the moment.
@@ -374,12 +375,23 @@ fn keep(
         .stack_size(EDITOR_STACK)
         .spawn(move || {
             let _place = place;
+            let elevated = match caller::is_elevated(reader.pipe().as_handle()) {
+                Ok(elevated) => elevated,
+                Err(e) => {
+                    log::error!("an editor is let go, its rights could not be put off: {e}");
+                    return;
+                }
+            };
             // Ahead of `join`, so that nothing is told before the editor knows it is in.
             if let Err(e) = reader.pipe().send(TAKEN) {
                 log::debug!("an editor left as it joined: {e}");
                 return;
             }
-            let mut hear = join(who, Editor(Peer(Arc::clone(reader.pipe()))));
+            let peer = Peer {
+                pipe: Arc::clone(reader.pipe()),
+                elevated,
+            };
+            let mut hear = join(who, Editor(peer));
             while let Ok(line) = reader.line(None) {
                 let said = line.as_deref().and_then(Say::parse);
                 hear(said.map_or(FromEditor::Refused, FromEditor::Said));
@@ -392,17 +404,25 @@ fn keep(
 /// The Manager's end of one editor's connection. The pipe closes once this and the thread
 /// that reads it have both let go.
 #[derive(Debug)]
-pub(crate) struct Peer(Arc<Pipe>);
+pub(crate) struct Peer {
+    pipe: Arc<Pipe>,
+    elevated: bool,
+}
 
 impl Peer {
     pub(crate) fn send(&self, line: &str) -> io::Result<()> {
-        self.0.send(line)
+        self.pipe.send(line)
+    }
+
+    /// Whether the editor ran as administrator when it joined, as Windows has it.
+    pub(crate) fn is_elevated(&self) -> bool {
+        self.elevated
     }
 }
 
 impl Drop for Peer {
     fn drop(&mut self) {
-        self.0.end();
+        self.pipe.end();
     }
 }
 

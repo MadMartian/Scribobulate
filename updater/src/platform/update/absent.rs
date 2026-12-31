@@ -15,6 +15,10 @@ pub(super) fn can_update_itself(_host: &Host) -> bool {
     false
 }
 
+pub(super) fn is_elevated() -> bool {
+    false
+}
+
 pub(super) fn lock_installer(_path: &Path, _host: &Host) -> io::Result<LockedInstaller> {
     Err(io::ErrorKind::Unsupported.into())
 }

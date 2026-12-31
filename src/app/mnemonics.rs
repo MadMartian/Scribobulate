@@ -25,6 +25,9 @@ const MENU_MNEMONICS: &[(&str, &str)] = &[
     // takes `D` — the whole-word key on "Documents", free in the File popover.
     ("Load Unsafe Linked Documents", "Load Unsafe Linked _Documents"),
     ("Close Tab", "_Close Tab"), ("Exit", "E_xit"),
+    // Sessions; `Open` and `Save As…` reuse File's entries.
+    ("New", "_New"), ("Everyday Session", "_Everyday Session"),
+    ("Manage…", "_Manage…"),
     // File menu: R/e/n are taken (Reload, …, New Document), so Rename takes `m`.
     ("Rename…", "Rena_me…"),
     // File ▸ Export and its two sinks. `E` is free in the File popover (Exit took
