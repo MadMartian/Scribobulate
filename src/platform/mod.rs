@@ -162,6 +162,17 @@ pub(crate) fn give_the_front_to(pid: i32) {
     let _ = pid;
 }
 
+/// Let the session manager's window come to the front in place of this copy's (TDD 33.10).
+/// X11 and Wayland: the request for it carries that.
+pub(crate) fn give_the_front_to_the_manager() {
+    #[cfg(target_os = "macos")]
+    if let Ok(manager) = std::ffi::CString::new(sessions::messages::MANAGER_ID) {
+        mac::giveway::give_way_to(&manager);
+    }
+    #[cfg(windows)]
+    crate::handin::platform().pass_front();
+}
+
 /// Called before the first window: stay behind if this copy was started to
 /// (`win32::behind`, `mac::behind`).
 pub(crate) fn stay_behind_if_told() {

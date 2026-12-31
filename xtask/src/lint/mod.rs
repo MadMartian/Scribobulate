@@ -100,6 +100,7 @@ const REQUIRED: &[&str] = &[
     "fetch/Cargo.toml",
     "updater/Cargo.toml",
     "sessions/Cargo.toml",
+    "gtkbase/Cargo.toml",
     "manager/Cargo.toml",
     // Checks 16 and 17 compare these against each other. A missing one would make a
     // vocabulary comparison compare nothing against nothing, which is the outcome this

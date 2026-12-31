@@ -39,10 +39,7 @@ pub(super) enum Heard<'a> {
 enum Connection {
     None,
     /// The timer of the next try.
-    Waiting(
-        #[cfg_attr(not(all(test, feature = "gtk-integration-tests")), allow(dead_code))]
-        glib::SourceId,
-    ),
+    Waiting(#[cfg_attr(not(test), allow(dead_code))] glib::SourceId),
     Open(Link),
     /// A separate copy's, for one check.
     ForACheck(Link),
@@ -218,7 +215,7 @@ pub(super) fn is_joined() -> bool {
 }
 
 /// Forget any connection, between one test and the next.
-#[cfg(all(test, feature = "gtk-integration-tests"))]
+#[cfg(test)]
 pub(super) fn reset_for_test() {
     if let Connection::Waiting(timer) = STATE.replace(Connection::None) {
         timer.remove();
@@ -234,13 +231,13 @@ pub(super) fn reset_for_test() {
     STARTS.set(0);
 }
 
-#[cfg(all(test, feature = "gtk-integration-tests"))]
+#[cfg(test)]
 pub(super) fn starts_for_test() -> usize {
     STARTS.get()
 }
 
 /// As [`JOIN_LIMIT`] after the first try.
-#[cfg(all(test, feature = "gtk-integration-tests"))]
+#[cfg(test)]
 pub(super) fn give_up_for_test() {
     DEADLINE.set(Some(Instant::now()));
 }
@@ -269,7 +266,7 @@ pub(super) fn skip_as_a_separate_copy(version: Version) {
 }
 
 /// Whether a skipped version is still on its way.
-#[cfg(all(test, feature = "gtk-integration-tests"))]
+#[cfg(test)]
 pub(super) fn is_skipping_for_test() -> bool {
     SKIPPING.with_borrow(|skipping| !skipping.is_empty())
 }
@@ -428,8 +425,10 @@ fn hear(from: FromManager) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::app) mod tests {
     use super::*;
+    use sessions::messages::{Editor, FromEditor, Leaving, Tell};
+    use std::sync::{Arc, Mutex};
 
     /// Plan § Security: a separate copy starts no Manager. Mutation: the start ahead of
     /// the question.
@@ -461,37 +460,168 @@ mod tests {
             assert_eq!(logged(), connections);
         }
     }
-}
 
-#[cfg(all(test, feature = "gtk-integration-tests"))]
-mod gtk_integration_tests {
-    use super::*;
-    use crate::testpump::{drain_for, until, Clock};
+    // The tests below need a main loop and no window. Each runs headless under `cargo test`,
+    // and on GTK's thread where the suite has GTK initialised, which then owns the default
+    // main context. Those that use it hold the state folder's lock, one at a time.
+
+    fn turn() {
+        // Bounded: on the suite's shared thread a source may stay ready.
+        for _ in 0..100 {
+            if !glib::MainContext::default().iteration(false) {
+                break;
+            }
+        }
+    }
+
+    fn drain_for(span: Duration) {
+        let end = Instant::now() + span;
+        while Instant::now() < end {
+            turn();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            drain_for(Duration::from_millis(5));
+        }
+    }
+
+    /// Leaves no connection and no queued source of this thread's behind, a failed test
+    /// included: a local source dispatched from another test's thread would panic.
+    struct Clean;
+
+    impl Drop for Clean {
+        fn drop(&mut self) {
+            reset_for_test();
+            turn();
+            reset_for_test();
+        }
+    }
 
     /// Run `test` as an editor that finds no Manager, in a state folder of its own.
     fn with_no_manager(test: impl FnOnce()) {
         let dir = tempfile::tempdir().unwrap();
         crate::session::with_state_home_for_test(dir.path(), || {
             reset_for_test();
+            let _clean = Clean;
             let listener = LISTENER.take();
             test();
             LISTENER.set(listener);
-            reset_for_test();
         });
+    }
+
+    type Joins = Arc<Mutex<Vec<(Who, Option<Editor>)>>>;
+
+    /// A Manager at the other end of the real channel, which records and says what a test
+    /// has it say.
+    pub(in crate::app) struct Manager {
+        joins: Joins,
+        said: Arc<Mutex<Vec<Say>>>,
+        _leaving: Leaving,
+    }
+
+    impl Manager {
+        pub(in crate::app) fn listening() -> Self {
+            let state = sessions::statehome::app_state_directory().expect("a state folder");
+            std::fs::create_dir_all(&state).unwrap();
+            let listener = Address::of(&state).unwrap().elect().unwrap().unwrap();
+            let joins: Joins = Arc::default();
+            let said: Arc<Mutex<Vec<Say>>> = Arc::default();
+            let (joined, heard) = (Arc::clone(&joins), Arc::clone(&said));
+            let leaving = listener
+                .serve(
+                    |_| true,
+                    move |who, editor| {
+                        joined.lock().unwrap().push((who, Some(editor)));
+                        let heard = Arc::clone(&heard);
+                        Box::new(move |from| {
+                            if let FromEditor::Said(say) = from {
+                                heard.lock().unwrap().push(say);
+                            }
+                        })
+                    },
+                )
+                .unwrap();
+            Self {
+                joins,
+                said,
+                _leaving: leaving,
+            }
+        }
+
+        pub(in crate::app) fn joined(&self) -> Vec<Who> {
+            let joins = self.joins.lock().unwrap();
+            joins.iter().map(|(who, _)| who.clone()).collect()
+        }
+
+        /// To the editor that joined last.
+        pub(in crate::app) fn tells(&self, tell: Tell) {
+            until("an editor to have joined", || !self.joined().is_empty());
+            let joins = self.joins.lock().unwrap();
+            let editor = joins.last().and_then(|(_, editor)| editor.as_ref());
+            editor.expect("connected").tell(&tell).unwrap();
+        }
+
+        pub(in crate::app) fn drops_the_connection(&self) {
+            self.joins.lock().unwrap().last_mut().unwrap().1 = None;
+        }
+
+        pub(in crate::app) fn drops_the_first_connection(&self) {
+            self.joins.lock().unwrap().first_mut().unwrap().1 = None;
+        }
+
+        /// What was said, less the news that a window came to the front, which the display
+        /// decides.
+        pub(in crate::app) fn heard(&self) -> Vec<Say> {
+            let said = self.said.lock().unwrap();
+            said.iter()
+                .filter(|say| **say != Say::Front)
+                .cloned()
+                .collect()
+        }
+
+        pub(in crate::app) fn heard_front(&self) -> bool {
+            self.said.lock().unwrap().contains(&Say::Front)
+        }
+
+        /// Wait until `say` has been said `times` times.
+        pub(in crate::app) fn hears(&self, say: Say, times: usize) {
+            until(&format!("{say:?}"), || {
+                self.heard().iter().filter(|s| **s == say).count() >= times
+            });
+        }
+    }
+
+    /// What the listener was given, in words.
+    fn recording() -> Rc<RefCell<Vec<String>>> {
+        let heard: Rc<RefCell<Vec<String>>> = Rc::default();
+        let into = Rc::clone(&heard);
+        listen(move |what| {
+            into.borrow_mut().push(match what {
+                Heard::From(from) => format!("{from:?}"),
+                Heard::Over { had_one } => format!("over {had_one}"),
+            });
+        });
+        heard
     }
 
     /// TDD 33.18: 30 seconds from when a Manager is first asked for, however many tries and
     /// starts that is. Mutations: the time counted from the first try, ahead of the start;
     /// from the last try or start, so that an editor with no Manager never gives up.
-    #[gtktest::test]
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
     fn the_time_limit_runs_from_when_a_manager_is_first_asked_for() {
         with_no_manager(|| {
             start_manager_and_join();
             assert_eq!(DEADLINE.get(), None, "nothing is asked for yet");
-            until(Clock::Worker, "the start", || DEADLINE.get().is_some());
+            until("the start", || DEADLINE.get().is_some());
             let deadline = DEADLINE.get();
             start_manager();
-            drain_for(Clock::Worker, TRY_EVERY * 5);
+            drain_for(TRY_EVERY * 5);
             assert!(!is_joined(), "the control");
             assert_eq!(DEADLINE.get(), deadline);
         });
@@ -499,14 +629,15 @@ mod gtk_integration_tests {
 
     /// TDD 33.18: a lock that comes while a check is out still joins. Mutation: the check's
     /// connection left in its place.
-    #[gtktest::test]
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
     fn a_lock_had_while_a_check_is_out_still_joins() {
         with_no_manager(|| {
-            let _manager = crate::app::update::gtk_integration_tests::Manager::listening();
+            let _manager = Manager::listening();
             await_the_lock();
             assert!(join_for_a_check(), "the control");
             start_manager_and_join();
-            until(Clock::Worker, "the session's own connection", || {
+            until("the session's own connection", || {
                 STATE.with_borrow(|state| matches!(state, Connection::Open(_)))
             });
         });
@@ -514,21 +645,23 @@ mod gtk_integration_tests {
 
     /// TDD 33.18. The Manager asked for may have ended as another came. Mutations: asked
     /// for once and never again; an editor that starts asks for none.
-    #[gtktest::test]
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
     fn a_manager_is_asked_for_at_the_start_and_again_after_some_tries() {
         with_no_manager(|| {
             start_manager_and_join();
             assert_eq!(starts_for_test(), 1);
             reset_for_test();
             join_later(TRIES_FOR_EACH_START - 1);
-            until(Clock::Worker, "another start", || starts_for_test() == 1);
+            until("another start", || starts_for_test() == 1);
         });
     }
 
     /// TDD 33.18: an editor whose session's lock another process still holds depends on no
     /// Manager until it has it. Mutation: its start not saying that the lock is awaited, so
     /// that a check made meanwhile ties it to one.
-    #[gtktest::test]
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
     fn an_editor_still_waiting_for_its_lock_keeps_no_connection() {
         with_no_manager(|| {
             assert!(keeps_one(), "the control");
@@ -544,7 +677,8 @@ mod gtk_integration_tests {
     /// wait for the next anew; one that turns each join away at once does not. Mutations:
     /// the limit of the first join left standing; begun anew by every connection, so that an
     /// editor never gives up; the time of the join not noted.
-    #[gtktest::test]
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
     fn the_time_limit_starts_anew_after_a_connection_that_lasted() {
         with_no_manager(|| {
             let state = sessions::statehome::app_state_directory().unwrap();
@@ -553,7 +687,7 @@ mod gtk_integration_tests {
             let _leaving = listener.serve(|_| true, |_, _| Box::new(|_| {})).unwrap();
             for (lasted, anew) in [(Duration::ZERO, false), (LASTED, true)] {
                 join_unless_joined();
-                until(Clock::Worker, "the control", is_joined);
+                until("the control", is_joined);
                 // As the start of a Manager sets it.
                 let first = Instant::now() + JOIN_LIMIT;
                 DEADLINE.set(Some(first));
@@ -569,7 +703,8 @@ mod gtk_integration_tests {
 
     /// TDD 33.18: none is joined or started again, even where one is there to join.
     /// Mutations: given up and joined all the same; a Manager asked for again.
-    #[gtktest::test]
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
     fn an_editor_that_gave_up_joins_no_more() {
         with_no_manager(|| {
             let given_up = Rc::new(Cell::new(0));
@@ -581,11 +716,11 @@ mod gtk_integration_tests {
             });
             join_unless_joined();
             give_up_for_test();
-            until(Clock::Worker, "it to give up", || given_up.get() == 1);
-            let _manager = crate::app::update::gtk_integration_tests::Manager::listening();
+            until("it to give up", || given_up.get() == 1);
+            let _manager = Manager::listening();
             let starts = starts_for_test();
             join_unless_joined();
-            drain_for(Clock::Worker, TRY_EVERY * 5);
+            drain_for(TRY_EVERY * 5);
             assert!(is_over());
             assert_eq!(starts_for_test(), starts);
         });
@@ -596,15 +731,16 @@ mod gtk_integration_tests {
     /// front. Mutations: still joined under the old name; the old connection ended without a
     /// word, or before the Manager has spoken; its end taken for a Manager lost; the front not
     /// told of.
-    #[gtktest::test]
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
     fn a_session_saved_as_another_is_joined_under_the_new_name() {
         with_no_manager(|| {
-            let manager = crate::app::update::gtk_integration_tests::Manager::listening();
+            let manager = Manager::listening();
             let over = Rc::new(Cell::new(false));
             let told = Rc::clone(&over);
             listen(move |what| told.set(told.get() || matches!(what, Heard::Over { .. })));
             join_unless_joined();
-            until(Clock::Worker, "the control", || manager.joined().len() == 1);
+            until("the control", || manager.joined().len() == 1);
             // As once the Manager has spoken: a loss from then on is for good.
             TAKEN_ON.set(true);
             DEADLINE.set(Some(Instant::now()));
@@ -612,35 +748,34 @@ mod gtk_integration_tests {
             sessions::set_current(Some(name.clone()));
             rejoin();
             sessions::set_current(None);
-            until(Clock::Worker, "the new name", || {
-                manager.joined().len() == 2
-            });
+            until("the new name", || manager.joined().len() == 2);
             assert_eq!(manager.joined(), [Who::Everyday, Who::Named(name)]);
-            until(Clock::Worker, "the front", || manager.heard_front());
-            drain_for(Clock::Worker, TRY_EVERY);
+            until("the front", || manager.heard_front());
+            drain_for(TRY_EVERY);
             assert!(
                 !manager.heard().contains(&Say::Quitting),
                 "not answered yet"
             );
             manager.tells(Tell::Automatic(sessions::messages::Consent::Unasked));
             manager.hears(Say::Quitting, 1);
-            drain_for(Clock::Worker, TRY_EVERY * 2);
+            drain_for(TRY_EVERY * 2);
             assert!(is_joined() && !over.get());
         });
     }
 
     /// TDD 33.4: the old name's connection lost before the Manager has spoken on the new one
     /// is no loss of the Manager. Mutation: what an earlier connection brings heard.
-    #[gtktest::test]
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
     fn the_end_of_the_connection_being_left_is_not_heard() {
         with_no_manager(|| {
-            let manager = crate::app::update::gtk_integration_tests::Manager::listening();
+            let manager = Manager::listening();
             join_unless_joined();
-            until(Clock::Worker, "the control", || manager.joined().len() == 1);
+            until("the control", || manager.joined().len() == 1);
             rejoin();
-            until(Clock::Worker, "the new one", || manager.joined().len() == 2);
+            until("the new one", || manager.joined().len() == 2);
             manager.drops_the_first_connection();
-            drain_for(Clock::Worker, TRY_EVERY * 3);
+            drain_for(TRY_EVERY * 3);
             assert_eq!(manager.joined().len(), 2, "joined once more");
             assert!(is_joined());
         });
@@ -648,12 +783,13 @@ mod gtk_integration_tests {
 
     /// TDD 33.4: with the Manager gone that very moment, one is waited for as at the start.
     /// Mutation: the first wait's end left standing, which gives up at once.
-    #[gtktest::test]
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
     fn a_session_saved_as_another_waits_anew_for_a_manager() {
         with_no_manager(|| {
-            let _manager = crate::app::update::gtk_integration_tests::Manager::listening();
+            let _manager = Manager::listening();
             join_unless_joined();
-            until(Clock::Worker, "the control", is_joined);
+            until("the control", is_joined);
             DEADLINE.set(Some(Instant::now()));
             // None is met there. The caller holds the lock on this, and restores it.
             let elsewhere = tempfile::tempdir().unwrap();
@@ -661,6 +797,110 @@ mod gtk_integration_tests {
             rejoin();
             assert!(!is_over());
             assert!(STATE.with_borrow(|state| matches!(state, Connection::Waiting(_))));
+        });
+    }
+
+    /// TDD 33.18: what the Manager tells is heard and what is said reaches it; once it has
+    /// spoken, its loss is for good, and nothing more is heard or said. Mutations: a loss
+    /// after that tried again; a line read late still passed on.
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
+    fn a_manager_that_has_spoken_and_goes_is_gone_for_good() {
+        with_no_manager(|| {
+            let manager = Manager::listening();
+            let heard = recording();
+            assert!(!say(&Say::Check), "nobody to say it to");
+            join_unless_joined();
+            until("the join", || heard.borrow().contains(&"Joined".to_owned()));
+            assert!(say(&Say::Check));
+            manager.hears(Say::Check, 1);
+            manager.tells(Tell::Close);
+            until("what it tells", || {
+                heard.borrow().contains(&"Told(Close)".to_owned())
+            });
+            manager.drops_the_connection();
+            until("it to be over", || {
+                heard.borrow().contains(&"over true".to_owned())
+            });
+            assert!(is_over() && !is_joined());
+            let before = heard.borrow().len();
+            hear(FromManager::Joined);
+            assert_eq!(heard.borrow().len(), before);
+            assert!(!say(&Say::Check));
+        });
+    }
+
+    /// TDD 33.18: a Manager that goes before it has spoken is waited for again, and saying
+    /// something into a connection that has ended counts as its loss, once. Mutations: taken
+    /// for good; a failed send that leaves the connection in place.
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
+    fn a_say_that_fails_loses_the_connection() {
+        with_no_manager(|| {
+            let manager = Manager::listening();
+            let heard = recording();
+            join_unless_joined();
+            until("the join", || heard.borrow().contains(&"Joined".to_owned()));
+            manager.drops_the_connection();
+            until("the send to fail", || {
+                // Without a turn of the loop, so that the send is what finds out.
+                std::thread::sleep(Duration::from_millis(5));
+                !say(&Say::Check)
+            });
+            assert!(STATE.with_borrow(|state| matches!(state, Connection::Waiting(_))));
+            gone();
+            let lost = heard.borrow().iter().filter(|h| *h == "Gone").count();
+            assert_eq!(lost, 1);
+            until("another join", || manager.joined().len() == 2);
+        });
+    }
+
+    /// TDD 33.18: a separate copy joins for one check, and neither starts a Manager nor
+    /// waits for one. Mutations: its loss tried again; the check's end not ending it.
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
+    fn a_separate_copys_connection_is_for_one_check() {
+        with_no_manager(|| {
+            assert!(!join_for_a_check(), "none runs");
+            let manager = Manager::listening();
+            let heard = recording();
+            assert!(join_for_a_check());
+            until("the join", || manager.joined().len() == 1);
+            assert_eq!(manager.joined(), [Who::Separate]);
+            assert!(is_joined());
+            end_check();
+            assert!(!is_joined());
+            assert!(join_for_a_check());
+            until("the second", || manager.joined().len() == 2);
+            manager.drops_the_connection();
+            until("its end", || heard.borrow().contains(&"Gone".to_owned()));
+            assert!(STATE.with_borrow(|state| matches!(state, Connection::None)));
+            assert_eq!(starts_for_test(), 0);
+        });
+    }
+
+    /// TDD 33.18: a separate copy's skipped version is told on a connection of its own, kept
+    /// until the Manager withdraws that version. Mutations: dropped at once; kept after the
+    /// withdrawal; dropped by the withdrawal of another.
+    #[cfg_attr(not(feature = "gtk-integration-tests"), test)]
+    #[cfg_attr(feature = "gtk-integration-tests", gtktest::test)]
+    fn a_skipped_version_is_kept_until_it_is_withdrawn() {
+        with_no_manager(|| {
+            let version = |patch| Version {
+                major: 9,
+                minor: 0,
+                patch,
+            };
+            skip_as_a_separate_copy(version(1));
+            assert!(!is_skipping_for_test(), "nobody to tell");
+            let manager = Manager::listening();
+            skip_as_a_separate_copy(version(1));
+            manager.hears(Say::Skip(version(1)), 1);
+            manager.tells(Tell::Withdraw(version(2)));
+            drain_for(TRY_EVERY);
+            assert!(is_skipping_for_test());
+            manager.tells(Tell::Withdraw(version(1)));
+            until("it to be done with", || !is_skipping_for_test());
         });
     }
 }

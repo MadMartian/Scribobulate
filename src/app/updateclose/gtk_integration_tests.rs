@@ -204,6 +204,31 @@ fn a_session_closes_only_when_it_is_told_to() {
     }
 }
 
+/// TDD 33.11a: a session a separate copy works in is not asked about for a delete, which could
+/// not be made; an update asks it as ever. Mutations: asked all the same; an update refused.
+#[gtktest::test]
+fn a_session_a_separate_copy_works_in_is_not_closed_to_be_deleted() {
+    updating("updating.shared", |updating| {
+        let folder = crate::session::state_directory().unwrap();
+        let lent = sessions::lock::open_lent_lock(&folder).unwrap();
+        assert!(sessions::lock::lock_alone(&lent).unwrap(), "precondition");
+        updating.window(true);
+        updating.manager.tells(Tell::AskToDelete);
+        updating.manager.hears(Say::Shared, 1);
+        assert!(prompt().is_none() && !has_a_part());
+        updating.asked();
+        updating.answers(gtk::ResponseType::Cancel);
+        updating.is_refused();
+        updating.goes_on();
+        lent.unlock().unwrap();
+        updating.manager.tells(Tell::AskToDelete);
+        updating.manager.hears(Say::Asking, 2);
+        updating.answers(gtk::ResponseType::Cancel);
+        updating.manager.hears(Say::NotClosing, 2);
+        updating.goes_on();
+    });
+}
+
 /// TDD 32.15: one Cancel and everything is as it was. Mutations: quit without asking first;
 /// keep the discards of the windows already asked about; a refusal not said.
 #[gtktest::test]

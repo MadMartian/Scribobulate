@@ -34,7 +34,7 @@
 | 30 | Importing a document | 30.1 – 30.10 |
 | 31 | Spell checking | 31.1 – 31.24 |
 | 32 | Updates, installing and removing | 32.1 – 32.34 |
-| 33 | Sessions | 33.1 – 33.28 |
+| 33 | Sessions | 33.1 – 33.39 |
 
 ---
 
@@ -1752,7 +1752,7 @@
 - **When** any process that owns it is alive, a frozen one included, and a separate copy (8.5) that borrowed it included
 - **Then** it is found to be open, and once the last such process has ended, however it ended, it is found closed
 - **And** a launch that only hands its documents to a running copy owns nothing
-- **And** finding out creates and changes nothing, and no launch waits for or is refused by it
+- **And** finding out creates and changes nothing, and no launch is refused by it or waits for it, but for one: a launch that is to own the session, or to borrow it, waits before it reads anything until no other process holds it as its own, for at most 2 seconds
 
 ### 8.22 A running copy can take another name
 - **Given** a running copy of one session
@@ -6279,6 +6279,27 @@ that each release carries to say which version it is.
 - **When** it crashes with unsaved work
 - **Then** the new session offers that work and reports the crash, and the old one does neither
 
+### 33.10 The Manager's window lists the sessions
+- **Given** any number of named sessions, however they were created
+- **When** the user chooses Sessions ▸ Manage
+- **Then** the Manager's window lists the everyday session and each named one by its name as typed, says which are open, and stays right as they open and close; choosing it again brings that window forward
+- **And** opening a session starts it, or brings it forward if it is already open
+
+### 33.11 The Manager adds, renames and deletes sessions
+- **Given** the Manager's window
+- **When** the user adds, renames or deletes a session
+- **Then** the change is there at once and is kept, and a name already in use or not allowed is refused with the reason
+- **And** deleting asks first, mentions any recoverable unsaved work, and never touches the documents themselves
+- **And** renaming an open session changes it where it runs, with its windows, unsaved changes and undo history, and leaves no session of the old name
+- **And** the everyday session can be neither renamed nor deleted
+
+### 33.11a Deleting an open session closes it first
+- **Given** a session that is open
+- **When** the user deletes it in the Manager and confirms
+- **Then** it closes, asking about unsaved documents as Quit does, with the question in front, and only then is it deleted
+- **And** if the user cancels, or the session does not answer, it stays as it was, open and undeleted, and the Manager says so
+- **And** a session in which a separate copy works is neither asked nor closed, and the Manager says why
+
 ### 33.12 The menu opens a session directly
 - **Given** at least one session besides the running one
 - **When** the user opens Sessions ▸ Open
@@ -6374,4 +6395,29 @@ that each release carries to say which version it is.
 - **When** it cannot be started, or is running and does not come forward when asked
 - **Then** the status bar of the window where it was chosen says so for a while, by the session's name, with no dialog
 - **And** no other copy is started beside one that is running
+
+### 33.36 A Manager that runs as administrator changes no session
+- **Given** a session manager on Windows that runs as administrator
+- **When** its window is opened
+- **Then** it lists the sessions and brings open ones forward, and says why it starts, adds, renames and deletes none
+- **And** a change that a crash cut short is left for a Manager that does not
+
+### 33.37 A change that is cut short loses nothing
+- **Given** a session being renamed or deleted
+- **When** the session manager or the session ends partway, or the session does not answer in time
+- **Then** the session is found whole under its old name or its new one, never under both and never in part, and a delete that had not begun leaves it as it was
+- **And** a session that was not answering does not rename itself once the Manager has said that it was not renamed
+
+### 33.38 A session opened meanwhile is never deleted or replaced
+- **Given** a closed session the user has chosen to rename or delete
+- **When** it is opened, or a session takes the new name, before that is done
+- **Then** the Manager says that nothing was changed and why, and both sessions are as they were
+- **And** a session holding more unsaved work than the question mentioned is not deleted
+- **And** a session started while its rename or delete is being done opens as it is afterwards, and one that could not wait for that (8.21) neither replaces what has changed since with its own windows nor brings back a session that is gone
+
+### 33.39 The Manager's window holds nothing up
+- **Given** the Manager's window open
+- **When** it cannot be shown, is closed, or the last session closes while it is open
+- **Then** open sessions and updates go on as without it, and a window that cannot be shown is said in the status bar of the one where it was asked for
+- **And** the Manager stays while its window is open, and ends when that is closed and no session is open
 

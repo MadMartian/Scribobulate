@@ -123,3 +123,48 @@ pub async fn come_forward(
     }
     asked.join().unwrap_or(Reached::Silent)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// TDD 33.3: a copy its lock shows open runs even where it cannot be asked, and nothing
+    /// is started beside it. Mutations: an open session taken for one that does not run; a
+    /// folder that cannot be told about, too.
+    #[test]
+    fn a_session_nobody_answered_for_runs_if_its_lock_is_held() {
+        let state = tempfile::tempdir().expect("a folder");
+        let folder = state.path().join("session");
+        assert_eq!(unanswered(None), Reached::NotRunning);
+        assert_eq!(unanswered(Some(&folder)), Reached::NotRunning);
+        let lock = crate::lock::SessionLock::claim(&folder)
+            .expect("a lock")
+            .expect("free");
+        assert_eq!(unanswered(Some(&folder)), Reached::Silent);
+        drop(lock);
+        assert_eq!(unanswered(Some(&folder)), Reached::NotRunning);
+        // A lock that no platform can open, and that is there.
+        let unreadable = state.path().join("unreadable");
+        std::fs::create_dir_all(unreadable.join(crate::lock::OPEN_LOCK)).expect("a folder");
+        assert_eq!(unanswered(Some(&unreadable)), Reached::Silent);
+    }
+
+    /// Each session keeps its state under the everyday one's folder.
+    #[test]
+    fn a_named_sessions_folder_is_under_the_everyday_ones() {
+        let everyday = state_folder(None).expect("tests have a state folder");
+        let name = SessionName::parse("Nobody has this").expect("a name");
+        let named = state_folder(Some(&name)).expect("a folder");
+        assert!(named.starts_with(&everyday) && named != everyday);
+    }
+
+    /// With no session bus, what the lock says is the answer.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn with_no_bus_a_session_nobody_has_open_is_not_running() {
+        let name = SessionName::parse("Nobody has this either").expect("a name");
+        let asked = come_forward(None, "org.example.reach".into(), Some(name), None);
+        let reached = glib::MainContext::new().block_on(asked);
+        assert_eq!(reached, Reached::NotRunning);
+    }
+}

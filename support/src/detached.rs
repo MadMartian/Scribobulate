@@ -8,6 +8,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;
+use std::sync::Mutex;
 
 #[cfg(unix)]
 use crate::platform::unix::detach as host;
@@ -81,16 +82,54 @@ pub fn leave_the_starter() -> io::Result<()> {
     host::leave_the_starter()
 }
 
+/// The variables this process changed for itself alone, each with what it was.
+static OWN: Mutex<Vec<(&'static str, Option<OsString>)>> = Mutex::new(Vec::new());
+
+/// Set the variable `name` to `value` for this process and the parts of it that read the
+/// environment. What it starts with this module gets what it was before: the value may name
+/// something that ends with this process. Only while the process has one thread.
+pub fn set_for_this_process_only(name: &'static str, value: &std::ffi::OsStr) {
+    let mut own = OWN.lock().unwrap_or_else(|e| e.into_inner());
+    if !own.iter().any(|(known, _)| *known == name) {
+        own.push((name, std::env::var_os(name)));
+    }
+    std::env::set_var(name, value);
+}
+
 fn kept(keep: impl Fn(&str) -> bool) -> Vec<(OsString, OsString)> {
-    std::env::vars_os()
+    let own = OWN.lock().unwrap_or_else(|e| e.into_inner());
+    let is_own = |name: &OsString| own.iter().any(|(known, _)| name == known);
+    let others = std::env::vars_os().filter(|(name, _)| !is_own(name));
+    let before = own
+        .iter()
+        .filter_map(|(name, was)| Some((OsString::from(name), was.clone()?)));
+    others
+        .chain(before)
         .filter(|(name, _)| name.to_str().is_some_and(&keep))
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
     use super::*;
+
+    /// A program started from here is not given a folder that goes with this process: GTK
+    /// 4.6's is one (`gtkbase::workaround`). Mutations: the present value handed on; one
+    /// that was not set before handed on; the filter passed by.
+    #[test]
+    fn what_this_process_set_for_itself_is_not_handed_on() {
+        // Names nothing else reads: the environment is every test's.
+        const HAD: &str = "SCRIB_TEST_HAD";
+        const HAD_NOT: &str = "SCRIB_TEST_HAD_NOT";
+        std::env::set_var(HAD, "theirs");
+        set_for_this_process_only(HAD, "ours".as_ref());
+        set_for_this_process_only(HAD, "ours again".as_ref());
+        set_for_this_process_only(HAD_NOT, "ours".as_ref());
+        assert_eq!(std::env::var(HAD).as_deref(), Ok("ours again"));
+        let handed = kept(|name| name.starts_with("SCRIB_TEST_HAD"));
+        assert_eq!(handed, [(HAD.into(), "theirs".into())]);
+        assert_eq!(kept(|name| name == HAD_NOT), []);
+    }
 
     #[cfg(target_os = "linux")]
     mod linux {

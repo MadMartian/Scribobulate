@@ -150,6 +150,7 @@ pub(crate) fn reason_text(why: Reason) -> String {
             "another Scribobulate session has to be closed and opened again first"
         }
         Reason::DidNotClose => "a session did not close in time",
+        Reason::Managing => "a session is being renamed or deleted",
         Reason::Reopen => "it was called off, and the sessions that closed have to be opened again",
     };
     words.to_owned()

@@ -106,7 +106,7 @@ Scribobulate.app/Contents/
 ```
 
 **The session manager is an application of its own**, with its own identifier
-(`Manager-Info.plist.in`) and no Dock tile. An editor starts it with `open`. As a program the
+(`Manager-Info.plist.in`) and no Dock tile but while its window is open. An editor starts it with `open`. As a program the
 editor starts itself, it kept the Dock showing Scribobulate as running after the editor had
 quit; as a bare program in `Contents/MacOS/`, a file opened from Finder could go to it and be
 lost (both measured). It has no libraries of its own: its one rpath leads to the

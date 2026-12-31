@@ -429,7 +429,7 @@ pointer to it. Symptom: `Gtk-CRITICAL gtk_im_context_ime_message_filter: asserti
 'GTK_IS_IM_CONTEXT_IME (data)' failed`. MEASURED on the `windows` seat: 16 GTK-suite cases fail
 with it on GTK 4.24.1 and none on 4.22.4.
 
-**Workaround**: `src/focusrelease.rs`, an emission hook on `GtkWidget::unrealize` that first
+**Workaround**: `gtkbase/src/focusrelease.rs`, an emission hook on `GtkWidget::unrealize` that first
 clears the window's focus when the widget being unrealized holds it, so the input method's
 focus-out runs while the surface still exists. It runs on every platform, where it is harmless,
 and costs a user nothing visible: GTK would move the focus anyway, later.
@@ -447,4 +447,4 @@ it stays clear of this.
 
 **To close for good**: a GTK release carrying MR !10411, delivered through the gvsbuild pin. The
 GTK suite on Windows must then stay free of the critical without the hook; delete
-`src/focusrelease.rs` and mark this entry Closed.
+`gtkbase/src/focusrelease.rs` and mark this entry Closed.

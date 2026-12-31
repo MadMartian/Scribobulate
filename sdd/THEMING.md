@@ -804,7 +804,7 @@ have written, change nothing downstream** — so this path is identical from
 of its own. [TECH.md](TECH.md)'s platform table records each seam; in brief:
 
 - **macOS:** the Quartz backend never reads the system appearance, so
-  `platform/mac/appearance.rs` supplies the signal.
+  `gtkbase/src/platform/mac/appearance.rs` supplies the signal.
 - **Windows:** GTK 4.22 never reads the Windows light/dark preference, so
   `prefer-dark` would never change. `platform::win32::track_system_dark_mode` polls
   `AppsUseLightTheme` (0 = dark) on the main loop, change-gated, and hands the answer

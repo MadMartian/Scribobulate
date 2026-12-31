@@ -511,3 +511,48 @@ fn a_session_is_owned_by_its_editor_alone_and_when_nobody_can_tell() {
     );
     assert!(is_owned(unreadable.path()));
 }
+
+/// TDD 8.21: a start waits for whoever holds the session, for a while and no longer, and
+/// goes on trying after that. Mutations: tried once; waited for without end; given up.
+#[test]
+fn a_start_waits_for_an_owner_for_a_while() {
+    let folder = tempfile::tempdir().unwrap();
+    on_a_main_context(|context| {
+        let owner = elsewhere(folder.path(), OPEN_LOCK);
+        let begun = Instant::now();
+        let short = Duration::from_millis(50);
+        assert_eq!(hold_within(folder.path(), short), Found::Held);
+        assert!(!is_free_within(folder.path(), short));
+        assert!(begun.elapsed() >= 2 * short);
+        drop(owner);
+        turn_until(context, "the lock", is_had);
+
+        release();
+        let owner = elsewhere(folder.path(), OPEN_LOCK);
+        std::thread::scope(|threads| {
+            threads.spawn(move || {
+                std::thread::sleep(short);
+                drop(owner);
+            });
+            assert_eq!(
+                hold_within(folder.path(), Duration::from_secs(60)),
+                Found::Free
+            );
+        });
+        assert!(is_had());
+        assert_eq!(hold_within(folder.path(), short), Found::Free, "again");
+    });
+}
+
+/// TDD 8.21: a lock that nobody can use holds no start up. Mutation: waited for as if held.
+#[test]
+fn a_lock_that_cannot_be_used_is_not_waited_for() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir(folder.path().join(OPEN_LOCK)).unwrap();
+    on_a_main_context(|_| {
+        let begun = Instant::now();
+        let found = hold_within(folder.path(), Duration::from_secs(60));
+        assert_eq!(found, Found::Unusable);
+        assert!(begun.elapsed() < Duration::from_secs(30));
+    });
+}

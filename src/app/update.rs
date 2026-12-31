@@ -271,9 +271,9 @@ fn hear(app: &Application, what: Heard) {
         }
         FromManager::Told(tell) => {
             if READY.get() {
-                told(app, *tell);
+                told(app, tell.clone());
             } else {
-                HELD.with_borrow_mut(|held| held.push(*tell));
+                HELD.with_borrow_mut(|held| held.push(tell.clone()));
             }
         }
         FromManager::Gone => {
@@ -327,6 +327,7 @@ fn told(app: &Application, tell: Tell) {
             updateclose::step(app, version, 0, Step::LeavingToClose);
         }
         Tell::AskUnsaved => updateclose::ask(app),
+        Tell::AskToDelete => updateclose::ask_to_delete(app),
         Tell::Close => updateclose::close(),
         Tell::GoOn => {
             updateclose::go_on();
@@ -377,6 +378,8 @@ fn told(app: &Application, tell: Tell) {
                 crate::window::mention_failed_check(&window, reason_text(why));
             }
         }
+        Tell::Window(is_shown) => super::sessionsmanage::window_answered(app, is_shown),
+        Tell::Rename { before, to } => super::sessionsmanage::rename(app, before, to),
         Tell::Withdraw(version) => {
             if FOUND.get() == Some(version) {
                 drop_news();

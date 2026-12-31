@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::io;
 
 use sessions::messages::{Editor, FromEditor, Notice, Say, Tell, Who};
+use sessions::SessionName;
 use updater::platform::update::Platform;
 
 use crate::resident::{EVERYDAY, LOG_TARGET};
@@ -75,6 +76,31 @@ impl<C: Told> Editors<C> {
             elevated: platform.is_elevated(),
             ..Self::new()
         }
+    }
+
+    /// Whether this Manager runs as administrator.
+    pub(crate) fn runs_elevated(&self) -> bool {
+        self.elevated
+    }
+
+    /// The connected editor that has the session `name`: the newest, where an older
+    /// connection has yet to end.
+    pub(crate) fn of_the_session(&self, name: &SessionName) -> Option<u64> {
+        let mut joined = self.joined.iter().rev();
+        joined
+            .find(|(_, editor)| crate::managing::is(&editor.who, name))
+            .map(|(id, _)| *id)
+    }
+
+    /// The names of the sessions that are connected, as typed: one that has saved nothing yet
+    /// has its name nowhere else.
+    pub(crate) fn names(&self) -> Vec<SessionName> {
+        let all = self.joined.values().map(|editor| &editor.who);
+        all.filter_map(|who| match who {
+            Who::Named(name) => Some(name.clone()),
+            Who::Everyday | Who::Separate => None,
+        })
+        .collect()
     }
 
     /// Whether `id` may have an update installed by this Manager.
@@ -205,7 +231,7 @@ impl<C: Told> Editors<C> {
         let Some(editor) = self.joined.get(&id) else {
             return;
         };
-        let tell = self.suited(editor.elevated, *tell);
+        let tell = self.suited(editor.elevated, tell.clone());
         if let Err(e) = editor.connection.tell(&tell) {
             log::warn!(target: LOG_TARGET, "{}: cannot be told: {e}", named(&editor.who));
             self.forget(id);
@@ -238,7 +264,7 @@ mod tests {
             if self.deaf {
                 return Err(io::ErrorKind::WouldBlock.into());
             }
-            self.told.borrow_mut().push(*tell);
+            self.told.borrow_mut().push(tell.clone());
             Ok(())
         }
 
@@ -358,14 +384,15 @@ mod tests {
             assert_eq!(editors.may_start_again(false), !manager_elevated);
             assert!(editors.may_start_again(true));
             if !manager_elevated {
-                assert_eq!(heard(&ordinary), [updatable, leaving, Tell::Close]);
-                assert_eq!(heard(&elevated), [updatable, leaving, Tell::Close]);
+                let both = [updatable.clone(), leaving.clone(), Tell::Close];
+                assert_eq!(heard(&ordinary), both);
+                assert_eq!(heard(&elevated), both);
                 continue;
             }
             let left = Tell::Notice(Notice::LeavingToClose(version));
             let page = Tell::Notice(Notice::Available(version));
             let offer = Tell::Notice(Notice::UpdatableToClose { version, size: 7 });
-            assert_eq!(heard(&ordinary), [page, left, Tell::Close]);
+            assert_eq!(heard(&ordinary), [page, left.clone(), Tell::Close]);
             assert_eq!(heard(&elevated), [offer, left, Tell::Close]);
         }
     }

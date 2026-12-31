@@ -1,0 +1,25 @@
+# What both of the application's programs need of GTK: how a window is set up on each
+# platform before GTK starts, how a control is named, the desktop's light and dark, and
+# coming to the front. The editor and the session manager are the only crates that depend
+# on it; the shared crates without GTK never do (`xtask/src/walls.rs`).
+[package]
+name = "gtkbase"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "What Scribobulate's two programs share of GTK"
+
+[dependencies]
+# The floor is the application's: see its own manifest on `v4_6`.
+gtk = { package = "gtk4", version = "0.10", features = ["v4_6"] }
+libc = { workspace = true }
+log = { workspace = true }
+support = { path = "../support" }
+
+[features]
+# What GTK tests ask of the desktop. Never in a delivered build.
+test-support = []
+
+[dev-dependencies]
+tempfile = { workspace = true }

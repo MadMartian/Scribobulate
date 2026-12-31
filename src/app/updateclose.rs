@@ -248,6 +248,17 @@ fn give_back(asked: Asked) -> Poll {
     poll
 }
 
+/// `ask-to-delete`: as [`ask`], unless a separate copy works in this session: it could not be
+/// deleted then, and would have been closed for nothing. Only an editor can tell that before
+/// it is closed, since to anybody else its own unsaved work looks the same.
+pub(super) fn ask_to_delete(app: &Application) {
+    if crate::session::is_worked_in_elsewhere() {
+        managerlink::say(&Say::Shared);
+    } else {
+        ask(app);
+    }
+}
+
 /// `ask-unsaved`: put the questions, close nothing.
 pub(super) fn ask(app: &Application) {
     match take() {

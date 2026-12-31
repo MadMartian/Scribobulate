@@ -32,19 +32,19 @@
 //! |---|---|
 //! | [`schema`] | the structs the file serialises to and from, and the SCOPE each value is held at |
 //! | [`migrate`] | reading files written by superseded schema versions |
-//! | [`replaced`] | what of a closed session another may take the place of, and ending what a crash left of that |
 //! | [`lent`] | the session while a separate copy holds it, and its return to the everyday copy |
 //! | [`statedir`] | where the state directory is and how it is created, privately |
 //!
 //! What stays HERE is the traffic between them: the read/write entry points, the
 //! parse that decides which shape a file is, and the save freeze.
 
+mod hold;
 pub(crate) mod lent;
 mod migrate;
-pub(crate) mod replaced;
 mod schema;
 mod statedir;
 
+pub(crate) use hold::{hold_open_lock, may_write};
 pub(crate) use schema::{
     sidebar_divider_position, sidebar_split_fraction, ChromeSession, Session, TabSession,
     ToolbarSections, WindowSession,
@@ -229,11 +229,32 @@ pub(crate) fn load() -> Session {
 /// Change one app-wide setting in the saved session now, leaving the rest as it is on
 /// disk. For a choice that must outlive a crash, and that a second process sharing this
 /// session must not undo when it quits. Not held back by [`FROZEN`]: it writes back the
-/// windows it read, so it cannot shrink the set.
+/// windows it read, so it cannot shrink the set. A session that has been renamed or deleted
+/// is not made anew by it.
 pub(crate) fn amend(change: impl FnOnce(&mut Session)) {
+    // One that has become another's is amended as any that is another's.
+    if !(may_write() || is_held_elsewhere()) || is_gone() {
+        return;
+    }
     let mut session = load();
     change(&mut session);
     write(&session);
+}
+
+/// Whether the session this process was started beside is there no more.
+fn is_gone() -> bool {
+    is_held_elsewhere()
+        && sessions::current().is_some()
+        && state_directory().is_some_and(|folder| {
+            !folder.join(SESSION_FILE).exists() && !sessions::lock::is_open(&folder).unwrap_or(true)
+        })
+}
+
+/// Whether a separate copy works in the session this process keeps: one that had borrowed it
+/// and still runs, or one with unsaved work there.
+pub(crate) fn is_worked_in_elsewhere() -> bool {
+    lent::is_lent()
+        || state_directory().is_some_and(|folder| sessions::contents::is_shared(&folder))
 }
 
 /// A document was saved to `path`. Outside a quit there is nothing to do, because the
@@ -270,7 +291,9 @@ pub(crate) fn save(session: &Session) {
         log::info!("session not saved: another instance holds it");
         return;
     }
-    write(session);
+    if may_write() {
+        write(session);
+    }
 }
 
 /// Whether `[updates]` is to be left out of what is written: the session manager has its
@@ -292,7 +315,9 @@ fn write(session: &Session) {
             "session::save: could not write in {}: {e}",
             folder.display()
         );
+        return;
     }
+    hold::note_written();
 }
 
 /// Write `session` as that of `name`, whose state folder is `folder`: this process's own, or
@@ -359,31 +384,8 @@ pub(crate) fn write_to(
 /// come before the first table; [`parse`] ignores it, as an older version does.
 fn named(text: String, name: Option<&sessions::SessionName>) -> String {
     match name {
-        Some(name) => format!("name = {}\n{text}", toml::Value::from(name.shown())),
+        Some(name) => sessions::store::name_line(name) + &text,
         None => text,
-    }
-}
-
-/// Hold the lock that says this process's session is open (TDD 8.21), if the session is
-/// this process's: a guest owns nothing, and a separate copy that borrowed the session
-/// holds the lock of its loan, which counts just as well. Whichever of the two it holds, it
-/// first ends what a crash left of a Save As in that folder, so this comes before anything
-/// there is read.
-pub(crate) fn hold_open_lock() {
-    if is_held_elsewhere() {
-        return;
-    }
-    let Some(folder) = state_directory() else {
-        return;
-    };
-    if !lent::is_ours() {
-        sessions::lock::hold(&folder);
-        if !sessions::lock::is_had() {
-            return;
-        }
-    }
-    if let Err(e) = replaced::settle(&folder) {
-        log::error!("a Save As that a crash stopped cannot be put in order: {e}");
     }
 }
 

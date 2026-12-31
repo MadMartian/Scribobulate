@@ -34,6 +34,7 @@ member. For a stateful action the work is driven by `change-state`, not
 | `app.open` | — | — | Present the file chooser and open the chosen file. |
 | `app.quit` | — | — | Quit the application, prompting for unsaved documents. |
 | `app.session-save-as` | — | — | Ask for a name and become the session of that name (TDD 33.4). Disabled in a separate copy (`--new-instance`), and once a copy goes on without a session manager. |
+| `app.session-manage` | — | — | Have the session manager show its window, or bring it forward (TDD 33.10). Disabled as `app.session-save-as` is. |
 | `app.play-animations` | — | `b` | Whether animated images play (TDD 27.5). |
 | `app.spell-check` | — | `b` | Whether spell checking is on (TDD §31). Never disabled: with no dictionary to use, the Language menu says why nothing is marked. |
 | `app.spell-language` | `s` | `s` | The language checked, a dictionary's tag (`en_GB`), or `""` for the system's. Radio group backing Spell Checker ▸ Language. |
@@ -515,7 +516,8 @@ these entries leaves them as they are.
 An empty file in a session's state directory, exclusively locked for as long as a process
 owns the session, and released by the system however that process ends (TDD 8.21). Only the
 lock counts. A separate copy that borrowed the session holds `lent.lock` instead, which
-counts the same. The folder and the file are the user's alone. A claim of another session's
+counts the same. An editor that starts waits up to 2 seconds for `open.lock` to be let go
+before it reads the session; the Manager holds it while it changes a closed one. The folder and the file are the user's alone. A claim of another session's
 name that is abandoned removes the file, and the folder if that leaves it empty and is no link, so a taker
 makes and opens them again while they are going, and checks after locking that the file is still the one at that path. A folder holding nothing but
 `open.lock` or `lent.lock`, logs (`scribobulate.log` and its rotation) and crash reports
@@ -538,8 +540,8 @@ The Manager listens on a socket (Windows: a named pipe) of the user's own, one f
 state folder. On Linux and macOS a lock on `manager.lock` in that state folder elects it
 (Windows: on `manager-<session>-<tag>.lock` there, one for each logon session, which nobody
 can delete while it is held). Every message is one line of fixed words, versions,
-numbers and a session's name, at most 256 bytes with its newline; no free text crosses but a
-name its rules bound. A request is one line each way: `scrib 1 look` asks it to look at
+numbers, a session's name and the token below, at most 256 bytes with its newline; no free
+text crosses but a name its rules bound. A request is one line each way: `scrib 1 look` asks it to look at
 the sessions again, and `ok 1` says it will. A line it does not know gets no answer. Windows
 also: the event `Local\com.extollit.scribobulate.session-manager.leave`, set, asks every
 Manager of the logon session with no session open and no update under way to end, for
@@ -580,8 +582,11 @@ but `ok 1` begins `scrib 1 `.
 | `check`, `automatic on`, `automatic off`, `question-seen` | Check now; automatic checks on or off; the first-time question was on screen |
 | `skip <version>`, `dismiss <version>` | Skip this version; the news of it was put away |
 | `update <version>`, `cancel` | Install the version the Manager found, and no other; stop it. Only a session's editor may ask, and only the one that asked may stop it. Having said `cancel` it is as before at once, and until `go-on` it answers `close` with `not-closing`; where `close` is read already, it says `not-closing` after `cancel` |
-| `asking` | It has `ask-unsaved` and is putting its questions. Said again when its reader's quit begins to ask before `close` has come, which takes back a `ready` |
+| `asking` | It has `ask-unsaved` or `ask-to-delete` and is putting its questions. Said again when its reader's quit begins to ask before `close` has come, which takes back a `ready` |
 | `quitting` | Its reader quits it. Not said for an end the update or the system asked for, nor one with a failing exit code. An editor gone without it during the questions is taken to have crashed |
+| `manage`, `manage <token>` | Show the window for the sessions, or bring it forward. The token is the desktop's leave to come to the front: 1 to 200 printable ASCII characters without a blank, used for nothing else. A session's editor only |
+| `not-renamed <why>` | It keeps its name after `rename`: `name-taken`, `busy`, `late` or `went-wrong` |
+| `shared` | The answer to `ask-to-delete` where a separate copy works in the session: nobody is asked, and it does not close |
 | `ready`, `not-closing` | It can close, or will not. `not-closing` also follows a reader's quit that was cancelled, or left the session open, in a session asked or agreed. Having said it, a session answers `close` with `not-closing` until `go-on` |
 
 | The Manager says | |
@@ -589,7 +594,10 @@ but `ok 1` begins `scrib 1 `.
 | `automatic unasked`, `automatic on`, `automatic off` | The standing answer about automatic checks |
 | `notice <notice>` | A notice to show, below |
 | `failed-quietly <reason>` | A check nobody asked for failed |
-| `ask-unsaved`, `close`, `go-on` | Ask about unsaved documents and close nothing; close; go on as before, the update called off |
+| `ask-unsaved`, `close`, `go-on` | Ask about unsaved documents and close nothing; close; go on as before, the update or the delete called off |
+| `ask-to-delete` | As `ask-unsaved`, of a session to be deleted once it is closed |
+| `window shown`, `window unavailable` | The answer to `manage`, which an editor gives 10 seconds |
+| `rename <before> <name>` | Become the session of that name, the rest of the line, unless one has it or the moment `<before>` has passed: milliseconds of the system's monotonic clock, which both programs read |
 | `withdraw <version>` | Take this version's news down: it was skipped, or now shows in another session. The editor that skipped is told too, and by that a separate copy knows it was heard |
 
 A `<notice>` is `question`, `available <version>`, `updatable <version> <size>`,
@@ -603,7 +611,7 @@ version than the editor, which compares it with its own, as it does `available`.
 `not-saved`, `not-read`, `not-what-was-signed`, `download-error <code>`,
 `download-unreachable`, `download-certificate`, `connection-lost`, `cut-short`, `cancelled`,
 `another-update`, `in-use`, `approval`, `runtime`, `installer-failed`, `refused`,
-`no-answer`, `not-connected`, `did-not-close` or `reopen`. The Manager's log has the details.
+`no-answer`, `not-connected`, `did-not-close`, `managing` or `reopen`. The Manager's log has the details.
 
 **One update**, one at a time. `updatable` stands for `available` where the Manager can
 replace this installation. After `update` the Manager tells that editor alone `downloading`,
@@ -626,6 +634,16 @@ in time; a list that cannot be written; the installer ending. Every session that
 or closes afterwards for this update, is then started again, one its reader quit excepted.
 A Manager that dies while sessions close leaves the list for the next one. An `update` for a version this Manager has not found is answered
 as a `check`. A separate copy is asked nothing.
+
+**Renaming and deleting an open session** (TDD 33.11, 33.11a). An editor that has renamed
+itself says nothing: it joins again under its new name, and the Manager reads from the disk
+which name the session has. A `not-renamed late` changes nothing: it may answer an
+earlier `rename`, and the Manager's own limit ends the wait. To delete one the Manager says
+`ask-to-delete` to its editor alone, and `close` once it is `ready`, with the answers and times
+of an update; `shared` ends it at once, and `go-on` calls it off. `update` is answered
+`not-updated <version> managing` meanwhile, and nothing is renamed or deleted while an update is
+under way. A program that knows none of this drops the line, and the change is given up after
+the time allowed.
 
 **A Manager that runs as administrator** (Windows alone, TDD 33.22–33.24). Which editor is
 elevated is read from its connection; no line says it. `updatable-to-close` stands for
@@ -663,7 +681,8 @@ the target of the Manager's own being `scribobulate::manager`. The messages are
 `session <key>: open`, `session <key>: ended` (the everyday session is `(everyday)`),
 `session <key>: editor joined`, `session <key>: editor gone` (`a separate copy: …` for one),
 `ending: <why>`, `updates: automatic checks on` or `off`, `updates: check found <finding>`,
-`updates: check failed: <why>`, `updates: <version> skipped`, and warnings: of a session or folder that cannot be asked about, and of what
+`the window: GTK started`, `session <key>: add`, `rename` or `delete`, each followed by `: done` or
+`: not done: <why>`, `updates: check failed: <why>`, `updates: <version> skipped`, and warnings: of a session or folder that cannot be asked about, and of what
 the shared code warns.
 
 `scrib-manager` takes two switches: `--detach`, first, with which it leaves whoever started

@@ -12,20 +12,29 @@
 <dict>
   <!-- Not "Scribobulate": `open -a Scribobulate` and Spotlight find applications by name. -->
   <key>CFBundleName</key><string>Scribobulate Session Manager</string>
-  <key>CFBundleDisplayName</key><string>Scribobulate Session Manager</string>
+  <!-- The bundle's file name, or the Dock ignores the name in en.lproj/InfoPlist.strings. -->
+  <key>CFBundleDisplayName</key><string>ScribManager</string>
   <key>CFBundleExecutable</key><string>scrib-manager</string>
 
   <!-- sessions::messages::MANAGER_ID. Its own, so that nothing meant for the editor
        (a document, a permission, its Dock tile) is ever the manager's. -->
   <key>CFBundleIdentifier</key><string>com.extollit.scribobulate.session-manager</string>
 
+  <!-- The application's icon, copied here: the Dock shows it while the window is open. -->
+  <key>CFBundleIconFile</key><string>scribobulate</string>
+
+  <!-- The Dock and the menu bar show the name in en.lproj/InfoPlist.strings, the window's
+       title. This makes the system look there. -->
+  <key>LSHasLocalizedDisplayName</key><true/>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>@VERSION@</string>
   <key>CFBundleVersion</key><string>@VERSION@</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
 
-  <!-- No Dock tile, no menu bar, no place in the application switcher. Once it has a
-       window this becomes LSUIElement, which allows one. -->
-  <key>LSBackgroundOnly</key><true/>
+  <!-- No Dock tile, no menu bar, no place in the application switcher, until it shows its
+       window (Sessions > Manage), which LSBackgroundOnly would not allow. -->
+  <key>LSUIElement</key><true/>
 </dict>
 </plist>

@@ -764,7 +764,8 @@ pub mod testing {
 
     impl Drop for Meeting {
         fn drop(&mut self) {
-            MEETING.take();
+            // Also dropped as the thread ends, when this may already be gone.
+            let _ = MEETING.try_with(std::cell::RefCell::take);
         }
     }
 

@@ -1,0 +1,3 @@
+/* What the Dock and the menu bar call the session manager while its window is open. */
+"CFBundleName" = "Scribobulate";
+"CFBundleDisplayName" = "Scribobulate";

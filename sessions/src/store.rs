@@ -1,26 +1,25 @@
 //! The sessions on disk: one folder per named session under [`INSTANCES_DIR`], called by
 //! its key. `app_state` below is the everyday session's state folder.
 //!
-//! A folder that holds nothing but the locks and what was logged is not yet a session,
-//! whoever holds them: a start that was refused or crashed leaves that much. One in which a
-//! session was being replaced when its process crashed holds the one it settles to
+//! A folder that holds nothing but the locks and what was logged is no session, whoever holds
+//! them: a start that was refused or crashed leaves that much, and so may a session that was
+//! renamed or deleted. One in which a session was being replaced when its process crashed
+//! holds the one it settles to
 //! ([`crate::replace`]).
 //!
 //! Reading here creates, changes and locks nothing beyond the instant [`is_open`] asks. Of
 //! a session file only `name` is read, the session's name as typed (SCHEMA § The session's
 //! name); the rest of the file is the editor's.
 
-use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use crate::lock::{is_open, is_owned};
 use crate::name::{state_dir_for, SessionName, INSTANCES_DIR};
-use crate::replace;
-use support::forensics::is_forensic_file;
+use crate::{contents, replace};
 
 /// The session file in a session's state folder.
-const SESSION_FILE: &str = "session.toml";
+pub(crate) const SESSION_FILE: &str = "session.toml";
 
 /// No session file is near this long; one that is, is not read for its name.
 const MAX_SESSION_FILE_BYTES: u64 = 8 * 1024 * 1024;
@@ -39,14 +38,15 @@ pub struct Stored {
 pub fn list(app_state: &Path) -> io::Result<Vec<Stored>> {
     let mut found = Vec::new();
     for (keyed, path) in folders(app_state)? {
-        if !is_session(&path) {
-            continue;
-        }
         let open = is_open(&path).unwrap_or_else(|e| {
             // Not known to be closed, so nothing may treat it as if it were.
             log::warn!("cannot tell whether {} is open: {e}", path.display());
             true
         });
+        // An editor writes its log before it has saved anything.
+        if !(is_session(&path) || (open && holds_a_log(&path))) {
+            continue;
+        }
         found.push(Stored {
             name: typed_name(&path, &keyed).unwrap_or(keyed),
             open,
@@ -84,28 +84,37 @@ pub fn exists(app_state: &Path, name: &SessionName) -> bool {
     is_session(&folder(app_state, name))
 }
 
-/// Whether `folder` holds anything of a session: something besides its locks and logs.
-/// One that cannot be read is taken to.
-fn is_session(folder: &Path) -> bool {
+fn holds_a_log(folder: &Path) -> bool {
+    replace::entries(folder).is_ok_and(|entries| {
+        let mut names = entries.iter().filter_map(|entry| entry.file_name());
+        names.any(support::forensics::is_forensic_file)
+    })
+}
+
+/// Whether `folder` holds anything of a session: something besides its locks, its log and
+/// its crash reports. One that cannot be read is taken to.
+pub(crate) fn is_session(folder: &Path) -> bool {
     if let Some(is_one) = replace::holds_a_session_unsettled(folder) {
         return is_one;
     }
     holds_a_session(
         std::fs::read_dir(folder)
-            .map(|entries| entries.map(|entry| entry.map(|entry| entry.file_name()))),
+            .map(|entries| entries.map(|entry| entry.map(|entry| entry.path()))),
     )
 }
 
-/// [`is_session`], of the names a folder was read to hold.
-fn holds_a_session<I>(names: io::Result<I>) -> bool
+/// [`is_session`], of the entries a folder was read to hold.
+fn holds_a_session<I>(entries: io::Result<I>) -> bool
 where
-    I: Iterator<Item = io::Result<OsString>>,
+    I: Iterator<Item = io::Result<PathBuf>>,
 {
-    match names {
+    let is_nothing = |entry: PathBuf| {
+        replace::is_not_the_sessions(entry.file_name().unwrap_or_default())
+            || !contents::is_something(&entry)
+    };
+    match entries {
         // An entry that cannot be read is something of a session too.
-        Ok(mut names) => names.any(|name| {
-            !name.is_ok_and(|name| replace::is_not_the_sessions(&name) || is_forensic_file(&name))
-        }),
+        Ok(mut entries) => entries.any(|entry| !entry.is_ok_and(is_nothing)),
         Err(e) => !matches!(
             e.kind(),
             io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
@@ -123,6 +132,12 @@ pub fn folder(app_state: &Path, name: &SessionName) -> PathBuf {
 pub fn is_any_owned(app_state: &Path) -> bool {
     is_owned(app_state)
         || folders(app_state).map_or(true, |all| all.iter().any(|(_, folder)| is_owned(folder)))
+}
+
+/// The line that begins a named session's file, with its name as typed. A top-level key, so
+/// it comes before the first table.
+pub fn name_line(name: &SessionName) -> String {
+    format!("name = {}\n", toml::Value::from(name.shown()))
 }
 
 /// The name the session file in `folder` records, if it is a spelling of `keyed`.
@@ -275,7 +290,7 @@ mod tests {
     /// folder or of an entry, read as none.
     #[test]
     fn what_cannot_be_read_is_taken_for_a_session() {
-        type Names = std::vec::IntoIter<io::Result<OsString>>;
+        type Names = std::vec::IntoIter<io::Result<PathBuf>>;
         let unread = |kind: io::ErrorKind| holds_a_session::<Names>(Err(kind.into()));
         assert!(unread(io::ErrorKind::PermissionDenied));
         assert!(!unread(io::ErrorKind::NotFound));
@@ -295,5 +310,22 @@ mod tests {
         drop(claimed);
         assert!(exists(state.path(), &name("vet NOTES")));
         assert!(!exists(state.path(), &name("vet_notes")));
+    }
+
+    /// TDD 33.11: what a renamed or deleted session leaves behind of its log is no session,
+    /// while an open one that has written nothing else yet is one. Mutations: the log taken
+    /// for a session; the open one left out.
+    #[test]
+    fn a_log_makes_no_session_of_a_closed_folder() {
+        let state = tempfile::tempdir().unwrap();
+        let vet = folder(state.path(), &name("Vet notes"));
+        std::fs::create_dir_all(vet.join(crate::swapfile::SWAP_DIR_NAME)).unwrap();
+        std::fs::write(vet.join("scribobulate.log"), "x").unwrap();
+        assert!(!exists(state.path(), &name("Vet notes")));
+        assert_eq!(list(state.path()).unwrap(), []);
+        let held = SessionLock::claim(&vet).unwrap();
+        let listed = list(state.path()).unwrap();
+        assert!(matches!(&listed[..], [one] if one.open), "{listed:?}");
+        drop(held);
     }
 }

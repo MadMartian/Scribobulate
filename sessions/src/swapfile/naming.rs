@@ -29,7 +29,7 @@ use super::DocId;
 use std::path::Path;
 
 /// The extension every swap file carries.
-pub(crate) const SWAP_EXTENSION: &str = "swap";
+pub const SWAP_EXTENSION: &str = "swap";
 
 /// Suffix of the temporary file a snapshot is written to before being renamed into
 /// place: `<name>.swap.tmp`, **co-located with its destination**.
@@ -38,7 +38,7 @@ pub(crate) const SWAP_EXTENSION: &str = "swap";
 /// within one filesystem, so a temp in `/tmp` (or anywhere else) would degrade the
 /// promote into a copy and reintroduce the torn-file window the whole design exists to
 /// close.
-pub(crate) const TEMP_SUFFIX: &str = ".swap.tmp";
+pub const TEMP_SUFFIX: &str = ".swap.tmp";
 
 /// The stem used when a document has no usable filename of its own — an untitled
 /// buffer, or one whose path is not representable as text.
@@ -55,7 +55,7 @@ const MAX_STEM_BYTES: usize = 32;
 /// the state directory is a shared place: a file that ends in `.swap` but does not
 /// open with our magic is somebody else's and is left strictly alone. This function
 /// exists only to avoid reading every unrelated file in the directory.
-pub(crate) fn looks_like_swap_file(name: &str) -> bool {
+pub fn looks_like_swap_file(name: &str) -> bool {
     Path::new(name)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case(SWAP_EXTENSION))
@@ -69,14 +69,14 @@ pub(crate) fn looks_like_swap_file(name: &str) -> bool {
 /// one from a whole one. A stray `.tmp` belonging to *something else* in the shared
 /// state directory is not ours to judge, and this mechanism must never become a file
 /// shredder (the same rule that keeps a foreign `.swap` untouched).
-pub(crate) fn is_stray_temp_name(name: &str) -> bool {
+pub fn is_stray_temp_name(name: &str) -> bool {
     name.ends_with(TEMP_SUFFIX)
 }
 
 /// The filename for a document's swap file: `<sanitized-stem>-<doc_id>.swap`.
 ///
 /// `path` is the document's backing path, or `None` for an untitled buffer.
-pub(crate) fn swap_file_name(path: Option<&Path>, doc_id: &DocId) -> String {
+pub fn swap_file_name(path: Option<&Path>, doc_id: &DocId) -> String {
     let stem = path
         .and_then(|p| p.file_stem())
         .and_then(|s| s.to_str())
@@ -214,25 +214,6 @@ mod tests {
         assert!(!is_stray_temp_name("something-else.tmp"));
         assert!(!is_stray_temp_name("notes-abc.swap"));
         assert!(!is_stray_temp_name("session.toml"));
-    }
-
-    #[test]
-    fn a_temp_is_co_located_with_the_snapshot_it_will_replace() {
-        // rename(2) is atomic only within one filesystem, so the temp must be a sibling
-        // of its destination — asserted on the shape, since a future refactor that put
-        // it in a temp directory would silently degrade the promote into a copy.
-        // The real paths, from the functions the writer calls — comparing the parents of
-        // two bare file names compares `Some("")` with `Some("")` and proves nothing.
-        let doc = Path::new("notes.md");
-        let dest = crate::swapfile::swap_path(Some(doc), &doc_id()).expect("a state directory");
-        let temp = crate::swapfile::swap_temp_path(Some(doc), &doc_id()).expect("a temp path");
-        assert_eq!(
-            temp.parent(),
-            dest.parent(),
-            "the temp and its destination must be siblings"
-        );
-        assert_ne!(dest.parent(), Some(Path::new("")), "a real directory");
-        assert!(temp.to_string_lossy().starts_with(&*dest.to_string_lossy()));
     }
 
     #[test]

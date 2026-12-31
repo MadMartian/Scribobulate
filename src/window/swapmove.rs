@@ -75,6 +75,22 @@ pub(crate) fn move_snapshots(app: &Application, folder: &Path) -> Result<Moved, 
     Ok(moved)
 }
 
+/// The whole session went to `folder`, the copies with it: go by where they are now. One
+/// that is not there is written anew by [`protect_now`].
+pub(crate) fn snapshots_were_moved(app: &Application, folder: &Path) {
+    let there = folder.join(swapfile::SWAP_DIR_NAME);
+    for tab in tabs(app) {
+        let to = tab
+            .swap
+            .on_disk
+            .borrow()
+            .as_ref()
+            .and_then(|from| Some(there.join(from.file_name()?)))
+            .filter(|to| to.symlink_metadata().is_ok());
+        tab.swap.on_disk.replace(to);
+    }
+}
+
 impl Moved {
     /// The copies are where they belong.
     pub(crate) fn keep(mut self) {

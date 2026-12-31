@@ -24,6 +24,7 @@ pub(crate) use openbatch::BATCHES_BUILT;
 mod openselection;
 pub(crate) mod rebind;
 mod sessionsaveas;
+mod sessionsmanage;
 pub(crate) mod sessionsmenu;
 mod setup;
 mod shortcuts;

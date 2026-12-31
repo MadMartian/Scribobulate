@@ -10,6 +10,8 @@ use gtk::gio;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+mod rename_tests;
+
 fn name(raw: &str) -> SessionName {
     SessionName::parse(raw).expect("a valid name")
 }
@@ -25,6 +27,18 @@ struct Rig {
 /// Undoes what becoming a session leaves in the process.
 pub(in crate::app) struct Reset;
 
+#[cfg(target_os = "macos")]
+thread_local! {
+    /// Where [`elected`] meets other copies, until [`Reset`] ends: anywhere but the user's,
+    /// whose running copy holds the everyday session's lock there.
+    static MEETING: std::cell::RefCell<
+        Option<(
+            tempfile::TempDir,
+            sessions::platform::mac::single_instance::testing::Meeting,
+        )>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
 impl Drop for Reset {
     fn drop(&mut self) {
         HOOK.set(None);
@@ -35,6 +49,8 @@ impl Drop for Reset {
         // The menu is one for the thread, and keeps the name it was last given.
         spellmenu::instance_renamed();
         sessions::lock::release();
+        #[cfg(target_os = "macos")]
+        MEETING.take();
     }
 }
 
@@ -76,6 +92,11 @@ pub(in crate::app) fn elected(app: &Application) {
     #[cfg(target_os = "macos")]
     {
         use crate::platform::mac::handoff::{elect, identity};
+        use sessions::platform::mac::single_instance::testing::meet_in;
+        MEETING.take();
+        let folder = tempfile::tempdir().unwrap();
+        let meeting = meet_in(folder.path());
+        MEETING.set(Some((folder, meeting)));
         let guard = elect(app, &[]).expect("nobody has the test's ID");
         answer_through(identity(app, guard));
     }
@@ -483,7 +504,7 @@ fn a_crash_between_any_two_steps_loses_nothing_and_offers_nothing_twice() {
                 let (old, new) = (after.path().join(&old), after.path().join(new));
                 // As the next start of each does, and once more.
                 for folder in [&new, &old, &new] {
-                    replaced::settle(folder).unwrap();
+                    sessions::contents::settle(folder).unwrap();
                 }
                 let there = unsaved_in(&new);
                 let is_replaced = windows_in(&new) == Some(2);

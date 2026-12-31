@@ -38,24 +38,31 @@ unsafe extern "C" {}
 
 /// Ask macOS for the front in place of another copy of this application, until this one has
 /// it, for two seconds at most.
-pub(crate) fn take_the_front() {
+pub fn take_the_front() {
+    if let Some(ours) = super::frontmost::own_bundle_id() {
+        take_the_front_from(ours);
+    }
+}
+
+/// [`take_the_front`], in place of the application `bundle_id`, which lets it go
+/// ([`give_way_to`]).
+pub fn take_the_front_from(bundle_id: String) {
     let mut left = TIMES;
-    ask();
+    ask(&bundle_id);
     glib::timeout_add_local(AGAIN_AFTER, move || {
         left -= 1;
-        if left == 0 || !ask() {
+        if left == 0 || !ask(&bundle_id) {
             return glib::ControlFlow::Break;
         }
         glib::ControlFlow::Continue
     });
 }
 
-/// `-[NSApplication activate]`, if another copy of this application is in front; whether one
-/// is. Not in place of another program, where the reader may be typing: macOS was seen to
+/// `-[NSApplication activate]`, if another copy of the application `bundle_id` is in front;
+/// whether one is. Not in place of another program, where the reader may be typing: macOS was seen to
 /// grant that as well.
-fn ask() -> bool {
-    let ours = super::frontmost::own_bundle_id();
-    if ours.is_none() || super::frontmost::frontmost_bundle_id() != ours || is_active() {
+fn ask(bundle_id: &str) -> bool {
+    if super::frontmost::frontmost_bundle_id().as_deref() != Some(bundle_id) || is_active() {
         return false;
     }
     // SAFETY: on the main thread; both selectors take nothing (`NSApplication.h`).
@@ -85,8 +92,40 @@ fn is_active() -> bool {
     }
 }
 
+/// Let the application `bundle_id` take the front from this one when it asks
+/// ([`take_the_front_from`]). It changes nothing by itself.
+pub fn give_way_to(bundle_id: &std::ffi::CStr) {
+    // SAFETY: on the main thread; the names are NUL-terminated and so is `bundle_id`. The
+    // signatures are those of `NSString.h` and `NSApplication.h`; the method is macOS 14's,
+    // and the bundle requires a later one. The pool frees the string.
+    unsafe {
+        let get: extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let text: extern "C" fn(Id, Sel, *const c_char) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
+        let give: extern "C" fn(Id, Sel, Id) = std::mem::transmute(objc_msgSend as *const ());
+        let pool = objc_autoreleasePoolPush();
+        let identifier = text(
+            objc_getClass(c"NSString".as_ptr()),
+            sel_registerName(c"stringWithUTF8String:".as_ptr()),
+            bundle_id.as_ptr(),
+        );
+        let application = get(
+            objc_getClass(c"NSApplication".as_ptr()),
+            sel_registerName(c"sharedApplication".as_ptr()),
+        );
+        if !identifier.is_null() {
+            give(
+                application,
+                sel_registerName(c"yieldActivationToApplicationWithBundleIdentifier:".as_ptr()),
+                identifier,
+            );
+        }
+        objc_autoreleasePoolPop(pool);
+    }
+}
+
 /// Bring the process `pid` to the front.
-pub(crate) fn the_front_to(pid: libc::pid_t) {
+pub fn the_front_to(pid: libc::pid_t) {
     // SAFETY: the class and selector names are NUL-terminated literals. Each `objc_msgSend`
     // is called through a pointer with the exact signature of the selector it sends, on the
     // main thread; the pool frees what AppKit autoreleases.

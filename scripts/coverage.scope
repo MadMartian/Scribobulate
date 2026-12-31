@@ -296,7 +296,6 @@ src/session/hold.rs
 src/session/lent.rs
 src/session/migrate.rs
 src/session/mod.rs
-src/session/replaced.rs
 src/session/schema.rs
 src/session/statedir.rs
 src/sidebarfilter.rs

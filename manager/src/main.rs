@@ -5,10 +5,13 @@
 //! line and end, and on macOS an update has it replace the application
 //! (`updater::platform::mac::update`).
 //!
-//! **Threads.** The main thread decides, one thread listens, one more answers each
+//! **Threads.** The main thread is the window's (`window.rs`) and does nothing until one is
+//! asked for. One thread decides, one listens, one more answers each
 //! connection while it lasts (at most 16), one reads each editor's kept connection (at most
 //! 64), and one waits on each lock of an open session.
-//! A check for updates fetches on one further thread, one at a time.
+//! A check for updates fetches on one further thread, one at a time, and so does a change to
+//! a session on the disk, the window's reading of them, and a look at the start for what a
+//! crash left.
 //! All of them block, but the listening one wakes once a second to see that editors can still
 //! find it: its socket on Linux and macOS, its record on Windows. Windows: one more waits for
 //! an installer's request to end.
@@ -20,11 +23,13 @@
 mod diary;
 mod editors;
 mod inbox;
+mod managing;
 mod record;
 mod resident;
 mod restart;
 mod updates;
 mod updating;
+mod window;
 
 use std::process::ExitCode;
 
@@ -69,6 +74,12 @@ fn main() -> ExitCode {
         .find(|pair| pair[0] == sessions::manager::STATE_HOME_SWITCH)
     {
         std::env::set_var("XDG_STATE_HOME", home);
+    }
+    // The bundle's icons, schemas and image loaders, for a window that may be asked for
+    // later, when there are other threads; before any thread.
+    #[cfg(target_os = "macos")]
+    if let Some(app) = support::platform::mac::bundle::application() {
+        gtkbase::platform::mac::bundle::prepare_for_a_window(&app.join("Contents"));
     }
     // It holds no folder of whoever started it.
     let _ = std::env::set_current_dir(if cfg!(windows) { "\\" } else { "/" });

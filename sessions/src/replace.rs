@@ -1,13 +1,14 @@
 //! Putting one session in place of another that is closed, in the closed one's folder, so
 //! that it can be taken back whole until it is certain, even by a process that comes after a
-//! crash.
+//! crash. Giving a session another folder, and deleting one, are the same steps ended
+//! otherwise ([`crate::alter`]).
 //!
 //! What the closed session holds is moved aside within its own folder. How far that has got
 //! is the name of the folder it is moved to:
 //!
 //! | In the session's folder | The session there | [`settle`] |
 //! |---|---|---|
-//! | [`PART`] | the closed one, some of it moved aside | moves that back |
+//! | [`PART`] | the closed one, some of it moved aside, or one that came from another folder | moves that back, or in |
 //! | [`UNDO`] | the closed one, all of it moved aside; the rest is the new one's | removes the rest, then as above |
 //! | [`DONE`], and the file [`WHOLE`] | the new one | removes what was moved aside, then the file |
 //! | [`DONE`] alone | the closed one, all of it moved aside: the new one was taken back | as for [`UNDO`] |
@@ -71,7 +72,8 @@ impl Replacement {
                 continue;
             }
             let name = name_of(&entry);
-            if name == contents.divided && entry.is_dir() {
+            // Not a link: what it names is not the session's.
+            if name == contents.divided && is_a_folder(&entry) {
                 let aside = part.join(contents.divided);
                 support::privatedir::create_state_dir(&aside)?;
                 for inner in entries(&entry)? {
@@ -93,6 +95,17 @@ impl Replacement {
         // First: without it the rename says that the new one was taken back.
         std::fs::File::create(self.folder.join(WHOLE))?;
         std::fs::rename(self.folder.join(UNDO), self.folder.join(DONE))
+    }
+
+    /// What was moved aside is the session in `to` from here on, whoever looks, and after a
+    /// crash too: one rename takes it from the one folder to the other, so it is in exactly
+    /// one of them at any moment. [`settle`] in `to` puts it in its place there. `to` holds
+    /// no session, is [settled](settle), and its lock is the caller's too. On failure it is
+    /// back where it was.
+    pub fn give_to(mut self, to: &Path) -> io::Result<()> {
+        std::fs::rename(self.folder.join(UNDO), to.join(PART))?;
+        self.finished = true;
+        Ok(())
     }
 
     /// Nothing takes it back any more. What was moved aside is left for [`settle`], which
@@ -148,15 +161,22 @@ pub fn settle(folder: &Path, contents: Contents) -> io::Result<()> {
     if exists(&part)? {
         for entry in entries(&part)? {
             let name = name_of(&entry);
-            if name == contents.divided {
+            if name == contents.divided && is_a_folder(&entry) {
                 let home = folder.join(contents.divided);
+                // What is there under that name stays as it is, and is not written in.
+                if exists(&home)? && !is_a_folder(&home) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotADirectory,
+                        format!("{} is no folder of the session's", home.display()),
+                    ));
+                }
                 support::privatedir::create_state_dir(&home)?;
                 for inner in entries(&entry)? {
-                    std::fs::rename(&inner, home.join(name_of(&inner)))?;
+                    put_in(&inner, &home)?;
                 }
                 std::fs::remove_dir(&entry)?;
             } else {
-                std::fs::rename(&entry, folder.join(name))?;
+                put_in(&entry, folder)?;
             }
         }
         std::fs::remove_dir(&part)?;
@@ -166,6 +186,21 @@ pub fn settle(folder: &Path, contents: Contents) -> io::Result<()> {
     }
     // Last: what is left of the closed session would come back without it.
     remove_if_there(&whole)
+}
+
+/// Move `entry` into `folder`, unless one of its name is there: that was written since, by
+/// an editor that went on in a session whose files could not all be put in at once. Fails
+/// where one of the two is a folder, which no editor makes of a file.
+fn put_in(entry: &Path, folder: &Path) -> io::Result<()> {
+    let to = folder.join(name_of(entry));
+    if !exists(&to)? || is_a_folder(&to) {
+        std::fs::rename(entry, to)
+    } else if is_a_folder(entry) {
+        // Windows would have the folder replace the file.
+        Err(io::ErrorKind::NotADirectory.into())
+    } else {
+        remove(entry)
+    }
 }
 
 /// Whether the names in `folder`, a session's, are those of a replacement not settled, and
@@ -182,6 +217,20 @@ pub(crate) fn holds_a_session_unsettled(folder: &Path) -> Option<bool> {
         .or_else(|| anything(PART).filter(|any| *any))
 }
 
+/// Whether something in `folder` waits to be [settled](settle), if only [`WHOLE`].
+pub(crate) fn is_unsettled(folder: &Path) -> bool {
+    [PART, UNDO, DONE, WHOLE]
+        .iter()
+        .any(|mark| exists(&folder.join(mark)).unwrap_or(false))
+}
+
+/// Whether some of the session that is to be in `folder` is still aside there. What is only
+/// left to be removed is none of it. One that cannot be looked at counts.
+pub(crate) fn is_incomplete(folder: &Path) -> bool {
+    let is_there = |mark: &str| exists(&folder.join(mark)).unwrap_or(true);
+    is_there(PART) || is_there(UNDO) || (is_there(DONE) && !is_there(WHOLE))
+}
+
 /// Whether `name` is one this module or the locks use.
 pub(crate) fn is_not_the_sessions(name: &OsStr) -> bool {
     is_lock_file(name) || [PART, UNDO, DONE, WHOLE].iter().any(|ours| name == *ours)
@@ -195,7 +244,7 @@ fn name_of(entry: &Path) -> &OsStr {
     entry.file_name().unwrap_or_default()
 }
 
-fn entries(folder: &Path) -> io::Result<Vec<PathBuf>> {
+pub(crate) fn entries(folder: &Path) -> io::Result<Vec<PathBuf>> {
     std::fs::read_dir(folder)?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect()
@@ -217,8 +266,13 @@ fn remove_if_there(file: &Path) -> io::Result<()> {
     }
 }
 
+/// Whether `path` is a folder of its own, and no link to one.
+pub(crate) fn is_a_folder(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
+}
+
 /// Never through a link: what it names is not the session's.
-fn remove(entry: &Path) -> io::Result<()> {
+pub(crate) fn remove(entry: &Path) -> io::Result<()> {
     if std::fs::symlink_metadata(entry)?.is_dir() {
         std::fs::remove_dir_all(entry)
     } else {
@@ -280,6 +334,26 @@ mod tests {
                 std::fs::copy(&path, to).unwrap();
             }
         }
+    }
+
+    /// TDD 33.11: an editor that went on while some of its session was still aside keeps what
+    /// it wrote since. Mutation: the older one put over it.
+    #[test]
+    fn what_was_written_since_is_not_replaced() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in [
+            "save-as.part/list",
+            "save-as.part/work/one",
+            "save-as.part/words",
+        ] {
+            put(folder.path(), name, "older");
+        }
+        put(folder.path(), "list", "newer");
+        put(folder.path(), "work/one", "newer");
+        settle(folder.path(), CONTENTS).unwrap();
+        let text = |name: &str| std::fs::read_to_string(folder.path().join(name)).unwrap();
+        let now = ["list", "work/one", "words"].map(text);
+        assert_eq!(now, ["newer", "newer", "older"]);
     }
 
     /// TDD 33.7. Mutations: nothing put back; what was written in its place left there.

@@ -1,15 +1,14 @@
-//! What of a closed session is the session, for Sessions ▸ Save As to put another in its
-//! place (`sessions::replace`, TDD 33.6): all of its folder but what tells of a crash and the
-//! unsaved work of a copy that still runs beside it.
+//! What of a closed session's folder is the session (TDD 33.6, 33.11): all of it but what
+//! tells of a crash and the unsaved work of a copy that still runs beside it. Both programs
+//! go by it: Save As in the editor, rename and delete in the session manager.
 
 use std::path::Path;
 
-use sessions::replace::Contents;
-
+use crate::replace::Contents;
 use crate::swapfile;
 
-/// What Save As moves aside, and what it leaves.
-pub(crate) const CONTENTS: Contents = Contents {
+/// What is moved aside, and what is left.
+pub const CONTENTS: Contents = Contents {
     divided: swapfile::SWAP_DIR_NAME,
     stays,
 };
@@ -28,19 +27,46 @@ fn is_of_a_running_copy(file: &Path) -> bool {
     if !swapfile::looks_like_swap_file(&name) && !swapfile::is_stray_temp_name(&name) {
         return false;
     }
-    crate::docio::read_snapshot_head_blocking(file)
+    swapfile::read_head(file)
         .and_then(|head| swapfile::decode_head(&head))
-        .is_some_and(|header| crate::window::owner_is_live(header.owner_pid))
+        .is_some_and(|header| swapfile::owner_is_live(header.owner_pid))
 }
 
-/// End what a Save As left undone in `folder`. For whoever holds that session's lock.
-pub(crate) fn settle(folder: &Path) -> std::io::Result<()> {
-    sessions::replace::settle(folder, CONTENTS)
+/// Whether a copy that still runs keeps its unsaved work in the session in `folder`: that
+/// folder is neither to be moved nor to be removed.
+pub fn is_shared(folder: &Path) -> bool {
+    std::fs::read_dir(folder.join(swapfile::SWAP_DIR_NAME)).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| is_of_a_running_copy(&entry.path()))
+    })
+}
+
+/// Whether `entry`, of a session's folder, is anything of a session: not the folder of
+/// recovery copies with none in it, nor what only tells of a crash.
+pub(crate) fn is_something(entry: &Path) -> bool {
+    let name = entry.file_name().unwrap_or_default();
+    if support::forensics::is_forensic_file(name) {
+        return false;
+    }
+    let is_empty = || std::fs::read_dir(entry).is_ok_and(|mut entries| entries.next().is_none());
+    name != swapfile::SWAP_DIR_NAME || !is_empty()
+}
+
+/// End what a Save As, a rename or a delete left undone in `folder`. For whoever holds that
+/// session's lock.
+pub fn settle(folder: &Path) -> std::io::Result<()> {
+    crate::replace::settle(folder, CONTENTS)
+}
+
+/// Whether some of the session in `folder` is still aside there, for [`settle`] to put back.
+pub fn is_incomplete(folder: &Path) -> bool {
+    crate::replace::is_incomplete(folder)
 }
 
 /// How many documents' unsaved work the closed session in `folder` holds. One that cannot
 /// be read counts: it may be the only copy of somebody's text.
-pub(crate) fn unsaved_documents(folder: &Path) -> usize {
+pub fn unsaved_documents(folder: &Path) -> usize {
     let Ok(entries) = std::fs::read_dir(folder.join(swapfile::SWAP_DIR_NAME)) else {
         return 0;
     };
@@ -107,7 +133,7 @@ mod tests {
             let swap = folder.path().join(swapfile::SWAP_DIR_NAME);
             std::fs::create_dir_all(&swap).unwrap();
             // Its name is what is looked at.
-            let program = bin.path().join(env!("CARGO_PKG_NAME"));
+            let program = bin.path().join("scribobulate");
             std::os::unix::fs::symlink("/bin/sleep", &program).unwrap();
             let mut copy = std::process::Command::new(&program)
                 .arg0("sleep")
@@ -115,10 +141,10 @@ mod tests {
                 .spawn()
                 .unwrap();
             let (pid, deadline) = (copy.id(), Instant::now() + Duration::from_secs(10));
-            while !crate::window::owner_is_live(pid) && Instant::now() < deadline {
+            while !swapfile::owner_is_live(pid) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            let is_live = crate::window::owner_is_live(pid);
+            let is_live = swapfile::owner_is_live(pid);
             let id = swapfile::DocId::generate();
             let header = SwapHeader {
                 doc_id: id.clone(),

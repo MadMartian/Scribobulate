@@ -211,19 +211,19 @@ fn what_happens_during_the_disk_look_is_heeded() {
         };
         let gone: [&dyn Fn(); 3] = [&off, &withdrawn, &off_elsewhere];
         for meanwhile in gone {
-            told(&rig.app, news);
+            told(&rig.app, news.clone());
             meanwhile();
             let_it_be_heard();
             assert_eq!(rig.notice(), None);
         }
 
         rig.check();
-        told(&rig.app, news);
+        told(&rig.app, news.clone());
         withdrawn();
         rig.shows("the answer all the same", is_available);
         rig.click_anywhere("Dismiss");
 
-        told(&rig.app, news);
+        told(&rig.app, news.clone());
         told(&rig.app, Tell::Notice(Told::Preparing(NEW)));
         let_it_be_heard();
         assert!(is_updating(rig.notice()), "{:?}", rig.notice());

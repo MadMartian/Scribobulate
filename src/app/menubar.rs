@@ -774,6 +774,7 @@ fn build_sessions_menu() -> Menu {
     );
     menu.append_item(&open);
     menu.append_item(&item("Save As…", &format!("app.{}", sessions::SAVE_AS)));
+    menu.append_item(&item("Manage…", &format!("app.{}", sessions::MANAGE)));
     menu
 }
 
@@ -1026,7 +1027,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     /// TDD 33.12. Sessions comes just before Help, with New, Open as a submenu that can
-    /// be greyed, and Save As…. Mutations: any of them moved, renamed or bound elsewhere.
+    /// be greyed, Save As… and Manage…. Mutations: any of them moved, renamed or bound elsewhere.
     #[test]
     fn the_sessions_menu_comes_just_before_help() {
         let menus = build_top_level_menus_with(&crate::theme::Themes::builtin()).menus;
@@ -1044,6 +1045,7 @@ mod tests {
             ("_New", "app.session-new"),
             ("_Open", "app.session-open-submenu"),
             ("Save _As…", "app.session-save-as"),
+            ("_Manage…", "app.session-manage"),
         ];
         assert_eq!(items, expected.map(|(l, a)| (l.to_owned(), a.to_owned())));
         assert!(menu.item_link(1, "submenu").is_some());

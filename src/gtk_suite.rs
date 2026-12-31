@@ -87,8 +87,6 @@ mod annotations_view;
 mod app;
 mod clipboard;
 mod codeview;
-#[cfg(any(windows, target_os = "macos"))]
-mod colorscheme;
 mod config;
 mod cssfrag;
 mod datapaths;
@@ -168,8 +166,6 @@ mod widgets;
 mod window;
 mod winstate;
 mod words;
-#[cfg(unix)]
-mod workaround;
 
 /// Re-exported, not re-declared: this root's `#![allow(dead_code)]` would have
 /// masked a copy here drifting from `src/lib.rs`'s. See [`icons::APP_ID`].

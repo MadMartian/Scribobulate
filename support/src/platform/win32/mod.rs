@@ -6,6 +6,7 @@ pub mod device_name;
 pub(crate) mod environment;
 pub mod owner;
 pub mod privacy;
+pub mod process;
 pub mod spawn;
 
 pub(crate) use privacy::create_private_directory;

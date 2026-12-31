@@ -29,7 +29,7 @@ struct Fake(Rc<RefCell<Vec<Tell>>>, bool);
 
 impl Told for Fake {
     fn tell(&self, tell: &Tell) -> io::Result<()> {
-        self.0.borrow_mut().push(*tell);
+        self.0.borrow_mut().push(tell.clone());
         Ok(())
     }
 

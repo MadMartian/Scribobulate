@@ -1,6 +1,6 @@
 //! macOS dark mode: the two links the unit tests cannot reach.
 //!
-//! `src/platform/mac/appearance.rs` unit-tests its polarity, but only the parts
+//! `gtkbase/src/platform/mac/appearance.rs` unit-tests its polarity, but only the parts
 //! that touch no GTK — because on macOS nothing that touches GTK can be a unit
 //! test at all: libtest runs every body on a worker thread and GTK refuses to
 //! initialise off the process main thread. That leaves the load-bearing claim
@@ -32,7 +32,7 @@
 // own process on purpose — see the header — rather than joining the main-thread suite
 // in `src/gtk_suite.rs`, which could reach the module directly.
 #[cfg(target_os = "macos")]
-#[path = "../src/platform/mac/appearance.rs"]
+#[path = "../gtkbase/src/platform/mac/appearance.rs"]
 mod appearance;
 
 // The shared writer `appearance` hands the lightness to — which settings carry it,
@@ -42,7 +42,7 @@ mod appearance;
 // `appearance`'s own `crate::colorscheme::…` resolves here exactly as it does in the
 // real crate. It is a deliberate leaf (see its header) so this costs nothing else.
 #[cfg(target_os = "macos")]
-#[path = "../src/colorscheme.rs"]
+#[path = "../gtkbase/src/colorscheme.rs"]
 mod colorscheme;
 
 /// On any other platform this target is vacuous but must still link — a

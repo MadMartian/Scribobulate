@@ -1,5 +1,5 @@
 //! The Sessions menu's commands (TDD 33.2, 33.3, 33.12): New, and Open with its list of
-//! sessions. Save As… is only named here ([`SAVE_AS`]).
+//! sessions. Save As… and Manage… are only named here ([`SAVE_AS`], [`MANAGE`]).
 //!
 //! All of them need the session Manager ([`apply`]).
 //!
@@ -27,6 +27,7 @@ pub(super) const OPEN: &str = "session-open";
 /// Never activated: the Open submenu row is greyed while it is off.
 pub(super) const OPEN_SUBMENU: &str = "session-open-submenu";
 pub(super) use super::sessionsaveas::SAVE_AS;
+pub(super) use super::sessionsmanage::MANAGE;
 
 /// How often New looks whether its questions have been answered.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -68,21 +69,32 @@ pub(super) fn add_actions(app: &Application) {
             let Some(target) = target.and_then(glib::Variant::str) else {
                 return;
             };
-            match target {
-                "" => go_to(app, None),
-                name => match SessionName::parse(name) {
-                    Ok(name) => go_to(app, Some(name)),
-                    Err(e) => log::warn!("not a session's name: {e}"),
-                },
+            if let Some(name) = session_named(target) {
+                go_to(app, name);
             }
         },
     );
     app.add_action(&open);
     add(app, OPEN_SUBMENU, None, |_, _| {});
+    add(app, MANAGE, None, |app, _| {
+        super::sessionsmanage::show_window(app)
+    });
     // Asked for by another session's copy (`sessions::reach`), so it needs no Manager
     // here and is never turned off.
     add(app, COME_FORWARD, None, |app, _| come_forward(app));
     apply(app);
+}
+
+/// The session [`OPEN`]'s target names, `Some(None)` the everyday one; `None` for a
+/// target that names no session.
+fn session_named(target: &str) -> Option<Option<SessionName>> {
+    if target.is_empty() {
+        return Some(None);
+    }
+    SessionName::parse(target)
+        .inspect_err(|e| log::warn!("not a session's name: {e}"))
+        .ok()
+        .map(Some)
 }
 
 fn add(
@@ -103,7 +115,7 @@ fn add(
 /// Turn the session commands on or off. They need a Manager, so they are off in a copy
 /// that depends on none (`--new-instance`, a guest) and in an editor that has gone on
 /// without its own.
-pub(super) fn apply(app: &Application) {
+pub(super) fn apply(app: &impl IsA<gio::ActionMap>) {
     // A session held for an update has its commands off, and gets them back by itself.
     if crate::window::is_held_for_an_update() {
         return;
@@ -118,6 +130,7 @@ pub(super) fn apply(app: &Application) {
     set(NEW, available);
     set(OPEN, available);
     set(OPEN_SUBMENU, available && is_listing);
+    set(MANAGE, available);
     // Its own command says when it can be used; this only takes it away.
     if !available {
         set(SAVE_AS, false);
@@ -332,9 +345,7 @@ fn go_to(app: &Application, name: Option<SessionName>) {
         let reached = sessions::reach::come_forward(bus, base, name.clone(), right.clone()).await;
         // Nobody will say that it has started: the desktop would go on waiting.
         if !matches!(reached, Reached::Told(_)) {
-            if let (Some(right), Some(launches)) = (right, launches()) {
-                launches.launch_failed(&right);
-            }
+            launch_failed(right);
         }
         let called = called(name.as_ref());
         // Chosen again while it starts: it is not there to be told yet, and one start is
@@ -398,6 +409,18 @@ fn tell(app: &Application, chosen_in: Option<&glib::WeakRef<ApplicationWindow>>,
     }
 }
 
+/// Say `notice` for a while in the status bar of the window in front.
+pub(super) fn notify(app: &Application, notice: &str) {
+    tell(app, None, notice);
+}
+
+/// Nothing will come to the front by `right` after all: the desktop would go on waiting.
+pub(super) fn launch_failed(right: Option<String>) {
+    if let (Some(right), Some(launches)) = (right, launches()) {
+        launches.launch_failed(&right);
+    }
+}
+
 /// What every launch of this application is announced through.
 fn launches() -> Option<gtk::gdk::AppLaunchContext> {
     let display = gtk::gdk::Display::default()?;
@@ -406,7 +429,7 @@ fn launches() -> Option<gtk::gdk::AppLaunchContext> {
 
 /// What lets another process of the application come to the front, where the display
 /// gives such a thing (X11 and Wayland).
-fn right_to_the_front() -> Option<String> {
+pub(super) fn right_to_the_front() -> Option<String> {
     let program = gio::AppInfo::create_from_commandline(
         "scribobulate",
         None,
@@ -440,6 +463,127 @@ fn base_id() -> String {
     return testing::base_id();
     #[cfg(not(all(test, feature = "gtk-integration-tests")))]
     crate::APP_ID.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(raw: &str) -> SessionName {
+        SessionName::parse(raw).unwrap()
+    }
+
+    /// What the Open submenu holds: each section's labels and targets.
+    fn listed() -> Vec<Vec<(String, String)>> {
+        let list = open_list();
+        let text = |menu: &gio::MenuModel, i, attribute| {
+            menu.item_attribute_value(i, attribute, None)
+                .and_then(|value| value.get::<String>())
+                .unwrap()
+        };
+        (0..list.n_items())
+            .map(|i| {
+                let section = list.item_link(i, "section").unwrap();
+                (0..section.n_items())
+                    .map(|i| (text(&section, i, "label"), text(&section, i, "target")))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// TDD 33.3: every session but this one is listed, the everyday one first and on its
+    /// own, a name's underscore shown as typed. Mutations: this session listed; the
+    /// everyday one offered to itself; the underscore taken as an access key.
+    #[test]
+    fn the_list_offers_every_session_but_this_one() {
+        let named = || vec![name("Vet_notes"), name("Second")];
+        let row = |label: &str, target: &str| (label.to_owned(), target.to_owned());
+
+        show(named());
+        assert_eq!(
+            listed(),
+            [[row("Vet__notes", "Vet_notes"), row("Second", "Second")]]
+        );
+
+        sessions::current::testing::as_session("second", || {
+            show(named());
+            let listed = listed();
+            assert_eq!(listed[0], [row(&mnem("Everyday Session"), "")]);
+            assert_eq!(listed[1], [row("Vet__notes", "Vet_notes")]);
+
+            // The same sessions again leave the menu as it is.
+            open_list().remove_all();
+            show(named());
+            assert_eq!(open_list().n_items(), 0);
+            show(Vec::new());
+            assert_eq!(open_list().n_items(), 1);
+        });
+    }
+
+    /// TDD 33.3. Mutations: the empty target read as a name; a bad one as the everyday
+    /// session.
+    #[test]
+    fn an_opens_target_names_a_session() {
+        assert_eq!(session_named(""), Some(None));
+        assert_eq!(session_named("Vet notes"), Some(Some(name("Vet notes"))));
+        assert_eq!(session_named("a/b"), None);
+    }
+
+    /// TDD 33.2, 33.3, 33.12: the commands need a Manager, the list's row something to list,
+    /// and Save As is only ever taken away here. Mutations: the row left on with nothing
+    /// listed; Save As turned back on.
+    #[test]
+    fn the_commands_follow_whether_a_manager_is_kept() {
+        let group = gio::SimpleActionGroup::new();
+        for command in [NEW, OPEN, OPEN_SUBMENU, MANAGE, SAVE_AS] {
+            group.add_action(&SimpleAction::new(command, None));
+        }
+        let on = || {
+            [NEW, OPEN, OPEN_SUBMENU, MANAGE, SAVE_AS].map(|command| {
+                group
+                    .lookup_action(command)
+                    .is_some_and(|action| action.is_enabled())
+            })
+        };
+        apply(&group);
+        assert_eq!(on(), [true, true, false, true, true], "nothing listed");
+        show(vec![name("Second")]);
+        apply(&group);
+        assert_eq!(on(), [true; 5]);
+        managerlink::this_is_a_separate_copy();
+        apply(&group);
+        managerlink::reset_for_test();
+        assert_eq!(on(), [false; 5]);
+    }
+
+    /// Choosing a session again while it starts starts no second copy, for so long only.
+    /// Mutations: never forgotten; one name's start taken for another's.
+    #[test]
+    fn a_session_counts_as_starting_for_a_while() {
+        let (vet, second) = (name("Vet notes"), name("Second"));
+        assert!(!is_starting(Some(&vet)));
+        STARTING.with_borrow_mut(|all| all.push((Some(vet.clone()), Instant::now())));
+        assert!(is_starting(Some(&vet)));
+        assert!(!is_starting(Some(&second)) && !is_starting(None));
+        no_longer_starting(Some(&second));
+        assert!(is_starting(Some(&vet)));
+        no_longer_starting(Some(&vet));
+        assert!(!is_starting(Some(&vet)));
+
+        let long_ago = Instant::now().checked_sub(STARTING_TIME);
+        let long_ago = long_ago.expect("the clock has run that long");
+        STARTING.with_borrow_mut(|all| all.push((None, long_ago)));
+        assert!(!is_starting(None));
+    }
+
+    #[test]
+    fn a_session_is_called_by_its_name() {
+        assert_eq!(called(None), "The everyday session");
+        assert_eq!(
+            called(Some(&name("Vet notes"))),
+            "\u{201c}Vet notes\u{201d}"
+        );
+    }
 }
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]

@@ -21,7 +21,7 @@
 //! | [`frame`] | The app takes the **native Win32 frame** (`GTK_CSD=0`), so DWM owns the caption and the OS owns the maximize button. Two GTK repairs, one decision. |
 //! | [`console`] | The release build is a **GUI-subsystem** program, so Windows gives it no console and a switch answered in a terminal (`--help`, `--version`) printed into nothing. |
 //! | [`appearance`] | GTK 4.22.4 does not read the Windows light/dark setting **at all**, so the desktop's lightness has no source here unless this supplies one. |
-//! | [`process`] | Windows has no `/proc` and no `proc_pidpath`, so crash recovery cannot otherwise tell whether a snapshot's owner is still running. |
+//! | [`process`] | What the memory gates and the librsvg check ask of this process. Whether another one is a copy of ours: `support::platform::win32::process`. |
 //! | [`folder_identity`] | GIO's Win32 file monitor is bound to the folder it opened, not to its path, so a folder deleted or moved away and recreated leaves live reload watching nothing. |
 //! | [`foreground`] | Windows gives the right to come to the front to the process Explorer **started**, which is the second launch that forwards the file and exits, and neither GTK nor GIO passes it on; so the file loaded into a window that stayed behind Explorer. |
 //! | [`handoff`] | GLib's session bus on Windows ends three seconds after its last client, and a launch landing in that instant became an unreachable primary with no error; and a launch whose running instance is frozen exited without opening its file. |
@@ -53,7 +53,8 @@
 //! unix — a non-Windows build compiles none of it, so the `-D warnings` clippy gate
 //! stays satisfiable with no `#[allow]`.
 
-pub(crate) mod appearance;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod appearance;
 pub(crate) mod behind;
 pub(crate) mod console;
 pub(crate) mod folder_identity;
@@ -69,16 +70,14 @@ pub(crate) mod unc_monitor;
 // `platform::win32::X` before the decomposition and still is. Moving a function between
 // children is therefore a local edit, not a tree-wide rename — which is what keeps the
 // cause-based boundaries above cheap enough to honour.
-pub(crate) use appearance::track_system_dark_mode;
 pub(crate) use console::attach_parent_console;
 pub(crate) use folder_identity::folder_identity;
 pub(crate) use frame::{
     sync_caption_theme, take_native_frame, track_caption_theme, track_maximized_size,
 };
+pub(crate) use gtkbase::platform::win32::appearance::track_system_dark_mode;
 pub(crate) use reduced_motion::{system_reduced_motion, watch_reduced_motion};
 pub(crate) use script_fallback::{
     mark_fallback_family, script_fallback_family, symbol_fallback_family,
 };
 pub(crate) use unc_monitor::doc_monitor_is_blind_at;
-
-use support::platform::win32::{wide, CloseHandle};

@@ -14,8 +14,8 @@
 # ordinary test cases. `gtktest` stays out because it has no tests of its own and is
 # compiled anyway, as the app's build dependency.
 [workspace]
-members = [".", "gtktest", "xtask", "richimg", "winplace", "htmlmark", "support", "fetch", "updater", "sessions", "manager"]
-default-members = [".", "xtask", "richimg", "winplace", "htmlmark", "support", "fetch", "updater", "sessions", "manager"]
+members = [".", "gtktest", "xtask", "richimg", "winplace", "htmlmark", "support", "fetch", "updater", "sessions", "gtkbase", "manager"]
+default-members = [".", "xtask", "richimg", "winplace", "htmlmark", "support", "fetch", "updater", "sessions", "gtkbase", "manager"]
 
 # What more than one of the application's crates depends on.
 [workspace.dependencies]
@@ -79,6 +79,8 @@ updater = { path = "updater" }
 # Session names, the lock of an open session, the sessions on disk and the application ID
 # a running copy answers to.
 sessions = { path = "sessions" }
+# What the session manager's window needs of GTK too.
+gtkbase = { path = "gtkbase" }
 # Inflates a gzip-compressed SVG (.svgz) so `src/imagedecode/xinclude.rs` can screen
 # the XML librsvg would read: librsvg inflates gzip input itself, so a check of the
 # compressed bytes sees nothing (CVE-2026-96889). Already in the build through `png`
@@ -219,6 +221,7 @@ gtk-integration-tests = [
     "updater/test-support",
     "sessions/test-support",
     "sessions/bus-tests",
+    "gtkbase/test-support",
 ]
 # Third test class (TDD 6.6–6.8): per-render growth-slope and finalization.
 # Empty of extra deps; implies the GTK suite so the bodies can use

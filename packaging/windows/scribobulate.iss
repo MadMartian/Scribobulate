@@ -45,7 +45,7 @@
 #endif
 #define AppPublisher   "Extollit"
 #define AppExeName     "scribobulate.exe"
-; The session manager, a program without a window that the app starts beside itself, and the
+; The session manager, a program that the app starts beside itself, and the
 ; event that asks it to end: LEAVE_EVENT in sessions/src/manager.rs, whose test compares them.
 #define ManagerExeName "scrib-manager.exe"
 #define LeaveEvent     "Local\com.extollit.scribobulate.session-manager.leave"

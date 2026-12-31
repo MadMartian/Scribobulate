@@ -631,52 +631,7 @@ fn announce_recovery(window: &ApplicationWindow, count: usize) {
     handler.set(Some(id));
 }
 
-/// Whether `pid` is a live instance of this application.
-///
-/// **Conservative in the safe direction, deliberately.** A false "live" means we skip a
-/// recovery and the user silently loses work — the one outcome this whole feature exists
-/// to prevent — while a false "not live" costs at worst a duplicated tab. So this
-/// answers `true` only on positive confirmation, and `false` wherever it cannot tell.
-///
-/// Confirmation is available on Linux through `/proc`, on macOS through
-/// `platform::mac::process::executable_name`, and on Windows through
-/// `platform::win32::process::is_another_copy`. On any other platform it still returns
-/// `false`, which means two concurrent instances there (reachable only via
-/// `--new-instance`, or where there is no single-instance transport) could each recover
-/// the other's live snapshot into a tab of its own — a bounded limitation, and preferred
-/// to guessing at liveness.
-///
-/// **The three confirming arms answer the same question by different mechanisms, and the
-/// Windows one is not the shape the other two are.** `/proc` and `proc_pidpath` both stop
-/// answering once the process is gone, so on those platforms "the name resolved" already
-/// implies "the process exists". On Windows a terminated process still answers
-/// `OpenProcess` for as long as any handle to it is held, so existence has to be
-/// established separately — see `platform::win32::process` for the measurements and for
-/// why a false "live" is the failure that matters.
-pub(crate) fn owner_is_live(pid: u32) -> bool {
-    if pid == std::process::id() {
-        return false;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
-        comm.trim() == env!("CARGO_PKG_NAME")
-    }
-    #[cfg(target_os = "macos")]
-    {
-        crate::platform::mac::process::executable_name(pid).as_deref()
-            == Some(env!("CARGO_PKG_NAME"))
-    }
-    #[cfg(windows)]
-    {
-        crate::platform::win32::process::is_another_copy(pid)
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    {
-        let _ = pid;
-        false
-    }
-}
+pub(crate) use sessions::swapfile::owner_is_live;
 
 #[cfg(test)]
 mod owner_is_live_tests {

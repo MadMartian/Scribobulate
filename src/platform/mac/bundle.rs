@@ -15,19 +15,13 @@
 //! **It is inert outside a bundle.** A `cargo run` and the test suites take an early
 //! return, so a developer's Homebrew paths keep working and nothing here can affect them.
 
+use gtkbase::platform::mac::bundle::module_basename;
+#[cfg(test)]
+use gtkbase::platform::mac::bundle::{
+    absolutize_loader_cache, install_loader_cache, sweep_dead_caches,
+};
 use std::path::{Path, PathBuf};
 use support::platform::mac::bundle::{contents_dir, contents_for_exe};
-
-/// The loader cache written at startup is `<temp dir>/<this><pid>-<n>.cache`. Regenerated
-/// every launch rather than cached, because it encodes the bundle's ABSOLUTE path and the
-/// bundle can be moved between launches — a stale one would name a directory that is no
-/// longer there.
-///
-/// **One file per process, never a shared name.** A fixed name is rewritten by every
-/// launch of every copy of the bundle, so the cache gdk-pixbuf reads at its first image
-/// need not be the one [`carries_verified_librsvg`] checked at startup: another copy,
-/// launched in between, puts its own loader paths there.
-const LOADER_CACHE_PREFIX: &str = "scribobulate-loaders-";
 
 /// Have GLib read the settings schemas now, once and for good, and not at the first file
 /// dialog: by then the bundle may be gone, and GTK ends the process when it finds none.
@@ -262,179 +256,20 @@ fn only_the_staged_librsvg_is_loaded(images: &[PathBuf], staged: &Path) -> bool 
         && librsvgs.all(|p| std::fs::canonicalize(p).is_ok_and(|p| p == staged))
 }
 
-/// Rewrite a `loaders.cache` so every module is named by ABSOLUTE path.
-///
-/// The staged cache holds bare basenames, and a bare name is the one spelling that is
-/// silently wrong here: gdk-pixbuf passes the string to `g_module_open` verbatim on a
-/// non-relocatable build (Homebrew's is `-Drelocatable=false`), and a name with no slash
-/// then falls through to the dynamic loader's own search. On the machine that built the
-/// bundle that search finds Homebrew's copy and everything works; on the recipient's it
-/// finds nothing and images silently fail to decode. Absolute is also the spelling that
-/// stays correct if that build flag ever flips, since the relocatable branch passes an
-/// absolute path through unchanged.
-///
-/// Module lines are the ones starting with `"` at column zero; every other line —
-/// comments, the MIME/extension/signature blocks, blank lines — is copied through
-/// untouched. `# LoaderDir = …` is a comment and inert, so it is deliberately not special
-/// cased.
-pub(crate) fn absolutize_loader_cache(cache: &str, loaders_dir: &Path) -> String {
-    let mut out = String::with_capacity(cache.len() + 512);
-    for line in cache.lines() {
-        match module_basename(line) {
-            Some(name) => {
-                let full = loaders_dir.join(name);
-                out.push('"');
-                out.push_str(&full.to_string_lossy());
-                out.push_str("\"\n");
-            }
-            None => {
-                out.push_str(line);
-                out.push('\n');
-            }
-        }
-    }
-    out
-}
-
-/// The module basename a cache line names, if it is a module line.
-///
-/// A module line is a quoted path ALONE on the line. The blocks beneath one also begin
-/// with a quote — `"image/png" ""` and so on — so quoting is not the discriminator and
-/// treating it as one would rewrite MIME types into filesystem paths.
-fn module_basename(line: &str) -> Option<&str> {
-    let rest = line.strip_prefix('"')?;
-    let inner = rest.strip_suffix('"')?;
-    if inner.is_empty() || inner.contains('"') {
-        return None;
-    }
-    Some(inner.rsplit('/').next().unwrap_or(inner))
-}
-
 /// Set the search paths for a bundled run. A no-op anywhere else.
 ///
 /// Call before GTK initialises. Every failure here is soft: the app still starts, with
 /// whatever GTK finds by itself, because a missing icon theme is a degraded window and
-/// refusing to launch over it would be worse than the defect.
+/// refusing to launch over it would be worse than the defect. A cache not written leaves
+/// gdk-pixbuf on its compiled-in one, and [`carries_verified_librsvg`] then keeps the
+/// image screen up.
 pub(crate) fn configure_paths() {
     let Some(contents) = contents_dir() else {
         return;
     };
-    let resources = contents.join("Resources");
-    let share = resources.join("share");
-    if !share.is_dir() {
-        // A bundle without staged data — an older build, or one assembled by hand. Leave
-        // the environment alone rather than pointing GTK at directories that do not exist.
-        return;
-    }
-
-    // Icon themes, and anything else GTK resolves through the XDG data path.
-    //
-    // PREPENDED, AND THE FALLBACK IS NOT AN EMPTY STRING. Setting this variable REPLACES
-    // the platform default rather than adding to it — measured by the Windows seat, whose
-    // state E pointed it at one unrelated directory and broke a lookup that had been
-    // working, because the default was what had been carrying it. So when the variable is
-    // unset, the XDG default has to be written back explicitly or this function silently
-    // takes /usr/local/share and /usr/share away from every other data lookup in the
-    // process. A value already set is the operator's and outranks ours.
-    //
-    // The entry is the `share` ROOT, never a directory below it: consumers append their
-    // own subdirectory (`gtksourceview-5/language-specs`, `icons/…`), so an entry one
-    // level deeper looks correct in a listing and matches nothing.
-    const XDG_DEFAULT: &str = "/usr/local/share:/usr/share";
-    let existing = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let tail = if existing.is_empty() {
-        XDG_DEFAULT
-    } else {
-        existing.as_str()
-    };
-    std::env::set_var(
-        "XDG_DATA_DIRS",
-        format!("{}:{tail}", share.to_string_lossy()),
-    );
-
-    let schemas = share.join("glib-2.0").join("schemas");
-    if schemas.is_dir() {
-        std::env::set_var("GSETTINGS_SCHEMA_DIR", &schemas);
-    }
-
-    // The loader cache has to be rewritten rather than shipped ready to use, because the
-    // absolute paths inside it are only knowable once the bundle is somewhere. A failure
-    // leaves gdk-pixbuf on its compiled-in cache, and [`carries_verified_librsvg`] then
-    // keeps the image screen up.
-    let temp = std::env::temp_dir();
-    sweep_dead_caches(&temp);
-    if let Some(cache) = install_loader_cache(
-        &resources.join("loaders.cache"),
-        &contents.join("Frameworks"),
-        &temp,
-    ) {
-        std::env::set_var("GDK_PIXBUF_MODULE_FILE", &cache);
+    if let Some(cache) = gtkbase::platform::mac::bundle::configure_paths(&contents) {
         let _ = INSTALLED_CACHE.set(cache);
     }
-}
-
-/// Write the staged cache `template`, absolutized against `loaders_dir`, to a file of
-/// this process's own in `dir`, and return its path; `None` when nothing was written.
-///
-/// Created exclusively (`O_EXCL`, mode 0600), so no other process's file is ever
-/// overwritten or reused, and nothing else holds this one: the content read back is the
-/// content written. That is also why it needs no write-then-rename: nobody but this
-/// process reads it, and only after this returns. A name left by an earlier process
-/// that had this pid is skipped for the next suffix.
-fn install_loader_cache(template: &Path, loaders_dir: &Path, dir: &Path) -> Option<PathBuf> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let text = absolutize_loader_cache(&std::fs::read_to_string(template).ok()?, loaders_dir);
-    let pid = std::process::id();
-    for n in 0..16 {
-        let target = dir.join(format!("{LOADER_CACHE_PREFIX}{pid}-{n}.cache"));
-        let mut file = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&target)
-        {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return None,
-        };
-        if file.write_all(text.as_bytes()).is_err() {
-            let _ = std::fs::remove_file(&target);
-            return None;
-        }
-        return Some(target);
-    }
-    None
-}
-
-/// Delete the loader caches in `dir` left by processes that have exited, so one file per
-/// launch does not accumulate. A file whose pid is alive, or that is not ours, is left.
-fn sweep_dead_caches(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(pid) = name
-            .to_str()
-            .and_then(|n| n.strip_prefix(LOADER_CACHE_PREFIX))
-            .and_then(|rest| rest.split_once('-'))
-            .and_then(|(pid, _)| pid.parse::<libc::pid_t>().ok())
-        else {
-            continue;
-        };
-        if !process_is_alive(pid) {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-}
-
-/// Whether `pid` names a live process. Only `ESRCH` is "dead": `EPERM` means it exists.
-fn process_is_alive(pid: libc::pid_t) -> bool {
-    // SAFETY: signal 0 sends nothing; it only checks that the process exists.
-    pid > 0
-        && (unsafe { libc::kill(pid, 0) } == 0
-            || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH))
 }
 
 /// Put the bundle's GtkSourceView validators ahead of the compile-time prefix.

@@ -19,7 +19,9 @@ mod lines;
 mod vocabulary;
 
 pub(crate) use lines::Lines;
-pub use vocabulary::{Consent, Notice, Reason, Say, Tell, Version, Who};
+pub use vocabulary::{
+    Consent, FrontToken, Moment, NotRenamed, Notice, Reason, Say, Tell, Version, Who,
+};
 
 pub use rendezvous::{Leaving, Listener};
 

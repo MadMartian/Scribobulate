@@ -35,6 +35,48 @@ impl Version {
     }
 }
 
+/// What lets another program's window come to the front, as the display gave it (X11,
+/// Wayland). Opaque, and used for nothing else: printable characters without a blank, at
+/// most [`FrontToken::MAX_BYTES`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrontToken(String);
+
+impl FrontToken {
+    pub const MAX_BYTES: usize = 200;
+
+    /// `None` for one that no message can carry.
+    pub fn new(token: &str) -> Option<Self> {
+        let is_one = (1..=Self::MAX_BYTES).contains(&token.len())
+            && token.bytes().all(|byte| byte.is_ascii_graphic());
+        is_one.then(|| Self(token.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A moment that every process of the machine counts alike: milliseconds of the system's
+/// monotonic clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Moment(u64);
+
+impl Moment {
+    pub fn now() -> Self {
+        Self(u64::try_from(glib::monotonic_time() / 1000).unwrap_or(0))
+    }
+
+    /// The moment `after` this one.
+    pub fn plus(self, after: std::time::Duration) -> Self {
+        let after = u64::try_from(after.as_millis()).unwrap_or(u64::MAX);
+        Self(self.0.saturating_add(after))
+    }
+
+    pub fn has_passed(self) -> bool {
+        Self::now() >= self
+    }
+}
+
 /// Which editor is joining.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Who {
@@ -66,8 +108,51 @@ pub enum Say {
     /// Every unsaved document was asked about, and it can close.
     Ready,
     NotClosing,
+    /// Asked before a delete: a separate copy works in this session too, so nobody is asked
+    /// anything and it does not close.
+    Shared,
     /// The reader put the news of this version away.
     Dismiss(Version),
+    /// Show the Manager's window, which this lets come to the front.
+    Manage(Option<FrontToken>),
+    /// It is still the session it was. That it became another is told by its connection,
+    /// which ends as another begins, and by the disk.
+    NotRenamed(NotRenamed),
+}
+
+/// Why an editor told to rename itself has not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotRenamed {
+    /// There is a session of that name.
+    NameTaken,
+    /// It is doing something that comes first.
+    Busy,
+    /// The time to do it in had passed.
+    Late,
+    WentWrong,
+}
+
+const NOT_RENAMED: &[(NotRenamed, &str)] = &[
+    (NotRenamed::NameTaken, "name-taken"),
+    (NotRenamed::Busy, "busy"),
+    (NotRenamed::Late, "late"),
+    (NotRenamed::WentWrong, "went-wrong"),
+];
+
+impl NotRenamed {
+    fn word(self) -> &'static str {
+        NOT_RENAMED
+            .iter()
+            .find(|(why, _)| *why == self)
+            .map_or("", |(_, word)| word)
+    }
+
+    fn parse(word: &str) -> Option<Self> {
+        NOT_RENAMED
+            .iter()
+            .find(|(_, spelled)| *spelled == word)
+            .map(|(why, _)| *why)
+    }
 }
 
 /// The answer about automatic checks that stands.
@@ -123,6 +208,8 @@ pub enum Reason {
     DidNotClose,
     /// Called off, and a session that closed for it is not started again.
     Reopen,
+    /// The Manager is renaming or deleting a session.
+    Managing,
 }
 
 /// The reasons that are one word each, and their words. The two that carry a number are
@@ -157,6 +244,7 @@ const REASONS: &[(Reason, &str)] = &[
     (Reason::NotConnected, "not-connected"),
     (Reason::DidNotClose, "did-not-close"),
     (Reason::Reopen, "reopen"),
+    (Reason::Managing, "managing"),
 ];
 
 const GITHUB_ERROR: &str = "github-error";
@@ -314,7 +402,7 @@ impl Notice {
 }
 
 /// What the Manager says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tell {
     /// The standing answer about automatic checks.
     Automatic(Consent),
@@ -323,11 +411,20 @@ pub enum Tell {
     CheckFailedQuietly(Reason),
     /// Ask about unsaved documents, and close nothing.
     AskUnsaved,
+    /// The same, of a session that is to be deleted once it is closed.
+    AskToDelete,
     Close,
-    /// The update is off: go on as before.
+    /// What it was to close for is off: go on as before.
     GoOn,
     /// This version's news has been answered in another session.
     Withdraw(Version),
+    /// Whether the Manager's window, asked for with `manage`, could be shown.
+    Window(bool),
+    /// Become the session `to`, unless it is `before` already.
+    Rename {
+        before: Moment,
+        to: SessionName,
+    },
 }
 
 /// The words of `line`, if it is a message of this build's.
@@ -356,7 +453,11 @@ impl Say {
             Self::Quitting => "quitting".to_owned(),
             Self::Ready => "ready".to_owned(),
             Self::NotClosing => "not-closing".to_owned(),
+            Self::Shared => "shared".to_owned(),
             Self::Dismiss(v) => format!("dismiss {v}"),
+            Self::Manage(None) => "manage".to_owned(),
+            Self::Manage(Some(token)) => format!("manage {}", token.as_str()),
+            Self::NotRenamed(why) => format!("not-renamed {}", why.word()),
         };
         format!("{PREFIX}{words}\n")
     }
@@ -381,7 +482,11 @@ impl Say {
             ["quitting"] => Self::Quitting,
             ["ready"] => Self::Ready,
             ["not-closing"] => Self::NotClosing,
+            ["shared"] => Self::Shared,
             ["dismiss", v] => Self::Dismiss(Version::parse(v)?),
+            ["manage"] => Self::Manage(None),
+            ["manage", token] => Self::Manage(Some(FrontToken::new(token)?)),
+            ["not-renamed", why] => Self::NotRenamed(NotRenamed::parse(why)?),
             _ => return None,
         };
         // One spelling: a number written another way, such as `+1` or `01`, is refused.
@@ -390,7 +495,7 @@ impl Say {
 }
 
 impl Tell {
-    pub(crate) fn line(self) -> String {
+    pub(crate) fn line(&self) -> String {
         let words = match self {
             Self::Automatic(Consent::Unasked) => "automatic unasked".to_owned(),
             Self::Automatic(Consent::On) => "automatic on".to_owned(),
@@ -398,9 +503,13 @@ impl Tell {
             Self::Notice(notice) => format!("notice {}", notice.words()),
             Self::CheckFailedQuietly(why) => format!("failed-quietly {}", why.words()),
             Self::AskUnsaved => "ask-unsaved".to_owned(),
+            Self::AskToDelete => "ask-to-delete".to_owned(),
             Self::Close => "close".to_owned(),
             Self::GoOn => "go-on".to_owned(),
             Self::Withdraw(v) => format!("withdraw {v}"),
+            Self::Window(true) => "window shown".to_owned(),
+            Self::Window(false) => "window unavailable".to_owned(),
+            Self::Rename { before, to } => format!("rename {} {}", before.0, to.shown()),
         };
         format!("{PREFIX}{words}\n")
     }
@@ -413,9 +522,16 @@ impl Tell {
             ["notice", notice @ ..] => Self::Notice(Notice::parse(notice)?),
             ["failed-quietly", why @ ..] => Self::CheckFailedQuietly(Reason::parse(why)?),
             ["ask-unsaved"] => Self::AskUnsaved,
+            ["ask-to-delete"] => Self::AskToDelete,
             ["close"] => Self::Close,
             ["go-on"] => Self::GoOn,
             ["withdraw", v] => Self::Withdraw(Version::parse(v)?),
+            ["window", "shown"] => Self::Window(true),
+            ["window", "unavailable"] => Self::Window(false),
+            ["rename", before, name @ ..] => Self::Rename {
+                before: Moment(before.parse().ok()?),
+                to: SessionName::parse(&name.join(" ")).ok()?,
+            },
             _ => return None,
         };
         (tell.line() == line).then_some(tell)

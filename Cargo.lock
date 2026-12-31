@@ -753,6 +753,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gtkbase"
+version = "0.1.0"
+dependencies = [
+ "gtk4",
+ "libc",
+ "log",
+ "support",
+ "tempfile",
+]
+
+[[package]]
 name = "gtktest"
 version = "0.1.0"
 
@@ -942,6 +953,8 @@ version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
+ "gtk4",
+ "gtkbase",
  "libc",
  "log",
  "sessions",
@@ -1398,6 +1411,7 @@ dependencies = [
  "glib",
  "glib-build-tools",
  "gtk4",
+ "gtkbase",
  "gtktest",
  "htmlmark",
  "inventory",

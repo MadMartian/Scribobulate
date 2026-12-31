@@ -15,8 +15,12 @@
 //! moves by one rename after it, so its unsaved text is in exactly one session at any moment.
 //! The log moves last of what can fail, since it alone would have to be moved back.
 //!
-//! The name asked for and the question are the caller's, so that the session manager can ask
-//! for the same steps as Sessions ▸ Save As.
+//! The name asked for and the question are the caller's.
+//!
+//! **Renaming** ([`rename_session`], TDD 33.11) is the same with one difference: nothing stays
+//! in the old folder. The whole session goes to the new one by the steps the session manager
+//! renames a closed one by (`sessions::alter`), so that a crash leaves one session, under one
+//! of the two names, and nothing is ever replaced.
 //!
 //! **What was derived from the old name and kept** does not follow by itself, and a new one
 //! of its kind belongs in [`switch`]. The window class (X11) and the application ID GTK gave
@@ -29,13 +33,15 @@ use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{glib, Application, ApplicationWindow};
+use sessions::contents;
 use sessions::identity::{ClaimError, Identity};
 use sessions::lock::SessionLock;
+use sessions::messages::{Moment, NotRenamed};
 use sessions::replace::Replacement;
 use sessions::SessionName;
 
 use super::{managerlink, spellmenu, updateclose};
-use crate::session::{replaced, Session};
+use crate::session::Session;
 
 /// How long recovery copies being written are waited for. A folder that takes longer than
 /// this over one is not to be trusted with the session's.
@@ -175,18 +181,25 @@ fn document_windows(app: &Application) -> Vec<ApplicationWindow> {
         .collect()
 }
 
-/// Whether this copy can become `name` now: it has its session whole and to itself, and
-/// nothing is taking it apart.
+/// Whether this copy can become `name` now.
 fn check(app: &Application, name: &SessionName) -> Result<(), Refused> {
-    let refuse = |why| Err(Refused::NotNow(why));
     if is_the_present_session(name) {
-        return refuse("This session has that name already.");
+        return Err(Refused::NotNow("This session has that name already."));
     }
+    check_whole(app)
+}
+
+/// Whether this copy has its session whole and to itself, and nothing is taking it apart.
+fn check_whole(app: &Application) -> Result<(), Refused> {
+    let refuse = |why| Err(Refused::NotNow(why));
     if crate::session::is_held_elsewhere() || crate::session::lent::is_ours() {
         return refuse("This is a separate copy, which has no session of its own to save.");
     }
     if !sessions::lock::is_had() {
         return refuse("Another copy still has this session open. Try again once it has ended.");
+    }
+    if !crate::session::may_write() {
+        return refuse("This session is not as this copy found it.");
     }
     if crate::window::is_restoring_session() || crate::window::is_recovering() {
         return refuse("This session is still being opened. Try again in a moment.");
@@ -244,10 +257,10 @@ pub(crate) async fn become_session(
         Err(e) => return Err(failed(format!("The session may be open: {e}"))),
     }
 
-    replaced::settle(&folder)
+    contents::settle(&folder)
         .map_err(|e| failed(format!("The session's folder cannot be put in order: {e}")))?;
     if sessions::store::exists(&app_state, &name)
-        && !may_replace(replaced::unsaved_documents(&folder)).await
+        && !may_replace(contents::unsaved_documents(&folder)).await
     {
         return Err(Refused::Declined);
     }
@@ -286,6 +299,107 @@ pub(crate) async fn become_session(
     Ok(())
 }
 
+/// Call this session `name`, unless that has not begun `before` then. A session of that name
+/// is never replaced, and none of the old name stays.
+pub(crate) async fn rename_session(
+    app: &Application,
+    name: SessionName,
+    before: Moment,
+) -> Result<(), NotRenamed> {
+    let went_wrong = |why: &dyn fmt::Display| {
+        log::warn!("this session cannot be renamed: {why}");
+        NotRenamed::WentWrong
+    };
+    let busy = |why: Refused| {
+        log::warn!("this session cannot be renamed now: {why}");
+        NotRenamed::Busy
+    };
+    // First: whoever asked has given up, and may be waiting for another answer.
+    if before.has_passed() {
+        return Err(NotRenamed::Late);
+    }
+    let _one = UnderWay::begin().map_err(busy)?;
+    check_whole(app).map_err(busy)?;
+    // The everyday session has no name to change.
+    let (Some(current), Some(app_state), Some(old)) = (
+        sessions::current(),
+        sessions::statehome::app_state_directory(),
+        crate::session::state_directory(),
+    ) else {
+        return Err(NotRenamed::WentWrong);
+    };
+    if current.key() == name.key() {
+        let session = crate::window::open_session(app);
+        crate::session::write_to(&old, Some(&name), &session).map_err(|e| went_wrong(&e))?;
+        sessions::set_current(Some(name));
+        switch(app);
+        return Ok(());
+    }
+    if crate::session::is_worked_in_elsewhere() {
+        return Err(busy(Refused::NotNow("A separate copy works in it.")));
+    }
+    let new = sessions::store::folder(&app_state, &name);
+    let mut borrowed = Borrowed::take(app);
+    let identity = borrowed
+        .0
+        .as_mut()
+        .ok_or_else(|| went_wrong(&"launches cannot reach this copy"))?;
+    let lock = SessionLock::claim(&new)
+        .map_err(|e| went_wrong(&e))?
+        .ok_or(NotRenamed::NameTaken)?;
+    let claim = identity.claim(Some(&name)).map_err(|why| match why {
+        ClaimError::Held => NotRenamed::NameTaken,
+        ClaimError::Unavailable(why) => went_wrong(&why),
+    })?;
+    contents::settle(&new).map_err(|e| went_wrong(&e))?;
+    if sessions::store::exists(&app_state, &name) {
+        return Err(NotRenamed::NameTaken);
+    }
+    writes_are_done(app).await.map_err(busy)?;
+    // Much may have happened during the wait.
+    check_whole(app).map_err(busy)?;
+    if before.has_passed() {
+        return Err(NotRenamed::Late);
+    }
+
+    // No `await` from here on (the header).
+    let session = crate::window::open_session(app);
+    crate::session::write_to(&old, Some(current), &session).map_err(|e| went_wrong(&e))?;
+    sessions::alter::move_to(&old, &new, |step| {
+        let step = match step {
+            sessions::alter::Moved::Aside => Step::SetAside,
+            sessions::alter::Moved::Given => Step::Committed,
+        };
+        reached(step).map_err(std::io::Error::other)
+    })
+    .map_err(|e| went_wrong(&e))?;
+    // It is the session `name` from here on: what fails is only logged.
+    if let Err(e) = crate::session::write_to(&new, Some(&name), &session) {
+        log::warn!("the session shows its new name when it is next saved: {e}");
+    }
+    log::info!(
+        "the session \"{}\" is called \"{}\" from here on",
+        current.shown(),
+        name.shown()
+    );
+    sessions::set_current(Some(name));
+    let before = sessions::lock::exchange(lock);
+    claim.commit();
+    crate::window::snapshots_were_moved(app, &new);
+    // The log that is being written with them, before it is opened where it is then.
+    sessions::alter::take_traces(&old, Some(&new));
+    if let Err(e) = support::forensics::repoint(&new) {
+        log::warn!("the log is not followed to the session's new folder: {e}");
+    }
+    if let Some(before) = before {
+        before.leave_nothing(&old);
+    }
+    // Last, since it tells the Manager, which looks at once.
+    switch(app);
+    let _ = reached(Step::Switched);
+    Ok(())
+}
+
 /// Bring the recovery copies up to date, and see that none is still being written.
 async fn writes_are_done(app: &Application) -> Result<(), Refused> {
     crate::window::flush_every_window(app);
@@ -312,7 +426,8 @@ fn write(
         old.write(session)?;
     }
     reached(Step::OldSaved)?;
-    let replacement = Replacement::begin(folder, replaced::CONTENTS).map_err(|e| e.to_string())?;
+    let replacement = sessions::alter::soon(|| Replacement::begin(folder, contents::CONTENTS))
+        .map_err(|e| e.to_string())?;
     reached(Step::SetAside)?;
     let new = Session {
         // The everyday session's alone, from before the session manager kept it.
@@ -401,6 +516,86 @@ thread_local! {
 #[cfg(test)]
 fn reached(step: Step) -> Result<(), String> {
     HOOK.with_borrow(|hook| hook.as_ref().map_or(Ok(()), |hook| hook(step)))
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    fn session() -> Session {
+        Session {
+            windows: vec![Default::default()],
+            spell_check: true,
+            ..Default::default()
+        }
+    }
+
+    /// What `folder` holds: how many windows, and whether spelling is on.
+    fn left_in(folder: &Path) -> Option<(usize, bool)> {
+        let text = std::fs::read_to_string(folder.join("session.toml")).ok()?;
+        let session: toml::Table = text.parse().unwrap();
+        let windows = session.get("windows").and_then(|w| w.as_array());
+        let spelling = session.get("spell_check").and_then(|s| s.as_bool());
+        Some((windows.map_or(0, Vec::len), spelling == Some(true)))
+    }
+
+    /// TDD 33.5: the everyday session left behind opens blank in the settings it had; a
+    /// named one keeps the windows it was given. Mutations: the windows left in the
+    /// everyday one; a named one blanked too; the settings lost.
+    #[test]
+    fn the_session_left_behind_is_settled() {
+        let state = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(state.path(), || {
+            let folder = crate::session::state_directory().unwrap();
+            std::fs::create_dir_all(&folder).unwrap();
+            let everyday = Old {
+                name: None,
+                folder: folder.clone(),
+            };
+            everyday.write(&session()).unwrap();
+            assert_eq!(left_in(&folder), Some((1, true)), "the control");
+            everyday.settle(session());
+            assert_eq!(left_in(&folder), Some((0, true)));
+
+            let name = Box::leak(Box::new(SessionName::parse("Vet notes").unwrap()));
+            let folder = state.path().join("named");
+            std::fs::create_dir_all(&folder).unwrap();
+            let named = Old {
+                name: Some(name),
+                folder: folder.clone(),
+            };
+            named.settle(session());
+            assert_eq!(left_in(&folder), None, "given its windows already");
+        });
+    }
+
+    /// TDD 33.4: one at a time. Mutation: the mark left behind, or never looked at.
+    #[test]
+    fn one_change_of_session_runs_at_a_time() {
+        let Ok(first) = UnderWay::begin() else {
+            panic!("nothing else runs");
+        };
+        assert!(matches!(UnderWay::begin(), Err(Refused::NotNow(_))));
+        drop(first);
+        assert!(UnderWay::begin().is_ok());
+    }
+
+    /// A later name answers to what a launch asks of a running copy. Mutation: one left out.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_name_taken_later_answers_to_the_same_actions() {
+        let actions: Vec<_> = remote_actions()
+            .into_iter()
+            .map(|action| (action.name, action.parameter.is_some()))
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                (crate::app::updatefailed::ACTION, true),
+                (sessions::reach::COME_FORWARD, false)
+            ]
+        );
+    }
 }
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]

@@ -17,7 +17,7 @@ struct Fake(Rc<RefCell<Vec<Tell>>>);
 
 impl Told for Fake {
     fn tell(&self, tell: &Tell) -> io::Result<()> {
-        self.0.borrow_mut().push(*tell);
+        self.0.borrow_mut().push(tell.clone());
         Ok(())
     }
 
@@ -274,7 +274,7 @@ fn a_newer_version_is_announced_once_and_a_skipped_one_not_again() {
     rig.say(2, Say::Skip(v("98.0.0")));
     let withdrawn = Tell::Withdraw(v("98.0.0"));
     // Once when it showed in the other session, and once when skipped there.
-    assert_eq!(one.heard(), [withdrawn, withdrawn]);
+    assert_eq!(one.heard(), [withdrawn.clone(), withdrawn]);
     assert_eq!(two.heard(), [Tell::Withdraw(v("98.0.0"))], "it was heard");
     assert_eq!(rig.record().skipped.as_deref(), Some("98.0.0"));
 
@@ -326,7 +326,7 @@ fn a_reader_is_always_answered_and_one_check_answers_all() {
     assert!(rig.updates.is_answering(&rig.editors));
     rig.fails(updater::FetchError::Status(404));
     let none = Tell::Notice(Notice::NoneKnown(None));
-    assert_eq!(one.heard(), [none]);
+    assert_eq!(one.heard(), std::slice::from_ref(&none));
     assert_eq!(two.heard(), [none]);
     assert!(!rig.updates.is_answering(&rig.editors));
     assert!(!rig.record().automatic, "asking is not consenting");
@@ -677,7 +677,7 @@ fn a_skip_only_raises_and_a_later_version_takes_down_the_older_news() {
     assert!(rig.is_due(2 * HOUR, NOW + 2 * DAY));
     rig.announces("99.0.0");
     let withdrawn = Tell::Withdraw(v("98.0.0"));
-    assert_eq!(one.heard(), [withdrawn]);
+    assert_eq!(one.heard(), std::slice::from_ref(&withdrawn));
     assert_eq!(two.heard(), [withdrawn, available("99.0.0")]);
 
     rig.say(2, Say::Skip(v("99.0.0")));

@@ -1,7 +1,7 @@
 /// Returns non-ASCII characters found inside `macro(...)` bindings across all
 /// keyd config files in /etc/keyd/. These are the characters the user types via
 /// macropad keys and therefore need compose sequences available in GTK's IM context.
-pub(crate) fn keyd_macro_chars() -> std::collections::HashSet<String> {
+fn keyd_macro_chars() -> std::collections::HashSet<String> {
     let mut chars = std::collections::HashSet::new();
     let Ok(dir) = std::fs::read_dir("/etc/keyd") else {
         return chars;
@@ -42,7 +42,7 @@ fn collect_macro_chars(content: &str, chars: &mut std::collections::HashSet<Stri
 /// Reads `xcompose_path` and returns the lines that produce one of the
 /// characters in `needed`. Safe to call with the full keyd compose file —
 /// it is scanned as plain text, never parsed into a compose table.
-pub(crate) fn keyd_compose_lines(
+fn keyd_compose_lines(
     xcompose_path: &std::path::Path,
     needed: &std::collections::HashSet<String>,
 ) -> Vec<String> {
@@ -167,7 +167,7 @@ fn mimeapps_list_names() -> Vec<String> {
 /// sequences found), with symlinks to all other real GTK4 config files so user
 /// theme/settings survive. No-op when ~/.XCompose is absent or ≤ 8 KB.
 /// See GTK4Rs/AP-3.
-pub(crate) fn workaround_gtk46_compose_crash() {
+pub fn workaround_gtk46_compose_crash() {
     let minor = unsafe { gtk::ffi::gtk_get_minor_version() };
     if minor >= 12 {
         return;
@@ -280,7 +280,8 @@ pub(crate) fn workaround_gtk46_compose_crash() {
         return;
     }
 
-    std::env::set_var("XDG_CONFIG_HOME", &tmp);
+    // Not for the programs this one starts: the folder goes with this process.
+    support::detached::set_for_this_process_only("XDG_CONFIG_HOME", tmp.as_os_str());
     eprintln!(
         "GTK 4.{minor}: per-process XDG_CONFIG_HOME set to prevent compose-table \
          crash from large ~/.XCompose. Upgrade to GTK ≥ 4.12 to remove this \
@@ -438,7 +439,7 @@ mod xdg_redirect_tests {
         let src = include_str!("workaround.rs");
         let sets: Vec<&str> = src
             .lines()
-            .filter(|l| l.contains("set_var("))
+            .filter(|l| l.contains("set_var(") || l.contains("set_for_this_process_only("))
             .filter(|l| !l.trim_start().starts_with("//"))
             .collect();
         for line in &sets {

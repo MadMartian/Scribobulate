@@ -29,8 +29,8 @@ unsafe extern "C" {}
 
 /// The pid of the frontmost application, or `None` if the runtime does not answer
 /// (no `NSWorkspace`, or no frontmost application at all).
-#[cfg(all(test, feature = "gtk-integration-tests"))]
-pub(crate) fn frontmost_pid() -> Option<i32> {
+#[cfg(feature = "test-support")]
+pub fn frontmost_pid() -> Option<i32> {
     // SAFETY: `-[NSRunningApplication processIdentifier]` returns pid_t, an `i32`, and
     // `msg_pid` carries exactly that signature.
     with_frontmost(|app| unsafe {
@@ -42,12 +42,12 @@ pub(crate) fn frontmost_pid() -> Option<i32> {
 
 /// The bundle identifier of the frontmost application (`com.apple.Terminal`), or `None`
 /// when there is none or it has none.
-pub(crate) fn frontmost_bundle_id() -> Option<String> {
+pub fn frontmost_bundle_id() -> Option<String> {
     with_frontmost(bundle_id_of)
 }
 
 /// The bundle identifier of this process, or `None` outside a bundle.
-pub(crate) fn own_bundle_id() -> Option<String> {
+pub fn own_bundle_id() -> Option<String> {
     with(
         c"NSRunningApplication",
         &[c"currentApplication"],
@@ -107,10 +107,10 @@ fn with<T>(class: &CStr, path: &[&CStr], read: impl FnOnce(Id) -> Option<T>) -> 
     }
 }
 
-#[cfg(all(test, feature = "gtk-integration-tests"))]
+#[cfg(feature = "test-support")]
 /// Whether `pid` is this process's parent, or the parent's parent, and so on up to
 /// `launchd`. Bounded, so a cycle in a racing process table cannot hang a test.
-pub(crate) fn is_ancestor(pid: i32) -> bool {
+pub fn is_ancestor(pid: i32) -> bool {
     let Ok(mut current) = i32::try_from(std::os::unix::process::parent_id()) else {
         return false;
     };
@@ -129,7 +129,7 @@ pub(crate) fn is_ancestor(pid: i32) -> bool {
     false
 }
 
-#[cfg(all(test, feature = "gtk-integration-tests"))]
+#[cfg(feature = "test-support")]
 /// The parent pid of `pid`, from `proc_pidinfo(PROC_PIDTBSDINFO)`, or `None` when the
 /// process is gone or not ours to read.
 fn parent_of(pid: i32) -> Option<i32> {
