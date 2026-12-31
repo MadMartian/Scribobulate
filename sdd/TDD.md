@@ -4797,6 +4797,7 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **When** its permissions are inspected on a multi-user machine
 - **Then** it is owner-only, because it carries breadcrumbs, file paths and session diagnostics
 - **And** this holds for the *second* writer as well as the first: creating the file is what sets its mode, so a report that already exists must not keep whatever an earlier writer's umask gave it
+- **But** on Windows, a copy with administrator rights the user's other programs lack changes no existing folder's permissions: it uses a state folder only if that is private already, and otherwise does without one and says so in its window
 
 ### 21.13 A flood of identical GTK/glib diagnostics does not bury a test run
 - **Given** either GTK test harness (the libtest lib target or `gtk_suite.rs`'s main-thread runner) is running, with its collapsing glib log writer installed
@@ -6431,7 +6432,7 @@ that each release carries to say which version it is.
 - **And** no other copy is started beside one that is running
 
 ### 33.36 A Manager that runs as administrator changes no session
-- **Given** a session manager on Windows that runs as administrator
+- **Given** a session manager on Windows that runs as administrator, with rights the user's other programs lack (not so with User Account Control off)
 - **When** its window is opened
 - **Then** it lists the sessions, brings open ones forward and closes them, and says why it starts, adds, renames and deletes none
 - **And** a change that a crash cut short is left for a Manager that does not
