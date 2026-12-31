@@ -2073,9 +2073,9 @@
 - **And** in preview-only or edit-only mode there is a single visible view, so these commands act on it exactly as before — the focused-pane distinction applies only to split mode
 
 ### 9.26 Activating a nested-submenu item leaves no other menu open
-- **Given** the menu bar with a nested submenu open — Format ▸ Heading ▸ (Heading 1–6), Edit ▸ Change Case ▸ (UPPER / lower / Title / tOGGLE), or View ▸ Documents ▸ (a tab)
+- **Given** the menu bar with a nested submenu open — Format ▸ Heading ▸ (Heading 1–6), Edit ▸ Change Case ▸ (UPPER / lower / Title / tOGGLE), Edit ▸ Annotate ▸ (Comment / Add / Replace / Delete), View ▸ Toolbar ▸ (Show or a section), View ▸ Documents ▸ (a tab), or any other
 - **When** the user activates one of its items
-- **Then** that item's action fires (the heading tier is applied, the case is changed, or the tab is switched) **and** the entire menu chain closes — no other top-level menu (in particular the adjacent Edit menu) is left popped open afterward
+- **Then** that item's action fires (the heading tier is applied, the case is changed, the bar is hidden, or the tab is switched) **and** the entire menu chain closes — no other top-level menu (in particular the adjacent Edit menu) is left popped open afterward
 - **And given** a plain, non-nested top-level item (e.g. View ▸ Zoom In, File ▸ Save)
 - **When** the user activates it
 - **Then** its action fires and the menu closes cleanly, exactly as for the nested case — the two paths are indistinguishable to the user, no stray menu in either

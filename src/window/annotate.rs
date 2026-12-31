@@ -18,52 +18,49 @@ use crate::preview::AnnotateKind;
 /// comment-entry card the popover's Annotate button does, over the current preview
 /// selection.
 pub(super) fn register_annotate_action(window: &ApplicationWindow) {
-    let action = SimpleAction::new("annotate", None);
-    action.set_enabled(false);
-    action.connect_activate({
+    let action = nested_submenu_action(window, "annotate", None, |window, _| {
+        // DEFER raising the card to an idle turn. When this action is activated
+        // from the Edit menu, the GtkPopoverMenu is still popping down as the
+        // handler runs; on pop-down GTK restores focus to the widget that held
+        // it before the menu opened (the editor/preview). Raising the card
+        // synchronously here calls `entry.grab_focus()` FIRST, then the menu's
+        // focus-restore steals it back — the card's own focus-`leave` handler
+        // then immediately hides it, so the card flashes and vanishes ("Annotate
+        // does nothing" from the menu, while Ctrl+Alt+M — no menu — works). Idle
+        // lets the pop-down + focus-restore fully settle, so our grab wins.
         let win = window.downgrade();
-        move |_, _| {
-            // DEFER raising the card to an idle turn. When this action is activated
-            // from the Edit menu, the GtkPopoverMenu is still popping down as the
-            // handler runs; on pop-down GTK restores focus to the widget that held
-            // it before the menu opened (the editor/preview). Raising the card
-            // synchronously here calls `entry.grab_focus()` FIRST, then the menu's
-            // focus-restore steals it back — the card's own focus-`leave` handler
-            // then immediately hides it, so the card flashes and vanishes ("Annotate
-            // does nothing" from the menu, while Ctrl+Alt+M — no menu — works). Idle
-            // lets the pop-down + focus-restore fully settle, so our grab wins.
-            let win = win.clone();
-            glib::idle_add_local_once(move || {
-                if let Some(w) = win.upgrade() {
-                    trigger_annotate_in_active_pane(&w, AnnotateKind::Comment);
-                }
-            });
-        }
+        glib::idle_add_local_once(move || {
+            if let Some(w) = win.upgrade() {
+                trigger_annotate_in_active_pane(&w, AnnotateKind::Comment);
+            }
+        });
     });
+    action.set_enabled(false);
     window.add_action(&action);
 
     // `win.suggest::add|replace|delete` — the suggested-edit siblings of `win.annotate`
     // (TDD 17.79). One parameterised action, like `win.format`, gated with
     // `win.annotate` in `update_annotate_action_state`, and deferred for the same reason.
-    let suggest = SimpleAction::new("suggest", Some(glib::VariantTy::STRING));
-    suggest.set_enabled(false);
-    suggest.connect_activate({
-        let win = window.downgrade();
-        move |_, param| {
+    let suggest = nested_submenu_action(
+        window,
+        "suggest",
+        Some(glib::VariantTy::STRING),
+        |window, param| {
             let Some(kind) = param
                 .and_then(|p| p.str())
                 .and_then(crate::annotate::suggest::SuggestKind::from_target)
             else {
                 return;
             };
-            let win = win.clone();
+            let win = window.downgrade();
             glib::idle_add_local_once(move || {
                 if let Some(w) = win.upgrade() {
                     trigger_annotate_in_active_pane(&w, AnnotateKind::Suggest(kind));
                 }
             });
-        }
-    });
+        },
+    );
+    suggest.set_enabled(false);
     window.add_action(&suggest);
     // The Annotate submenu row's twin: no parameter and no handler, enabled with the
     // two actions above, so the row greys with its items (as `change-case-available` does

@@ -35,6 +35,8 @@ mod updatefailed;
 mod updatenotice;
 pub(crate) use managerlink::this_is_a_separate_copy;
 mod updateclose;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) use appactions::add_preview_theme_action;
 #[cfg(test)]
 pub(crate) use commands::command_names;
 pub(crate) use sessionsmenu::{

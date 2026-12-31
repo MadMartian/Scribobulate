@@ -101,22 +101,17 @@ pub(crate) fn ensure_registered(app: &Application) {
     }
     let saved = crate::session::load();
 
-    let show = SimpleAction::new_stateful(SHOW, None, &saved.show_toolbar.to_variant());
-    show.connect_change_state(glib::clone!(
-        #[weak]
+    let show = super::nested_submenu_app_stateful_action(
         app,
-        move |action, value| {
-            let Some(on) = value.and_then(|v| v.get::<bool>()) else {
-                return;
-            };
-            action.set_state(&on.to_variant());
-            // "Show" is dominant: the reconcile derives each section item's enabled
-            // (I3 — greyed when the whole bar is off, ticks untouched) and every
-            // window's min width (I5). It never writes any section *state* (I4) or
-            // any command action's sensitivity (I6).
-            apply_everywhere(&app);
-        }
-    ));
+        SHOW,
+        None,
+        &saved.show_toolbar.to_variant(),
+        // "Show" is dominant: the reconcile derives each section item's enabled
+        // (I3 — greyed when the whole bar is off, ticks untouched) and every
+        // window's min width (I5). It never writes any section *state* (I4) or
+        // any command action's sensitivity (I6).
+        |app, _| apply_everywhere(app),
+    );
     app.add_action(&show);
 
     for (id, on) in TBTN_SECTION_IDS
@@ -150,24 +145,25 @@ pub(crate) fn ensure_registered(app: &Application) {
 /// (This handler only ever runs with `T` on: a section action is disabled — I3 —
 /// while the bar is hidden, so `change-state` cannot fire then.)
 fn add_section_action(app: &Application, id: &'static str, initial: bool) {
-    let action = SimpleAction::new_stateful(&section_action(id), None, &initial.to_variant());
-    action.connect_change_state(glib::clone!(
-        #[weak]
+    let action = super::nested_submenu_app_deciding_action(
         app,
-        move |action, value| {
-            let Some(on) = value.and_then(|v| v.get::<bool>()) else {
+        &section_action(id),
+        None,
+        &initial.to_variant(),
+        move |app, action, value| {
+            let Some(on) = value.get::<bool>() else {
                 return;
             };
-            if !on && current(&app).sections.is_only_visible(id) {
+            if !on && current(app).sections.is_only_visible(id) {
                 // Hide the whole bar (which reconciles I3/I5) rather than this one
                 // section; leave S_i = true untouched so Show restores it.
                 app.change_action_state(SHOW, &false.to_variant());
                 return;
             }
-            action.set_state(&on.to_variant());
-            apply_everywhere(&app);
-        }
-    ));
+            action.set_state(value);
+            apply_everywhere(app);
+        },
+    );
     app.add_action(&action);
 }
 
