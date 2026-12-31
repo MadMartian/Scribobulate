@@ -1,6 +1,7 @@
 use super::gtk_integration_tests::{a_prompt_is_up, answer_prompt, modal_transients_of};
 use super::*;
 use crate::saferizer::native_dialog::testkit::Withheld;
+use crate::window::departure::{Departed, Departure};
 use crate::window::testkit::{test_app_suffixed as test_app, Teardown};
 use std::path::{Path, PathBuf};
 
@@ -406,6 +407,89 @@ fn a_save_asked_for_after_discard_writes() {
         );
         answer_prompt(&at.window, ResponseType::Cancel);
     });
+}
+
+/// **A window that stays open after its document was saved on the way out does not call it
+/// unsaved (TDD 7.4e)**: an update asks about two windows, Save for the first and Cancel for
+/// the second. An ordinary quit closes the first at once. Mutation: `save_window` without
+/// its `refresh_dirty_status` leaves the titled one saying so.
+#[gtktest::test]
+fn a_window_kept_open_after_saving_on_the_way_out_does_not_say_unsaved() {
+    for titled in [true, false] {
+        let case = format!("titled: {titled}");
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let _teardown = Teardown::new();
+            let choosers = Withheld::new();
+            let app = test_app(&format!("keptopen{titled}"));
+            let windows = ["one.md", "two.md"].map(|name| {
+                let file = dir.path().join(name);
+                let text = if titled { "before\n" } else { "" };
+                if titled {
+                    std::fs::write(&file, text).unwrap();
+                }
+                let window = crate::window::new_window(&app, "IT", text, titled.then_some(&*file));
+                let tab = state(&window).expect("state");
+                tab.editor_buf.set_text(TYPED);
+                assert!(
+                    crate::docio::settle(|| signs_of_unsaved(&window) == [true; 3]),
+                    "{case}: precondition: {name} shows its changes"
+                );
+                window
+            });
+
+            let leaving = Departure::new();
+            assert_eq!(leaving.poll(&app), Departed::Asking, "{case}: it asks");
+            let (saved, other) = match &windows {
+                [one, two] if a_prompt_is_up(one) => (one, two),
+                [one, two] => (two, one),
+            };
+            answer_prompt(saved, ResponseType::Accept);
+            let new = dir.path().join("new.md");
+            if !titled {
+                choosers.answer(Some(&new));
+            }
+            assert!(
+                crate::docio::settle(
+                    || leaving.poll(&app) == Departed::Asking && a_prompt_is_up(other)
+                ),
+                "{case}: the other window is asked about"
+            );
+            answer_prompt(other, ResponseType::Cancel);
+            assert_eq!(
+                leaving.poll(&app),
+                Departed::CalledOff,
+                "{case}: called off"
+            );
+
+            assert!(saved.application().is_some(), "{case}: it stays open");
+            let file = state(saved).expect("state").path.borrow().clone();
+            assert_eq!(
+                std::fs::read_to_string(file.expect("a file")).unwrap(),
+                TYPED,
+                "{case}: precondition: it was saved"
+            );
+            assert_eq!(
+                signs_of_unsaved(saved),
+                [false; 3],
+                "{case}: status bar, Save, Save All"
+            );
+            assert_eq!(signs_of_unsaved(other), [true; 3], "{case}: the other");
+        });
+    }
+}
+
+/// Whether `window` says it has unsaved changes: in the status bar, once "File saved" has
+/// passed; by Save; by Save All.
+fn signs_of_unsaved(window: &ApplicationWindow) -> [bool; 3] {
+    let tab = state(window).expect("state");
+    let says = tab.chrome().status.borrow().base_text();
+    let enabled = |name: &str| window.lookup_action(name).expect(name).is_enabled();
+    [
+        says.contains("Unsaved changes"),
+        enabled("save"),
+        enabled("save-all"),
+    ]
 }
 
 /// **A chooser macOS does not show is one that was cancelled (TDD 7.4a, 7.4d)**: the quit is

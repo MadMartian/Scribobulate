@@ -481,15 +481,17 @@ fn dismiss_stray_menubar_popovers(window: &ApplicationWindow) {
 /// the handler's synchronous work is unaffected by the ordering.
 ///
 /// Scope: this seam covers the `win.`-scoped, stateless, `activate`-driven nested
-/// actions. Stateful radio actions (whose work lives on `change-state`, not
-/// `activate`) and `app.`-scoped actions (whose host window is resolved at
-/// emission time) are outside its shape and dismiss on their own.
+/// actions. A radio action, whose work lives on `change-state`, goes through
+/// [`nested_submenu_stateful_action`], and an `app.`-scoped one, whose window is found at
+/// emission, through [`nested_submenu_app_stateful_action`].
 pub(crate) fn nested_submenu_action(
     window: &ApplicationWindow,
     name: &str,
     parameter_type: Option<&glib::VariantTy>,
     handler: impl Fn(&ApplicationWindow, Option<&glib::Variant>) + 'static,
 ) -> SimpleAction {
+    #[cfg(test)]
+    record_nested("win", name);
     let action = SimpleAction::new(name, parameter_type);
     action.connect_activate(glib::clone!(
         #[weak(rename_to = w)]
@@ -526,6 +528,8 @@ pub(crate) fn nested_submenu_stateful_action(
     initial_state: &glib::Variant,
     handler: impl Fn(&ApplicationWindow, &glib::Variant) + 'static,
 ) -> SimpleAction {
+    #[cfg(test)]
+    record_nested("win", name);
     let action = SimpleAction::new_stateful(name, parameter_type, initial_state);
     action.connect_change_state(glib::clone!(
         #[weak(rename_to = w)]
@@ -555,20 +559,41 @@ pub(crate) fn nested_submenu_app_stateful_action(
     initial_state: &glib::Variant,
     handler: impl Fn(&gtk::Application, &glib::Variant) + 'static,
 ) -> SimpleAction {
+    nested_submenu_app_deciding_action(
+        app,
+        name,
+        parameter_type,
+        initial_state,
+        move |app, action, value| {
+            action.set_state(value);
+            handler(app, value);
+        },
+    )
+}
+/// [`nested_submenu_app_stateful_action`] for an action that may decline a change: `handler`
+/// is given the action and the value asked for, and calls `set_state` itself if it accepts.
+pub(crate) fn nested_submenu_app_deciding_action(
+    app: &gtk::Application,
+    name: &str,
+    parameter_type: Option<&glib::VariantTy>,
+    initial_state: &glib::Variant,
+    handler: impl Fn(&gtk::Application, &SimpleAction, &glib::Variant) + 'static,
+) -> SimpleAction {
+    #[cfg(test)]
+    record_nested("app", name);
     let action = SimpleAction::new_stateful(name, parameter_type, initial_state);
     action.connect_change_state(glib::clone!(
         #[weak]
         app,
         move |act, value| {
             let Some(value) = value else { return };
-            act.set_state(value);
             if let Some(win) = app
                 .active_window()
                 .and_then(|w| w.downcast::<ApplicationWindow>().ok())
             {
                 dismiss_stray_menubar_popovers(&win);
             }
-            handler(&app, value);
+            handler(&app, act, value);
         }
     ));
     action
@@ -583,6 +608,8 @@ pub(crate) fn nested_submenu_app_action(
     parameter_type: Option<&glib::VariantTy>,
     handler: impl Fn(&gtk::Application, Option<&glib::Variant>) + 'static,
 ) -> SimpleAction {
+    #[cfg(test)]
+    record_nested("app", name);
     let action = SimpleAction::new(name, parameter_type);
     action.connect_activate(glib::clone!(
         #[weak]
@@ -598,6 +625,16 @@ pub(crate) fn nested_submenu_app_action(
         }
     ));
     action
+}
+#[cfg(test)]
+thread_local! {
+    /// The scoped names (`win.annotate`) of the actions built by the `nested_submenu_*` constructors.
+    static NESTED: std::cell::RefCell<std::collections::BTreeSet<String>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+#[cfg(test)]
+fn record_nested(scope: &str, name: &str) {
+    NESTED.with(|nested| nested.borrow_mut().insert(format!("{scope}.{name}")));
 }
 /// Recompute the `win.save` action's enabled state, the single source of truth
 /// for every Save surface (menu bar, toolbar). Save writes the buffer to disk —
@@ -1002,6 +1039,93 @@ mod gtk_integration_tests {
         );
 
         while glib::MainContext::default().iteration(false) {}
+    }
+
+    /// **Every item inside a submenu of a menu is built by a `nested_submenu_*` constructor
+    /// (TDD 9.26, GTK4Rs/AP-108)**, read off the menu bar itself so that a new one cannot be
+    /// missed. Mutation: any of them made with `SimpleAction::new` is named here.
+    #[gtktest::test]
+    fn every_item_in_a_submenu_dismisses_the_other_menus() {
+        use gtk::gio::MenuModel;
+        fn walk(model: &MenuModel, depth: u32, out: &mut std::collections::BTreeSet<String>) {
+            for i in 0..model.n_items() {
+                if let Some(section) = model.item_link(i, "section") {
+                    walk(&section, depth, out);
+                } else if let Some(submenu) = model.item_link(i, "submenu") {
+                    walk(&submenu, depth + 1, out);
+                } else if depth > 1 {
+                    let action = model
+                        .item_attribute_value(i, "action", None)
+                        .and_then(|v| v.get::<String>())
+                        .expect("an item names its action");
+                    out.insert(action);
+                }
+            }
+        }
+        let _teardown = crate::window::testkit::Teardown::new();
+        let dir = tempfile::tempdir().unwrap();
+        let window = crate::session::with_state_home_for_test(dir.path(), || {
+            let app = crate::window::testkit::test_app_suffixed("everynested");
+            crate::app::add_preview_theme_action(&app);
+            crate::app::spellmenu::add_actions(&app);
+            crate::window::new_window(&app, "IT", "alpha", None)
+        });
+        let menubar = crate::app::build_menubar();
+        let mut nested = std::collections::BTreeSet::new();
+        walk(menubar.model.upcast_ref(), 0, &mut nested);
+        // View ▸ Documents is filled per window, once it is open.
+        let documents = winstate::chrome(&window)
+            .expect("chrome")
+            .documents_menu
+            .clone();
+        crate::testpump::until(crate::testpump::Clock::Frame, "the Documents list", || {
+            documents.n_items() > 0
+        });
+        walk(documents.upcast_ref(), 2, &mut nested);
+        for expected in [
+            "app.show-toolbar",
+            "app.preview-theme",
+            "win.annotate",
+            "win.format",
+            "win.select-tab",
+        ] {
+            assert!(nested.contains(expected), "precondition: {nested:?}");
+        }
+        nested.retain(|action| NESTED.with(|built| !built.borrow().contains(action)));
+        assert!(nested.is_empty(), "built some other way: {nested:?}");
+        drop(window);
+    }
+
+    /// **Choosing View ▸ Toolbar ▸ Show leaves no other menu open (TDD 9.26).** The stray
+    /// menu is put up by hand, as a click cannot be made to here. Mutation: `show-toolbar`
+    /// without its constructor leaves it up. Not macOS, whose menu bar is not GTK's.
+    #[cfg(not(target_os = "macos"))]
+    #[gtktest::test]
+    fn choosing_toolbar_show_closes_a_menu_left_open() {
+        use crate::testpump::{until, Clock};
+        let _teardown = crate::window::testkit::Teardown::new();
+        let dir = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(dir.path(), || {
+            let app = crate::window::testkit::test_app_suffixed("straymenu");
+            let window = crate::window::new_window(&app, "IT", "alpha", None);
+            until(Clock::Frame, "the window to be active", || {
+                window.is_active()
+            });
+            let menubar = winstate::chrome(&window)
+                .and_then(|chrome| chrome.menubar.clone())
+                .expect("an in-window menu bar");
+            let stray = menubar
+                .first_child()
+                .and_then(|item| {
+                    std::iter::successors(item.first_child(), |c| c.next_sibling())
+                        .find_map(|c| c.downcast::<gtk::Popover>().ok())
+                })
+                .expect("the first menu's popover");
+            stray.popup();
+            until(Clock::Frame, "the menu to open", || stray.is_mapped());
+            app.activate_action(crate::app::TOOLBAR_SHOW_ACTION, None);
+            until(Clock::Frame, "the menu to close", || !stray.is_mapped());
+        });
     }
 
     /// **A window that was inactive while its selection went re-derives Copy when it

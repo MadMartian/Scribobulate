@@ -62,6 +62,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 |----|----------|-------|-------|----------|
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
 | [C](#c-after-save-as-or-a-rename-the-taskbar-can-keep-a-sessions-windows-under-the-old-name) | Linux | Production | After Sessions ▸ Save As, or the rename of an open session, the taskbar can go on grouping its windows under the old name until the session is started again | Low |
+| [D](#d-a-restored-session-on-macos-sometimes-ends-with-the-wrong-window-on-screen) | Mac | Project | A GTK test that restores two windows, one of them in full screen, sometimes finds the window that was behind on the screen instead of the one that was in front; cause unknown | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
@@ -104,6 +105,7 @@ reused, and run in a series of their own apart from the IDs above.
 | [CLSD-14](#clsd-14-enter-is-slow-in-a-crafted-list-above-thousands-of-unindented-lines) | Any | Upstream | With thousands of list markers on one line above thousands of unindented lines, every parse, so every Enter, takes about 2 s: `pulldown-cmark` walks every open list for each of those lines |
 | [CLSD-15](#clsd-15-a-list-indented-with-tabs-can-very-rarely-stay-unnumbered) | Any | Production | In a deeply nested list indented with tabs that holds code blocks, about 1 random edit in 10 million leaves the numbers as they were |
 | [CLSD-16](#clsd-16-on-macos-a-freshly-copied-app-can-start-without-the-file-it-was-given) | Mac | Upstream | Opening a file with an application bundle just copied to disk now and then shows the welcome page instead: macOS starts the app and never tells it about the file |
+| [CLSD-17](#clsd-17-the-macos-update-helper-does-not-check-whose-application-it-installs) | Mac | Production | The macOS update helper checks that the application it installs is undamaged, not that it is ours, so another program of the same user could have it install something else; the build has no signer to require |
 
 ## CLSD-01. Tables are selection islands
 
@@ -295,6 +297,24 @@ Linux only, read from the code: no other platform's grouping uses the program na
   untested, and is the first thing to try.
 - On Wayland the application ID of an open window can be set through GDK; also untested.
 - Accept it.
+
+## D. A restored session on macOS sometimes ends with the wrong window on screen
+
+**Symptom**: `the_window_that_was_in_front_is_on_the_screen` (`src/app/startfront.rs`, TDD
+7.2) sometimes fails on macOS with `left: ["back"]`, `right: ["front"]`: 15 seconds after a
+restore, the window that was behind is on the screen. Two of the test's three cases expect
+`["front"]`, one with the window behind in full screen and one with the window in front in
+full screen; the reports do not say which one failed.
+
+**Seen** (2026-12-31, reported by the macOS seat): once in a run of the GTK suite. Run alone,
+2 of 21 failed on one build of the sessions work, both in the first two runs, and 0 of 21 on
+another; the difference between the builds does not explain it.
+
+**Not known**: the cause, and whether a reader's own restored session can end this way. The
+restore code under test is what a real start runs, so it is not filed as a test fault.
+
+**Next step**: record the case's name with the failure, then see whether the first start
+after a build is the condition.
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -552,6 +572,10 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 52659423532 (`bug/issue-batch-9c`): pass (all three platforms green)
 - run 52774746866 (`bug/issue-batch-10`, packaging, macOS attempt 2): pass (all three platforms green)
 - run 52714806649 (`feature/sessions-split`, packaging): pass (all three platforms green)
+- run 52876347589 (`bug/issue-batch-11`, packaging): pass (all three platforms green)
+- run 52904878101 (`feature/sessions-updates`, packaging): pass (all three platforms green)
+- run 52967436035 (`feature/sessions`, packaging): pass (macOS green; Linux red on the coverage file list only; Windows red before the GTK suite)
+- run 52980575376 (`feature/sessions`, packaging): pass (all three platforms green)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -747,6 +771,10 @@ run since 50603901797):
 - run 52774746866 (`bug/issue-batch-10`, packaging, macOS attempt 2): pass (all three platforms green)
 - run 52677769606 (`feature/sessions-split`): pass (Linux and macOS green; Windows red before the GTK suite)
 - run 52714806649 (`feature/sessions-split`, packaging): pass (all three platforms green)
+- run 52876347589 (`bug/issue-batch-11`, packaging): pass (all three platforms green)
+- run 52904878101 (`feature/sessions-updates`, packaging): pass (all three platforms green)
+- run 52967436035 (`feature/sessions`, packaging): pass (macOS green; Linux red on the coverage file list only; Windows red before the GTK suite)
+- run 52980575376 (`feature/sessions`, packaging): pass (all three platforms green)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -857,7 +885,7 @@ turn and the menu's release, and its failure says "never up", "up without the ke
 
 **Falsified when**: it fails with the fix in place. "Up and gone" means that a reader can meet it: fix the application.
 
-**Tally**: 10 clean whole runs.
+**Tally**: 14 clean whole runs.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
@@ -1242,7 +1270,7 @@ its risk to ordinary lists. **Reopen** if one is met in a real document.
 
 ## CLSD-16. On macOS a freshly copied app can start without the file it was given
 
-**Status**: Closed (macOS loses the document; the app is never told of it).
+**Status**: Closed by the operator (2026-12-30). macOS loses the document; the app is never told of it.
 
 **Platform**: Mac. **Scope**: Upstream. Measured on macOS 27.3.1, Apple M4 Pro.
 
@@ -1280,3 +1308,24 @@ goes out only after the operator's review.
 **Why not fixed**: the event is the same one a start without any file gets, so the app cannot tell the
 two apart, and waiting longer gains nothing because no second event comes. Reopen if macOS offers
 another way to learn what a start was for.
+
+## CLSD-17. The macOS update helper does not check whose application it installs
+
+**Status**: Closed (accepted by the operator, 2026-12-30, until the application has a Developer ID).
+
+**Platform**: Mac. **Scope**: Production. Read from the code; not tried on a Mac.
+
+The application checks a download's digest, then hands the open file to a helper, which replaces the
+application's bundle (`updater/src/platform/mac/update/`). The helper takes that file from whoever
+started it and runs `codesign --verify --deep --strict` on the new bundle, which finds damage and not
+forgery. A program of the same user can therefore start the helper with a bundle of its own.
+
+**What it is worth to such a program**: normally nothing, since it can replace the application
+directly. It could matter only where macOS's protection of installed applications would stop the
+program and not the helper.
+
+**Why not fixed**: the build is signed ad-hoc, which names no signer the helper could require. It also
+lacks the hardened runtime, so the same program could load its code into the application itself and
+have the same standing; closing the helper alone would gain nothing. Both need a Developer ID, which
+`packaging/macos/README.md` records as missing. Reopen when it lands: the helper must then require our
+team's signature.

@@ -54,6 +54,7 @@ pub(crate) mod farscroll;
 /// Clears a window's focus before the widget holding it is unrealized, so GTK 4.24's
 /// Win32 input method can remove its message filter (a GTK use-after-free otherwise).
 pub(crate) mod focusrelease;
+mod focussolve;
 pub(crate) mod fold;
 pub(crate) mod format;
 /// Gives up the input grab of a popover closed while it was opening, which would otherwise
@@ -129,6 +130,7 @@ pub(crate) mod palette;
 /// reached from two unrelated directions (a table cell's `GtkLabel`, and the PDF sink's
 /// layout) that were each building it independently.
 pub(crate) mod pangospan;
+pub(crate) mod pictureglide;
 /// Per-platform seams, one directory per target OS. Each child module is
 /// `#[cfg]`-gated inside `platform/mod.rs`, at its own declaration.
 pub(crate) mod platform;

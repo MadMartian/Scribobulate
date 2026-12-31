@@ -87,6 +87,8 @@ mod splitplace;
 mod suggest_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod tallblock_scroll_tests;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod tallsync_tests;
 #[cfg(test)]
 pub(crate) mod testkit;
 mod typingview;
@@ -107,7 +109,6 @@ use zoom::*;
 pub(crate) use actions::connect_buf_to_copy_action;
 pub(crate) use actions::focus_in_text_entry;
 pub(crate) use actions::nested_submenu_app_action;
-pub(crate) use actions::nested_submenu_app_stateful_action;
 pub(crate) use actions::refresh_theme_button;
 pub(crate) use actions::update_annotate_action_state;
 pub(crate) use actions::update_save_action_state;
@@ -117,6 +118,7 @@ pub(crate) use actions::update_save_action_state;
 /// drifted into a coincidence-coupling in the first place.
 pub(crate) use actions::ANNOTATION_CARD_CLASS;
 pub(crate) use actions::{bool_action_state, change_action_state, set_action_enabled};
+pub(crate) use actions::{nested_submenu_app_deciding_action, nested_submenu_app_stateful_action};
 pub(crate) use annotate::announce_annotation_refused;
 pub(crate) use annotate::apply_annotation_edit;
 pub(crate) use annotate::document_source;
@@ -230,6 +232,10 @@ mod export_pdf;
 mod exporttoast;
 mod findbar;
 pub(crate) mod focushere;
+mod focusplace;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod focussplit_tests;
+mod glide;
 mod imagerefusal;
 mod import;
 mod lifecycle;

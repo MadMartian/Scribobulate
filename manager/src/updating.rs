@@ -349,7 +349,7 @@ impl Updating {
         }
         // Before anything is downloaded. Sessions that cannot be listed are left to `ask`.
         if self.unaskable(editors) == Some(Reason::NotConnected) {
-            editors.tell(id, &Tell::Notice(Notice::AskingAll(version)));
+            editors.tell(id, &Tell::Notice(Notice::Awaiting(version)));
             self.held_back = Some(HeldBack {
                 clicked: id,
                 offer,

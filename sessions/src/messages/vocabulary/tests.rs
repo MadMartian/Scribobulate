@@ -122,6 +122,7 @@ fn every_message_of_the_manager_has_one_spelling() {
         ),
         (Notice::Checking(V), "checking 1.20.0"),
         (Notice::Preparing(V), "preparing 1.20.0"),
+        (Notice::Awaiting(V), "awaiting 1.20.0"),
         (Notice::Leaving(V), "leaving 1.20.0"),
         (Notice::Installed(V), "installed 1.20.0"),
         (

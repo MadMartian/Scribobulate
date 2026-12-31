@@ -1315,6 +1315,11 @@
 - **When** they quit again, and then finish the chooser
 - **Then** no second question opens, and the next start brings back every window that was open at the first quit
 
+### 7.4e A document saved on the way out no longer counts as unsaved
+- **Given** the user chose Save when asked about a document that is closing
+- **When** its window stays open after all, for example because they cancel an update at the question about the next window
+- **Then** the status bar no longer says "Unsaved changes", and Save and Save All are unavailable unless something else there is unsaved
+
 ### 7.5 Reading position survives a mode switch; split panes are line-accurately synced
 - **Given** the user has scrolled partway through a document in one view mode
 - **When** they switch to another mode (preview, edit, or side-by-side)
@@ -1344,6 +1349,16 @@
 - **When** the reader scrolls either pane to a place inside it
 - **Then** the other pane shows at its top the same text, to within a row of either pane; in a table, the same row
 - **And** scrolling one way through the block and past its edges never moves the other pane back, and never moves the pane being scrolled
+
+### 7.5i The split goes through a picture
+- **Given** Side by Side, and a picture written on a line of its own, taller than the pane
+- **When** the editor's top edge is part of the way down that line
+- **Then** the preview's top edge is the same part of the way down the picture, and the other way about; clicking into the other pane there moves neither
+- **And** with a blank line under the picture at the editor's top edge, the preview is at the bottom of the picture, not back at its top
+- **And when** the reader's scroll of the editor would carry the preview past the picture in one step
+- **Then** the preview goes there over about a fifth of a second, so the picture is seen to pass, while the editor moves at once; scrolling on keeps it going without falling further behind
+- **And** so it does however long that scroll has gone on, a flick still coasting included
+- **And** it is there at once when animations are off or reduced motion is asked for, and for any move the reader did not make by scrolling the editor; taking hold of the preview stops it where it is
 
 ### 7.5g A scroll made just before leaving a tab reaches both panes
 - **Given** Side by Side, in one of several tabs
@@ -2058,9 +2073,9 @@
 - **And** in preview-only or edit-only mode there is a single visible view, so these commands act on it exactly as before — the focused-pane distinction applies only to split mode
 
 ### 9.26 Activating a nested-submenu item leaves no other menu open
-- **Given** the menu bar with a nested submenu open — Format ▸ Heading ▸ (Heading 1–6), Edit ▸ Change Case ▸ (UPPER / lower / Title / tOGGLE), or View ▸ Documents ▸ (a tab)
+- **Given** the menu bar with a nested submenu open — Format ▸ Heading ▸ (Heading 1–6), Edit ▸ Change Case ▸ (UPPER / lower / Title / tOGGLE), Edit ▸ Annotate ▸ (Comment / Add / Replace / Delete), View ▸ Toolbar ▸ (Show or a section), View ▸ Documents ▸ (a tab), or any other
 - **When** the user activates one of its items
-- **Then** that item's action fires (the heading tier is applied, the case is changed, or the tab is switched) **and** the entire menu chain closes — no other top-level menu (in particular the adjacent Edit menu) is left popped open afterward
+- **Then** that item's action fires (the heading tier is applied, the case is changed, the bar is hidden, or the tab is switched) **and** the entire menu chain closes — no other top-level menu (in particular the adjacent Edit menu) is left popped open afterward
 - **And given** a plain, non-nested top-level item (e.g. View ▸ Zoom In, File ▸ Save)
 - **When** the user activates it
 - **Then** its action fires and the menu closes cleanly, exactly as for the nested case — the two paths are indistinguishable to the user, no stray menu in either
@@ -2181,6 +2196,8 @@
 - **And** the Edit menu offers one **Focus Here** item beneath Select All, with the shortcut **Ctrl+J** (Cmd+J on macOS), whose label always names the pane it would lead to now — **in Editor** or **in Preview** — and the toolbar's Edit section a **Focus Here** button beside Select All that does the same; they lead away from the pane holding the selection, or, with a selection in both panes, away from the pane the reader was last working in
 - **When** the reader invokes it
 - **Then** the other pane selects the same text — the words the reader selected, not the Markdown around them, inside the same table cell when they are in a table — scrolls it into view and takes the keyboard
+- **And** the place is as near the middle of that pane as the document allows; in Side by Side it is also in view in the pane the reader came from, as near the middle of both as can be, and another scroll sync leaves it there
+- **And** where no scroll position shows the place in both panes, it is centred in the pane it went to and the other pane follows as it does for any scroll
 - **And** in Preview mode Focus Here in Editor switches to Edit, and in Edit mode Focus Here in Preview switches to Preview
 - **And** a brief golden glow, about a second and a half, blooms and fades once around the selected text so the eye finds it; it does not play when the desktop asks for no animation, and the selection alone marks the place
 
@@ -6204,6 +6221,7 @@ that each release carries to say which version it is.
 - **And** none closes until all have agreed, however long a reader takes over a question, within the time the installer waits for an answer
 - **And** after one refuses, those not yet asked are asked nothing
 - **And** meanwhile the session where the update was chosen says that answers are awaited in the open sessions, and offers to cancel
+- **And** while an open session has yet to be heard from, before anything is downloaded, that notice says instead that it waits for another session, not for an answer, and offers to cancel
 - **And** a session that has agreed takes no input in any of its windows, each of which says why, until the update goes ahead or is called off: the title bar's close does nothing, and a dialog still open is closed, a file dialog too, with word that nothing was saved or opened; where the update was chosen, cancelling stays usable by pointer and keyboard, also in a window opened over the others meanwhile
 - **And** a window already answered with Discard does not close by its title bar while the update can still give its text back
 - **And** a quit in a session that is being asked or has agreed first makes unsaved again what was given up for the update, then asks as any quit does, and no session closes while it asks; where that is cancelled, or leaves the session open, the update is called off; where the update was chosen, quitting calls it off
@@ -6329,6 +6347,7 @@ that each release carries to say which version it is.
 - **When** the Manager crashes or is ended, or none can be started within 30 seconds of a launch
 - **Then** every session stays open with nothing asked, and can be edited, saved and quit as before
 - **And** what needs the Manager is unavailable in it until it is started again: Check for Updates, the choice of automatic checks, the commands of the Sessions menu, and the news and questions about updates that were on screen
+- **And** the choice of automatic checks still shows as the reader last made it, also where no Manager ever came, and with no tick box at all where it is not known
 - **And** the status bar of each of its windows says so briefly, as soon as the Manager's end is seen or the 30 seconds are over, and covers no standing report of a lost file
 - **And** an update that was under way in a session still open is off: the reader can go on typing at once, and text given up for the update is unsaved text again
 - **And** a check or an update the reader waited for is answered, by a notice that it failed

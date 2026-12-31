@@ -1094,9 +1094,8 @@ pub(crate) fn line_being_restored(view: &CodePreviewView) -> Option<i32> {
         .map(|place| place.at.line())
 }
 
-/// Test-only: whether GTK is still measuring the page the newest restore on `view` was
+/// Whether GTK is still measuring the page the newest restore on `view` was
 /// issued for, so that restore can still write.
-#[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) fn is_place_being_measured(view: &impl IsA<TextView>) -> bool {
     PLACE_BEING_MEASURED
         .get(view.upcast_ref::<TextView>())

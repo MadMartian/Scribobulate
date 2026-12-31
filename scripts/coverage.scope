@@ -169,6 +169,7 @@ src/farscroll.rs
 src/farscroll/measuring.rs
 src/farscroll/retire.rs
 src/farscroll/settle.rs
+src/focussolve.rs
 src/fold.rs
 src/fold/carry.rs
 src/format/codeblock.rs
@@ -230,6 +231,7 @@ src/palette/matchlook.rs
 src/palette/mod.rs
 src/palette/suggestion.rs
 src/pangospan.rs
+src/pictureglide.rs
 src/platform/linux/automount.rs
 src/platform/linux/handoff.rs
 src/platform/linux/process.rs
@@ -406,6 +408,7 @@ updater/src/platform/update.rs
 updater/src/platform/update/absent.rs
 updater/src/platform/update/driven.rs
 updater/src/platform/update/testing.rs
+updater/src/record.rs
 updater/src/rehearsal.rs
 updater/src/run.rs
 updater/src/schedule.rs

@@ -101,7 +101,12 @@ pub(crate) fn viewport_anchor(view: &impl IsA<gtk::TextView>) -> LineAnchor {
     if !crate::saferizer::viewport::has_viewport(view) {
         return LineAnchor::line_start(0);
     }
-    let top_y = view.visible_rect().y();
+    anchor_at_y(view, view.visible_rect().y())
+}
+
+/// [`viewport_anchor`] for a buffer y `top_y` that need not be where the view is.
+pub(crate) fn anchor_at_y(view: &impl IsA<gtk::TextView>, top_y: i32) -> LineAnchor {
+    let view = view.as_ref();
     let (line_start, _) = view.line_at_y(top_y);
     // The x of the line's first character: every row of a paragraph starts at the
     // paragraph's margin, so this hits the first character of the row at the edge. A

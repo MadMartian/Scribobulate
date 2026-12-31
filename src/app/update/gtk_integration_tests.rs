@@ -468,6 +468,43 @@ fn an_editor_with_no_manager_to_be_had_goes_on_without_updates() {
     });
 }
 
+/// TDD 33.18. Mutations: the item started unticked whatever is on record; a choice nobody
+/// knows shown as off.
+#[gtktest::test]
+fn an_editor_with_no_manager_shows_the_last_known_choice() {
+    let on = "automatic = true\nasked = true\n";
+    let off = "automatic = false\nasked = true\n";
+    for (record, shown) in [
+        (Some(on), Some(true)),
+        (Some(off), Some(false)),
+        (None, None),
+    ] {
+        let name = match shown {
+            Some(true) => "update.recorded.on",
+            Some(false) => "update.recorded.off",
+            None => "update.recorded.none",
+        };
+        rig(name, |rig| {
+            let state = sessions::statehome::app_state_directory().unwrap();
+            let path = state.join(sessions::statehome::UPDATE_RECORD);
+            let _ = std::fs::remove_file(&path);
+            if let Some(record) = record {
+                std::fs::create_dir_all(&state).unwrap();
+                std::fs::write(&path, record).unwrap();
+            }
+            add_automatic(&rig.app);
+            assert_eq!(is_automatic(&rig.app), shown == Some(true), "at the start");
+            begin(&rig.app);
+            rig.check();
+            managerlink::give_up_for_test();
+            until(Clock::Worker, "the commands off", || !rig.is_on(CHECK));
+            assert!(!rig.is_on(AUTOMATIC));
+            let state = rig.app.action_state(AUTOMATIC);
+            assert_eq!(state.and_then(|s| s.get::<bool>()), shown, "{record:?}");
+        });
+    }
+}
+
 /// [`joined`], the Manager having spoken, so that its loss is one for good.
 fn taken_on(name: &str, body: impl FnOnce(&Rig, &Manager)) {
     joined(name, |rig, manager| {

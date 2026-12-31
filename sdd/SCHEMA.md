@@ -376,8 +376,9 @@ made harmless where it is used (TDD 20.21).
 ## The update record (`updates.toml`)
 
 What is remembered about updates (TDD §32), one record for every session, in the everyday
-session's state folder. The session manager alone reads and writes it (`manager/src/record.rs`),
-replacing it whole. The keys are at the top level. A record whose content does not read is
+session's state folder. The session manager alone writes it (`manager/src/record.rs`),
+replacing it whole; an editor reads `automatic` from it, to show the choice while no Manager has
+told it. The keys are at the top level. A record whose content does not read is
 logged and starts again, which also withdraws consent. Where the record, or the session file
 it would be taken over from, is there but cannot be read, the Manager writes nothing by
 itself: only an answer of the reader's (automatic checks on or off, a skipped version) writes,
@@ -604,7 +605,7 @@ but `ok 1` begins `scrib 1 `.
 
 A `<notice>` is `question`, `available <version>`, `updatable <version> <size>`,
 `updatable-to-close <version> <size>`, `downloading <version> <received> <size>`, `checking <version>`, `preparing <version>`,
-`asking-all <version>`, `leaving <version>`, `leaving-to-close <version>`, `installed <version>`, `not-updated <version or unknown> <reason>`,
+`awaiting <version>`, `asking-all <version>`, `leaving <version>`, `leaving-to-close <version>`, `installed <version>`, `not-updated <version or unknown> <reason>`,
 `check-failed <reason>`, `up-to-date <version>` or `none-known <version or unknown>`; sizes
 are in bytes. The version of the last two is the newest release's: the Manager may be another
 version than the editor, which compares it with its own, as it does `available`. A `<reason>` is
@@ -616,7 +617,7 @@ version than the editor, which compares it with its own, as it does `available`.
 `no-answer`, `not-connected`, `did-not-close`, `managing` or `reopen`. The Manager's log has the details.
 
 **One update**, one at a time. `updatable` stands for `available` where the Manager can
-replace this installation. After `update` the Manager tells that editor alone `downloading`,
+replace this installation. After `update` the Manager tells that editor alone `awaiting`, while an open session has yet to join, then `downloading`,
 `checking` and `preparing`, a `downloading` further along at most once a second. With the installer ready it tells that editor `asking-all` and
 says `ask-unsaved` to one session's editor at a time, that one first and each next one once
 the one before has said `ready`, one that joins meanwhile last; from each asking, `asking`

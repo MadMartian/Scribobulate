@@ -658,8 +658,12 @@ FLOOR_FULL=95
 # RAISED 1800 -> 2700, 2026-12-24: MEASURED on GitHub's Linux runner, 799 s + 679 s on one
 # run, and 933 s for the first half on a slower one, which was killed at 1800 s in the last
 # few tests of the second half with nothing failed. The suite ran twice then; it runs once
-# now (`leg_b_targets`), and no run on that machine has measured that yet.
-FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-2700}"
+# now (`leg_b_targets`).
+#
+# RAISED 2700 -> 4500, 2026-12-31: MEASURED on GitHub's Linux runner, 36, 43, 44 and 40
+# minutes on four runs that finished, and a fifth, on a machine some 20% slower, killed at
+# 45 minutes in its last test groups with nothing failed.
+FULL_BUDGET="${SCRIB_COVERAGE_FULL_BUDGET:-4500}"
 
 # What leg B runs: every target `cargo test` would, but `gtk_suite`. That one is a second
 # crate root over the same modules, there for the platforms whose GTK runs only on the main
@@ -1008,6 +1012,13 @@ SCOPE_FILE="scripts/coverage.scope"
 # run measured, and says nothing.
 PACKAGES=(-p scribobulate -p manager -p htmlmark -p support -p fetch -p updater -p sessions -p gtkbase)
 
+# A profile that cannot be read is left out, with a warning, instead of ending the step.
+# Tests kill programs of ours on purpose, and one killed while it writes its profile
+# leaves a damaged file: that failed a CI run whose every test had passed (2026-12-31).
+# What is left out can only lower the figures, so neither floor is made easier to meet.
+# On every RUN and every `report`, since each merges the profiles again.
+MERGE=(--failure-mode all)
+
 UPDATE_SCOPE=0
 UNIT_ONLY=0
 for arg in "$@"; do
@@ -1051,7 +1062,7 @@ done
 #    reads whatever profile data the last `cargo llvm-cov` left behind, so leg B's run
 #    replaces leg A's. The ordering below is load-bearing, not stylistic.
 # --------------------------------------------------------------------------------------
-cargo llvm-cov "${PACKAGES[@]}" --summary-only --ignore-filename-regex "$IGNORE"
+cargo llvm-cov "${PACKAGES[@]}" "${MERGE[@]}" --summary-only --ignore-filename-regex "$IGNORE"
 
 # --------------------------------------------------------------------------------------
 # 2. SCOPE verdict — reported first, and separately, from any verdict about the number.
@@ -1078,7 +1089,7 @@ cargo llvm-cov "${PACKAGES[@]}" --summary-only --ignore-filename-regex "$IGNORE"
 # not re-derive it — the shape of the concern is right, and the answer is that this
 # particular tool has no second configuration to disagree with.
 measured_scope() {
-    cargo llvm-cov report "${PACKAGES[@]}" --lcov --summary-only --ignore-filename-regex "$1" \
+    cargo llvm-cov report "${PACKAGES[@]}" "${MERGE[@]}" --lcov --summary-only --ignore-filename-regex "$1" \
         | awk -v root="$PWD/" '
             /^SF:/ {
                 p = substr($0, 4)
@@ -1178,9 +1189,9 @@ fi
 #    `--fail-under-lines` stays the authority on the comparison (it reads the right column
 #    by construction); the number below is echoed for the reader, not used to decide.
 # --------------------------------------------------------------------------------------
-lines_pct="$(cargo llvm-cov report "${PACKAGES[@]}" --summary-only --ignore-filename-regex "$IGNORE" \
+lines_pct="$(cargo llvm-cov report "${PACKAGES[@]}" "${MERGE[@]}" --summary-only --ignore-filename-regex "$IGNORE" \
              | awk '$1 == "TOTAL" { print $10 }')"
-if ! cargo llvm-cov report "${PACKAGES[@]}" --summary-only --fail-under-lines "$FLOOR" \
+if ! cargo llvm-cov report "${PACKAGES[@]}" "${MERGE[@]}" --summary-only --fail-under-lines "$FLOOR" \
          --ignore-filename-regex "$IGNORE" >/dev/null; then
     echo "coverage: FLOOR FAILED — leg A (unit) scoped LINES ${lines_pct:-?} is below FLOOR=$FLOOR." >&2
     echo "coverage: the measured scope is UNCHANGED (SCOPE OK above), so this is a real" >&2
@@ -1221,7 +1232,7 @@ echo "coverage: leg B — measuring the same scope with the GTK integration suit
 targets="$(leg_b_targets)" || exit 1
 read -ra LEG_B_TARGETS <<< "$targets"
 if ! "$(dirname "$0")/gtk-run.sh" coverage "$FULL_BUDGET" \
-        cargo llvm-cov "${PACKAGES[@]}" "${LEG_B_TARGETS[@]}" \
+        cargo llvm-cov "${PACKAGES[@]}" "${MERGE[@]}" "${LEG_B_TARGETS[@]}" \
         --summary-only --features gtk-integration-tests \
         --ignore-filename-regex "$IGNORE|$IGNORE_TESTONLY"; then
     echo "coverage: LEG B REFUSED — the instrumented integration run did not succeed, so" >&2
@@ -1272,9 +1283,9 @@ echo "coverage: LEG B SCOPE OK — $(printf '%s\n' "$full_now" | wc -l) files me
 # --------------------------------------------------------------------------------------
 # 6. FLOOR_FULL verdict — the number that must go up.
 # --------------------------------------------------------------------------------------
-full_pct="$(cargo llvm-cov report "${PACKAGES[@]}" --summary-only --ignore-filename-regex "$IGNORE|$IGNORE_TESTONLY" \
+full_pct="$(cargo llvm-cov report "${PACKAGES[@]}" "${MERGE[@]}" --summary-only --ignore-filename-regex "$IGNORE|$IGNORE_TESTONLY" \
             | awk '$1 == "TOTAL" { print $10 }')"
-if cargo llvm-cov report "${PACKAGES[@]}" --summary-only --fail-under-lines "$FLOOR_FULL" \
+if cargo llvm-cov report "${PACKAGES[@]}" "${MERGE[@]}" --summary-only --fail-under-lines "$FLOOR_FULL" \
        --ignore-filename-regex "$IGNORE|$IGNORE_TESTONLY" >/dev/null; then
     echo "coverage: FLOOR_FULL OK — leg B (unit + GTK suite) scoped LINES ${full_pct:-?} >= FLOOR_FULL $FLOOR_FULL."
     exit 0

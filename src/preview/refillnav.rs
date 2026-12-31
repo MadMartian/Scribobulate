@@ -55,7 +55,7 @@ pub(super) fn refilled(view: &TextView) {
 }
 
 /// Whether `view` is still laying out a refill.
-pub(super) fn is_settling(view: &TextView) -> bool {
+pub(crate) fn is_settling(view: &TextView) -> bool {
     SETTLING.get(view).flatten().is_some()
 }
 

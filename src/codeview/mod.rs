@@ -88,7 +88,9 @@ pub(crate) mod painttest;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod quotedmarker_tests;
 
-pub(crate) use geometry::{cell_scroll_value, move_or_create_mark, OUTLINE_TARGET_MARK};
+pub(crate) use geometry::{
+    cell_row_y_h, cell_scroll_value, move_or_create_mark, OUTLINE_TARGET_MARK,
+};
 pub(crate) use markernav::{CardFocus, PendingMarkerOpen};
 pub(crate) use markers::{
     AnnotateTrigger, AnnotationEdit, AnnotationSink, CreateAnnotation, MarkerData, MarkerSource,

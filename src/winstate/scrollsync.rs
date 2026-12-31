@@ -96,6 +96,16 @@ pub(crate) struct ScrollSync {
     /// The command still taking a pane somewhere, `None` once it is there. What the panes
     /// show until then is not where the reader is going.
     pub(crate) navigating: Cell<Option<u64>>,
+    /// The "Focus Here" whose place is still to be solved for again once the panes are
+    /// measured; `None` once another command or the reader has taken a pane
+    /// (`window::focusplace`).
+    pub(crate) focusing: Cell<Option<u64>>,
+    /// When the reader last scrolled the editor by hand, or it last moved by that scroll,
+    /// on the monotonic clock, unless
+    /// something else has been done since (`window::glide`).
+    pub(crate) hand_scrolled: Cell<Option<i64>>,
+    /// The preview on its way over a picture.
+    pub(crate) glide: Cell<Option<Glide>>,
     /// Whether a read of the panes' tops is already queued.
     pub(crate) tops_queued: Cell<bool>,
     /// The render the preview is still catching up with the editor after, `None` once it
@@ -151,6 +161,20 @@ pub(crate) struct PaneTop {
     pub(crate) value: f64,
 }
 
+/// The preview gliding to `target`, from `window::glide`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Glide {
+    /// Which glide this is, so that a frame callback left from another does nothing.
+    pub(crate) generation: u64,
+    pub(crate) target: f64,
+    /// The text `target` puts at the top, which is the preview's place while it is on the way.
+    pub(crate) bound_for: LineAnchor,
+    /// The adjustment's value as last written: any other means someone else has moved it.
+    pub(crate) written: f64,
+    pub(crate) frame: i64,
+    pub(crate) left: i64,
+}
+
 /// Where the panes are in text that is only laid out anew: by the character, because a
 /// zoom or another width puts other text at the same pixel. `None` for a pane that has no
 /// place of its own to keep.
@@ -196,6 +220,9 @@ impl Default for ScrollSync {
             ed_top: Cell::new(None),
             pv_top: Cell::new(None),
             navigating: Cell::new(None),
+            focusing: Cell::new(None),
+            hand_scrolled: Cell::new(None),
+            glide: Cell::new(None),
             tops_queued: Cell::new(false),
             following_render: Cell::new(None),
             input_since_hold: Cell::new(false),

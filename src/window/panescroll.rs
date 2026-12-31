@@ -40,7 +40,8 @@
 //! - [`editor_to_line`] is its editor twin: Back/Forward to a place recorded in, or
 //!   restored into, the editor-only view (TDD 23.15).
 //! - [`lead`] is for a navigation whose scroll goes through a seam this module does
-//!   not wrap.
+//!   not wrap. "Focus Here" (`window::focusplace`) is one: it leads, then writes the
+//!   position it solved for.
 //!
 //! Outside split mode the lead has no effect: only the split sync reads it.
 //!
@@ -61,6 +62,7 @@ use crate::winstate::{ScrollDriver, TabState};
 pub(crate) fn lead(st: &TabState, pane: ScrollDriver) {
     // A command is taking the reader somewhere (the outline re-holds after its own).
     st.release_outline_hold();
+    st.scroll.focusing.set(None);
     super::panestay::note_navigation(st, pane);
     st.scroll.driver.set(pane);
 }

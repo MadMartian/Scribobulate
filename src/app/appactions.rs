@@ -347,7 +347,7 @@ fn configure_about_text_areas(w: &gtk::Widget) {
 /// other menubar radio menus. `pick-preview-theme` is a STATELESS shim the TOOLBAR
 /// combobox targets so its items render PLAIN, consistent with the Heading picker; it
 /// carries no logic, only forwarding its target to the stateful action's state.
-pub(super) fn add_preview_theme_action(app: &Application) {
+pub(crate) fn add_preview_theme_action(app: &Application) {
     let initial = crate::session::load().preview_theme;
     // A session naming a theme the user has since deleted must not leave the menu
     // ticking nothing: resolve it back to the base theme up front, so the state and

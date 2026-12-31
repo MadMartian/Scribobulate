@@ -298,6 +298,8 @@ pub enum Notice {
     },
     Checking(Version),
     Preparing(Version),
+    /// Not begun: an open session has yet to join.
+    Awaiting(Version),
     /// The open sessions are asked about unsaved documents.
     AskingAll(Version),
     Leaving(Version),
@@ -352,6 +354,7 @@ impl Notice {
             } => format!("downloading {version} {received} {size}"),
             Self::Checking(v) => format!("checking {v}"),
             Self::Preparing(v) => format!("preparing {v}"),
+            Self::Awaiting(v) => format!("awaiting {v}"),
             Self::AskingAll(v) => format!("asking-all {v}"),
             Self::Leaving(v) => format!("leaving {v}"),
             Self::LeavingToClose(v) => format!("leaving-to-close {v}"),
@@ -385,6 +388,7 @@ impl Notice {
             },
             ["checking", v] => Self::Checking(version(v)?),
             ["preparing", v] => Self::Preparing(version(v)?),
+            ["awaiting", v] => Self::Awaiting(version(v)?),
             ["asking-all", v] => Self::AskingAll(version(v)?),
             ["leaving", v] => Self::Leaving(version(v)?),
             ["leaving-to-close", v] => Self::LeavingToClose(version(v)?),

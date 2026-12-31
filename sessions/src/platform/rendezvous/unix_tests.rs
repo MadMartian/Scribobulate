@@ -101,7 +101,7 @@ fn a_folder_that_is_not_ours_alone_is_passed_over() {
     private(usual_folder(&address));
     reachable_by_all(usual_folder(&address), true);
     let (path, _leaving) = serving(&address);
-    assert!(is_spare(&address, &path), "{path:?}");
+    assert!(is_spare(&address, &path));
     assert_eq!(address.elected_socket(), path);
     let mode = std::fs::metadata(path.parent().unwrap()).unwrap();
     assert_eq!(mode.permissions().mode() & 0o777, 0o700);
@@ -116,7 +116,7 @@ fn a_path_too_long_for_a_socket_is_passed_over() {
     let long = root.path().join("x".repeat(MAX_SOCKET_PATH));
     address.spots.usual = long.join("s");
     let (path, _leaving) = serving(&address);
-    assert!(is_spare(&address, &path), "{path:?}");
+    assert!(is_spare(&address, &path));
     assert!(!long.exists(), "made for nothing");
 }
 
@@ -133,7 +133,7 @@ fn a_folder_that_cannot_be_written_in_is_passed_over() {
     let sealed = std::fs::Permissions::from_mode(0o500);
     std::fs::set_permissions(usual_folder(&address), sealed).unwrap();
     let (path, _leaving) = serving(&address);
-    assert!(is_spare(&address, &path), "{path:?}");
+    assert!(is_spare(&address, &path));
 }
 
 /// Mutations: a killed Manager's folder left; an ended one's left, or made again.
@@ -213,7 +213,7 @@ fn a_record_that_no_longer_names_the_socket_is_written_again() {
     reachable_by_all(usual_folder(&address), true);
     let mut listener = address.elect().unwrap().unwrap();
     let path = address.elected_socket();
-    assert!(is_spare(&address, &path), "{path:?}");
+    assert!(is_spare(&address, &path));
     for wrong in [
         "",
         "/a/longer/path/than/the/one/it/listens/at/by/a/good/way",
@@ -235,7 +235,7 @@ fn a_socket_whose_runtime_folder_is_gone_moves_to_a_spare_one() {
     assert!(listener.keep_the_socket().is_none());
     assert!(!root.path().join("run").exists());
     let path = address.elected_socket();
-    assert!(is_spare(&address, &path), "{path:?}");
+    assert!(is_spare(&address, &path));
     assert!(path.exists());
     // Cleaned away there, it is bound where it was.
     std::fs::remove_file(&path).unwrap();

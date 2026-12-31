@@ -1,6 +1,5 @@
 //! The one record of what is remembered about updates: `updates.toml` in the everyday
-//! session's state folder (SCHEMA § The update record), read and written by the Manager
-//! alone.
+//! session's state folder (SCHEMA § The update record), written by the Manager alone.
 //!
 //! The first Manager that finds none takes over what the everyday session file holds in
 //! `[updates]`, where every copy kept its own answers before. A record that reads as
@@ -13,19 +12,17 @@
 //! **A file that is there and cannot be read** may hold the reader's answers. The record
 //! then writes nothing by itself, and only an answer the reader gives does.
 
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use sessions::statehome::UPDATE_RECORD as RECORD;
+pub(crate) use updater::read_record as read;
 use updater::UpdateSession;
 
 const LOG_TARGET: &str = "scribobulate::manager";
 
 /// The everyday session's file (SCHEMA § Session file).
 const SESSION_FILE: &str = "session.toml";
-
-/// More than either file ever holds.
-const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 pub(crate) struct Record {
     path: PathBuf,
@@ -170,22 +167,6 @@ fn merged(known: &UpdateSession, ours: &UpdateSession, theirs: UpdateSession) ->
         };
     }
     each!(automatic, asked, launched, last_check, skipped, newest)
-}
-
-/// The text of the file at `path`, or `None` when there is none.
-pub(crate) fn read(path: &Path) -> io::Result<Option<String>> {
-    // Not a pipe or a device, which reading would wait on.
-    match std::fs::metadata(path) {
-        Ok(file) if file.is_file() => {}
-        Ok(_) => return Err(io::Error::other("it is not a file")),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    }
-    let mut text = String::new();
-    std::fs::File::open(path)?
-        .take(MAX_BYTES)
-        .read_to_string(&mut text)?;
-    Ok(Some(text))
 }
 
 /// The `[updates]` of the session file at `path`; nothing where there is no file, or no

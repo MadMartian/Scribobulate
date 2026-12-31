@@ -32,6 +32,8 @@ const SAME_VALUE: f64 = 1.0;
 struct Pane<'a> {
     view: gtk::TextView,
     top: &'a Cell<Option<PaneTop>>,
+    /// The text a glide is taking this pane to, which is its place while it is on the way.
+    bound_for: Option<LineAnchor>,
 }
 
 impl Pane<'_> {
@@ -41,6 +43,9 @@ impl Pane<'_> {
 
     /// The text last read at the top, if the pane has not scrolled since.
     fn known(&self) -> Option<LineAnchor> {
+        if self.bound_for.is_some() {
+            return self.bound_for;
+        }
         let top = self.top.get()?;
         ((top.value - self.value()).abs() < SAME_VALUE).then_some(top.at)
     }
@@ -79,6 +84,7 @@ fn editor(st: &TabState) -> Option<Pane<'_>> {
     (st.view_mode.get().is_editor_visible() && has_viewport(&view)).then_some(Pane {
         view,
         top: &st.scroll.ed_top,
+        bound_for: None,
     })
 }
 
@@ -91,6 +97,7 @@ fn preview(st: &TabState) -> Option<Pane<'_>> {
     has_viewport(&view).then_some(Pane {
         view,
         top: &st.scroll.pv_top,
+        bound_for: super::glide::bound_for(st),
     })
 }
 
@@ -129,6 +136,11 @@ pub(super) fn note_navigation_then(
     at_rest: impl FnOnce(&gtk::TextView) + 'static,
 ) {
     reloadplace::yield_to_navigation(st);
+    // A command that finds its place already on screen scrolls nothing, so no sync would
+    // follow to bring the preview out of the picture.
+    if super::glide::stop(st) {
+        scrollsync::queue_sync_of(st);
+    }
     let shown = match pane {
         ScrollDriver::Editor => editor(st),
         ScrollDriver::Preview => preview(st),
