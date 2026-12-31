@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 #
 # Does this .app resolve everything it needs from inside itself? (TDD 26.1, 26.2, 26.3)
+# And does it run on every macOS it says it runs on?
 #
 # STANDALONE ON PURPOSE. It takes a bundle path rather than reaching for the one
 # bundle.sh just built, because a gate that can only run against its own producer's
 # output cannot be shown to FAIL. Point it at a pre-bundling .app and it must reject it;
 # that mutation is the only thing separating this from a check that always passes.
 #
-# TWO CONDITIONS, and neither implies the other:
+# THREE CONDITIONS, and none implies another:
 #
 #   1. STATIC. Every Mach-O in the bundle, walked with `otool -L`, references only
 #      /usr/lib and /System/Library (the OS itself, present on every Mac by definition),
@@ -25,15 +26,25 @@
 #      never consults DYLD_LIBRARY_PATH, so that form of the check passes a bundle that
 #      is not self-contained at all. Do not "simplify" condition 2 into an env var.
 #
+#   3. MINIMUM macOS. No Mach-O needs a newer macOS than Info.plist promises
+#      (LSMinimumSystemVersion). Homebrew installs packages built for the macOS it runs on,
+#      so a bundle made on a newer Mac carries libraries for that one while its plist still
+#      promises the older, and starts perfectly where it was made.
+#      `--for-this-mac` is bundle.sh's, whose bundle may well stay here: a file newer than
+#      the promise is then a note, and only one newer than this Mac is refused. dmg.sh runs
+#      the strict form before it makes an image to hand on.
+#
 # The development machine HAS Homebrew GTK, so a bundle that still links it launches here
 # perfectly. That is the whole reason condition 2 hides the prefix instead of trusting a
 # plain launch, and the reason TDD 26.3 makes the control's own falsifiability a rubric.
 #
-# Usage: packaging/macos/verify-selfcontained.sh <path-to-.app>
+# Usage: packaging/macos/verify-selfcontained.sh [--for-this-mac] <path-to-.app>
 #        packaging/macos/verify-selfcontained.sh --self-test
 set -euo pipefail
 
-APP="${1:?usage: verify-selfcontained.sh <path-to-.app> | --self-test}"
+FOR_THIS_MAC=""
+if [ "${1:-}" = "--for-this-mac" ]; then FOR_THIS_MAC=1; shift; fi
+APP="${1:?usage: verify-selfcontained.sh [--for-this-mac] <path-to-.app> | --self-test}"
 [ "$(uname -s)" = "Darwin" ] || { echo "error: macOS only" >&2; exit 1; }
 
 # shellcheck source=rpath.sh
@@ -65,6 +76,27 @@ object_findings() {
     done <<< "$esc"
 }
 
+# The lowest macOS that bundle $1 promises: the lower of its two programs' Info.plists.
+promised_macos() {
+    local plist v low=""
+    for plist in "$1/Contents/Info.plist" "$1/Contents/Helpers/ScribManager.app/Contents/Info.plist"; do
+        v="$(plutil -extract LSMinimumSystemVersion raw "$plist" 2>/dev/null)" && version_at_least "$v" 0 \
+            || { echo "   cannot read LSMinimumSystemVersion from $plist" >&2; return 2; }
+        if [ -z "$low" ] || version_at_least "$low" "$v"; then low="$v"; fi
+    done
+    printf '%s\n' "$low"
+}
+
+# Those of the Mach-O files $2 (one per line) that need a newer macOS than $1, one line each.
+newer_than() {
+    local obj needs
+    while IFS= read -r obj; do
+        [ -n "$obj" ] || continue
+        needs="$(min_macos "$obj")" || return 2
+        version_at_least "$1" "$needs" || echo "   NEEDS macOS $needs  $(basename "$obj")"
+    done <<< "$2"
+}
+
 # The fail-closed arms of object_findings, against stand-in tools: a reader that fails
 # must fail the object, not report it clean. ANTI-VACUITY first: real tools on an OS dylib
 # read cleanly and find nothing; a Homebrew dylib, where present, is found external.
@@ -92,6 +124,56 @@ self_test() {
     finds "$tmp/otool-crashes" unreadable "$os"
     finds "$tmp/otool-no-id" unreadable "$os"
     finds "$tmp/otool-no-deps" unreadable "$os"
+
+    # Condition 3, on programs built here for a macOS of our choosing.
+    judges() {  # $1 = stub dir, $2 = expected (clean|found|unreadable), $3 = promised, $4 = file
+        local got=clean
+        rc=0; out="$( [ -z "$1" ] || PATH="$1:$PATH"; newer_than "$3" "$4" 2>/dev/null )" || rc=$?
+        [ -z "$out" ] || got=found
+        [ "$rc" -eq 0 ] || got=unreadable
+        if [ "$got" = "$2" ]; then
+            echo "   ok    ${4##*/} for macOS $3 is $2${1:+ (${1##*/})}"
+        else
+            echo "   FAILED ${4##*/} for macOS $3${1:+ (${1##*/})} (expected $2, got $got)"; failures=$((failures + 1))
+        fi
+    }
+    printf 'int main(void) { return 0; }\n' > "$tmp/m.c"
+    clang -arch arm64 -mmacosx-version-min=26.0 -o "$tmp/for26" "$tmp/m.c"
+    clang -arch arm64 -mmacosx-version-min=26.4 -o "$tmp/for26.4" "$tmp/m.c"
+    clang -arch x86_64 -mmacosx-version-min=10.13 -o "$tmp/old" "$tmp/m.c"
+    lipo -create "$tmp/for26.4" "$tmp/old" -output "$tmp/both"
+    stub_tool "$tmp/otool-no-version" otool '/usr/bin/otool "$@" | sed "s/minos/xxxxx/"'
+    stub_tool "$tmp/otool-one-version" otool '/usr/bin/otool "$@" | sed "/minos/d"'
+    stub_tool "$tmp/lipo-crashes" lipo 'exit 1'
+    judges "" clean 26.0 "$tmp/for26"
+    judges "" clean 26.10 "$tmp/for26.4"
+    judges "" found 26.0 "$tmp/for26.4"
+    judges "" found 26.0 "$tmp/both"
+    judges "" clean 26.0 "$tmp/old"
+    judges "$tmp/otool-crashes" unreadable 26.0 "$tmp/for26"
+    judges "$tmp/otool-no-version" unreadable 26.0 "$tmp/for26"
+    judges "$tmp/otool-one-version" unreadable 26.0 "$tmp/both"
+    judges "$tmp/lipo-crashes" unreadable 26.0 "$tmp/for26"
+    promises() {  # $1 = expected answer, or unreadable; $2, $3 = the two plists' versions, - for none
+        local got i=2 p
+        for p in "$tmp/S.app/Contents" "$tmp/S.app/Contents/Helpers/ScribManager.app/Contents"; do
+            mkdir -p "$p"; plutil -create xml1 "$p/Info.plist"
+            [ "${!i}" = - ] || plutil -insert LSMinimumSystemVersion -string "${!i}" "$p/Info.plist"
+            i=$((i + 1))
+        done
+        got="$(promised_macos "$tmp/S.app" 2>/dev/null)" || got=unreadable
+        if [ "$got" = "$1" ]; then
+            echo "   ok    plists of $2 and $3 promise $1"
+        else
+            echo "   FAILED plists of $2 and $3 (expected $1, got $got)"; failures=$((failures + 1))
+        fi
+    }
+    promises 26.0 26.0 26.0
+    promises 26.0 27.0 26.0
+    promises 26.0 26.0 27.0
+    promises unreadable - 26.0
+    promises unreadable 26.0 -
+    promises unreadable 26.0 soon
     rm -rf "$tmp"
     [ "$failures" -eq 0 ] || { echo ":: self-test FAILED ($failures)"; return 1; }
     echo ":: self-test passed"
@@ -195,5 +277,32 @@ if ! grep -qF 'scribobulate: startup-probe ok' <<< "$out"; then
 fi
 echo "   PASS — $name: dyld resolved the whole graph and main() was reached"
 done
+
+echo ":: Condition 3 — no program needs a newer macOS than the bundle promises"
+promised="$(promised_macos "$APP")" || { echo "   FAIL — which macOS the bundle promises is unknown" >&2; exit 1; }
+newer="$(newer_than "$promised" "$objs")" \
+    || { echo "   FAIL — could not read which macOS a program needs" >&2; exit 1; }
+if [ -n "$newer" ]; then
+    count="$(grep -c . <<< "$newer")"
+    if [ -z "$FOR_THIS_MAC" ]; then
+        printf '%s\n' "$newer" >&2
+        echo "   FAIL — $count of $checked Mach-O files need a newer macOS than Info.plist promises, $promised" >&2
+        echo "          Homebrew's packages are for the macOS they were installed on: build on macOS ${promised%%.*}." >&2
+        exit 1
+    fi
+    this="$(sw_vers -productVersion)" && version_at_least "$this" 0 \
+        || { echo "   FAIL — could not read this Mac's own macOS version" >&2; exit 1; }
+    beyond="$(newer_than "$this" "$objs")" || { echo "   FAIL — could not read which macOS a program needs" >&2; exit 1; }
+    if [ -n "$beyond" ]; then
+        printf '%s\n' "$beyond" >&2
+        echo "   FAIL — they need a newer macOS than this Mac's, $this" >&2
+        exit 1
+    fi
+    echo "   PASS for this Mac alone (macOS $this)"
+    echo "   NOTE: $count of $checked Mach-O files need a newer macOS than Info.plist promises, $promised."
+    echo "   Do not hand this bundle to anybody; dmg.sh refuses to make an image of it."
+else
+    echo "   PASS — $checked Mach-O files, none needs more than macOS $promised"
+fi
 
 echo ":: self-contained"

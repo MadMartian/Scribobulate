@@ -5599,6 +5599,13 @@ up doing.
 - **And** an unrecognised category is caught before an install rather than after: a misspelling there is an error nowhere else in the toolchain — the menu builder ignores what it does not know, every other gate stays green, and the only symptom is a menu that is silently absent
 - **And given** Windows or macOS, **then** there is no counterpart to assert and none is missing: neither platform exposes a category taxonomy an installer can set, so the desktop entry is the only surface in the project that carries one. macOS's nearest key is single-valued and feeds only App Store listing metadata — measured against a registered bundle, Finder, Launchpad and Spotlight neither group nor filter by it — and Windows' nearest analogue is a Start Menu folder name, which is a plain directory the shell assigns no meaning to
 
+### 26.12 No program in a bundle handed on needs a newer macOS than it promises
+- **Given** a macOS bundle whose `Info.plist` files promise a minimum macOS
+- **When** it is checked before a disk image is made of it
+- **Then** it is refused if any program file in it needs a newer macOS than the lower of those promises, naming each file and the macOS it needs, and no image is made: Homebrew installs packages built for the macOS it runs on, so a bundle made on a newer Mac starts there and may not start on the oldest one promised
+- **And** it is refused as well if a program's version, in any architecture it holds, or the promise cannot be read
+- **And** a bundle built from source to stay on its own Mac is only marked with a note, unless a file needs a newer macOS than that Mac runs
+
 ---
 
 ## 27. Animated images

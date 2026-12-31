@@ -141,6 +141,11 @@ themes, and the GSettings schemas under `Contents/Resources/share`. It needs no 
 on the machine that runs it. `packaging/macos/verify-selfcontained.sh` is the gate on that
 claim, and `bundle.sh` runs it on every build, after signing.
 
+It also compares the macOS each program file was built for with the one `Info.plist` promises.
+Homebrew installs packages built for the macOS it runs on, so a bundle made on macOS 27 holds
+libraries for 27. Such a copy is right for the Mac that built it, and `bundle.sh` only notes it;
+`dmg.sh` refuses to make an image of it. Build an image to hand on under the oldest macOS promised.
+
 **"49 dylibs" counts load PATHS, not files.** The closure is 43 files reached by 49
 distinct paths — eight basenames arrive through two Homebrew aliases each
 (`/opt/homebrew/lib/X` and `/opt/homebrew/opt/<formula>/lib/X`). The earlier figure in
