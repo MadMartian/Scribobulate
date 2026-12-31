@@ -1315,6 +1315,11 @@
 - **When** they quit again, and then finish the chooser
 - **Then** no second question opens, and the next start brings back every window that was open at the first quit
 
+### 7.4e A document saved on the way out no longer counts as unsaved
+- **Given** the user chose Save when asked about a document that is closing
+- **When** its window stays open after all, for example because they cancel an update at the question about the next window
+- **Then** the status bar no longer says "Unsaved changes", and Save and Save All are unavailable unless something else there is unsaved
+
 ### 7.5 Reading position survives a mode switch; split panes are line-accurately synced
 - **Given** the user has scrolled partway through a document in one view mode
 - **When** they switch to another mode (preview, edit, or side-by-side)

@@ -224,6 +224,15 @@ impl StatusStack {
         self.label.text().to_string()
     }
 
+    /// The persistent base message, which a passing notice such as "File saved" covers in
+    /// [`label_text`](Self::label_text).
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    pub(crate) fn base_text(&self) -> String {
+        let base = self.stack.base_ctx();
+        let entry = self.stack.entries.iter().find(|e| e.ctx == base);
+        entry.map(|e| e.msg.clone()).unwrap_or_default()
+    }
+
     /// Set the persistent base message (the reserved [`BASE_SEQ`] entry). Empty
     /// string clears it.
     ///

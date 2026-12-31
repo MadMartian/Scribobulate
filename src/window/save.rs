@@ -197,12 +197,11 @@ async fn save_window(
     st.chrome().conflict_toast.set_visible(false);
     // The tab that was written is not necessarily the one on screen any more — the
     // main loop ran during the write, so the user may have switched tabs, and the
-    // window-scoped `refresh_dirty_status` its callers run would then refresh
-    // somebody else's. These two are tab-scoped and land on the right one either
-    // way: the swap sync is the crash-recovery invariant's choke point (a saved
-    // document is clean, so its snapshot must go — leaving it would resurrect
-    // already-saved work as "unsaved" after the next crash), and the badge is this
-    // tab's own dirty marker in the strip.
+    // window-scoped `refresh_dirty_status` below then refreshes somebody else's. These
+    // two are tab-scoped and land on the right one either way: the swap sync is the
+    // crash-recovery invariant's choke point (a saved document is clean, so its snapshot
+    // must go — leaving it would resurrect already-saved work as "unsaved" after the next
+    // crash), and the badge is this tab's own dirty marker in the strip.
     crate::window::sync_tab_swap(st);
     crate::window::badge_tab_label(st);
     // Acknowledge the write the same way a reload announces itself (TDD 5.4 / 4.5).
@@ -210,8 +209,11 @@ async fn save_window(
     // than at each of the three call sites (`do_save` for Save, `adopt_and_save` for
     // Save As, `save_and_then` for the close prompt) — a per-caller toast is a rule
     // the next caller can forget, and "a write happened" is exactly this function's
-    // own news to report.
-    super::toast::show_saved_toast(&window_now(st, window));
+    // own news to report. The window's own signs of unsaved changes are the same news:
+    // the close prompt's save forgot them, and its window can stay open (TDD 7.4e).
+    let shown_in = window_now(st, window);
+    refresh_dirty_status(&shown_in);
+    super::toast::show_saved_toast(&shown_in);
     Ok(SaveOutcome::Written)
 }
 /// The window `st` is in now, for the half of a finished save that is about its window: the
@@ -221,7 +223,7 @@ fn window_now(st: &TabState, asked_in: &ApplicationWindow) -> ApplicationWindow 
     window_of_content_box(&st.content_box).unwrap_or_else(|| asked_in.clone())
 }
 
-/// Run the save, surface any write error (C1), and refresh the unsaved indicator.
+/// Run the save and surface any write error (C1).
 ///
 /// The window is re-resolved weakly after the write: a save that takes real time is
 /// a window the user can close in the meantime, and a strong capture would keep the
@@ -245,10 +247,8 @@ fn do_save(
             return;
         };
         let result = save_window(&window, &st, busy).await;
-        let shown_in = window_now(&st, &window);
-        match result {
-            Ok(_) => refresh_dirty_status(&shown_in),
-            Err(e) => show_save_error(&shown_in, &e),
+        if let Err(e) = result {
+            show_save_error(&window_now(&st, &window), &e);
         }
         if let Some(after) = after {
             after(&window);
