@@ -552,6 +552,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 52659423532 (`bug/issue-batch-9c`): pass (all three platforms green)
 - run 52774746866 (`bug/issue-batch-10`, packaging, macOS attempt 2): pass (all three platforms green)
 - run 52714806649 (`feature/sessions-split`, packaging): pass (all three platforms green)
+- run 52876347589 (`bug/issue-batch-11`, packaging): pass (all three platforms green)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -747,6 +748,7 @@ run since 50603901797):
 - run 52774746866 (`bug/issue-batch-10`, packaging, macOS attempt 2): pass (all three platforms green)
 - run 52677769606 (`feature/sessions-split`): pass (Linux and macOS green; Windows red before the GTK suite)
 - run 52714806649 (`feature/sessions-split`, packaging): pass (all three platforms green)
+- run 52876347589 (`bug/issue-batch-11`, packaging): pass (all three platforms green)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
