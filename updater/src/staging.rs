@@ -6,7 +6,7 @@
 //! lock each folder holds keeps it away from the download of another running copy.
 //!
 //! A process with rights the user's own programs lack keeps it where those cannot change it
-//! (`support::privatedir::create_administrators_dir`), which [`sweep`] does not reach.
+//! (`support::privatedir::create_administrators_dir`), and a later one of its kind removes it.
 
 use crate::Host;
 use std::fs::File;
@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 /// The folder of such folders, in this instance's state directory.
 const FOLDER: &str = "updates";
+/// How the name of one that administrators keep begins, which is among other programs'.
+const ADMINISTRATORS_PREFIX: &str = "scribobulate-update-";
 /// The file in each that its owner holds locked.
 const LOCK: &str = "lock";
 /// How many random bytes a folder's name is made of.
@@ -37,7 +39,7 @@ impl Staging {
         // The user's programs lack the rights the installer will run with, and can change
         // everything in the state directory, between the check and the start too.
         if outranks_the_user {
-            let name = format!("scribobulate-update-{}", unguessable_name()?);
+            let name = format!("{ADMINISTRATORS_PREFIX}{}", unguessable_name()?);
             return Self::held(support::privatedir::create_administrators_dir(&name)?);
         }
         let state = (host.state_directory)().ok_or(io::ErrorKind::NotFound)?;
@@ -69,8 +71,8 @@ impl Staging {
         File::create_new(&path).map(|file| (path, file))
     }
 
-    /// Keep the folder: its installer runs once this process has ended. A later start
-    /// removes it.
+    /// Keep the folder: its installer runs once this process has ended. [`sweep`] removes
+    /// it later, in a process with the same rights as this one.
     pub(super) fn leave(mut self) {
         // Released only when the process ends, so that no other copy removes it meanwhile.
         std::mem::forget(self.lock.take());
@@ -123,24 +125,40 @@ pub fn sweep(host: Host) -> bool {
 }
 
 fn sweep_as(host: Host, outranks_the_user: bool) -> bool {
-    // With rights the user's programs lack, nothing is removed by a path they can change
-    // meanwhile. The next ordinary start does it.
-    outranks_the_user
-        || (host.state_directory)().is_none_or(|state| sweep_under(&state.join(FOLDER)))
+    if outranks_the_user {
+        // Not in the state directory: there the user's programs can change what a path
+        // leads to meanwhile. The next ordinary start sweeps that.
+        return match support::privatedir::administrators_dirs(is_administrators) {
+            Ok(folders) => clear(folders),
+            Err(e) => {
+                log::debug!("updates: earlier downloads cannot be looked for: {e}");
+                true
+            }
+        };
+    }
+    (host.state_directory)().is_none_or(|state| sweep_under(&state.join(FOLDER)))
+}
+
+fn is_administrators(name: &str) -> bool {
+    name.strip_prefix(ADMINISTRATORS_PREFIX)
+        .is_some_and(is_ours)
 }
 
 fn sweep_under(root: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(root) else {
         return true; // No update was ever downloaded.
     };
-    let mut is_clean = true;
-    for entry in entries.flatten() {
+    clear(entries.flatten().filter_map(|entry| {
         // A link is left alone, whatever it is called.
         let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if !is_folder || !entry.file_name().to_str().is_some_and(is_ours) {
-            continue;
-        }
-        let folder = entry.path();
+        (is_folder && entry.file_name().to_str().is_some_and(is_ours)).then(|| entry.path())
+    }))
+}
+
+/// Remove those of `folders` that no copy is using. Whether all of them are gone.
+fn clear(folders: impl IntoIterator<Item = PathBuf>) -> bool {
+    let mut is_clean = true;
+    for folder in folders {
         if !is_in_use(&folder) {
             is_clean &= remove(&folder);
         }
@@ -221,8 +239,8 @@ mod tests {
         assert!(sweep_under(&dir.path().join("absent")));
     }
 
-    /// Mutation: a download kept in the state directory by a process with rights the user's
-    /// programs lack.
+    /// Mutations: a download kept in the state directory by a process with rights the user's
+    /// programs lack; what such a one left behind never removed, or removed while in use.
     #[test]
     fn with_more_rights_than_the_user_a_download_is_not_kept_among_their_files() {
         fn state() -> Option<PathBuf> {
@@ -233,15 +251,35 @@ mod tests {
             ..crate::testing::host()
         };
         let root = state().unwrap();
-        match Staging::new_as(host, true) {
-            Ok(staging) => assert!(!staging.folder.starts_with(&root)),
-            // Only an administrator can make that folder.
-            Err(e) => println!("SKIPPED [32.13 elevated]: this process may not: {e}"),
+        if crate::platform::update::this_process_is_elevated() {
+            let mut left = Staging::new_as(host, true).unwrap();
+            let running = Staging::new_as(host, true).unwrap();
+            let killed = std::mem::take(&mut left.folder);
+            drop(left);
+            assert!(!killed.starts_with(&root) && killed.exists());
+            assert!(sweep_as(host, true));
+            assert!(!killed.exists() && running.folder.exists());
+        } else {
+            println!("SKIPPED [32.13 elevated]: only an administrator can make that folder");
+            assert!(Staging::new_as(host, true).is_err());
         }
         assert!(!root.exists());
         assert!(Staging::new_as(host, false).is_ok());
         assert!(root.exists());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_of_the_administrators_is_known_by_its_whole_name() {
+        let hex = "ab".repeat(NAME_BYTES);
+        assert!(is_administrators(&format!("scribobulate-update-{hex}")));
+        for other in [
+            hex.clone(),
+            format!("scribobulate-update-{hex}0"),
+            "scribobulate-update-notes".into(),
+        ] {
+            assert!(!is_administrators(&other), "{other}");
+        }
     }
 
     /// Mutation: a sweep by a process with rights the user's programs lack.

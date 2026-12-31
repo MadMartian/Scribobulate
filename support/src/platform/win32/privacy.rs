@@ -10,7 +10,9 @@ use std::ffi::c_void;
 use super::{wide, CloseHandle, GetLastError};
 
 mod existing;
-pub(crate) use existing::{is_usable, outranks_the_user, refused_folder};
+pub(crate) use existing::{
+    administrators_directories, is_usable, outranks_the_user, refused_folder,
+};
 
 // ── Private state directory ───────────────────────────────────────────────────
 //
@@ -449,7 +451,7 @@ fn create_new_with(dir: &std::path::Path, security: &SecurityAttributes) -> std:
 /// folder belongs to the administrators and not to the user, since an owner may always
 /// change the permissions.
 pub(crate) fn create_administrators_directory(name: &str) -> std::io::Result<std::path::PathBuf> {
-    let dir = windows_directory()?.join("Temp").join(name);
+    let dir = administrators_place()?.join(name);
     create_administrators_directory_at(&dir, "O:BA")?;
     Ok(dir)
 }
@@ -459,6 +461,11 @@ fn create_administrators_directory_at(dir: &std::path::Path, owner: &str) -> std
     with(descriptor_of(sddl), |security| {
         create_new_with(dir, security)
     })?
+}
+
+/// Where [`create_administrators_directory`] makes its folders.
+fn administrators_place() -> std::io::Result<std::path::PathBuf> {
+    Ok(windows_directory()?.join("Temp"))
 }
 
 fn windows_directory() -> std::io::Result<std::path::PathBuf> {

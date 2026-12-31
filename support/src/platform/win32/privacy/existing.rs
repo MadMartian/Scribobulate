@@ -202,6 +202,35 @@ pub(super) fn make_private(dir: &Path, elevated: bool) -> io::Result<()> {
     }
 }
 
+/// The folders called as `is_ours` says, where
+/// [`create_administrators_directory`](super::create_administrators_directory) makes them,
+/// that nobody but administrators and the system can change, move or replace. Others can
+/// make one of such a name there, or a link; those are not among them.
+pub(crate) fn administrators_directories(
+    is_ours: impl Fn(&str) -> bool,
+) -> io::Result<Vec<PathBuf>> {
+    kept_for(&administrators_place()?, ADMINISTRATORS, is_ours)
+}
+
+/// The folders in `place`, called as `is_ours` says, that nobody but `owner`,
+/// administrators and the system owns or may use.
+fn kept_for(place: &Path, owner: &str, is_ours: impl Fn(&str) -> bool) -> io::Result<Vec<PathBuf>> {
+    let is_kept = |dir: &Path| -> io::Result<bool> {
+        let folder = OpenOptions::new()
+            .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(dir)?;
+        // No link is a folder.
+        Ok(folder.metadata()?.is_dir() && let_in(&folder, owner)?.is_none())
+    };
+    Ok(std::fs::read_dir(place)?
+        .flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(&is_ours))
+        .map(|entry| entry.path())
+        .filter(|dir| is_kept(dir).unwrap_or(false))
+        .collect())
+}
+
 fn refused(dir: &Path, why: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,

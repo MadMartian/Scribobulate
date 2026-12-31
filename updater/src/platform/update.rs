@@ -330,6 +330,12 @@ impl Pending {
     }
 }
 
+/// What the system itself says, whatever a test supplies.
+#[cfg(test)]
+pub(crate) fn this_process_is_elevated() -> bool {
+    native::is_elevated()
+}
+
 #[cfg(test)]
 mod tests {
     use super::testing::{Installer, StandIn};

@@ -233,3 +233,24 @@ fn a_folder_of_the_administrators_is_theirs_alone() {
     }
     icacls(&ours, &["/reset"]);
 }
+
+/// What anybody else can change, or made, is not among the folders kept for somebody.
+/// Mutation: a link, or an open folder, counts as kept.
+#[test]
+fn only_what_is_kept_from_others_is_found() {
+    let place = parent();
+    let at = |name: &str| place.path().join(name);
+    for name in ["ours-kept", "ours-open", "other"] {
+        std::fs::create_dir(at(name)).unwrap();
+    }
+    open_to_all(&at("ours-open"));
+    std::fs::write(at("ours-file"), b"").unwrap();
+    junction(&at("ours-link"), &at("other"));
+    let found = |owner: &str| kept_for(place.path(), owner, |name| name.starts_with("ours-"));
+    let user = current_user_sid().unwrap();
+    assert_eq!(found(&user).unwrap(), [at("ours-kept")]);
+    assert!(
+        found(ADMINISTRATORS).unwrap().is_empty(),
+        "they let the user in"
+    );
+}

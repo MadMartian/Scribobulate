@@ -50,6 +50,18 @@ pub fn create_administrators_dir(name: &str) -> std::io::Result<std::path::PathB
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
+/// The folders [`create_administrators_dir`] made that are still there, of those called as
+/// `is_ours` says. Nobody but administrators can have changed or replaced one.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn administrators_dirs(
+    is_ours: impl Fn(&str) -> bool,
+) -> std::io::Result<Vec<std::path::PathBuf>> {
+    #[cfg(windows)]
+    return crate::platform::win32::privacy::administrators_directories(is_ours);
+    #[cfg(not(windows))]
+    Ok(Vec::new())
+}
+
 /// Create the state directory **private to the owning user**, and tighten it if an
 /// earlier version left it open.
 ///
