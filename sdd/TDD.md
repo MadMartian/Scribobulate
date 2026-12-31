@@ -6343,6 +6343,7 @@ that each release carries to say which version it is.
 - **When** an editor that does not, or a program posing as one, asks for the update
 - **Then** nothing is downloaded or installed
 - **And** an ordinary editor's notice of a newer version leads to its release page
+- **And** news nobody asked for goes to a session that runs as administrator, where one is open, before any other
 - **But** a session manager that does not run as administrator treats every editor alike
 
 ### 33.24 Calling such an update off brings nothing back as administrator

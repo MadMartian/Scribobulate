@@ -316,7 +316,13 @@ pub(super) fn current_user_sid() -> Option<String> {
 fn private_descriptor() -> Result<(*mut c_void, String), String> {
     let sid =
         current_user_sid().ok_or_else(|| "cannot resolve the current user's SID".to_string())?;
-    let sddl = format!("D:PAI(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+    descriptor_of(format!(
+        "D:PAI(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+    ))
+}
+
+/// The security descriptor that `sddl` spells. The caller must `LocalFree` it.
+fn descriptor_of(sddl: String) -> Result<(*mut c_void, String), String> {
     let wide_sddl = wide(&sddl);
     let mut descriptor: *mut c_void = std::ptr::null_mut();
     // SAFETY: `wide_sddl` is NUL-terminated and outlives the call; `descriptor` is a
@@ -344,13 +350,30 @@ fn private_descriptor() -> Result<(*mut c_void, String), String> {
 pub fn with_private_security<R>(
     create: impl FnOnce(&SecurityAttributes) -> R,
 ) -> std::io::Result<R> {
-    let (descriptor, _) = private_descriptor().map_err(std::io::Error::other)?;
+    with(private_descriptor(), create)
+}
+
+/// [`with_private_security`] for an object that this user's ordinary programs must not reach
+/// either, made by a process that runs as administrator. The label keeps out one that was
+/// given an administrator's token but not the rights.
+pub fn with_administrators_security<R>(
+    create: impl FnOnce(&SecurityAttributes) -> R,
+) -> std::io::Result<R> {
+    let sddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NWNR;;;HI)";
+    with(descriptor_of(sddl.to_owned()), create)
+}
+
+fn with<R>(
+    descriptor: Result<(*mut c_void, String), String>,
+    create: impl FnOnce(&SecurityAttributes) -> R,
+) -> std::io::Result<R> {
+    let (descriptor, _) = descriptor.map_err(std::io::Error::other)?;
     let result = create(&SecurityAttributes {
         length: std::mem::size_of::<SecurityAttributes>() as u32,
         descriptor,
         inherit_handle: 0,
     });
-    // SAFETY: allocated with LocalAlloc by `private_descriptor`; `create` only borrowed it.
+    // SAFETY: allocated with LocalAlloc by `descriptor_of`; `create` only borrowed it.
     unsafe { LocalFree(descriptor) };
     Ok(result)
 }

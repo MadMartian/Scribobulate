@@ -13,6 +13,11 @@
 ; The staged tree is produced by packaging\windows\stage.ps1 — see the README
 ; beside this file for the full pipeline.
 
+; From 6.7.0 on, a Setup that runs as administrator follows no link that an ordinary program
+; made (RedirectionGuard), which it needs where it installs into a user's own folder.
+#if Ver < EncodeVer(6, 7, 0)
+  #error Inno Setup 6.7.0 or later is needed.
+#endif
 #ifndef StageDir
   #error StageDir is not defined. Pass /DStageDir="<path to staged tree>".
 #endif

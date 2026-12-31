@@ -14,7 +14,7 @@ GTK compiling once; after that a build is a couple of minutes.
 | Git | `winget install --id Git.Git` — gvsbuild fetches upstream sources with it |
 | MSYS2 | `winget install --id MSYS2.MSYS2` — **genuinely required**: gvsbuild's first run installs `m4`, `bison`, `flex`, `make`, `patch` and `diffutils` into it and drives the autotools-based upstream steps through them |
 | gvsbuild | `pip install --user gvsbuild` |
-| Inno Setup 6 | `winget install --id JRSoftware.InnoSetup` — only if you want the installer (step 4) |
+| Inno Setup 6.7.0 or later | `winget install --id JRSoftware.InnoSetup` — only if you want the installer (step 4) |
 
 Then build the GTK runtime. Once per machine, not once per checkout:
 
@@ -159,7 +159,12 @@ install is unaffected, and the installer refuses the switch unless the process
 named is really the installed one's. For all users it also refuses unless an ordinary, not
 elevated, copy started it, because that is who the new copy is started as.
 
-An update of a copy installed for you writes a log, `Setup Log <date> #<n>.txt`, in `%TEMP%`. Its `Update:`
+A session manager that runs as administrator adds `/SCRIBNOSTART=1`. There is then no ordinary
+user to start a copy as, so the installer starts nothing and says in a message how the update
+ended; you open Scribobulate again yourself, and every session comes back. Only an elevated
+installer that no ordinary one came before accepts the switch.
+
+An update of a copy installed for you, but for one started as administrator, writes a log, `Setup Log <date> #<n>.txt`, in `%TEMP%`. Its `Update:`
 lines say what it waited for and why it stopped.
 
 ### When an install fails half way

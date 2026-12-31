@@ -76,6 +76,7 @@ type
 
 var
   UndoKept: Boolean;    { the old files are kept, and Setup has not succeeded }
+  UndoUnkept: Boolean;  { they are being replaced and could not be kept }
   UndoDir: String;
   UndoTries: Integer;
   UndoBack: Integer;
@@ -310,13 +311,15 @@ begin
   SetArrayLength(UndoLost, 0);
   if OwnFolderIs(UndoFolder) then
     LoadStringsFromFile(UndoFolder + '\' + UNDO_LIST, UndoLost);
+  UndoUnkept := FileExists(UndoDir + '\bin\{#AppExeName}');
   if (UndoAttributes(UndoFolder) <> $FFFFFFFF) and not OwnFolderRemove(UndoFolder) then begin
     Log('Undo: ' + UndoFolder + ' is not ours or cannot be removed; a failure will not be undone');
     exit;
   end;
   { A first installation has nothing to go back to. }
-  if not FileExists(UndoDir + '\bin\{#AppExeName}') then exit;
+  if not UndoUnkept then exit;
   UndoKept := OwnFolderMake(UndoFolder) and UndoKeep(UndoDir, UndoFolder);
+  UndoUnkept := not UndoKept;
   if UndoKept then begin
     UndoEntries := UndoFindEntries;
     Log('Undo: the installed files are kept until this has succeeded');
@@ -401,6 +404,7 @@ end;
 procedure UndoCurStepChanged(CurStep: TSetupStep);
 begin
   { Every file is in place. Before the update mode starts the new copy. }
+  if CurStep = ssPostInstall then UndoUnkept := False;
   if (CurStep <> ssPostInstall) or
      (not UndoKept and (GetArrayLength(UndoLost) = 0)) then exit;
   UndoKept := False;

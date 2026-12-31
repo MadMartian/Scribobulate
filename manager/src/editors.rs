@@ -189,14 +189,15 @@ impl<C: Told> Editors<C> {
         self.front.retain(|other| *other != id);
     }
 
-    /// The editor to give news to: the one whose window was last in front, or else any
+    /// The editor to give news to: one this Manager may update before one it may only point
+    /// to the release page, and of those the one whose window was last in front, or else any
     /// that is connected. Never a separate copy, which is asked nothing.
     pub(crate) fn recipient(&self) -> Option<u64> {
-        let takes = |id: &u64| self.is_session(*id);
-        let mut front = self.front.iter().rev().copied();
-        front
-            .find(takes)
-            .or_else(|| self.joined.keys().copied().find(takes))
+        let by_front = || self.front.iter().rev().chain(self.joined.keys()).copied();
+        let sessions = || by_front().filter(|id| self.is_session(*id));
+        sessions()
+            .find(|id| self.may_update(*id))
+            .or_else(|| sessions().next())
     }
 
     /// Tell one editor, letting it go if it cannot be told.
@@ -382,5 +383,29 @@ mod tests {
         editors.hear(3, FromEditor::Gone);
         editors.hear(2, FromEditor::Gone);
         assert_eq!(editors.recipient(), None);
+    }
+
+    /// TDD 33.23. Mutations: the ordinary one in front given it all the same; nobody given
+    /// it when none is elevated; the one in front passed over by an ordinary Manager.
+    #[test]
+    fn an_elevated_manager_gives_news_to_an_elevated_session_before_the_one_in_front() {
+        use updater::platform::update::testing::StandIn;
+        for manager_elevated in [false, true] {
+            let stand_in = StandIn::new();
+            if manager_elevated {
+                stand_in.be_elevated();
+            }
+            let mut editors = Editors::under(&stand_in.platform());
+            editors.join(1, Who::Everyday, Fake::default());
+            front(&mut editors, 1);
+            assert_eq!(editors.recipient(), Some(1));
+            let elevated = Fake {
+                elevated: true,
+                ..Fake::default()
+            };
+            editors.join(2, Who::Everyday, elevated);
+            let wanted = if manager_elevated { 2 } else { 1 };
+            assert_eq!(editors.recipient(), Some(wanted));
+        }
     }
 }

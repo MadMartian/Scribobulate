@@ -157,6 +157,72 @@ fn garbage_and_an_over_long_line_are_dropped_and_the_next_line_is_heard() {
     drop(says.join().unwrap());
 }
 
+/// Windows says whether an editor is elevated: here it runs as this process does, so the
+/// answer is this process's own, whichever that is. One that does not let itself be known is
+/// not. Mutations: an editor's pipe opened anonymously; the caller read before its line is;
+/// what cannot be read taken for elevated.
+#[test]
+fn an_editor_is_as_elevated_as_windows_says() {
+    let rig = rig("elevated");
+    let own = super::caller::testing::this_process_is_elevated();
+    let _link = rig.join(|_| {});
+    assert_eq!(rig.editor().0.is_elevated(), own);
+
+    let mut anonymous = once_free(|| {
+        let name = rig.address.recorded().unwrap();
+        File::options()
+            .read(true)
+            .write(true)
+            .security_qos_flags(0)
+            .open(&name)
+    });
+    let line = Say::Join(Who::Everyday).line();
+    anonymous.write_all(line.as_bytes()).unwrap();
+    let editor = loop {
+        // The first one's end may be heard of in between.
+        if let Heard::Joined(_, editor) = rig.heard.recv_timeout(WAIT).unwrap() {
+            break editor;
+        }
+    };
+    assert!(!editor.0.is_elevated());
+}
+
+/// TDD 33.23. The same whether or not this process is elevated. Mutations: an editor's pipe
+/// opened anonymously; a caller that Windows does not let be taken on counted as elevated.
+#[test]
+fn an_editor_lets_itself_be_known_and_what_cannot_be_is_ordinary() {
+    let (ours, theirs) = {
+        let address = address("known");
+        let (name, ours) = listening(&address);
+        (ours, open(&name, Instant::now() + WAIT).unwrap())
+    };
+    theirs.send("x\n").unwrap();
+    let mut reader = Reader::new(Arc::new(ours)).unwrap();
+    assert!(reader.line(Some(Instant::now() + WAIT)).unwrap().is_some());
+    assert!(super::caller::testing::knows_the_caller(
+        reader.pipe().as_handle()
+    ));
+    // No pipe, so nobody calls.
+    let file = File::open(std::env::current_exe().unwrap()).unwrap();
+    assert!(!super::caller::testing::knows_the_caller(file.as_handle()));
+    assert!(!super::caller::is_elevated(file.as_handle()).unwrap());
+}
+
+/// Mutation: the caller's rights kept once it is known.
+#[test]
+fn who_an_editor_is_leaves_this_thread_its_own_rights() {
+    let (ours, theirs) = {
+        let address = address("reverted");
+        let (name, ours) = listening(&address);
+        (ours, open(&name, Instant::now() + WAIT).unwrap())
+    };
+    theirs.send("x\n").unwrap();
+    let mut reader = Reader::new(Arc::new(ours)).unwrap();
+    assert!(reader.line(Some(Instant::now() + WAIT)).unwrap().is_some());
+    super::caller::is_elevated(reader.pipe().as_handle()).unwrap();
+    assert!(super::caller::testing::is_itself());
+}
+
 /// Mutation: a first line without an end waited for until its caller's time is up.
 #[test]
 fn one_that_opens_with_an_over_long_line_is_let_go() {

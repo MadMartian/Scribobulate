@@ -19,7 +19,8 @@
 ;     uninstall entry names, never one a switch names; for all users that entry is one
 ;     only an administrator can write;
 ;   - an elevated Setup never starts it elevated: it refuses before anything else unless
-;     it installs for all users and there is a first Setup to ask;
+;     it installs for all users and there is a first Setup to ask, or it was told to start
+;     nothing;
 ;   - the only text passed on is an instance name of ASCII letters, digits, spaces, hyphens
 ;     and underscores, quoted on the command line it is put on;
 ;   - nothing changes unless the process named was that installation's program or session
@@ -31,6 +32,14 @@
 ;   /SCRIBSTARTED=n        its creation FILETIME, in decimal
 ;   /SCRIBWAIT=seconds     how long to wait for it, 1 to 3600
 ;   /SCRIBINSTANCE=name    the instance to start again; absent for the default one
+;   /SCRIBNOSTART=1        start nothing, and say in a message how the update ended
+;
+; THE LAST IS FOR A SESSION MANAGER THAT RUNS AS ADMINISTRATOR. Its Setup is elevated from the
+; beginning, so there is no ordinary user to start Scribobulate as. Once the manager has quit
+; for it, or has gone some other way, that Setup never ends without a word, since nothing
+; else would tell the user. It refuses to install as for one user where the entry for all
+; users is of the folder that manager runs from: any program of the user's could have written
+; the user's own entry, and with it where an elevated Setup puts its shortcuts.
 
 [Code]
 const
@@ -62,7 +71,11 @@ type
 
 var
   UpdMode: Boolean;      { /SCRIBUPDATE was given }
-  UpdOwesStart: Boolean; { the old copy has quit for us, so one must be started }
+  UpdNoStart: Boolean;   { /SCRIBNOSTART was given }
+  UpdTellsRefusal: Boolean; { a refusal is told, if there is nobody left to hear of it }
+  UpdOwesStart: Boolean; { the old copy has quit for us, so one must be started, or with
+                           /SCRIBNOSTART the user told }
+  UpdAsked: THandle;     { the process that waits for this Setup, once it is known }
   UpdInstalling: Boolean;
   UpdDir: String;        { the installation, from the registry }
   UpdInstance: String;
@@ -200,28 +213,48 @@ begin
   end;
 end;
 
+{ Is Image one of our programs, in the installation in Dir? }
+function UpdIsOurProgram(const Image, Dir: String): Boolean;
+begin
+  { The session manager starts an update; a copy that stayed open through another copy's
+    update runs from where that put it. }
+  Result := (CompareText(Image, Dir + '\bin\{#AppExeName}') = 0) or
+            (CompareText(Image, Dir + '\bin\{#ManagerExeName}') = 0) or
+            (Pos(Lowercase(Dir + '\scribobulate-replaced-files\'), Lowercase(Image)) = 1);
+end;
+
+{ The program process H runs, or nothing. }
+function UpdImageOf(H: THandle): String;
+var
+  Size: Cardinal;
+begin
+  Size := 32767;
+  SetLength(Result, Size);
+  if UpdImageName(H, 0, Result, Size) then SetLength(Result, Size) else Result := '';
+end;
+
+{ Would this Setup install as for one user what is there for all? }
+function UpdMistakesWhose(H: THandle): Boolean;
+var
+  Dir: String;
+begin
+  Result := not IsAdminInstallMode and
+            RegQueryStringValue(HKEY_LOCAL_MACHINE, UpdKey, 'InstallLocation', Dir) and
+            (Dir <> '') and UpdIsOurProgram(UpdImageOf(H), RemoveBackslashUnlessRoot(Dir));
+end;
+
 { Is process H the copy we were told of: our program, created at Started? }
 function UpdIsOurCopy(H: THandle; const Started: String): Boolean;
 var
   Created, Ended, Kernel, User: TFileTime;
   Ticks: Int64;
-  Image: String;
-  Size: Cardinal;
 begin
   Result := False;
   if not UpdGetProcessTimes(H, Created, Ended, Kernel, User) then exit;
   Ticks := Created.dwHighDateTime;
   Ticks := Ticks * 65536 * 65536 + Created.dwLowDateTime;
   if IntToStr(Ticks) <> Started then exit;
-  Size := 32767;
-  SetLength(Image, Size);
-  if not UpdImageName(H, 0, Image, Size) then exit;
-  SetLength(Image, Size);
-  { The session manager starts an update; a copy that stayed open through another copy's
-    update runs from where that put it. }
-  Result := (CompareText(Image, UpdExe) = 0) or
-            (CompareText(Image, UpdDir + '\bin\{#ManagerExeName}') = 0) or
-            (Pos(Lowercase(UpdAsideFolder + '\'), Lowercase(Image)) = 1);
+  Result := UpdIsOurProgram(UpdImageOf(H), UpdDir);
 end;
 
 { Is this version, or a newer one, already completely installed? The program file and the
@@ -272,6 +305,34 @@ begin
   UpdGiveName(UpdMutex);
 end;
 
+{ Say how the update ended, where nothing is started that could. MsgBox, since
+  /SUPPRESSMSGBOXES is given and silences the other. }
+procedure UpdTell(const Reason: String);
+var
+  Why, Left: String;
+begin
+  Log('Update: starting nothing, as told');
+  if Reason = '' then begin
+    MsgBox('Scribobulate has been updated to version {#AppVersion}.' + #13#10 + #13#10 +
+           'You can open it again now.', mbInformation, MB_OK);
+    exit;
+  end;
+  { undo.iss has said so already, and that the version before is not whole. }
+  if GetArrayLength(UndoLost) > 0 then exit;
+  if Reason = 'in-use' then
+    Why := ' Some of its files were in use.'
+  else if Reason = 'runtime' then
+    Why := ' A part of Windows that it needs could not be installed.';
+  { Nor does it say to open anything: the sessions are still there when the manager alone
+    has gone. }
+  if UndoUnkept then
+    Left := 'Some files of the version you had may have been replaced. Please install ' +
+            'Scribobulate again. Your documents and settings are not affected.'
+  else
+    Left := 'The version you had is still installed, and you can go on using it.';
+  MsgBox('Scribobulate could not be updated.' + Why + #13#10 + #13#10 + Left, mbError, MB_OK);
+end;
+
 { Start the copy that is there. The arguments are built only from a validated instance name
   and one of our own fixed words. }
 procedure UpdStart(const Reason: String);
@@ -281,6 +342,10 @@ var
 begin
   UpdOwesStart := False;
   UpdEndTurn;
+  if UpdNoStart then begin
+    UpdTell(Reason);
+    exit;
+  end;
   if UpdInstance <> '' then Args := '--instance "' + UpdInstance + '"';
   if Reason <> '' then Args := Trim(Args + ' --update-failed=' + Reason);
   Log('Update: starting ' + UpdExe + ' ' + Args);
@@ -290,15 +355,29 @@ begin
     UpdHandOverFront;
 end;
 
+{ The command line Setup was given, for counting /SPAWNWND in. In GetCmdTail, since Inno
+  Setup leaves that switch out of ParamStr, and with the quotes taken out, since quotes may
+  stand anywhere in a spelling of it. }
+function UpdSwitches: String;
+begin
+  Result := Uppercase(GetCmdTail);
+  StringChangeEx(Result, '"', '', True);
+end;
+
+{ May a Setup told to start nothing go on? Only an elevated one that no ordinary Setup came
+  before. }
+function UpdStartsNothing: Boolean;
+begin
+  Result := IsAdmin and (Pos('/SPAWNWND=', UpdSwitches) = 0);
+end;
+
 { Would the new copy be started as the user who asked, not elevated? An elevated Setup
   needs the first, ordinary one for that, whose window /SPAWNWND names; without it Inno
   Setup starts programs itself. In an installation for one user nothing elevated belongs:
   its folder is named by a key that user can write. A forged window gains nothing, since
   the program behind it is only asked to start something as itself. More than one of the
   switch is refused: the one checked here need not be the one Inno Setup goes by. They are
-  counted in GetCmdTail, since Inno Setup leaves this switch out of ParamStr, with its
-  quotes taken out, since quotes may stand anywhere in a spelling of the switch, and with
-  the slash and the equals sign, which no session's name can hold. }
+  counted with the slash and the equals sign, which no session's name can hold. }
 function UpdStartsAsTheUser: Boolean;
 var
   Switches: String;
@@ -307,8 +386,7 @@ var
 begin
   Result := IsAdmin = IsAdminInstallMode;
   if Result and IsAdmin then begin
-    Switches := Uppercase(GetCmdTail);
-    StringChangeEx(Switches, '"', '', True);
+    Switches := UpdSwitches;
     First := Pos('/SPAWNWND=', Switches);
     Delete(Switches, 1, First);
     Wnd := StrToIntDef(ExpandConstant('{param:SPAWNWND|}'), 0);
@@ -378,10 +456,19 @@ begin
     Log('Update: refused, not a silent run');
     exit;
   end;
-  if not UpdStartsAsTheUser then begin
+  if UpdNoStart then begin
+    if not UpdStartsNothing then begin
+      Log('Update: refused, only an elevated Setup may start nothing');
+      exit;
+    end;
+  end else if not UpdStartsAsTheUser then begin
     Log('Update: refused, this Setup could only start Scribobulate elevated');
     exit;
   end;
+  { Before the first refusal that has something to say. None is its own: the process that
+    asked is gone when it cannot be opened. }
+  UpdAsked := UpdOpenCopy(Pid);
+  UpdTellsRefusal := UpdNoStart;
   if not RegQueryStringValue(HKEY_AUTO, UpdKey, 'InstallLocation', UpdDir) or
      (UpdDir = '') then begin
     Log('Update: refused, there is no such installation');
@@ -389,13 +476,17 @@ begin
   end;
   UpdDir := RemoveBackslashUnlessRoot(UpdDir);
 
-  Handles[1] := UpdOpenCopy(Pid);
+  Handles[1] := UpdAsked;
   if Handles[1] = 0 then begin
     Log('Update: refused, no such process');
     exit;
   end;
   if not UpdIsOurCopy(Handles[1], Started) then begin
     Log('Update: refused, the process is not the installed copy');
+    exit;
+  end;
+  if UpdNoStart and UpdMistakesWhose(Handles[1]) then begin
+    Log('Update: refused, that copy is installed for all users');
     exit;
   end;
   { Started is now known to be the decimal number we formatted ourselves. }
@@ -447,7 +538,14 @@ begin
   Result := False;
   if ExpandConstant('{param:SCRIBUPDATE|}') <> '1' then exit;
   UpdMode := True;
-  if not UpdWaitForQuit then exit;
+  UpdNoStart := ExpandConstant('{param:SCRIBNOSTART|}') <> '';
+  if UpdNoStart and (ExpandConstant('{param:SCRIBNOSTART|}') <> '1') then exit;
+  if not UpdWaitForQuit then begin
+    { It hears of a refusal itself while it is there. }
+    if UpdTellsRefusal and ((UpdAsked = 0) or (UpdWaitOne(UpdAsked, 0) = 0)) then
+      UpdStart('failed');
+    exit;
+  end;
   UpdOwesStart := True;
 
   if UpdAlreadyInstalled then begin

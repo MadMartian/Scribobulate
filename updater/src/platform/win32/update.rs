@@ -31,8 +31,12 @@
 //! same locked file. The elevated Setup it then starts installs; the first one, still
 //! running as this user, starts the new copy. A refusal ends it with [`NOT_APPROVED`].
 //!
-//! An elevated copy never updates itself, whoever it is installed for: Setup would have no
-//! ordinary user to go back to, and refuses. So [`can_update_itself`] is false there.
+//! # A copy that runs as administrator
+//!
+//! Its Setup is elevated from the beginning, whoever the copy is installed for, so nobody is
+//! asked for approval, and there is no ordinary user for whom a new copy could be started.
+//! Setup is told so with `/SCRIBNOSTART=1`: it starts nothing, and says in a message how the
+//! update ended. Without that switch an elevated Setup refuses.
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -174,10 +178,17 @@ impl Installation {
         // The path this process was started by, which is what stays true after another
         // copy's update has moved the file it runs from aside.
         let running = std::env::current_exe().ok()?.canonicalize().ok()?;
-        [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        Self::of(&running, |root| uninstall_entry(root, "InstallLocation"))
+    }
+
+    /// The one `running` belongs to, of those whose folders `folder` gives. An entry that
+    /// only an administrator can write comes first: any program can write the user's own, and
+    /// by one that names a folder of all users have an elevated Setup go by it.
+    fn of(running: &Path, folder: impl Fn(isize) -> Option<String>) -> Option<Self> {
+        [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
             .into_iter()
             .find_map(|root| {
-                let dir = uninstall_entry(root, "InstallLocation").filter(|dir| !dir.is_empty())?;
+                let dir = folder(root).filter(|dir| !dir.is_empty())?;
                 let same = PROGRAMS.iter().any(|program| {
                     PathBuf::from(&dir)
                         .join(program)
@@ -207,9 +218,14 @@ pub fn installed_version() -> Option<String> {
 
 /// Is this process a copy our Setup installed, and so one it can replace?
 pub fn can_update_itself(_host: &Host) -> bool {
+    Installation::of_this_process().is_some()
+}
+
+/// Does this process run as administrator? So does the Setup it starts, whose own question
+/// this is.
+pub fn is_elevated() -> bool {
     // SAFETY: takes nothing and only reads this process's token.
-    let elevated = unsafe { IsUserAnAdmin() } != 0;
-    !elevated && Installation::of_this_process().is_some()
+    unsafe { IsUserAnAdmin() != 0 }
 }
 
 /// A kernel handle this module owns.
@@ -230,11 +246,12 @@ impl Handle {
     }
 }
 
-/// Create a named event only this user (and the system) may open. An event of that name
-/// that exists already is refused: whoever made it could answer in Setup's place.
-fn create_event(name: &str) -> io::Result<Handle> {
+/// Create a named event only this user (and the system) may open, or for an `elevated`
+/// process only administrators. An event of that name that exists already is refused:
+/// whoever made it could answer in Setup's place.
+fn create_event(name: &str, elevated: bool) -> io::Result<Handle> {
     let name = wide(name);
-    privacy::with_private_security(|security| {
+    let create = |security: &privacy::SecurityAttributes| {
         // SAFETY: `security` and `name` are valid for the call.
         let raw = unsafe { CreateEventW(security, 1, 0, name.as_ptr()) };
         let error = io::Error::last_os_error();
@@ -246,7 +263,14 @@ fn create_event(name: &str) -> io::Result<Handle> {
             return Err(error);
         }
         Ok(event)
-    })?
+    };
+    // Setup is elevated then too, and an ordinary program that said `ready` for it would
+    // have every session closed for nothing.
+    if elevated {
+        privacy::with_administrators_security(create)?
+    } else {
+        privacy::with_private_security(create)?
+    }
 }
 
 /// When this process was created, as Windows' own number. With the pid it names one process
@@ -268,6 +292,7 @@ fn arguments(
     created: u64,
     wait_secs: u32,
     for_all_users: bool,
+    elevated: bool,
     instance: Option<&SessionName>,
 ) -> Vec<String> {
     let mut args: Vec<String> = [
@@ -285,13 +310,19 @@ fn arguments(
     args.push(format!("/SCRIBPID={pid}"));
     args.push(format!("/SCRIBSTARTED={created}"));
     args.push(format!("/SCRIBWAIT={wait_secs}"));
-    if for_all_users {
-        // No log: an elevated Setup would write it where this user could have prepared a
-        // link to somewhere else.
-        args.push("/ALLUSERS".to_owned());
+    let whose = if for_all_users {
+        "/ALLUSERS"
     } else {
-        args.push("/CURRENTUSER".to_owned());
-        // A log in the temporary folder: a silent Setup that fails leaves no other trace.
+        "/CURRENTUSER"
+    };
+    args.push(whose.to_owned());
+    if elevated {
+        args.push("/SCRIBNOSTART=1".to_owned());
+    }
+    // A log in the temporary folder: a silent Setup that fails leaves no other trace. But
+    // none from an elevated one, which would write it where an ordinary program could have
+    // prepared a link to somewhere else.
+    if !for_all_users && !elevated {
         args.push("/LOG".to_owned());
     }
     if let Some(instance) = instance {
@@ -366,13 +397,23 @@ impl LockedInstaller {
         }))
     }
 
+    fn arguments(
+        &self,
+        pid: u32,
+        created: u64,
+        wait_secs: u32,
+        instance: Option<&SessionName>,
+    ) -> Vec<String> {
+        let (all, elevated) = (self.for_all_users, is_elevated());
+        arguments(pid, created, wait_secs, all, elevated, instance)
+    }
+
     fn launch(self, instance: Option<&SessionName>, wait_secs: u32) -> io::Result<Launched> {
         let (pid, created) = (std::process::id(), creation_time()?);
         let name = format!("{EVENT_PREFIX}.{pid}.{created}");
-        let ready = create_event(&format!("{name}.ready"))?;
-        let cancel = create_event(&format!("{name}.cancel"))?;
-        let busy = create_event(&format!("{name}.busy"))?;
-        let args = arguments(pid, created, wait_secs, self.for_all_users, instance);
+        let event = |what| create_event(&format!("{name}.{what}"), is_elevated());
+        let (ready, cancel, busy) = (event("ready")?, event("cancel")?, event("busy")?);
+        let args = self.arguments(pid, created, wait_secs, instance);
         Ok(Launched {
             setup: start_inheriting_nothing(&self.path, &args)?,
             ready,
@@ -514,15 +555,86 @@ mod tests {
     #[test]
     fn an_event_name_already_taken_is_refused() {
         let name = format!("{EVENT_PREFIX}.test.{}.taken", std::process::id());
-        let first = create_event(&name).expect("first");
-        assert!(create_event(&name).is_err(), "a second maker was accepted");
+        let first = create_event(&name, false).expect("first");
+        assert!(create_event(&name, false).is_err(), "a second maker taken");
         drop(first);
-        assert!(create_event(&name).is_ok(), "the name was not released");
+        assert!(create_event(&name, false).is_ok(), "the name was not freed");
+    }
+
+    /// TDD 33.22. Only an elevated process may give an event the label, so in an ordinary one
+    /// this is the ordinary half. Mutations: the user let at the events of an elevated update;
+    /// kept from those of an ordinary one, whose Setup could not answer.
+    #[test]
+    fn an_ordinary_program_cannot_answer_in_an_elevated_setups_place() {
+        use std::os::windows::io::BorrowedHandle;
+        let allowed = |elevated| {
+            let name = format!("{EVENT_PREFIX}.test.{}.whose", std::process::id());
+            let event = create_event(&name, elevated).expect("the event");
+            // SAFETY: open until `event` is dropped, after the call.
+            let handle = unsafe { BorrowedHandle::borrow_raw(event.0) };
+            support::platform::win32::owner::testing::permissions(handle)
+        };
+        assert!(allowed(false).contains(";;;USER)"));
+        if is_elevated() {
+            assert!(!allowed(true).contains(";;;USER)"), "{}", allowed(true));
+        } else {
+            let limb = "33.22, the events of an elevated update";
+            support::testsymlink::skipped(limb, "this process is not elevated");
+        }
+    }
+
+    /// TDD 33.22. Mutation: the user's own entry asked first, which any program can write.
+    #[test]
+    fn a_folder_of_all_users_is_no_single_users_whatever_their_entry_says() {
+        let dir = scratch("whose");
+        std::fs::create_dir(dir.join("bin")).expect("bin");
+        let program = dir.join(PROGRAMS[0]);
+        std::fs::write(&program, b"").expect("write");
+        let running = program.canonicalize().expect("it is there");
+        let shown = dir.to_str().map(str::to_owned);
+        let both = Installation::of(&running, |_| shown.clone()).expect("found");
+        assert!(both.is_for_all_users());
+        let users = |root| shown.clone().filter(|_| root == HKEY_CURRENT_USER);
+        let one = Installation::of(&running, users).expect("found");
+        assert!(!one.is_for_all_users());
+        assert!(Installation::of(&running, |_| None).is_none());
+        std::fs::remove_dir_all(&dir).expect("tidy");
+    }
+
+    /// TDD 33.22, 33.23. Asked of another program, so that neither answer is ours. It finds
+    /// "never" in an elevated process alone and "always" in an ordinary one. Mutations:
+    /// `is_elevated` turned round; the switch always given, or never.
+    #[test]
+    fn setup_is_told_to_start_nothing_where_windows_calls_this_process_elevated() {
+        let root = std::env::var("SystemRoot").expect("SystemRoot");
+        let whoami = Path::new(&root).join("System32\\whoami.exe");
+        let told = std::process::Command::new(whoami)
+            .args(["/groups", "/fo", "csv"])
+            .output()
+            .expect("whoami");
+        let groups = String::from_utf8_lossy(&told.stdout).into_owned();
+        assert!(groups.contains("S-1-16-"), "the control: {groups}");
+        // The integrity levels High and System.
+        let own = ["S-1-16-12288", "S-1-16-16384"]
+            .iter()
+            .any(|level| groups.contains(level));
+        assert_eq!(is_elevated(), own);
+        let dir = scratch("nostart");
+        let file = dir.join("setup.exe");
+        std::fs::write(&file, b"checked").expect("write");
+        let mut lock = lock_installer(&file, &crate::testing::host()).expect("lock");
+        for all in [false, true] {
+            lock.for_all_users = all;
+            let args = lock.arguments(12, 34, 3600, None);
+            assert_eq!(args.contains(&"/SCRIBNOSTART=1".to_owned()), own);
+        }
+        drop(lock);
+        std::fs::remove_dir_all(&dir).expect("tidy");
     }
 
     #[test]
     fn the_command_line_is_the_one_setup_reads() {
-        let args = arguments(12, 34, 3600, false, None);
+        let args = arguments(12, 34, 3600, false, false, None);
         assert!(args.contains(&"/NOCLOSEAPPLICATIONS".to_owned()));
         assert_eq!(
             args[6..],
@@ -536,12 +648,12 @@ mod tests {
             ]
         );
         let work = crate::testing::host().session("Work").expect("valid");
-        let named = arguments(12, 34, 3600, true, Some(&work));
+        let named = arguments(12, 34, 3600, true, false, Some(&work));
         assert_eq!(named[10..], ["/ALLUSERS", "/SCRIBINSTANCE=Work"]);
         // Unquoted, Setup would take only the first word for the name.
         let spaced = crate::testing::host().session("Vet notes").expect("valid");
         assert_eq!(
-            arguments(12, 34, 3600, true, Some(&spaced))[11],
+            arguments(12, 34, 3600, true, false, Some(&spaced))[11],
             "/SCRIBINSTANCE=\"Vet notes\""
         );
 
@@ -553,6 +665,7 @@ mod tests {
             "SCRIBSTARTED",
             "SCRIBWAIT",
             "SCRIBINSTANCE",
+            "SCRIBNOSTART",
         ] {
             assert!(
                 setup.contains(&format!("'{word}")) || setup.contains(&format!("param:{word}|")),
@@ -562,9 +675,9 @@ mod tests {
         assert!(setup.contains(&format!("'{EVENT_PREFIX}.'")));
         // Bare, the word would be found in a session's name too, and the update refused.
         assert_eq!(setup.matches("'SPAWNWND'").count(), 0, "searched for bare");
-        assert_eq!(setup.matches("Pos('/SPAWNWND=',").count(), 2);
+        assert_eq!(setup.matches("Pos('/SPAWNWND=',").count(), 3);
         // Quoted anywhere, a second switch is still counted.
-        let unquoted = setup.find("StringChangeEx(Switches, '\"', '', True);");
+        let unquoted = setup.find("StringChangeEx(Result, '\"', '', True);");
         assert!(unquoted.is_some() && unquoted < setup.find("Pos('/SPAWNWND=',"));
         for event in [".ready", ".cancel", ".busy"] {
             assert!(setup.contains(&format!("Names + '{event}'")), "{event}");
@@ -573,21 +686,58 @@ mod tests {
         assert!(setup.contains(id), "{id}");
     }
 
+    /// An elevated Setup is told to start nothing, and writes no log, whoever the copy is
+    /// for. An ordinary one is never told so: it would refuse. Mutations: the switch or the
+    /// log decided by whom the copy is for alone.
+    #[test]
+    fn only_an_elevated_setup_is_told_to_start_nothing() {
+        for (all, whose) in [(false, "/CURRENTUSER"), (true, "/ALLUSERS")] {
+            let args = arguments(12, 34, 3600, all, true, None);
+            assert_eq!(args[10..], [whose, "/SCRIBNOSTART=1"]);
+            let args = arguments(12, 34, 3600, all, false, None);
+            assert!(!args.iter().any(|arg| arg.contains("NOSTART")), "{args:?}");
+        }
+    }
+
+    /// Setup says how it ended wherever it starts nothing, although the command line has
+    /// `/SUPPRESSMSGBOXES`. Mutation: a message that switch silences.
+    #[test]
+    fn a_setup_that_starts_nothing_says_how_it_ended() {
+        let setup = include_str!("../../../../packaging/windows/update.iss");
+        let body = |name: &str| {
+            let from = setup.split(name).nth(1).expect("the procedure");
+            from.split("\nend;").next().unwrap_or_default().to_owned()
+        };
+        let tell = body("procedure UpdTell(");
+        assert_eq!(tell.matches("MsgBox(").count(), 2);
+        assert!(!tell.contains("SuppressibleMsgBox("));
+        // What it says is left is true where the old files could not be kept.
+        assert!(tell.contains("if UndoUnkept then"));
+        // Ahead of what starts the copy.
+        let start = body("procedure UpdStart(");
+        let told = start.find("UpdTell(Reason);").expect("the message");
+        assert!(told < start.find("ExecAsOriginalUser(").expect("the start"));
+    }
+
     /// The session manager starts Setup and is the process it waits for. Mutation: the
-    /// comparison gone from `UpdIsOurCopy`, or its name for the program another.
+    /// comparison gone from `UpdIsOurProgram`, or its name for the program another.
     #[test]
     fn setup_waits_for_the_session_manager_as_it_does_for_an_editor() {
         let setup = include_str!("../../../../packaging/windows/update.iss");
         let names = include_str!("../../../../packaging/windows/scribobulate.iss");
         let body = setup
-            .split("function UpdIsOurCopy(")
+            .split("function UpdIsOurProgram(")
             .nth(1)
             .and_then(|rest| rest.split("\nend;").next())
             .expect("the check of the process");
-        for program in [r"UpdExe)", r"UpdDir + '\bin\{#ManagerExeName}')"] {
+        for program in [
+            r"Dir + '\bin\{#AppExeName}')",
+            r"Dir + '\bin\{#ManagerExeName}')",
+        ] {
             let compared = format!("(CompareText(Image, {program} = 0)");
             assert!(body.contains(&compared), "{compared}");
         }
+        assert!(setup.contains("Result := UpdIsOurProgram(UpdImageOf(H), UpdDir);"));
         let program = PROGRAMS[0].rsplit('\\').next().expect("a name");
         assert!(names.contains(&format!("#define ManagerExeName \"{program}\"")));
     }
