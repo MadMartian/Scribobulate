@@ -65,7 +65,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [D](#d-a-restored-session-on-macos-sometimes-ends-with-the-wrong-window-on-screen) | Mac | Project | A GTK test that restores two windows, one of them in full screen, sometimes finds the window that was behind on the screen instead of the one that was in front; cause unknown | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
-| [H](#h-githubs-code-scanning-reports-two-test-messages-that-name-the-users-number) | Any | Test | Two assertions of one test file print a path that holds the user ID, which GitHub's code scanning reports as sensitive data in a log; nothing a user runs is affected | Low |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 
@@ -577,17 +576,6 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 52904878101 (`feature/sessions-updates`, packaging): pass (all three platforms green)
 - run 52967436035 (`feature/sessions`, packaging): pass (macOS green; Linux red on the coverage file list only; Windows red before the GTK suite)
 - run 52980575376 (`feature/sessions`, packaging): pass (all three platforms green)
-
-## H. GitHub's code scanning reports two test messages that name the user's number
-
-**Severity**: Low (test code only, and no secret: nothing a user runs is affected).
-
-**Symptom**: code-scanning alerts 3 and 4 (`rust/cleartext-logging`, open since 2026-12-31) are about
-`sessions/src/platform/rendezvous/unix_tests.rs`, lines 216 and 238 when they were raised. An assertion that fails there
-prints a path that contains the user ID.
-
-**Options**: leave the path out of the two messages, or dismiss both alerts on GitHub as used in tests. The operator is
-asked which; nothing is changed until then.
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
