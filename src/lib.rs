@@ -498,8 +498,8 @@ pub fn run() -> glib::ExitCode {
 
     #[cfg(target_os = "macos")]
     platform::mac::update::once_a_window_is_built(&app, || {
-        // Without a Manager no session stays open, so a version whose Manager does not run
-        // gives way to the previous one, which is kept until then (TDD 32.22).
+        // A version that ends before its Manager has answered, or has been given up, gives
+        // way to the previous one, which is kept until then (TDD 32.22).
         app::once_a_manager_serves(|| {
             updater::platform::mac::update::confirm_started();
             updater::platform::mac::update::clear_leftovers();

@@ -519,14 +519,26 @@ fn nothing_takes_back_the_end_for_an_update() {
         let app = &updating.rig.app;
         crate::window::wire_system_close(app);
         crate::window::testkit::keep_gtk_from_shutting_down(app);
+        // With a step under way, which a loss would otherwise say came to nothing.
+        updating.starts();
         let discarded = updating.window(true);
         updating.asked();
         updating.answers(gtk::ResponseType::Reject);
         updating.is_ready();
         updating.told_to_close();
         updating.ends();
-        let later: [(&str, Happens); 4] = [
+        assert!(is_underway(), "the control");
+        assert!(!manager_gone(), "nothing owed: it is ending");
+        assert!(is_underway());
+        loses_the_manager(updating);
+        assert!(is_discarded(&discarded) && !takes_input(&discarded));
+        assert!(
+            !updating.rig.status_holds("Updates are off"),
+            "it is ending"
+        );
+        let later: [(&str, Happens); 5] = [
             ("go-on", |_| go_on()),
+            ("the Manager gone", |_| assert!(!manager_gone())),
             ("a quit", |_| reader_quits()),
             ("shutdown", |app| app.emit_by_name::<()>("shutdown", &[])),
             ("the end", |_| departed(false)),
@@ -537,22 +549,7 @@ fn nothing_takes_back_the_end_for_an_update() {
             assert!(!takes_input(&discarded), "{what}");
         }
         wait_some_polls();
-        updating.nothing_said_but(&[Say::Asking, Say::Ready]);
-    });
-}
-
-/// TDD 33.18: the notice that no Manager was to be had promises a question about a text that
-/// cannot be kept. Mutation: ended all the same.
-#[gtktest::test]
-fn an_editor_without_a_manager_asks_about_a_text_that_cannot_be_kept() {
-    updating("updating.unkeptatstart", |updating| {
-        cannot_keep(&updating.rig.window);
-        crate::window::end_without_a_manager(&updating.rig.app);
-        let notice = prompt().expect("why it ends");
-        notice.response(gtk::ResponseType::Close);
-        until(Clock::Worker, "a question", || prompt().is_some());
-        updating.answers(gtk::ResponseType::Cancel);
-        assert!(is_open(&updating.rig.window));
+        updating.nothing_said_but(&[Say::Update(NEW), Say::Asking, Say::Ready]);
     });
 }
 

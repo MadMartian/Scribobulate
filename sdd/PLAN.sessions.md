@@ -1,7 +1,7 @@
 # Plan: Sessions
-> **Status**: In progress. Stages 1 to 3 are on `master`: the foundation, the split into a Manager and editors, and updates in the Manager. Next: stage 4, the Sessions menu; stage 5, the Manager's window, follows. It is blocked on nothing. Before the next release two things of stage 3 need a person: a real download on macOS (MANUAL-TEST 26.8) and an update for all users on Windows (MANUAL-TEST 32.15). Read [How stage 3 works](#-how-stage-3-works), [the security rules](#security-judged-again-for-stage-3), then [Architecture](#architecture).
+> **Status**: In progress. Stages 1 to 3 are on `master`: the foundation, the split into a Manager and editors, and updates in the Manager. Next: [updating a copy that runs as administrator](#after-stage-3-updating-a-copy-that-runs-as-administrator-on-windows), then stage 4, the Sessions menu, and stage 5, the Manager's window. It is blocked on nothing. Before the next release two things of stage 3 need a person: a real download on macOS (MANUAL-TEST 26.8) and an update for all users on Windows (MANUAL-TEST 32.15). Read [How stage 3 works](#-how-stage-3-works), [the security rules](#security-judged-again-for-stage-3), then [Architecture](#architecture).
 >
-> **Date/Time**: 2026-12-30 18:16
+> **Date/Time**: 2026-12-30 20:38
 
 ## Problem
 
@@ -146,32 +146,42 @@ Rejected: a Manager that every launch reaches first and that starts the editors.
 each launch's terminal, folder, environment, exit status and right to come to the front; the editor
 would need another name; and pinned icons, the Dock and the installers would see a different program.
 
-### ✅ No editor outlives the Manager
+### ✅ An editor goes on without its Manager
 
-**When the Manager is gone, every session closes.** Each editor ends as it does when the system signs the
-user out: nothing is asked, unsaved text is kept, and the next launch offers it. Sessions do not open
-again by themselves. All or nothing: editors that carry on alone, find a new Manager and tell it what
-they missed are a second way of running that has to be built, tested and kept right, for a case that
-means something is seriously wrong anyway.
+**When the Manager is gone, every session stays open, and what needs the Manager is switched off.** That is
+updates now, and the session commands from stage 4 on. The editor edits, saves and quits as before. It
+is switched off for the life of that process: nothing starts another Manager for it, and it joins none
+that a later launch starts. Whether a lost Manager is ever started again is left open.
 
-- **No Manager to be had.** An editor that cannot join one within 30 seconds of first asking for one says so, and
-  ends in the same way. Where something keeps the Manager from running, Scribobulate cannot be used.
-- **Every quit tells the Manager first.** An editor whose connection ends without that has crashed. Only
-  its own session is affected.
+- **No Manager to be had.** An editor that cannot join one within 30 seconds of first asking for one goes
+  on in the same way.
+- **The status bar says so briefly**, in every window of the session, as soon as the connection's end is seen or
+  the 30 seconds are over. No dialog and no notice.
+- **One place.** Everything that needs the Manager is switched off by one function of the editor. A new
+  command that needs it is added there.
+- **An update under way is off.** Frozen windows take input again at once, and what the reader discarded
+  for the update is unsaved text again.
+- **Nothing is installed around such a session.** A Manager started by a later launch sees that it is open
+  by its lock, and refuses an update while it is.
+- **On macOS** a new version counts as started once its Manager answers, or once its editor has given
+  up waiting for one. One that ends before either brings the previous version back.
+- **Every quit tells the Manager first, and waits for no answer.** The Manager holds nothing up. An editor
+  whose connection ends without that word has crashed. Only its own session is affected.
 - **A frozen Manager is not a missing one.** Editors carry on, and nothing waits for it. Accepted: what an
-  editor tells it fills the connection after some hundreds of lines, which ends that editor. So
-  does one held for about a minute during a download, which takes no more progress lines.
-- **Text that cannot be kept is asked about.** Where a recovery copy cannot be written, as on a full disk, the
-  editor asks as on any quit instead of ending, and a Cancel leaves its windows open.
+  editor tells it fills the connection after some hundreds of lines, which that editor takes for the
+  Manager's end. So does one held for about a minute during a download, which takes no more
+  progress lines.
 - **An editor without its session's lock** depends on no Manager.
-- **An upgrade under open sessions closes none.** The old Manager stays until the last session closes, and a
-  newer editor joins it. So what the two say to each other may grow, and what is there keeps its
-  meaning.
-- **Nobody can ask the Manager to leave while a session is open.** Otherwise any program could close them
-  all with one word.
+- **An upgrade under open sessions** leaves the old Manager until the last session closes, and a newer
+  editor joins it. So what the two say to each other may grow, and what is there keeps its meaning.
+- **Nobody can ask the Manager to leave while a session is open.** Otherwise any program could switch
+  updates off with one word.
 - **A copy started with `--new-instance`** depends on no Manager.
 
-Rejected: editors that go on without a Manager and start another, as stage 2 had it.
+Rejected: closing every session with the Manager. It has one way of running fewer, but a fault in a
+helper then takes the reader's windows. Rejected too: editors that start another Manager and tell it what they
+missed, as stage 2 began to. That has to be built, tested and kept right for a case that means
+something is seriously wrong anyway.
 
 ### ✅ The editor stays `scribobulate`, the Manager is `scrib-manager`
 
@@ -369,7 +379,7 @@ Build it in five stages:
 | `manager/src/editors.rs` | Stage 3: the editors that are connected, which was last in front, and asking them all something and gathering the answers |
 | `manager/src/updates.rs`, `manager/src/record.rs` | Stage 3: when to check and what to announce; and the record of the answers in a file of the Manager's |
 | `manager/src/updating.rs`, `manager/src/restart.rs` | Stage 3: the one update, from the download to every session closed; and the list of sessions to open again after it |
-| `src/app/managerlink.rs` | Stage 3: the editor's end of the connection. Hands what arrives to `src/app/update.rs` on the main thread, and ends the editor when the connection is lost |
+| `src/app/managerlink.rs` | Stage 3: the editor's end of the connection. Hands what arrives to `src/app/update.rs` on the main thread, and says when the editor is to go on without a Manager |
 | `src/app/updateclose.rs` | Stage 3: this editor's part in an update: the steps it shows, the questions about unsaved documents, freezing, and closing |
 | `manager/src/window.rs` | Its window: the list, and add, rename and delete |
 | `sessions/src/store.rs` | The sessions on disk: list, whether open, create, rename, delete, replace. Used by the menu, Save As and the Manager |
@@ -392,7 +402,7 @@ crate depends on the other, and a check in the pipeline refuses a change that ma
 - **One connection from each editor.** An editor that holds its session opens a connection to the
   Manager and keeps it. News goes one way over it and the reader's answers the other. The Manager
   never looks an editor up by name, and either side sees at once that the other has gone. An editor
-  that loses it [closes](#-no-editor-outlives-the-manager).
+  that loses it [goes on without](#-an-editor-goes-on-without-its-manager).
 - **One record.** What `[updates]` in each session file holds moves to one file of the Manager's. The
   first Manager to find none takes the everyday session's. No answer is kept anywhere else.
 - **One notice**, in the session whose window was last in front.
@@ -429,6 +439,20 @@ numbers; a line that is not understood is dropped, and logged once.
 
 A reason is one of a fixed list. The Manager's log has the details.
 
+### After stage 3: updating a copy that runs as administrator on Windows
+
+**Decided, not built.** Until then such a copy offers the release page. It is to install the update like any
+other, but nothing is started afterwards: Setup says in a message that the update is in and that
+Scribobulate can be opened again. The reason is what an elevated Setup starts: it has no ordinary user to hand
+back to, so every session, also those opened normally, would come back with administrator rights and
+nobody asked. The list of sessions stays, so that the reader's own start brings them back with the
+rights of that start.
+
+To settle while building it: what the notice offers before the update, so that nobody waits for a
+restart that does not come; and whether an ordinary editor may start an update that an elevated Manager
+installs without Windows' prompt. It changes how an update is installed, so it has a security
+review of its own (POLICY).
+
 ### Slices of stage 3
 
 1. **The connection**: `sessions/src/messages.rs` and its transport on each platform, and the Manager's side of
@@ -455,26 +479,25 @@ what follows an approval for all users, and Windows 11.
 **The risk.** Another program running as the same user can pose as the Manager, or as an editor. Neither
 side can tell: every proof the real one could give, such a program can read or copy. Until now that
 could only keep a user without a Manager or delay a launch. From stage 3 on the Manager's word counts, and
-its end closes every session.
+its end switches updates off in every session.
 
 **What it could then do**
 
 | Posing as | It could | It could not |
 |---|---|---|
-| The Manager | Hide that a new version is out; announce a version that does not exist; ask sessions to close, or close them all by ending, their unsaved text kept | Put its own words or links in our windows, install anything through us, or close a document with unsaved changes unasked |
+| The Manager | Hide that a new version is out; announce a version that does not exist; ask sessions to close, or switch updates off by ending | Put its own words or links in our windows, install anything through us, or close a document with unsaved changes unasked |
 | An editor | Change the answer about automatic checks; skip a version; start an update | Install anything but what the project signed, or close another session unasked |
 
 Such a program can already replace the application itself where it is installed for one user, and change its
 settings anywhere, so this gives it nothing it lacks.
 
-**Other accounts.** Since an editor that cannot reach its Manager closes, none may be able to take
-the meeting place first. Nothing another account can name in advance is relied on: the place is
+**Other accounts.** None may be able to take the meeting place first, or it could keep every session
+without updates. Nothing another account can name in advance is relied on: the place is
 recorded in the user's state folder, and where the usual socket folder cannot be used the Manager
-makes one under a random name (Windows: the pipe's name is random at every start). A Manager that
-can be met nowhere still ends every editor; an editor running without one stays rejected. Accepted:
+makes one under a random name (Windows: the pipe's name is random at every start). Accepted:
 another account that both takes the usual folder in `/tmp` and fills `/tmp` leaves nowhere to meet; and
 where two computers use one state folder at once, only one has a Manager, and an editor on the other
-ends unless its session is open on the first.
+goes on without one unless its session is open on the first.
 
 **The rules that keep it so**
 
@@ -487,8 +510,8 @@ ends unless its session is open on the first.
 - The Manager checks the project's signature on the very file it installs. Editors hold no key: checking
   there too would catch a false announcement of a version, and change nothing about what is installed.
 - An editor running as administrator on Windows gets no rule of its own: it joins the Manager, or starts it,
-  like any other. A Manager with administrator rights installs nothing and offers the release page, as
-  the updater already does. What another program could make such an editor do is what the table says.
+  like any other. A Manager with administrator rights installs nothing and offers the release page,
+  until [that is built](#after-stage-3-updating-a-copy-that-runs-as-administrator-on-windows). What another program could make such an editor do is what the table says.
 
 **The remaining risk is accepted under these rules.** The alternative was to leave updates in each editor,
 with a check, a question and an installer for every open session.

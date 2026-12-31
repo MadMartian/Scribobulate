@@ -612,7 +612,7 @@ end;
 
 { Ask the session manager to end. It outlives the last window by a moment. It heeds this
   only while no session is open: one watching sessions of a copy that runs from elsewhere
-  stays, as every session ends with its manager. Its event is there only while one runs. }
+  stays, as they would be left without updates. Its event is there only while one runs. }
 procedure UpdAskManagerToLeave;
 var
   Event: THandle;

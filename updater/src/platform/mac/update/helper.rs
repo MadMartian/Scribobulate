@@ -261,9 +261,7 @@ fn watch(mut look: impl FnMut() -> Seen, patience: &Patience) -> Result<(), Stri
                 return Err("it did not appear".to_owned())
             }
             (Some(_), false) if look().confirmed => return Ok(()),
-            (Some(_), false) => {
-                return Err("it ended before it had a window and a session manager".to_owned())
-            }
+            (Some(_), false) => return Err("it ended before it had started".to_owned()),
             (Some(at), true) if at.elapsed() > patience.at_most => return Ok(()),
             _ => {}
         }

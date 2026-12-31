@@ -614,14 +614,14 @@ version when a later one becomes the news. Ending, the Manager first takes what 
 written. The proxy and certificate variables of the launch that started the Manager decide
 them for every session, which is accepted.
 
-**An editor does not outlive its Manager.** One that holds its session tries for one for 30
-seconds, starting one; if none can be joined it says so and ends. The 30 seconds run from
-its first try, and anew when a connection that had lasted is lost before the Manager said
-anything. Once a Manager has said something on a connection, the end of that connection ends
-the editor, with nothing asked and unsaved text kept; where a recovery copy cannot be
-written, the editor asks about its unsaved documents as on a quit (TDD 33.18). A separate
-copy started with `--new-instance` depends on none, and neither does one that has not had
-its session's lock. The Manager does not end while a session's editor is connected.
+**An editor goes on without its Manager.** One that holds its session tries for one for 30
+seconds, starting one. The 30 seconds run from its first try, and anew when a connection
+that had lasted is lost before the Manager said anything. If none can be joined, or once a connection
+on which the Manager has said something ends, the editor makes no further connection:
+what needs the Manager is unavailable in it until it is started again, and an update under way there
+is off as by `go-on` (TDD 33.18). A separate copy started with `--new-instance` depends on none, and
+neither does one that has not had its session's lock. The Manager does not end while a
+session's editor is connected.
 
 `session-manager.log`, in the everyday session's state folder, is private to the user and
 bounded; the one rotated file beside it is `session-manager.log.1`, and only a Manager rotates it. Each run that writes

@@ -242,7 +242,7 @@ impl Manager<'_> {
         while Instant::now() < deadline {
             match inbox.wait(Some(LAST_LINES_QUIET)) {
                 // Not the join of an editor with a session: told anything, it would take
-                // this for its Manager, and end with it.
+                // this for its Manager, and never join the next.
                 Some(event @ (Event::Heard(..) | Event::Joined(_, Who::Separate, _))) => {
                     self.hear(event);
                 }
@@ -363,8 +363,8 @@ impl Manager<'_> {
     }
 
     /// Whether an installer that asks this process to end is heeded: while no session is
-    /// open, since every editor would end with it, and no update is under way, which this
-    /// process has yet to tell its own installer to go on with.
+    /// open, since every editor would be left without a Manager, and no update is under way,
+    /// which this process has yet to tell its own installer to go on with.
     #[cfg(any(windows, test))]
     fn heeds_the_installer(&mut self) -> bool {
         self.look();

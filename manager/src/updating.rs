@@ -51,6 +51,10 @@ const ACKNOWLEDGE_LIMIT: Duration = Duration::from_secs(10);
 /// watched for, to be started again.
 const CLOSE_LIMIT: Duration = Duration::from_secs(30);
 
+/// An update asked for while a session is open and not connected waits this long before
+/// its download: one just started joins within it, and one that has no Manager never does.
+const JOIN_WAIT: Duration = Duration::from_secs(30);
+
 /// A quit's connection ends a moment before its process lets go of its session's lock.
 const GONE_GRACE: Duration = Duration::from_secs(2);
 
@@ -86,6 +90,7 @@ pub(crate) struct Updating {
     app_state: PathBuf,
     host: Host,
     start: Start,
+    held_back: Option<HeldBack>,
     running: Option<Running>,
     owed: Option<Owed>,
     /// Sessions that may yet close for an update that did not happen, each to be started
@@ -95,6 +100,16 @@ pub(crate) struct Updating {
     sweeping: Option<JoinHandle<()>>,
     /// The installer has been told to go on: this process has only to end.
     left: bool,
+}
+
+/// An update not begun, for want of a session that has not joined.
+struct HeldBack {
+    clicked: u64,
+    offer: Offer,
+    source: Source,
+    platform: Platform,
+    version: Version,
+    until: Instant,
 }
 
 struct Running {
@@ -254,6 +269,7 @@ impl Updating {
             app_state: app_state.to_owned(),
             host,
             start,
+            held_back: None,
             running: None,
             owed: None,
             awaited: Vec::new(),
@@ -264,7 +280,10 @@ impl Updating {
 
     /// Whether this Manager has something to finish, sessions open or not.
     pub(crate) fn is_busy(&self) -> bool {
-        self.running.is_some() || self.owed.is_some() || !self.awaited.is_empty()
+        self.held_back.is_some()
+            || self.running.is_some()
+            || self.owed.is_some()
+            || !self.awaited.is_empty()
     }
 
     /// As after an update called off with `session` still ending.
@@ -298,12 +317,25 @@ impl Updating {
             return;
         };
         let is_removing = self.sweeping.as_ref().is_some_and(|s| !s.is_finished());
-        if self.running.is_some() || is_removing {
+        if self.running.is_some() || self.held_back.is_some() || is_removing {
             let notice = Notice::NotUpdated {
                 version: Some(version),
                 why: Reason::AnotherUpdate,
             };
             editors.tell(id, &Tell::Notice(notice));
+            return;
+        }
+        // Before anything is downloaded. Sessions that cannot be listed are left to `ask`.
+        if self.unaskable(editors) == Some(Reason::NotConnected) {
+            editors.tell(id, &Tell::Notice(Notice::AskingAll(version)));
+            self.held_back = Some(HeldBack {
+                clicked: id,
+                offer,
+                source,
+                platform,
+                version,
+                until: Instant::now() + JOIN_WAIT,
+            });
             return;
         }
         let restart = session_of(&who)
@@ -337,6 +369,15 @@ impl Updating {
             .flatten();
         if let Some(quit) = &quit {
             self.awaited.retain(|(one, ..)| !same(one, quit));
+        }
+        let is_held_back = self.held_back.as_ref().is_some_and(|h| h.clicked == id);
+        if said == Say::Cancel && is_held_back {
+            if let Some(held) = self.held_back.take() {
+                let size = held.offer.download.map_or(0, |download| download.size);
+                editors.tell(id, &Tell::GoOn);
+                editors.tell(id, &Tell::Notice(offered(held.version, size)));
+            }
+            return;
         }
         let Some(running) = &mut self.running else {
             return;
@@ -409,6 +450,7 @@ impl Updating {
             self.owed = None;
         }
         self.start_those_let_go(editors, now);
+        self.begin_those_held_back(editors, now);
         let Some(running) = &mut self.running else {
             return;
         };
@@ -459,6 +501,39 @@ impl Updating {
             Phase::Asking(_) => self.hear_answers(editors, now, unix_now),
             Phase::Closing(_) => self.see_them_end(editors, now),
         }
+    }
+
+    /// Begin an update that waited, once every open session can be asked, or call it off.
+    fn begin_those_held_back<C: Told>(&mut self, editors: &mut Editors<C>, now: Instant) {
+        let Some(held) = &self.held_back else {
+            return;
+        };
+        if !editors.is_connected(held.clicked) {
+            self.held_back = None;
+            return;
+        }
+        let until = held.until;
+        let why = self
+            .unaskable(editors)
+            .filter(|why| *why == Reason::NotConnected);
+        if why.is_some() && now < until {
+            return;
+        }
+        let Some(held) = self.held_back.take() else {
+            return;
+        };
+        let Some(why) = why else {
+            let (offer, source, platform) = (held.offer, held.source, held.platform);
+            self.begin(editors, held.clicked, offer, source, platform, held.version);
+            return;
+        };
+        log::info!(target: LOG_TARGET, "updates: not begun: {why:?}");
+        editors.tell(held.clicked, &Tell::GoOn);
+        let notice = Notice::NotUpdated {
+            version: Some(held.version),
+            why,
+        };
+        editors.tell(held.clicked, &Tell::Notice(notice));
     }
 
     /// Ask every session about its unsaved documents, closing nothing.

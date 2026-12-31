@@ -318,10 +318,27 @@ fn end_for_the_update(app: &Application, asked: Asked) {
     crate::window::quit_now(app);
 }
 
+fn end_unless_called_off(app: &Application) {
+    match take() {
+        // The Manager went after its `close`: the word of it is on its way, and calls it off.
+        Part::Closing(asked) if !managerlink::is_over() => end_for_the_update(app, asked),
+        part => put(part),
+    }
+}
+
 fn tick(app: &Application) {
     match take() {
         Part::Asked(asked) => ask_on(app, asked),
-        Part::Closing(asked) => end_for_the_update(app, asked),
+        // Not from here: the connection is read at a lower priority than this timer, so what
+        // came behind the `close`, its own end too, may be waiting. An idle runs after it.
+        Part::Closing(asked) => {
+            put(Part::Closing(asked));
+            glib::idle_add_local_once(glib::clone!(
+                #[weak]
+                app,
+                move || end_unless_called_off(&app)
+            ));
+        }
         Part::Quitting(poll) => {
             // A window opened from outside while it asked outlives the quit (TDD 8.20),
             // which then ends without a word: called off all the same.
@@ -368,14 +385,33 @@ fn ask_on(app: &Application, mut asked: Asked) {
     }
 }
 
-fn not_updated(app: &Application, version: Option<Version>) {
+/// This session is ending for an update, which nothing takes back.
+pub(super) fn is_ending() -> bool {
+    PART.with_borrow(|part| matches!(part, Part::Ending(_)))
+}
+
+/// The Manager is gone: an update under way is off, unless this session is already ending
+/// for it. Says whether the reader is owed word that it was not made.
+pub(super) fn manager_gone() -> bool {
+    if is_ending() {
+        return false;
+    }
+    let was_updating = CLICKED.get() || is_underway();
+    // Also from a quit that is still asking, which goes on asking, and from a refusal that
+    // no `go-on` is to end now.
+    go_on();
+    over();
+    was_updating
+}
+
+pub(super) fn not_updated(app: &Application, version: Option<Version>) {
     let why = reason_text(Reason::WentWrong);
     super::update::say(app, Notice::NotUpdated { version, why });
 }
 
-/// The application is being ended for the system, or for want of a session manager, and so
-/// not for an update: no installer is to start on a machine shutting down. What was discarded
-/// for it is unsaved work again, before that is written down.
+/// The application is being ended for the system, and so not for an update: no installer is
+/// to start on a machine shutting down. What was discarded for it is unsaved work again,
+/// before that is written down.
 pub(crate) fn system_is_closing() {
     match take() {
         Part::Asked(asked) | Part::Closing(asked) => {

@@ -3,7 +3,7 @@
 //! its own crate.
 
 use super::*;
-use crate::testpump::{until, Clock};
+use crate::testpump::{drain_for, until, Clock};
 use crate::window::testkit::{test_app_suffixed, ReaderBefore, Teardown};
 use messages::{Address, Editor, FromEditor, Leaving, Notice as Told, Reason, Who};
 use std::io::{Read, Write};
@@ -154,6 +154,11 @@ fn launched(name: &str, flags: gtk::gio::ApplicationFlags, body: impl FnOnce(&Ri
         updateclose::over();
         GREETED.set(false);
         TEST_LIMIT.set(None);
+        #[cfg(target_os = "macos")]
+        {
+            SERVED.set(false);
+            UNTIL_SERVED.take();
+        }
         let (server, signer) = (Server::new(), Signer::new());
         let source = InForce::new(&server.address, &signer.public_key());
         let id = format!("com.extollit.scribobulate.integrationtest.{name}");
@@ -201,6 +206,10 @@ impl Rig {
             .clone()
     }
 
+    fn is_on(&self, name: &str) -> bool {
+        self.app.is_action_enabled(name)
+    }
+
     fn automatic(&self) -> SimpleAction {
         self.app
             .lookup_action(AUTOMATIC)
@@ -224,6 +233,22 @@ impl Rig {
         let chrome = crate::winstate::chrome(&self.window).unwrap();
         let text = chrome.status.borrow().label_text();
         text
+    }
+
+    /// Whether a status message with `words` is up, even beneath another.
+    pub(in crate::app) fn status_holds(&self, words: &str) -> bool {
+        holds(&self.window, words)
+    }
+
+    /// The reader's file is gone, as the status bar of the rig's window has it.
+    fn loses_its_file(&self) -> &'static str {
+        let lost = "The file was deleted";
+        let tab = crate::winstate::state(&self.window).unwrap();
+        tab.backing_loss
+            .set(Some(crate::winstate::BackingLoss::Deleted));
+        let chrome = crate::winstate::chrome(&self.window).unwrap();
+        chrome.status.borrow_mut().set_base(lost);
+        lost
     }
 
     fn says(&self, words: &str) {
@@ -465,7 +490,7 @@ fn a_check_the_manager_never_answers_has_failed() {
 }
 
 /// TDD 33.18: a Manager that goes before it has said anything may be one that was ending,
-/// and another is joined. Mutation: the editor ended by it.
+/// and another is joined. Mutation: updates turned off by it.
 #[gtktest::test]
 fn a_manager_that_goes_before_it_has_spoken_is_joined_again() {
     joined("update.unspoken", |rig, manager| {
@@ -473,83 +498,237 @@ fn a_manager_that_goes_before_it_has_spoken_is_joined_again() {
         until(Clock::Worker, "the next join", || {
             manager.joined().len() == 2 && rig.automatic().is_enabled()
         });
+        assert!(rig.is_on(CHECK));
         assert_eq!(managerlink::starts_for_test(), 0, "one was there to join");
     });
 }
 
-/// TDD 33.18: with no Manager to be had the reader is told, and the editor ends with the
-/// unsaved text kept. Mutations: nothing said; ended without waiting for the answer; ended
-/// with no recovery copy.
+/// TDD 33.18: with no Manager to be had the editor goes on, updates off and nothing said but
+/// the log, and joins none that comes later. A check the reader waits for is answered.
+/// Mutations: the window closed or a dialog shown; an action left on; the check left to its
+/// time limit; joined all the same.
 #[gtktest::test]
-fn an_editor_with_no_manager_to_be_had_says_so_and_ends() {
+fn an_editor_with_no_manager_to_be_had_goes_on_without_updates() {
     rig("update.unreachable", |rig| {
-        let tab = crate::winstate::state(&rig.window).unwrap();
-        tab.editor_buf.set_text("not saved\n");
         let log = support::testlog::capture();
         begin(&rig.app);
-        managerlink::join_unless_joined();
+        rig.check();
+        assert!(is_waiting() && rig.is_on(CHECK), "the control");
         managerlink::give_up_for_test();
-        let said = || {
-            gtk::Window::list_toplevels()
-                .into_iter()
-                .filter_map(|window| window.downcast::<gtk::MessageDialog>().ok())
-                .find(WidgetExt::is_visible)
-        };
-        until(Clock::Worker, "it to be said", || said().is_some());
+        rig.shows("the check answered", |notice| {
+            matches!(notice, Some(Notice::Unanswered { .. }))
+        });
+        assert!(!rig.is_on(CHECK) && !rig.is_on(AUTOMATIC));
+        assert!(rig.status_holds("The session manager could not be started. Updates are off"));
+        assert!(!rig.status_holds("stopped unexpectedly"));
         assert!(log
             .records()
             .iter()
-            .any(|r| r.level == log::Level::Warn && r.message.contains("could be joined")));
-        let dialog = said().unwrap();
-        let text: Option<String> = dialog.property("text");
-        assert!(text
-            .unwrap()
-            .contains("session manager could not be started"));
-        assert!(crate::session::load().windows.is_empty(), "not ended yet");
-        dialog.response(gtk::ResponseType::Close);
-        assert_eq!(crate::session::load().windows.len(), 1);
-        let directory = crate::swapfile::swap_directory().unwrap();
-        assert!(std::fs::read_dir(directory).unwrap().next().is_some());
-        assert!(said().is_none());
+            .any(|r| r.level == log::Level::Warn && r.message.contains("updates are off")));
+        let is_dialog = |window: gtk::Widget| window.is::<gtk::MessageDialog>();
+        assert!(!gtk::Window::list_toplevels().into_iter().any(is_dialog));
+        assert_eq!(
+            rig.app.windows(),
+            [rig.window.clone().upcast::<gtk::Window>()]
+        );
+
+        let manager = Manager::listening();
+        let starts = managerlink::starts_for_test();
+        managerlink::join_unless_joined();
+        drain_for(Clock::Worker, Duration::from_secs(1));
+        assert!(manager.joined().is_empty());
+        assert_eq!(managerlink::starts_for_test(), starts);
+        assert!(!rig.is_on(CHECK) && !rig.is_on(AUTOMATIC));
     });
 }
 
-/// TDD 33.18: an editor still without a window says why it closes, and stays until that is
-/// read. Mutations: ended without a word; not kept, so that it ends under the dialog.
-#[gtktest::test]
-fn an_editor_with_no_window_yet_says_why_it_ends() {
-    let _teardown = Teardown::new();
-    let app = test_app_suffixed("update.nowindow");
-    app.connect_activate(crate::window::end_without_a_manager);
-    let answered = std::rc::Rc::new(Cell::new(false));
-    let was = std::rc::Rc::clone(&answered);
-    let (quits, started) = (app.clone(), std::time::Instant::now());
-    // Answered at the second look: the first may come before the application could end.
-    let was_up = Cell::new(false);
-    let timer = glib::timeout_add_local(Duration::from_millis(500), move || {
-        let said = gtk::Window::list_toplevels()
-            .into_iter()
-            .filter_map(|window| window.downcast::<gtk::MessageDialog>().ok())
-            .find(WidgetExt::is_visible);
-        if said.is_some() && !was_up.replace(true) {
-            return glib::ControlFlow::Continue;
-        }
-        if let Some(dialog) = said {
-            was.set(true);
-            dialog.response(gtk::ResponseType::Close);
-        } else if started.elapsed() > Duration::from_secs(20) {
-            // Held and nothing said: the test is not to wait for ever.
-            quits.quit();
-        }
-        glib::ControlFlow::Continue
+/// [`joined`], the Manager having spoken, so that its loss is one for good.
+fn taken_on(name: &str, body: impl FnOnce(&Rig, &Manager)) {
+    joined(name, |rig, manager| {
+        manager.tells(Tell::Automatic(Consent::On));
+        until(Clock::Worker, "the tick", || is_automatic(&rig.app));
+        body(rig, manager);
     });
-    app.run_with_args::<&str>(&[]);
-    timer.remove();
-    assert!(answered.get(), "it ended before it was read");
+}
+
+fn holds(window: &gtk::ApplicationWindow, words: &str) -> bool {
+    let chrome = crate::winstate::chrome(window).unwrap();
+    let is_held = chrome.status.borrow().holds(words);
+    is_held
+}
+
+const STOPPED: &str =
+    "The session manager stopped unexpectedly. Updates are off until Scribobulate is started again";
+
+fn loses(rig: &Rig, manager: &Manager) {
+    manager.drops_the_connection();
+    until(Clock::Worker, "updates off", || !rig.is_on(CHECK));
+}
+
+/// TDD 33.18: the question and news of a version are withdrawn with the Manager that was to
+/// hear the answer, and none is joined again though one listens. Mutations: an action left
+/// on; a notice left up; joined again.
+#[gtktest::test]
+fn a_manager_lost_turns_updates_off_for_good() {
+    let notices = [
+        Told::Question,
+        Told::Available(NEW),
+        Told::Updatable {
+            version: NEW,
+            size: 1,
+        },
+    ];
+    for (index, told) in notices.into_iter().enumerate() {
+        taken_on(&format!("update.lost{index}"), |rig, manager| {
+            manager.tells(Tell::Notice(told));
+            rig.shows("the notice", |notice| notice.is_some());
+            assert!(rig.is_on(CHECK) && rig.is_on(AUTOMATIC), "the control");
+            loses(rig, manager);
+            assert!(!rig.is_on(AUTOMATIC));
+            assert_eq!(rig.notice(), None, "{told:?}");
+            drain_for(Clock::Worker, Duration::from_secs(1));
+            assert_eq!(manager.joined().len(), 1);
+            assert_eq!(managerlink::starts_for_test(), 0);
+        });
+    }
+}
+
+/// TDD 33.18: each window says so in its status bar, and not for good. Mutations: nothing
+/// said; in one window only; the line left up; put beneath a message already there.
+#[gtktest::test]
+fn a_lost_manager_is_said_in_every_window_for_a_while() {
+    taken_on("update.lostsaid", |rig, manager| {
+        let other = crate::window::new_window(&rig.app, "more", "text\n", None);
+        assert!(!holds(&rig.window, STOPPED) && !holds(&other, STOPPED));
+        let chrome = crate::winstate::chrome(&rig.window).unwrap();
+        chrome.push_timed_notice("another message", Duration::from_secs(60));
+        loses(rig, manager);
+        assert!(rig.status().contains(STOPPED), "{}", rig.status());
+        assert!(holds(&rig.window, STOPPED) && holds(&other, STOPPED));
+        rig.says(STOPPED);
+        until(Clock::Worker, "the line to go", || {
+            !holds(&rig.window, STOPPED) && !holds(&other, STOPPED)
+        });
+    });
+}
+
+/// TDD 32.22: a new version has started once its Manager is given up, too. Mutation: only
+/// a Manager's word counts.
+#[cfg(target_os = "macos")]
+#[gtktest::test]
+fn what_waits_for_a_manager_goes_on_once_none_is_to_be_had() {
+    rig("update.servedbynone", |rig| {
+        begin(&rig.app);
+        let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+        let done = std::rc::Rc::clone(&ran);
+        once_a_manager_serves(move || done.set(true));
+        managerlink::join_unless_joined();
+        assert!(!ran.get(), "the control");
+        managerlink::give_up_for_test();
+        until(Clock::Worker, "it to go on", || ran.get());
+    });
+}
+
+/// TDD 33.18, 16.16. Mutation: said over a lost file.
+#[gtktest::test]
+fn a_lost_manager_does_not_cover_a_lost_file() {
+    taken_on("update.lostfile", |rig, manager| {
+        let lost = rig.loses_its_file();
+        loses(rig, manager);
+        assert!(!rig.status_holds(STOPPED));
+        assert_eq!(rig.status(), lost);
+    });
+}
+
+/// TDD 32.18: the status bar says what the notice does, for a while, and not over a lost
+/// file. Mutations: nothing said there; the line left up; said over a lost file.
+#[gtktest::test]
+fn a_failed_update_is_said_in_the_status_bar_too() {
+    rig("update.toldstatus", |rig| {
+        let line = "Scribobulate was not updated: ";
+        crate::app::remember_failed_update(Some(updater::platform::update::Failure::InUse));
+        begin(&rig.app);
+        rig.says(line);
+        until(Clock::Worker, "the line to go", || !rig.status_holds(line));
+        assert!(rig.notice().is_some(), "the notice stays");
+
+        let lost = rig.loses_its_file();
+        crate::app::updatefailed::add_action(&rig.app);
+        rig.app
+            .activate_action("update-failed", Some(&"in-use".to_variant()));
+        assert!(rig.notice().is_some() && !rig.status_holds(line));
+        assert_eq!(rig.status(), lost);
+    });
+}
+
+/// TDD 33.18. Mutation: the check left to its time limit.
+#[gtktest::test]
+fn a_check_out_when_the_manager_goes_is_answered() {
+    taken_on("update.lostcheck", |rig, manager| {
+        rig.check();
+        manager.hears(Say::Check, 1);
+        loses(rig, manager);
+        assert!(!is_waiting());
+        assert!(matches!(rig.notice(), Some(Notice::Unanswered { .. })));
+    });
+}
+
+/// TDD 33.18: word of a failure and of a version installed already needs no Manager.
+/// Mutation: every update notice withdrawn.
+#[gtktest::test]
+fn word_of_a_failure_or_an_installed_version_outlasts_the_manager() {
+    let notices = [
+        Told::NotUpdated {
+            version: Some(NEW),
+            why: Reason::InstallerFailed,
+        },
+        Told::Installed(NEW),
+    ];
+    for (index, told) in notices.into_iter().enumerate() {
+        taken_on(&format!("update.stays{index}"), |rig, manager| {
+            manager.tells(Tell::Notice(told));
+            rig.shows("the notice", |notice| notice.is_some());
+            let shown = rig.notice();
+            loses(rig, manager);
+            assert_eq!(rig.notice(), shown);
+        });
+    }
+}
+
+/// TDD 33.18: what is held for later goes too: news behind a failure, and what came before
+/// there was a window to say it in. Mutations: either kept.
+#[gtktest::test]
+fn what_was_held_back_for_later_goes_with_the_manager() {
+    taken_on("update.lostbehind", |rig, manager| {
+        manager.tells(Tell::Notice(Told::NotUpdated {
+            version: Some(NEW),
+            why: Reason::InstallerFailed,
+        }));
+        rig.shows("the failure", |notice| notice.is_some());
+        manager.tells(Tell::Notice(Told::Question));
+        manager.tells(Tell::Notice(Told::Available(NEW)));
+        until(Clock::Worker, "the news to wait", || {
+            BEHIND.with_borrow(|behind| behind.question && behind.news.is_some())
+        });
+        loses(rig, manager);
+        BEHIND.with_borrow(|behind| assert!(!behind.question && behind.news.is_none()));
+    });
+    rig("update.lostheld", |rig| {
+        let manager = Manager::listening();
+        managerlink::join_unless_joined();
+        until(Clock::Worker, "the join", || rig.is_on(AUTOMATIC));
+        manager.tells(Tell::Notice(Told::Question));
+        until(Clock::Worker, "it to be held", || {
+            HELD.with_borrow(|held| !held.is_empty())
+        });
+        loses(rig, &manager);
+        begin(&rig.app);
+        assert_eq!(rig.notice(), None);
+    });
 }
 
 /// An editor without its session's lock depends on no Manager: a check it asks for is made as
-/// a separate copy's. Mutation: joined as a session, which the end of would end it.
+/// a separate copy's. Mutation: joined as a session, which the end of would end its updates.
 #[gtktest::test]
 fn an_editor_without_its_lock_checks_as_a_separate_copy() {
     rig("update.nolock", |rig| {
@@ -888,6 +1067,7 @@ fn a_separate_copy_joins_for_its_check_alone() {
                     why: "the session manager stopped",
                 })
             });
+            assert!(!rig.status_holds("Updates are off"));
             assert_eq!(managerlink::starts_for_test(), 0, "it starts none");
         },
     );
@@ -930,3 +1110,21 @@ fn the_update_is_offered_only_to_a_copy_the_next_start_brings_back() {
 }
 
 mod held_tests;
+
+/// TDD 33.18: lost while the version is looked for on disk. Mutation: offered all the same.
+#[gtktest::test]
+fn a_check_whose_manager_goes_during_the_look_at_the_disk_has_failed() {
+    taken_on("update.lostlook", |rig, manager| {
+        rig.check();
+        manager.hears(Say::Check, 1);
+        manager.drops_the_connection();
+        // Lost, and not yet acted on: that is queued behind this.
+        until(Clock::Worker, "the loss", managerlink::is_over);
+        assert!(is_waiting() && rig.is_on(CHECK), "the control");
+        found(&rig.app, NEW, true);
+        let why = "the session manager is not running";
+        rig.shows("that it failed", |notice| {
+            notice == Some(Notice::Unanswered { why })
+        });
+    });
+}

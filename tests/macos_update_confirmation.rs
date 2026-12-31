@@ -129,12 +129,13 @@ fn a_version_without_a_window_is_not_confirmed_and_leaves_the_previous_one() {
     assert!(previous.0.exists(), "nothing is left to go back to");
 }
 
-/// Without a session manager every session ends after half a minute, so a version whose own
-/// does not run has not started, whatever windows it shows. The copy that has one says how
-/// long a window takes here.
-/// Mutation: confirm as soon as a window is built.
+/// A version whose session manager does not run has started once that manager is given up,
+/// half a minute after its launch, and not before: it may yet end. It then stays open
+/// without updates (TDD 32.22, 33.18). The copy that has one says how long a window takes
+/// here.
+/// Mutations: confirmed as soon as a window is built; never confirmed.
 #[test]
-fn a_version_whose_manager_does_not_run_is_not_confirmed() {
+fn a_version_whose_manager_does_not_run_is_confirmed_once_it_is_given_up() {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let (whole, broken) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let with = Bundle::new(whole.path()).with_a_manager();
@@ -158,13 +159,19 @@ fn a_version_whose_manager_does_not_run_is_not_confirmed() {
 
     let previous = PreviousVersion::new();
     let mut running = start(&without, broken.path());
-    std::thread::sleep(took * 3 + Duration::from_secs(3));
-    assert!(
-        running.0.try_wait().unwrap().is_none(),
-        "precondition: it still runs"
-    );
+    // Past the window, and well inside the half minute.
+    std::thread::sleep((took * 3 + Duration::from_secs(3)).min(Duration::from_secs(20)));
     assert!(!without.is_confirmed(), "taken for a version that runs");
     assert!(previous.0.exists(), "nothing is left to go back to");
+    let since = Instant::now();
+    while !without.is_confirmed() {
+        assert!(
+            since.elapsed() < Duration::from_secs(90),
+            "it would give way to the previous version as its reader quits"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(running.0.try_wait().unwrap().is_none(), "it stays open");
 }
 
 /// A launch that a running copy took over says nothing for that copy, which may still be

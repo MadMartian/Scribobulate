@@ -175,49 +175,6 @@ pub(crate) fn quit_now(app: &gtk::Application) {
     glib::MainContext::default().wakeup();
 }
 
-/// End for want of a session manager (TDD 33.18). Where a recovery copy cannot be written the
-/// end is not a silent one: the reader's own quit asks, so the text can be saved elsewhere.
-pub(crate) fn close_without_a_manager(app: &gtk::Application) {
-    // First: what was discarded for an update is unsaved work again.
-    crate::app::system_is_closing();
-    if commit_unsaved_work(app) {
-        log::info!("ending: unsaved work is kept, and nothing is asked");
-        quit_now(app);
-    } else {
-        log::warn!("unsaved text cannot be kept: asking about it before ending");
-        quit_all_windows(app);
-    }
-}
-
-/// No session manager was to be had: say so, then end as for a sign-out (TDD 33.18).
-pub(crate) fn end_without_a_manager(app: &gtk::Application) {
-    const WHY: &str = "Scribobulate\u{2019}s session manager could not be started, so \
-                       Scribobulate is closing. Unsaved text is kept and comes back the next \
-                       time it starts; where it cannot be kept, you are asked about it.";
-    log::error!("{WHY}");
-    let windows = app.windows().into_iter();
-    let window = windows
-        .filter_map(|w| w.downcast::<ApplicationWindow>().ok())
-        .max_by_key(|window| window.is_active());
-    let dialog = gtk::MessageDialog::builder()
-        .modal(true)
-        .message_type(gtk::MessageType::Error)
-        .title("Scribobulate")
-        .buttons(gtk::ButtonsType::Close)
-        .text(WHY)
-        .build();
-    dialog.set_transient_for(window.as_ref());
-    // With no document window yet, the application is kept until this is answered.
-    let held = window.is_none().then(|| app.hold());
-    let app = app.clone();
-    dialog.connect_response(move |dialog, _| {
-        let _held = &held;
-        dialog.destroy();
-        close_without_a_manager(&app);
-    });
-    dialog.present();
-}
-
 /// Write every recovery copy and the session. False when a copy could not be written.
 pub(crate) fn commit_unsaved_work(app: &gtk::Application) -> bool {
     let windows: Vec<ApplicationWindow> = app

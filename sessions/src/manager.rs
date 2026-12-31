@@ -4,8 +4,8 @@
 //! An editor that holds its session's lock starts a Manager, found beside itself, and
 //! waits for nothing. Where one already runs, the one just started finds itself not
 //! elected, asks that one to look at the sessions again, and ends. The editor also keeps a
-//! connection to the Manager (`messages`), and does not outlive it. Neither is waited for,
-//! so a frozen Manager holds no editor up.
+//! connection to the Manager (`messages`), and goes on without it once it is lost. Neither
+//! is waited for, so a frozen Manager holds no editor up.
 
 use std::ffi::OsString;
 use std::io;

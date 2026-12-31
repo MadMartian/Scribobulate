@@ -12,13 +12,14 @@
 //!
 //! **While a failed update is being told**, news waits ([`BEHIND`]).
 //!
-//! **The Manager gone, or not to be had, ends the editor** as a sign-out does: unsaved
-//! text is kept for the next start and nothing is asked, but where it cannot be kept the
-//! reader is asked about it as on any quit.
+//! **With the Manager gone, or not to be had, the editor goes on**, and what needs one is
+//! off until Scribobulate is started again ([`without_a_manager`]).
 
 use super::managerlink::{self, Heard};
 use super::updateclose;
-use super::updatenotice::{reason_text, Answer, Notice, Step};
+use super::updatenotice::{
+    reason_text, Answer, Notice, Step, MANAGER_NOT_STARTED, MANAGER_STOPPED,
+};
 use crate::winstate::BusyNotice;
 use gtk::gio::SimpleAction;
 use gtk::glib;
@@ -52,10 +53,10 @@ thread_local! {
     static FOUND: Cell<Option<messages::Version>> = const { Cell::new(None) };
     /// Whether the standing answer has been told.
     static GREETED: Cell<bool> = const { Cell::new(false) };
-    /// What waits for a Manager's first word ([`once_a_manager_serves`]).
+    /// What waits for a Manager's first word, or for none ([`once_a_manager_serves`]).
     #[cfg(target_os = "macos")]
     static UNTIL_SERVED: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
-    /// Whether a Manager has said anything to this copy.
+    /// Whether a Manager has said anything to this copy, or been given up.
     #[cfg(target_os = "macos")]
     static SERVED: Cell<bool> = const { Cell::new(false) };
     #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -160,8 +161,8 @@ fn enable_automatic(app: &Application, on: bool) {
     }
 }
 
-/// Run `then` once a Manager has spoken to this copy, or now if it depends on none. A
-/// connection alone proves nothing: it may be to one that is just ending.
+/// Run `then` once a Manager has spoken to this copy or been given up, or now if it
+/// depends on none. A connection alone proves nothing: it may be to one that is just ending.
 #[cfg(target_os = "macos")]
 pub(crate) fn once_a_manager_serves(then: impl FnOnce() + 'static) {
     if SERVED.get() || !managerlink::keeps_one() {
@@ -171,7 +172,7 @@ pub(crate) fn once_a_manager_serves(then: impl FnOnce() + 'static) {
     }
 }
 
-/// A Manager has spoken, understood or not.
+/// A Manager has spoken, understood or not, or none is to.
 #[cfg(target_os = "macos")]
 fn served() {
     SERVED.set(true);
@@ -182,16 +183,64 @@ fn served() {
     }
 }
 
+/// The Manager is gone or never came, for the rest of this process's life: turn off what
+/// needs one and withdraw what it would have to answer. The session commands, once there
+/// are any, are to be turned off here too.
+fn without_a_manager(app: &Application, had_one: bool) {
+    log::warn!("updates are off until Scribobulate is started again");
+    // First: what was discarded for an update is unsaved work again, and the thaw turns
+    // back on what the freeze turned off.
+    let was_updating = updateclose::manager_gone();
+    for name in [CHECK, AUTOMATIC] {
+        if let Some(action) = app.lookup_action(name).and_downcast::<SimpleAction>() {
+            action.set_enabled(false);
+        }
+    }
+    drop_news();
+    drop_held_question();
+    HELD.with_borrow_mut(|held| {
+        use messages::Notice as Told;
+        held.retain(|tell| {
+            matches!(
+                tell,
+                Tell::Notice(Told::Installed(_) | Told::NotUpdated { .. })
+            )
+        });
+    });
+    crate::window::withdraw_update_notices(app, |notice| {
+        matches!(
+            notice,
+            Notice::Question
+                | Notice::Available { .. }
+                | Notice::Updatable { .. }
+                | Notice::Updating { .. }
+        )
+    });
+    if end_waiting() {
+        unanswered(app, "the session manager is not running");
+    }
+    if was_updating {
+        updateclose::not_updated(app, None);
+    }
+    // A version just installed has started: it is not to be taken back for want of one.
+    // An ending editor's windows are about to go.
+    if !updateclose::is_ending() {
+        let line = if had_one {
+            MANAGER_STOPPED
+        } else {
+            MANAGER_NOT_STARTED
+        };
+        crate::window::mention_in_every_window(app, line);
+    }
+    #[cfg(target_os = "macos")]
+    served();
+}
+
 fn hear(app: &Application, what: Heard) {
     let from = match what {
         Heard::From(from) => from,
-        Heard::Lost => {
-            log::error!("the session manager has gone: ending");
-            crate::window::close_without_a_manager(app);
-            return;
-        }
-        Heard::Unreachable => {
-            crate::window::end_without_a_manager(app);
+        Heard::Over { had_one } => {
+            without_a_manager(app, had_one);
             return;
         }
     };
@@ -468,6 +517,12 @@ fn found(app: &Application, told_of: messages::Version, installable: bool) {
         }
         match installed {
             Some(version) => say(&app, Notice::AlreadyInstalled { version }),
+            // The Manager went while the disk was looked at.
+            None if managerlink::is_over() => {
+                if was_asked {
+                    unanswered(&app, "the session manager is not running");
+                }
+            }
             None => say(&app, news(version, installable, Origin::current())),
         }
     });

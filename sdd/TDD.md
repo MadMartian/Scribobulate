@@ -6127,7 +6127,7 @@ that each release carries to say which version it is.
 - **And** on Windows an installation for one user and one for all users that share a folder do not change it at the same time either: the later installer changes nothing
 
 ### 32.22 On macOS a new version that cannot start gives way to the previous one
-- **Given** an update on macOS whose new version ends before it has a window and its session manager has answered it
+- **Given** an update on macOS whose new version ends before it has a window and has either heard from its session manager or stopped waiting for one
 - **When** the application restarts
 - **Then** the previous version, the original itself and not a copy, is back in its place and starts, every session that was open returns unless the new version's session manager had already begun to open them, and it says that the update failed
 - **And** neither that start nor a later one is held up by a question from macOS about reopening windows
@@ -6211,9 +6211,10 @@ that each release carries to say which version it is.
 - **Given** several open sessions
 - **When** the update is installed, or is called off or fails after they began to close
 - **Then** exactly the sessions that were open return with their windows, each once, under the names their readers gave them, one its reader quit excepted
-- **But** one quit in the very moment the sessions close comes back all the same
+- **But** one quit in the very moment the sessions close comes back all the same, and so does one that was quit later, where the Manager was lost while they closed and another starts within the hour
 - **And** the one where the update was chosen is in front with the keyboard, and the others open behind it, unless the reader has gone on to another program
 - **And** a list of them that is more than an hour old starts nothing
+- **But** where the new version's Manager cannot run, only the one where the update was chosen returns by itself; the others open when their reader opens them, or with the next Manager within the hour
 
 ---
 
@@ -6242,15 +6243,18 @@ that each release carries to say which version it is.
 - **When** it starts a session
 - **Then** the session has that environment and folder, and the Manager started with it keeps neither its terminal nor its files open
 
-### 33.18 No editor outlives the Manager
+### 33.18 Losing the Manager closes nothing
 - **Given** open sessions, some with unsaved documents
-- **When** the Manager crashes or is ended, or none can be started
-- **Then** every session ends with nothing asked, and where none could be started the user is first told so in plain words
-- **And** another account of the same computer cannot keep one from starting, by taking first the place where the two programs meet
-- **And** no unsaved text is lost, text given up for an update in a session still open included: the next launch offers it
-- **But** a session that cannot keep its unsaved text does not end by itself: it asks about it as on any quit, so that it can be saved elsewhere, and a Cancel leaves it open
+- **When** the Manager crashes or is ended, or none can be started within 30 seconds of a launch
+- **Then** every session stays open with nothing asked, and can be edited, saved and quit as before
+- **And** what needs the Manager is unavailable in it until it is started again: Check for Updates, the choice of automatic checks, and the news and questions about updates that were on screen
+- **And** the status bar of each of its windows says so briefly, as soon as the Manager's end is seen or the 30 seconds are over, and covers no standing report of a lost file
+- **And** an update that was under way in a session still open is off: the reader can go on typing at once, and text given up for the update is unsaved text again
+- **And** a check or an update the reader waited for is answered, by a notice that it failed
+- **And** a session without a Manager starts and joins no other, and while it is open a Manager that a later launch started installs no update
+- **And** another account of the same computer cannot keep a Manager from starting, by taking first the place where the two programs meet
 - **And** a Manager that only does not answer is neither waited for nor replaced, for as long as its connection holds what editors tell it, and a copy started with `--new-instance` depends on none
-- **But** a session so stuck that for about a minute it takes none of the progress of a download loses its connection, and ends as above
+- **But** a session so stuck that for about a minute it takes none of the progress of a download loses its connection, and goes on without a Manager as above
 - **And** the Manager ends no session of its own accord: after an upgrade it serves until the last session closes, and an installer's request that it leave is heeded only while no session is open and no update is under way
 
 ### 33.19 The Manager is not noticed

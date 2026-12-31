@@ -97,6 +97,13 @@ fn rebuilding(on_windows: bool) -> &'static str {
     }
 }
 
+/// What the status bar says as updates go off with the Manager (TDD 33.18). Whether it
+/// crashed or was ended cannot be told.
+pub(crate) const MANAGER_STOPPED: &str = "The session manager stopped unexpectedly. \
+    Updates are off until Scribobulate is started again";
+pub(crate) const MANAGER_NOT_STARTED: &str = "The session manager could not be started. \
+    Updates are off until Scribobulate is started again";
+
 /// What a reason from the session manager is called to the reader, after "Could not check
 /// for updates:" or "Scribobulate was not updated:".
 pub(crate) fn reason_text(why: Reason) -> String {
@@ -133,7 +140,9 @@ pub(crate) fn reason_text(why: Reason) -> String {
         Reason::InstallerFailed => "the installer failed",
         Reason::Refused => "a session was not closed",
         Reason::NoAnswer => "a session did not answer",
-        Reason::NotConnected => "an open session could not be asked",
+        Reason::NotConnected => {
+            "another Scribobulate session has to be closed and opened again first"
+        }
         Reason::DidNotClose => "a session did not close in time",
     };
     words.to_owned()

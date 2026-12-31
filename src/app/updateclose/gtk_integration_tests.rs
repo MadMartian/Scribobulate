@@ -6,7 +6,7 @@ use super::super::update::{AUTOMATIC, CHECK};
 use super::*;
 use crate::testpump::{drain_for, until, Clock};
 use gtk::ApplicationWindow;
-use messages::{Consent, Notice as Told, Tell};
+use messages::{Notice as Told, Tell};
 use updater::platform::update::testing::StandIn;
 
 /// A test's application, joined to a Manager that updates to [`NEW`].
@@ -307,27 +307,138 @@ fn recovery_texts() -> Vec<String> {
     texts
 }
 
-/// TDD 33.18, 32.15: the Manager gone ends the session with nothing asked. Text never saved
-/// and text given up for the update are both kept, and the session is written. Mutations:
-/// the editor left to run; ended with a question; the copies written ahead of the discards
-/// being taken back.
+fn updates_are_on(updating: &Updating) -> bool {
+    let app = &updating.rig.app;
+    app.is_action_enabled(CHECK) || app.is_action_enabled(AUTOMATIC)
+}
+
+/// The Manager's connection ends, and the editor goes on without one.
+fn loses_the_manager(updating: &Updating) {
+    updating.manager.drops_the_connection();
+    heard_the_loss(updating);
+}
+
+/// The commands alone do not say: a frozen session has them off already.
+fn heard_the_loss(updating: &Updating) {
+    until(Clock::Worker, "the loss", managerlink::is_over);
+    // Queued behind the word of it, and as low.
+    let is_past = std::rc::Rc::new(Cell::new(false));
+    let was = std::rc::Rc::clone(&is_past);
+    glib::idle_add_local_once(move || was.set(true));
+    until(Clock::Worker, "it to be acted on", || is_past.get());
+    assert!(!updates_are_on(updating));
+}
+
+/// TDD 33.18, 32.15: the Manager gone while an update is under way thaws the session and gives
+/// back what was discarded; no window closes and nothing is asked. Mutations: the editor
+/// ended; the session left frozen; the discards left standing; the actions turned off ahead
+/// of the thaw, which turns them on again.
 #[gtktest::test]
-fn a_manager_that_goes_ends_the_session_with_every_unsaved_text_kept() {
+fn a_manager_that_goes_mid_update_gives_the_session_back() {
     updating("updating.lost", |updating| {
+        updating.starts();
         let given_up = updating.window(true);
         updating.asked();
         updating.answers(gtk::ResponseType::Reject);
         updating.is_ready();
         assert!(is_discarded(&given_up), "the control");
-        let tab = crate::winstate::state(&updating.rig.window).unwrap();
-        tab.editor_buf.set_text("never saved\n");
-        updating.manager.drops_the_connection();
-        until(Clock::Worker, "it to be noticed", || {
-            PART.with_borrow(|part| !matches!(part, Part::Asked(_) | Part::Closing(_)))
-        });
-        assert_eq!(recovery_texts(), ["edited\n", "never saved\n"]);
-        assert_eq!(crate::session::load().windows.len(), 2);
+        assert!(!takes_input(&updating.rig.window), "the control");
+        loses_the_manager(updating);
+        assert!(takes_input(&updating.rig.window) && takes_input(&given_up));
+        assert!(is_open(&updating.rig.window) && is_open(&given_up));
         assert!(!is_discarded(&given_up) && prompt().is_none());
+        assert!(!is_underway() && PART.with_borrow(|part| matches!(part, Part::Idle)));
+        let notices = super::super::update::notices_for_test(&updating.rig.app);
+        assert!(
+            matches!(notices[..], [Notice::NotUpdated { .. }]),
+            "{notices:?}"
+        );
+
+        // And the reader's own quit asks as ever.
+        crate::window::quit_all_windows(&updating.rig.app);
+        updating.answers(gtk::ResponseType::Cancel);
+        assert!(is_open(&given_up));
+    });
+}
+
+/// TDD 33.18: the reader waits for the answer to "Update and Restart". Mutation: told nothing.
+#[gtktest::test]
+fn an_update_just_chosen_is_said_not_to_be_made_when_the_manager_goes() {
+    updating("updating.lostclick", |updating| {
+        updating.offers();
+        updating.rig.click_anywhere("Update and Restart");
+        updating.manager.hears(Say::Update(NEW), 1);
+        loses_the_manager(updating);
+        updating.rig.shows("that it was not made", |notice| {
+            matches!(notice, Some(Notice::NotUpdated { .. }))
+        });
+    });
+}
+
+/// TDD 33.18: a question of the update up, and its refusal: neither stays, and no `go-on` is
+/// waited for. Mutations: the question left up; the session left refused.
+#[gtktest::test]
+fn a_manager_that_goes_leaves_no_question_and_no_refusal() {
+    updating("updating.lostasking", |updating| {
+        let edited = updating.window(true);
+        updating.asked();
+        until(Clock::Worker, "a question", || prompt().is_some());
+        loses_the_manager(updating);
+        assert!(prompt().is_none() && is_open(&edited));
+    });
+    updating("updating.lostrefused", |updating| {
+        updating.starts();
+        updating.window(true);
+        updating.asked();
+        updating.answers(gtk::ResponseType::Cancel);
+        updating.is_refused();
+        loses_the_manager(updating);
+        assert!(PART.with_borrow(|part| matches!(part, Part::Idle)) && !is_underway());
+        let notices = super::super::update::notices_for_test(&updating.rig.app);
+        assert!(
+            matches!(notices[..], [Notice::NotUpdated { .. }]),
+            "{notices:?}"
+        );
+    });
+}
+
+/// TDD 33.18: the reader's quit goes on asking, and its Cancel leaves a thawed session.
+/// Mutations: its question taken down; the session left as one quitting for an update.
+#[gtktest::test]
+fn a_quit_under_way_goes_on_asking_when_the_manager_goes() {
+    updating("updating.lostquit", |updating| {
+        let edited = updating.window(true);
+        updating.asked();
+        updating.answers(gtk::ResponseType::Reject);
+        updating.is_ready();
+        crate::window::quit_all_windows(&updating.rig.app);
+        until(Clock::Worker, "its question", || prompt().is_some());
+        loses_the_manager(updating);
+        assert!(prompt().is_some());
+        assert!(PART.with_borrow(|part| matches!(part, Part::Idle)));
+        updating.answers(gtk::ResponseType::Cancel);
+        assert!(is_open(&edited) && takes_input(&edited) && !is_discarded(&edited));
+    });
+}
+
+/// TDD 33.18: told to close and not yet ended, the session does not end for a Manager that
+/// has gone. Mutation: that state passed over.
+#[gtktest::test]
+fn a_close_not_yet_acted_on_is_called_off_when_the_manager_goes() {
+    updating("updating.lostclosing", |updating| {
+        let edited = updating.window(true);
+        updating.asked();
+        updating.answers(gtk::ResponseType::Reject);
+        updating.is_ready();
+        // In one turn, ahead of the poll that would end it.
+        close();
+        assert!(
+            PART.with_borrow(|part| matches!(part, Part::Closing(_))),
+            "the control"
+        );
+        manager_gone();
+        wait_some_polls();
+        assert!(is_open(&edited) && takes_input(&edited) && !is_discarded(&edited));
     });
 }
 
@@ -611,29 +722,6 @@ fn a_copy_that_cannot_be_written_at_the_close_is_a_refusal() {
     });
 }
 
-/// TDD 33.18: with the Manager gone and a text that cannot be kept, the end is not a silent
-/// one: the reader is asked, and a Cancel keeps the window. Mutation: ended all the same.
-#[gtktest::test]
-fn a_manager_that_goes_with_a_text_that_cannot_be_kept_asks_about_it() {
-    updating("updating.lostunkept", |updating| {
-        cannot_keep(&updating.rig.window);
-        // A Manager that has spoken is one whose loss ends the editor.
-        updating.manager.tells(Tell::Automatic(Consent::On));
-        until(Clock::Worker, "it to speak", || {
-            updating
-                .rig
-                .app
-                .action_state(AUTOMATIC)
-                .is_some_and(|on| on.get() == Some(true))
-        });
-        updating.manager.drops_the_connection();
-        until(Clock::Worker, "a question", || prompt().is_some());
-        prompt().unwrap().response(gtk::ResponseType::Cancel);
-        wait_some_polls();
-        assert!(is_open(&updating.rig.window));
-    });
-}
-
 /// TDD 32.15, 32.34: a session the system ends is not one its reader quit. Mutation: said.
 #[gtktest::test]
 fn an_end_for_the_system_is_not_said_to_be_a_quit() {
@@ -794,9 +882,8 @@ fn a_close_with_a_go_on_behind_it_closes_nothing() {
 }
 
 /// TDD 32.33, 33.18: a Manager that cannot be told of the answers carries nothing out,
-/// and is gone: the discards are unsaved text again before the editor ends. Mutations: the
-/// departure kept, its discards with it; the end carried out from inside the word that
-/// found the Manager gone.
+/// and is gone: the discards are unsaved text again. Mutations: the departure kept, its
+/// discards with it; the editor ended.
 #[gtktest::test]
 fn a_ready_that_cannot_be_said_gives_the_discards_back() {
     updating("updating.unsaid", |updating| {
@@ -810,10 +897,8 @@ fn a_ready_that_cannot_be_said_gives_the_discards_back() {
         tick(&updating.rig.app);
         assert!(PART.with_borrow(|part| !matches!(part, Part::Asked(_) | Part::Closing(_))));
         assert!(!is_discarded(&edited));
-        until(Clock::Worker, "the end", || {
-            !crate::session::load().windows.is_empty()
-        });
-        assert_eq!(recovery_texts(), ["edited\n"]);
+        heard_the_loss(updating);
+        assert!(is_open(&edited) && takes_input(&edited));
     });
 }
 
@@ -995,3 +1080,23 @@ fn an_application_that_has_ended_is_not_frozen() {
 mod frozen_tests;
 mod orders_tests;
 use frozen_tests::takes_input;
+
+#[gtktest::test]
+fn a_close_with_the_managers_end_behind_it_closes_nothing() {
+    updating("updating.staleloss", |updating| {
+        let edited = updating.window(true);
+        updating.asked();
+        updating.answers(gtk::ResponseType::Reject);
+        updating.is_ready();
+        updating.manager.tells(Tell::Close);
+        until(Clock::Worker, "the close", || {
+            PART.with_borrow(|p| matches!(p, Part::Closing(_)))
+        });
+        updating.manager.drops_the_connection();
+        // Held up: both are there, and the poll is overdue.
+        std::thread::sleep(Duration::from_millis(300));
+        heard_the_loss(updating);
+        wait_some_polls();
+        assert!(is_open(&edited) && takes_input(&edited) && !is_discarded(&edited));
+    });
+}

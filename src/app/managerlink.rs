@@ -1,9 +1,10 @@
 //! This editor's connection to the session Manager (`sessions::messages`): joined once
 //! the editor holds its session, and told when one of its windows comes to the front.
 //!
-//! **An editor that holds its session does not outlive its Manager.** It starts one and
-//! joins, for [`JOIN_LIMIT`] at most; once a Manager has spoken to it, the end of that
-//! connection is the end of the editor (`update.rs` carries it out).
+//! **An editor that holds its session keeps one Manager.** It starts one and joins, for
+//! [`JOIN_LIMIT`] at most. Once a Manager that has spoken to it is lost, or none is had in
+//! that time, it goes on without one for the rest of its life, and `update.rs` turns off
+//! what needed it.
 //!
 //! Nothing waits for it: joining and saying return at once, what the Manager says arrives
 //! on GTK's main loop, and a Manager that takes nothing leaves the windows as they were.
@@ -28,10 +29,11 @@ const TRIES_FOR_EACH_START: u32 = 20;
 /// What the listener hears.
 pub(super) enum Heard<'a> {
     From(&'a FromManager),
-    /// The Manager this editor depends on has gone.
-    Lost,
-    /// No Manager was to be had within [`JOIN_LIMIT`].
-    Unreachable,
+    /// No Manager for the rest of this process: the one it had has gone (`had_one`), or
+    /// none was to be had within [`JOIN_LIMIT`].
+    Over {
+        had_one: bool,
+    },
 }
 
 enum Connection {
@@ -44,7 +46,7 @@ enum Connection {
     Open(Link),
     /// A separate copy's, for one check.
     ForACheck(Link),
-    /// The editor is ending for want of a Manager: none is joined any more.
+    /// This editor goes on without a Manager: none is joined any more.
     Over,
 }
 
@@ -163,6 +165,11 @@ pub(super) fn end_check() {
     });
 }
 
+/// Whether this editor goes on without a Manager for the rest of its life.
+pub(super) fn is_over() -> bool {
+    STATE.with_borrow(|connection| matches!(connection, Connection::Over))
+}
+
 pub(super) fn is_joined() -> bool {
     STATE.with_borrow(|connection| {
         matches!(connection, Connection::Open(_) | Connection::ForACheck(_))
@@ -262,7 +269,7 @@ fn give_up() {
     let why = why.as_deref().unwrap_or("it ended each connection");
     log::warn!("no session manager could be joined: {why}");
     STATE.set(Connection::Over);
-    heard(Heard::Unreachable);
+    heard(Heard::Over { had_one: false });
 }
 
 fn join_later(tries: u32) {
@@ -311,7 +318,7 @@ fn gone() {
         STATE.set(Connection::Over);
         // Not from inside a say: what was being done finishes first, so that the discards
         // of an update are back before recovery copies are written.
-        glib::idle_add_local_once(|| heard(Heard::Lost));
+        glib::idle_add_local_once(|| heard(Heard::Over { had_one: true }));
         return;
     } else {
         // A connection that lasted was to a Manager: the wait for the next starts anew.
@@ -333,6 +340,10 @@ fn heard(what: Heard) {
 
 /// What the Manager says, on the main loop.
 fn hear(from: FromManager) {
+    // Lines already read when the connection was given up.
+    if is_over() {
+        return;
+    }
     match from {
         FromManager::Joined => {
             REFUSED.set(false);
@@ -415,7 +426,7 @@ mod gtk_integration_tests {
 
     /// TDD 33.18: 30 seconds from when a Manager is first asked for, however many tries and
     /// starts that is. Mutations: the time counted from the first try, ahead of the start;
-    /// from the last try or start, so that an editor with no Manager never ends.
+    /// from the last try or start, so that an editor with no Manager never gives up.
     #[gtktest::test]
     fn the_time_limit_runs_from_when_a_manager_is_first_asked_for() {
         with_no_manager(|| {
@@ -500,23 +511,27 @@ mod gtk_integration_tests {
         });
     }
 
-    /// TDD 33.18. Mutation: an editor that is ending for want of a Manager joins one all
-    /// the same, which then waits for it.
+    /// TDD 33.18: none is joined or started again, even where one is there to join.
+    /// Mutations: given up and joined all the same; a Manager asked for again.
     #[gtktest::test]
     fn an_editor_that_gave_up_joins_no_more() {
         with_no_manager(|| {
             let given_up = Rc::new(Cell::new(0));
             let count = Rc::clone(&given_up);
             listen(move |what| {
-                if matches!(what, Heard::Unreachable) {
+                if matches!(what, Heard::Over { .. }) {
                     count.set(count.get() + 1);
                 }
             });
             join_unless_joined();
             give_up_for_test();
             until(Clock::Worker, "it to give up", || given_up.get() == 1);
+            let _manager = crate::app::update::gtk_integration_tests::Manager::listening();
+            let starts = starts_for_test();
             join_unless_joined();
-            assert!(STATE.with_borrow(|state| matches!(state, Connection::Over)));
+            drain_for(Clock::Worker, TRY_EVERY * 5);
+            assert!(is_over());
+            assert_eq!(starts_for_test(), starts);
         });
     }
 }

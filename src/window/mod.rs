@@ -144,8 +144,8 @@ pub(crate) use import::{ADDRESS as IMPORT_ADDRESS, HTML as IMPORT_HTML};
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use lifecycle::persist_all_windows_session as persist_for_test;
 pub(crate) use lifecycle::{
-    close_for_the_system, close_without_a_manager, commit_unsaved_work, end_without_a_manager,
-    is_on_its_way_out, quit_all_windows, quit_now, wire_system_close,
+    close_for_the_system, commit_unsaved_work, is_on_its_way_out, quit_all_windows, quit_now,
+    wire_system_close,
 };
 pub(crate) use outline_nav::apply_scroll_spy;
 pub(crate) use outline_nav::refresh_outline;
@@ -195,8 +195,8 @@ pub(crate) use toast::{
     sync_recovery_toast,
 };
 pub(crate) use updatetoast::{
-    mention_failed_check, refresh_update_notice, show_up_to_date_notice, show_update_notice,
-    withdraw_update_notices, UpdateToast,
+    mention_failed_check, mention_in_every_window, refresh_update_notice, show_up_to_date_notice,
+    show_update_notice, withdraw_update_notices, UpdateToast,
 };
 pub(crate) use zoom::rerender_preview_from_live_edit;
 pub(crate) use zoom::rerender_tab_preview_in_place;

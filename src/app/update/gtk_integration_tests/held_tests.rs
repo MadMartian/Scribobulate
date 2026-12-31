@@ -335,14 +335,8 @@ fn a_manager_that_goes_after_a_long_silence_is_joined_again() {
         managerlink::give_up_for_test();
         manager.drops_the_connection();
         crate::testpump::drain_for(Clock::Worker, Duration::from_secs(2));
-        let gave_up = gtk::Window::list_toplevels()
-            .into_iter()
-            .filter_map(|window| window.downcast::<gtk::MessageDialog>().ok())
-            .find(WidgetExt::is_visible);
-        if let Some(dialog) = &gave_up {
-            dialog.destroy();
-        }
-        assert!(gave_up.is_none(), "it gave up without trying for another");
+        let is_on = _rig.app.is_action_enabled(super::CHECK);
+        assert!(is_on, "it gave up without trying for another");
         assert_eq!(manager.joined().len(), 2);
     });
 }

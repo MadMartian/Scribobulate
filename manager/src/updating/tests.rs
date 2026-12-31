@@ -420,22 +420,61 @@ fn refusing_or_cancelling_where_it_was_asked_for_offers_the_version_again() {
     }
 }
 
-/// TDD 32.33. Mutations: an unconnected open session passed over, before asking or before
-/// closing.
+/// TDD 32.33, 33.18: a session held by an editor with no Manager, as after the last one
+/// was lost, stops an update before anything is downloaded. Mutations: an unconnected open
+/// session passed over before the download; called off at once; waited for without end.
 #[test]
-fn an_open_session_that_is_not_connected_calls_it_off() {
+fn an_open_session_that_never_joins_stops_it_before_the_download() {
     rig(|mut rig| {
         let every = rig.open(EVERY);
         rig.hold(WORK);
         rig.begin(EVERY);
-        rig.until("started", |rig| rig.stand_in.started().is_some());
-        rig.stand_in.set(State::Ready);
-        rig.until("over", Rig::is_over);
+        assert_eq!(every.heard(), [Tell::Notice(Notice::AskingAll(NEW))]);
+        rig.later(JOIN_WAIT - Duration::from_secs(1));
+        assert!(rig.updating.is_busy() && every.heard().is_empty());
+        rig.later(Duration::from_secs(2));
+        assert!(!rig.updating.is_busy());
+        assert!(rig.stand_in.started().is_none());
         assert_eq!(
             every.heard(),
             [Tell::GoOn, not_updated(Reason::NotConnected)]
         );
     });
+}
+
+/// TDD 32.33: an editor just started holds its session before it has joined. Mutations: the
+/// update called off under it; not begun once it has joined.
+#[test]
+fn a_session_that_joins_late_holds_the_download_only_until_then() {
+    rig(|mut rig| {
+        let every = rig.open(EVERY);
+        rig.hold(WORK);
+        rig.begin(EVERY);
+        rig.tick();
+        assert!(rig.updating.running.is_none(), "the control");
+        rig.connect(WORK);
+        rig.until("started", |rig| rig.stand_in.started().is_some());
+        assert!(!every.heard().contains(&Tell::GoOn));
+    });
+}
+
+/// TDD 32.33. Mutation: a Cancel unheard while the download waits.
+#[test]
+fn an_update_that_waits_for_a_session_can_be_cancelled() {
+    rig(|mut rig| {
+        let every = rig.open(EVERY);
+        rig.hold(WORK);
+        rig.begin(EVERY);
+        every.heard();
+        rig.say(EVERY, Say::Cancel);
+        assert!(!rig.updating.is_busy());
+        assert_eq!(every.heard(), [Tell::GoOn, offered_again()]);
+    });
+}
+
+/// TDD 32.33. Mutation: an unconnected open session passed over before closing.
+#[test]
+fn an_open_session_that_is_not_connected_calls_it_off() {
     rig(|mut rig| {
         let every = rig.open(EVERY);
         rig.begin(EVERY);
@@ -1152,5 +1191,54 @@ fn a_session_opened_again_under_another_spelling_replaces_the_one_quit() {
         rig.later(GONE_GRACE);
         assert!(!rig.is_over());
         assert_eq!(every.heard(), []);
+    });
+}
+
+/// TDD 32.33. Mutation: one that opened during the download and has not joined passed over.
+#[test]
+fn an_unconnected_session_opened_during_the_download_stops_it_before_anybody_is_asked() {
+    rig(|mut rig| {
+        let every = rig.open(EVERY);
+        rig.begin(EVERY);
+        rig.until("started", |rig| rig.stand_in.started().is_some());
+        rig.hold(WORK);
+        rig.stand_in.set(State::Ready);
+        rig.until("over", Rig::is_over);
+        assert_eq!(
+            every.heard(),
+            [Tell::GoOn, not_updated(Reason::NotConnected)]
+        );
+    });
+}
+
+/// TDD 32.21, 32.33. Mutation: a second request takes the place of the one that waits.
+#[test]
+fn an_update_that_waits_for_a_session_is_the_only_one() {
+    rig(|mut rig| {
+        let every = rig.open(EVERY);
+        let work = rig.open(WORK);
+        rig.hold(SPACED);
+        rig.begin(EVERY);
+        rig.begin(WORK);
+        assert_eq!(work.heard(), [not_updated(Reason::AnotherUpdate)]);
+        // Only the session clicked in can cancel.
+        rig.say(WORK, Say::Cancel);
+        assert!(rig.updating.is_busy());
+        rig.say(EVERY, Say::Cancel);
+        assert_eq!(every.heard()[1..], [Tell::GoOn, offered_again()]);
+    });
+}
+
+/// TDD 32.15, 32.33. Mutation: still waited with once the editor that asked has gone.
+#[test]
+fn an_update_that_waits_for_a_session_ends_with_the_one_that_asked() {
+    rig(|mut rig| {
+        rig.open(EVERY);
+        rig.hold(SPACED);
+        rig.begin(EVERY);
+        assert!(rig.updating.is_busy(), "the control");
+        rig.quit(EVERY);
+        rig.tick();
+        assert!(!rig.updating.is_busy());
     });
 }

@@ -14,6 +14,7 @@ use super::toast::INFO_STATUS_TIME;
 use super::*;
 use crate::app::{Answer, Notice};
 use crate::icons::Icon;
+use crate::winstate::WindowChrome;
 
 /// The notice and what it is showing. A cloneable handle.
 #[derive(Clone)]
@@ -123,7 +124,9 @@ pub(crate) fn show_update_notice(
     let is_unasked = matches!(notice, Notice::Question);
     chrome.update_toast.show(notice, answered);
     if !is_unasked {
-        chrome.push_info_notice(&line, INFO_STATUS_TIME);
+        if let Some(chrome) = chrome_for_a_passing_line(window) {
+            chrome.push_info_notice(&line, INFO_STATUS_TIME);
+        }
         return;
     }
     // Weak: the chrome owns the notice that keeps this until it is seen.
@@ -170,14 +173,29 @@ pub(crate) fn refresh_update_notice(app: &gtk::Application, notice: &Notice) -> 
 /// (TDD 32.8). It covers nothing: neither a notice already up nor a lost file, which stays
 /// reported for as long as it is lost (TDD 16.16).
 pub(crate) fn mention_failed_check(window: &ApplicationWindow, why: String) {
-    let Some(st) = winstate::state(window) else {
-        return;
-    };
-    if st.backing_loss.get().is_none() {
+    if let Some(chrome) = chrome_for_a_passing_line(window) {
         let text = Notice::Failed { why }.text();
-        st.chrome()
-            .push_quiet_notice(text.trim_end_matches('.'), INFO_STATUS_TIME);
+        chrome.push_quiet_notice(text.trim_end_matches('.'), INFO_STATUS_TIME);
     }
+}
+
+/// Say `text` in the status bar of each window for a while, over other passing messages: the
+/// failure of an update that ends with the Manager has its own notice on screen.
+pub(crate) fn mention_in_every_window(app: &gtk::Application, text: &str) {
+    for window in app.windows() {
+        let chrome = window
+            .downcast_ref::<ApplicationWindow>()
+            .and_then(chrome_for_a_passing_line);
+        if let Some(chrome) = chrome {
+            chrome.push_info_notice(text, INFO_STATUS_TIME);
+        }
+    }
+}
+
+/// The chrome of `window`, unless it has a lost file to keep saying (TDD 16.16).
+fn chrome_for_a_passing_line(window: &ApplicationWindow) -> Option<Rc<WindowChrome>> {
+    let st = winstate::state(window)?;
+    st.backing_loss.get().is_none().then(|| st.chrome())
 }
 
 /// Take down the notices `which` picks, in every window.
