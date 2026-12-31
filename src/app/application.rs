@@ -32,6 +32,12 @@
 //! else about the application changes; every other site holds it as a plain
 //! `gtk::Application`.
 //!
+//! # `before_emit` and `after_emit`
+//!
+//! A request from another process (`come-forward`, `sessions::reach`) brings its right to
+//! the front in the message's platform data, which an action's handler is not given. It is
+//! held for `app::sessionsmenu` while that request is answered.
+//!
 //! # The Windows override: `add_platform_data`
 //!
 //! A second launch must pass the right to come to the front to the running instance
@@ -92,6 +98,20 @@ mod imp {
             handoff::register(app);
             crate::app::updatefailed::hand_over(app);
             self.parent_handle_local_options(options)
+        }
+
+        /// A request from another process: what it brought of its right to the front is
+        /// held while it is answered (TDD 33.40).
+        fn before_emit(&self, platform_data: &glib::Variant) {
+            self.parent_before_emit(platform_data);
+            let right =
+                glib::VariantDict::new(Some(platform_data)).lookup::<String>("desktop-startup-id");
+            crate::app::sessionsmenu::asked_with(right.ok().flatten());
+        }
+
+        fn after_emit(&self, platform_data: &glib::Variant) {
+            crate::app::sessionsmenu::asked_with(None);
+            self.parent_after_emit(platform_data);
         }
     }
     impl GtkApplicationImpl for ScribobulateApplication {}

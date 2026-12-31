@@ -32,7 +32,8 @@ pub fn start(program: &Path, args: &[OsString], keep: impl Fn(&str) -> bool) -> 
 pub const SW_SHOWNOACTIVATE: u16 = 4;
 
 /// [`start`] for a program of ours that the user works in, started by one that itself was
-/// given few of their variables.
+/// given few of their variables. It also gets the variables `given`, each a name and its
+/// value, none of which `keep` may accept.
 ///
 /// On Windows it has the user's own environment under what is kept of this process's, as a
 /// start from Explorer has, for itself and for what it opens. One that is to open its
@@ -42,13 +43,20 @@ pub fn start_for_the_user(
     program: &Path,
     args: &[OsString],
     keep: impl Fn(&str) -> bool,
+    given: &[(&str, &str)],
     #[cfg_attr(unix, allow(unused_variables))] behind: bool,
 ) -> io::Result<()> {
+    let mut variables = kept(keep);
+    variables.extend(
+        given
+            .iter()
+            .map(|&(name, value)| (name.into(), value.into())),
+    );
     #[cfg(unix)]
-    return start(program, args, keep);
+    return host::start(program, args, &variables);
     #[cfg(windows)]
     {
-        let environment = crate::platform::win32::environment::of_the_user_with(kept(keep));
+        let environment = crate::platform::win32::environment::of_the_user_with(variables);
         host::start(
             program,
             args,

@@ -1,9 +1,14 @@
-//! Which window a cold start ends with in front (TDD 7.2, 8.2).
+//! Which window a cold start ends with in front (TDD 7.2, 8.2, 33.40).
 //!
 //! The saved session is read before its windows are built, so a launch naming a file can be
 //! answered first, and its window would end up behind them. Where macOS opens a file with the
 //! application, that is every such start: the file arrives as an `open` of its own, just
 //! after the `activate` that began the restore.
+//!
+//! **A session the reader chose to open** ([`take_chosen`]) asks for the window that was in
+//! front when it closed to be given to the reader, wherever it was saved, unless they have
+//! gone on to another window since (`gtkbase::front`). That window alone decides which
+//! desktop and activity is gone to.
 
 use gtk::prelude::*;
 use gtk::{glib, Application, ApplicationWindow};
@@ -12,6 +17,26 @@ use std::cell::RefCell;
 thread_local! {
     /// Where the last launch that named a file was answered.
     static ASKED: RefCell<glib::WeakRef<ApplicationWindow>> = RefCell::default();
+}
+
+thread_local! {
+    /// Set where this start is of a session the reader chose to open, to the right to the
+    /// front it was given.
+    static CHOSEN: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Take the word of that, with the right that is its value, out of the environment, so that
+/// nothing started from here has it. On the main thread, while the process has one.
+///
+/// The starter gave the right under Wayland's name too, which GTK takes out itself only from
+/// 4.10, so that goes here: a used token is not for what this session starts.
+pub(crate) fn take_chosen() {
+    let name = sessions::manager::CHOSEN;
+    if let Some(right) = std::env::var_os(name) {
+        std::env::remove_var(name);
+        std::env::remove_var("XDG_ACTIVATION_TOKEN");
+        CHOSEN.set(Some(right.to_string_lossy().into_owned()));
+    }
 }
 
 /// A restore begins; what was asked for before it is its caller's to say.
@@ -30,12 +55,23 @@ pub(super) fn settle(app: &Application) {
     crate::platform::mac::stacking::once_drawn(app, front_first);
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = app;
-        if let Some(window) = ASKED.with_borrow(glib::WeakRef::upgrade) {
+        let chosen = CHOSEN.take();
+        let asked = ASKED.with_borrow(glib::WeakRef::upgrade);
+        if let Some(window) = asked.or_else(|| chosen.as_ref().and_then(|_| latest_built(app))) {
             window.present();
+            gtkbase::front::ask_for_the_front(&window, chosen.as_deref());
             crate::platform::raise_for_second_launch(&window);
         }
     }
+}
+
+/// The document window built last, which the restore makes the one that was in front.
+#[cfg(not(target_os = "macos"))]
+fn latest_built(app: &Application) -> Option<ApplicationWindow> {
+    app.windows()
+        .into_iter()
+        .filter_map(|w| w.downcast::<ApplicationWindow>().ok())
+        .max_by_key(ApplicationWindow::id)
 }
 
 /// The document windows from front to back: the one asked for, then the latest built first.
@@ -162,5 +198,56 @@ mod gtk_integration_tests {
         ends_as("startbare", &[], false, &["front", "back"]);
         ends_as("startbareback", &["back.md"], false, &["front"]);
         ends_as("startbarefront", &["front.md"], false, &["front"]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// TDD 33.40. Mutations: the word left in the environment; not noted; noted with none
+    /// given; the right it carries not kept; the used token left, or taken with no word.
+    #[test]
+    fn what_was_said_of_this_start_is_taken_out_of_the_environment() {
+        const TOKEN: &str = "XDG_ACTIVATION_TOKEN";
+        std::env::set_var(TOKEN, "a launcher's");
+        take_chosen();
+        assert_eq!(CHOSEN.take(), None);
+        assert!(std::env::var_os(TOKEN).is_some());
+        std::env::set_var(sessions::manager::CHOSEN, "right_TIME7");
+        take_chosen();
+        assert!(std::env::var_os(sessions::manager::CHOSEN).is_none());
+        assert!(std::env::var_os(TOKEN).is_none());
+        assert_eq!(CHOSEN.take().as_deref(), Some("right_TIME7"));
+    }
+}
+
+#[cfg(all(test, not(target_os = "macos"), feature = "gtk-integration-tests"))]
+mod chosen_start_tests {
+    use super::*;
+    use crate::window::testkit::{test_app_suffixed, Teardown};
+
+    /// TDD 33.40, 7.2. Mutations: a chosen start brings nothing without a file; the first
+    /// window built; a start that was not chosen brings one; the choice not spent.
+    #[gtktest::test]
+    fn a_session_the_reader_chose_presents_the_window_built_last() {
+        let _teardown = Teardown::new();
+        let app = test_app_suffixed("chosenstart");
+        forget();
+        let first = crate::window::new_window(&app, "first", "", None);
+        let last = crate::window::new_window(&app, "last", "", None);
+        let hidden = || {
+            first.set_visible(false);
+            last.set_visible(false);
+        };
+        hidden();
+        settle(&app);
+        assert!(!first.is_visible() && !last.is_visible(), "not chosen");
+        CHOSEN.set(Some(String::new()));
+        settle(&app);
+        assert!(last.is_visible() && !first.is_visible());
+        hidden();
+        settle(&app);
+        assert!(!last.is_visible(), "the choice is spent");
     }
 }

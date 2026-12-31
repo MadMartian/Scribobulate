@@ -319,6 +319,8 @@ pub fn run() -> glib::ExitCode {
     // written before this line reported `(unset)` on every run, which is precisely
     // the sort of quietly-wrong field that gets believed in a post-mortem.
     gtkbase::draw_on_the_cpu();
+    // What opened this session says so to this process alone (TDD 33.40).
+    app::take_chosen();
 
     // Initialise logging next, so startup diagnostics (and any glib/GTK messages)
     // are captured. Single `RUST_LOG`-controlled sink; see support/src/logging.rs. This also

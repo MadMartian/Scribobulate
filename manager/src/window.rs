@@ -164,6 +164,7 @@ fn come_forward(window: &gtk::Window, right: Option<&str>) {
         window.set_startup_id(right);
     }
     window.present();
+    gtkbase::front::ask_for_the_front(window, right);
     #[cfg(windows)]
     gtkbase::platform::win32::foreground::raise(window);
     #[cfg(target_os = "macos")]
@@ -344,6 +345,7 @@ impl Shown {
         all.append(&status);
         all.append(&done);
         window.set_child(Some(&all));
+        ask::close_on_escape(&window);
         gtkbase::close_by_the_usual_keys(&window);
 
         let shown = Rc::new(Self {
@@ -592,11 +594,15 @@ impl Shown {
             let bus = session_bus().await;
             let base = crate::updating::APP_ID.to_owned();
             let token = right.as_ref().map(|(_, right)| right.clone());
+            let token_kept = token.clone();
             let reached = sessions::reach::come_forward(bus, base, session.clone(), token).await;
-            // Nobody will say that it has started: the desktop would go on waiting.
-            if let (false, Some((launches, right))) = (matches!(reached, Reached::Told(_)), right) {
-                launches.launch_failed(&right);
-            }
+            // Where nothing is started for it, nobody will say that it has: the desktop
+            // would go on waiting.
+            let given_up = move || {
+                if let Some((launches, right)) = right {
+                    launches.launch_failed(&right);
+                }
+            };
             let say = move |words: String| {
                 if let Some(shown) = shown.upgrade().filter(|_| chosen) {
                     // What a change waits for stays, unless there is something to say.
@@ -614,15 +620,22 @@ impl Shown {
                     }
                     say(String::new());
                 }
-                Reached::Silent => say(format!("{named} did not come forward.")),
-                Reached::NotRunning if !chosen => {}
-                Reached::NotRunning if !may_start => say(format!(
-                    "{named} is not open. Scribobulate runs as administrator, so it cannot \
-                     be opened here."
-                )),
+                Reached::Silent => {
+                    given_up();
+                    say(format!("{named} did not come forward."));
+                }
+                Reached::NotRunning if !chosen => given_up(),
+                Reached::NotRunning if !may_start => {
+                    given_up();
+                    say(format!(
+                        "{named} is not open. Scribobulate runs as administrator, so it cannot \
+                         be opened here."
+                    ));
+                }
                 Reached::NotRunning => {
                     say(String::new());
-                    start(&session, move || {
+                    start(&session, token_kept.as_deref(), move || {
+                        given_up();
                         say(format!("{named} could not be started."));
                     });
                 }
@@ -631,11 +644,12 @@ impl Shown {
     }
 }
 
-/// Start an editor on `session`. `not_started` runs if it cannot be.
-fn start(session: &Session, not_started: impl FnOnce() + 'static) {
+/// Start an editor on `session`, with the `right` to come to the front. `not_started` runs
+/// if it cannot be.
+fn start(session: &Session, right: Option<&str>, not_started: impl FnOnce() + 'static) {
     let name = session.as_ref().map(SessionName::shown);
     match crate::resident::editor_program() {
-        Ok(editor) => sessions::manager::start_session(&editor, name, not_started),
+        Ok(editor) => sessions::manager::start_session(&editor, name, right, not_started),
         Err(e) => {
             log::warn!(target: LOG_TARGET, "the window: cannot tell where the editor is: {e}");
             not_started();

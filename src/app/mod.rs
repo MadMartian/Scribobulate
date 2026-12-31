@@ -68,6 +68,7 @@ pub(crate) use setup::register_accelerators;
 pub(crate) use setup::setup_app;
 pub(crate) use setup::{re_render_all_windows, reload_theme_css};
 pub(crate) use shortcuts::make_shortcuts_window;
+pub(crate) use startfront::take_chosen;
 
 pub(crate) use application::ScribobulateApplication;
 #[cfg(target_os = "macos")]

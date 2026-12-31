@@ -29,6 +29,7 @@ pub(crate) const CASES: &[Case] = cases![
     what_goes_wrong_in_it_is_its_own,
     an_open_session_can_be_closed_and_a_closed_one_cannot,
     done_closes_the_window_and_no_session,
+    escape_closes_the_window,
     the_keyboard_is_not_lost_when_close_session_goes_grey,
     what_acts_on_the_session_stands_apart_from_done,
 ];
@@ -557,6 +558,29 @@ fn done_closes_the_window_and_no_session() {
     });
     assert_eq!(rig.orders(), [Order::Closed], "and no change");
     pump("it to go", || window.upgrade().is_none());
+}
+
+/// TDD 33.41. Mutations: Escape does nothing; any key closes the window.
+fn escape_closes_the_window() {
+    let rig = Rig::new();
+    let window = shown().window.clone();
+    let press = |key: gtk::gdk::Key| {
+        window
+            .observe_controllers()
+            .iter::<glib::Object>()
+            .flatten()
+            .filter_map(|one| one.downcast::<gtk::EventControllerKey>().ok())
+            .any(|keys| {
+                let (code, held) = (0u32, gtk::gdk::ModifierType::empty());
+                keys.emit_by_name::<bool>("key-pressed", &[&key, &code, &held])
+            })
+    };
+    assert!(!press(gtk::gdk::Key::a));
+    assert!(press(gtk::gdk::Key::Escape));
+    pump("the Manager to be told", || {
+        !rig.orders.lock().unwrap().is_empty()
+    });
+    assert_eq!(rig.orders(), [Order::Closed]);
 }
 
 /// TDD 33.11b. Mutation: the keyboard left with a button that cannot be used. On macOS GTK

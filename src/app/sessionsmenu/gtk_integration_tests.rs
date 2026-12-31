@@ -383,6 +383,24 @@ fn choosing_a_session_starts_it_or_brings_it_forward() {
     });
 }
 
+/// TDD 33.40: a session that has to be started is given the launch's right to the front.
+/// Mutations: none handed on; the launch given up before the start.
+#[gtktest::test]
+fn a_session_that_is_started_is_given_the_right_to_the_front() {
+    with_app("startright", |app, _| {
+        testing::right();
+        let given_up = given_up_launches();
+        app.activate_action(OPEN, Some(&"Bird Log".to_variant()));
+        until(Clock::Worker, "a start", || !testing::started().is_empty());
+        let right = testing::right();
+        // macOS announces no launch.
+        if cfg!(not(target_os = "macos")) {
+            assert!(right.is_some(), "no right was handed on");
+        }
+        assert!(given_up.borrow().is_empty());
+    });
+}
+
 /// What another session's request does here. Mutation: the action does nothing.
 #[gtktest::test]
 fn a_request_to_come_forward_shows_the_window() {
@@ -392,6 +410,60 @@ fn a_request_to_come_forward_shows_the_window() {
         app.activate_action(COME_FORWARD, None);
         assert!(window.is_visible());
         assert_eq!(documents(app).len(), 1);
+    });
+}
+
+/// TDD 33.40: what the application's `before_emit` and `after_emit` hold for an action, with
+/// a request made over the bus as another process makes it. Mutations: the right not held
+/// while the request is answered; still held after it.
+#[cfg(target_os = "linux")]
+#[gtktest::test]
+fn the_right_a_request_brings_is_held_while_it_is_answered() {
+    let id = "com.extollit.scribobulate.integrationtest.rightheld";
+    let app = crate::app::ScribobulateApplication::new(id, gio::ApplicationFlags::empty());
+    app.register(gio::Cancellable::NONE).unwrap();
+    let seen: Rc<std::cell::RefCell<Vec<Option<String>>>> = Rc::default();
+    let all = Rc::clone(&seen);
+    let action = SimpleAction::new(COME_FORWARD, None);
+    action.connect_activate(move |_, _| {
+        all.borrow_mut()
+            .push(super::ASKED_WITH.with_borrow(Clone::clone));
+    });
+    app.add_action(&action);
+    let answered: Rc<Cell<bool>> = Rc::default();
+    let done = Rc::clone(&answered);
+    let bus = app.dbus_connection();
+    glib::spawn_future_local(async move {
+        sessions::reach::come_forward(bus, id.to_owned(), None, Some("right_TIME7".to_owned()))
+            .await;
+        done.set(true);
+    });
+    until(Clock::Worker, "the answer", || answered.get());
+    assert_eq!(*seen.borrow(), vec![Some("right_TIME7".to_owned())]);
+    assert_eq!(super::ASKED_WITH.with_borrow(Clone::clone), None);
+    // Dropping a subclassed application that never ran panics (GTK4Rs/AP-438).
+    std::mem::forget(app);
+}
+
+/// TDD 33.11b: a session that is asking is brought forward at its question. Mutations: any
+/// window over another taken for one; one that is not shown taken.
+#[gtktest::test]
+fn a_session_that_is_asking_comes_forward_at_its_question() {
+    with_app("question", |app, folder| {
+        let window = edited(app, folder, "one.md");
+        window.present();
+        let other = gtk::Window::builder().transient_for(&window).build();
+        other.present();
+        assert_eq!(question_over(app), None);
+        let question = gtk::Window::builder()
+            .transient_for(&window)
+            .modal(true)
+            .build();
+        assert_eq!(question_over(app), None);
+        question.present();
+        assert_eq!(question_over(app), Some(question.clone()));
+        question.destroy();
+        other.destroy();
     });
 }
 

@@ -6,6 +6,9 @@
 //! elected, asks that one to look at the sessions again, and ends. The editor also keeps a
 //! connection to the Manager (`messages`), and goes on without it once it is lost. Neither
 //! is waited for, so a frozen Manager holds no editor up.
+//!
+//! A session the reader chose to open is started with what its windows need to come to the
+//! front (TDD 33.40, [`start_session`]).
 
 use std::ffi::OsString;
 use std::io;
@@ -194,9 +197,10 @@ pub fn is_kept_by_the_manager(name: &str) -> bool {
         && (NAMES.contains(&name.as_str()) || PREFIXES.iter().any(|p| name.starts_with(p)))
 }
 
-/// A token that lets one launch come to the front.
+/// What is said to one launch only: the token that lets it come to the front, and
+/// [`CHOSEN`].
 fn is_of_one_launch(name: &str) -> bool {
-    matches!(name, "XDG_ACTIVATION_TOKEN" | "DESKTOP_STARTUP_ID")
+    matches!(name, "XDG_ACTIVATION_TOKEN" | "DESKTOP_STARTUP_ID") || name == CHOSEN
 }
 
 /// Before a session's name, has the editor run as that session.
@@ -206,6 +210,14 @@ pub const INSTANCE_SWITCH: &str = "--instance";
 /// front. It takes it out of its own environment.
 #[cfg(target_os = "macos")]
 pub const BEHIND: &str = "SCRIB_OPEN_BEHIND";
+
+/// X11 and Wayland: the variable that tells an editor the reader chose to open its session,
+/// so that it asks for the window that was in front to be given to them (TDD 33.40). Its
+/// value is the launch's right to the front, empty where there is none: under the names a
+/// launcher gives it, GTK takes it out of the environment before the editor can read it
+/// (`DESKTOP_STARTUP_ID`, and from 4.10 `XDG_ACTIVATION_TOKEN`). The editor takes this one
+/// out, and the latter where GTK did not.
+pub const CHOSEN: &str = "SCRIB_OPEN_CHOSEN";
 
 /// Start `editor` as the session named `instance`, or the everyday one, detached: for the
 /// Manager, which brings back the sessions an update closed. Only the one the reader chose
@@ -220,7 +232,7 @@ pub fn start_editor(editor: &Path, instance: Option<&str>, behind: bool) -> io::
         return platform::manager::start_editor_from_the_manager(&bundle, args, behind);
     }
     let keep = |name: &str| !is_of_one_launch(name);
-    support::detached::start_for_the_user(editor, &args, keep, behind)
+    support::detached::start_for_the_user(editor, &args, keep, &[], behind)
 }
 
 fn of_the_instance(instance: Option<&str>) -> Vec<OsString> {
@@ -231,17 +243,34 @@ fn of_the_instance(instance: Option<&str>) -> Vec<OsString> {
         .collect()
 }
 
-/// [`start_editor`] for an editor, which has a main loop and a reader to tell: in front,
-/// and `not_started` runs at most once, on this thread, when the start cannot be made, now
-/// or from the main loop once the system has said so.
-pub fn start_session(editor: &Path, instance: Option<&str>, not_started: impl FnOnce() + 'static) {
+/// [`start_editor`] for a session the reader chose to open, by a program that has a main
+/// loop and a reader to tell: in front, and `not_started` runs at most once, on this thread,
+/// when the start cannot be made, now or from the main loop once the system has said so.
+///
+/// X11 and Wayland: `right` is what lets this launch come to the front. The editor's windows
+/// carry its time, so the desktop keeps them behind what the reader has gone on to since.
+pub fn start_session(
+    editor: &Path,
+    instance: Option<&str>,
+    right: Option<&str>,
+    not_started: impl FnOnce() + 'static,
+) {
     let args = of_the_instance(instance);
     #[cfg(target_os = "macos")]
     if let Some(bundle) = platform::manager::our_bundle() {
         return platform::manager::start_editor(&bundle, args, not_started);
     }
     let keep = |name: &str| !is_of_one_launch(name);
-    if let Err(e) = support::detached::start_for_the_user(editor, &args, keep, false) {
+    let mut given = Vec::new();
+    // Windows has a way of its own for both.
+    if cfg!(all(unix, not(target_os = "macos"))) {
+        given.push((CHOSEN, right.unwrap_or_default()));
+        if let Some(right) = right {
+            // The names a launcher gives it under: X11's, and Wayland's since.
+            given.extend(["DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN"].map(|name| (name, right)));
+        }
+    }
+    if let Err(e) = support::detached::start_for_the_user(editor, &args, keep, &given, false) {
         log::warn!("cannot start another session: {e}");
         not_started();
     }
@@ -322,9 +351,49 @@ mod tests {
         start_session(
             &folder.path().join("no-such-editor"),
             Some("Work"),
+            None,
             move || count.set(count.get() + 1),
         );
         assert_eq!(told.get(), 1);
+    }
+
+    /// TDD 33.40. A shell stands in for the editor: it runs what `--instance` names.
+    /// Mutations: the right not handed on, or under one name only; the launch not marked as
+    /// chosen, or marked without its right; an earlier launch's token handed on where there is no right.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_session_the_reader_chose_is_started_with_the_right_to_the_front() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = tempfile::tempdir().unwrap();
+        let script = folder.path().join("editor");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\n\
+             echo \"${DESKTOP_STARTUP_ID-none}/${XDG_ACTIVATION_TOKEN-none}/\
+             ${SCRIB_OPEN_CHOSEN-unset}\" >\"$2.part\" && mv \"$2.part\" \"$2\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let told = |right: Option<&str>, file: &str| {
+            let file = folder.path().join(file);
+            start_session(&script, file.to_str(), right, || panic!("it was started"));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !file.exists() {
+                assert!(std::time::Instant::now() < deadline, "it never ran");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            std::fs::read_to_string(file).unwrap()
+        };
+        assert_eq!(
+            told(Some("right_TIME7"), "with"),
+            "right_TIME7/right_TIME7/right_TIME7\n"
+        );
+        // What this process has of its own launch: no test reads `XDG_ACTIVATION_TOKEN`.
+        std::env::set_var("XDG_ACTIVATION_TOKEN", "another");
+        let without = told(None, "without");
+        std::env::remove_var("XDG_ACTIVATION_TOKEN");
+        assert!(without.ends_with("/none/\n"), "{without}");
     }
 
     /// Mutations: no flag, so that each asks for its own; a flag never lowered, so that no
