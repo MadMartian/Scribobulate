@@ -3,6 +3,7 @@
 //! its own crate.
 
 use super::*;
+use crate::app::sessionsaveas;
 use crate::testpump::{drain_for, until, Clock};
 use crate::window::testkit::{test_app_suffixed, ReaderBefore, Teardown};
 use messages::{Address, Editor, FromEditor, Leaving, Notice as Told, Reason, Who};
@@ -85,7 +86,7 @@ impl Manager {
         }
     }
 
-    fn joined(&self) -> Vec<Who> {
+    pub(in crate::app) fn joined(&self) -> Vec<Who> {
         let joins = self.joins.lock().unwrap();
         joins.iter().map(|(who, _)| who.clone()).collect()
     }
@@ -110,6 +111,10 @@ impl Manager {
         self.joins.lock().unwrap().last_mut().unwrap().1 = None;
     }
 
+    pub(in crate::app) fn drops_the_first_connection(&self) {
+        self.joins.lock().unwrap().first_mut().unwrap().1 = None;
+    }
+
     /// What was said, less the news that a window came to the front, which the display
     /// decides.
     pub(in crate::app) fn heard(&self) -> Vec<Say> {
@@ -118,6 +123,10 @@ impl Manager {
             .filter(|say| **say != Say::Front)
             .cloned()
             .collect()
+    }
+
+    pub(in crate::app) fn heard_front(&self) -> bool {
+        self.said.lock().unwrap().contains(&Say::Front)
     }
 
     /// Wait until `say` has been said `times` times.
@@ -512,13 +521,16 @@ fn an_editor_with_no_manager_to_be_had_goes_on_without_updates() {
     rig("update.unreachable", |rig| {
         let log = support::testlog::capture();
         begin(&rig.app);
+        sessionsaveas::add_action(&rig.app);
         rig.check();
         assert!(is_waiting() && rig.is_on(CHECK), "the control");
+        assert!(rig.is_on(sessionsaveas::SAVE_AS), "the control");
         managerlink::give_up_for_test();
         rig.shows("the check answered", |notice| {
             matches!(notice, Some(Notice::Unanswered { .. }))
         });
         assert!(!rig.is_on(CHECK) && !rig.is_on(AUTOMATIC));
+        assert!(!rig.is_on(sessionsaveas::SAVE_AS));
         assert!(rig.status_holds("The session manager could not be started. Updates are off"));
         assert!(!rig.status_holds("stopped unexpectedly"));
         assert!(log

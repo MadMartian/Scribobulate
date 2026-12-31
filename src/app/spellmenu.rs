@@ -27,21 +27,19 @@ thread_local! {
     /// dictionaries is one rebuild that every window's menu bar shows. Never frozen,
     /// unlike the rest of the shared menus; changed only by [`show_languages`].
     static LANGUAGES: Menu = Menu::new();
+    /// The Ignore Word submenu, shared and never frozen for the same reason: one of its
+    /// rows names this instance, which is renamed by saving it as another.
+    static IGNORE_WORD: Menu = Menu::new();
 }
 
 // ── the menu ─────────────────────────────────────────────────────────────────
 
 /// The Spell Checker submenu, whole.
 pub(crate) fn build() -> Menu {
-    let ignore_word = Menu::new();
-    ignore_word.append(
-        Some(&mnem("Globally")),
-        Some(&format!("win.{}", crate::window::spelling::IGNORE_GLOBAL)),
-    );
-    ignore_word.append(
-        Some(&this_instance(sessions::current().map(|i| i.shown()))),
-        Some(&format!("win.{}", crate::window::spelling::IGNORE_INSTANCE)),
-    );
+    let ignore_word = IGNORE_WORD.with(Clone::clone);
+    if ignore_word.n_items() == 0 {
+        fill_ignore_word(&ignore_word);
+    }
     let ignore_row = MenuItem::new_submenu(Some(&mnem("Ignore Word")), &ignore_word);
     // As on Change Case's row: a submenu row greys only through an action it names.
     ignore_row.set_attribute_value(
@@ -58,6 +56,27 @@ pub(crate) fn build() -> Menu {
     menu.append_section(None, &toggle);
     menu.append_section(None, &settings);
     menu
+}
+
+fn fill_ignore_word(menu: &Menu) {
+    menu.remove_all();
+    menu.append(
+        Some(&mnem("Globally")),
+        Some(&format!("win.{}", crate::window::spelling::IGNORE_GLOBAL)),
+    );
+    menu.append(
+        Some(&this_instance(sessions::current().map(|i| i.shown()))),
+        Some(&format!("win.{}", crate::window::spelling::IGNORE_INSTANCE)),
+    );
+}
+
+/// This process is another instance from here on: name it in every window's menu. Not at
+/// once, since a menu may be what asked for it (GTK4Rs/AP-76).
+pub(crate) fn instance_renamed() {
+    glib::idle_add_local_full(glib::Priority::HIGH_IDLE, || {
+        IGNORE_WORD.with(fill_ignore_word);
+        glib::ControlFlow::Break
+    });
 }
 
 /// The row that ignores a word in this instance only, named after it.
@@ -379,6 +398,34 @@ mod gtk_integration_tests {
             crate::session::amend(|session| session.spell_check = false);
             crate::window::persist_for_test(&window);
             assert_eq!(left(), (false, chosen.1));
+        });
+    }
+
+    /// TDD 33.4, 31.17: the row that names the instance follows it in a menu already built.
+    /// Mutation: each menu given rows of its own when it is built.
+    #[gtktest::test]
+    fn the_instance_row_follows_a_new_name() {
+        // The lock whoever changes this process's session holds.
+        let state = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(state.path(), || {
+            let _reset = crate::app::rebind::tests::Reset;
+            let built = build();
+            let label = || {
+                let row = built.item_link(1, "section").unwrap();
+                let words = row.item_link(0, "submenu").unwrap();
+                words
+                    .item_attribute_value(1, "label", None)
+                    .and_then(|label| label.get::<String>())
+            };
+            let before = label();
+            sessions::set_current(Some(sessions::SessionName::parse("Vet notes").unwrap()));
+            instance_renamed();
+            assert_eq!(label(), before, "not from inside whatever asked");
+            until(Clock::Worker, "the new name", || label() != before);
+            assert_eq!(label().as_deref(), Some("Vet notes _instance"));
+            sessions::set_current(None);
+            instance_renamed();
+            until(Clock::Worker, "the name it had", || label() == before);
         });
     }
 }

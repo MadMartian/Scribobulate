@@ -22,6 +22,8 @@ pub(crate) use openbatch::open_interactively_for_test;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use openbatch::BATCHES_BUILT;
 mod openselection;
+pub(crate) mod rebind;
+mod sessionsaveas;
 pub(crate) mod sessionsmenu;
 mod setup;
 mod shortcuts;

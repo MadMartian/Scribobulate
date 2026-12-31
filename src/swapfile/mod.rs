@@ -62,7 +62,7 @@ pub(crate) use naming::{is_stray_temp_name, looks_like_swap_file, swap_file_name
 pub(crate) use recovery::{claim_doc_id, sync_action, DocIdClaim, SwapDisposition, SwapSync};
 
 /// Directory under the user state directory holding every swap file.
-const SWAP_DIR_NAME: &str = "swap";
+pub(crate) const SWAP_DIR_NAME: &str = "swap";
 
 /// Number of hex characters in a [`DocId`] — 128 bits.
 const DOC_ID_HEX_LEN: usize = 32;
@@ -153,6 +153,15 @@ pub(crate) struct SwapHeader {
 /// How many leading bytes of a swap file are enough to read its header (the codec's
 /// terminator search is bounded to about 8 KiB).
 pub(crate) const HEADER_PEEK_BYTES: usize = 16 * 1024;
+
+/// The header at the start of `head`, a snapshot's first [`HEADER_PEEK_BYTES`] at least.
+pub(crate) fn decode_head(head: &[u8]) -> Option<SwapHeader> {
+    // Lossy: the peek may end inside a multi-byte character of the body, which the header
+    // does not care about and a strict UTF-8 check would refuse the whole file for.
+    decode(String::from_utf8_lossy(head).as_bytes())
+        .ok()
+        .map(|(header, _)| header)
+}
 
 /// The swap directory, `<state dir>/swap`, or `None` where no state directory resolves.
 ///

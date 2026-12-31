@@ -183,6 +183,21 @@ fn write(scope: Scope, put: impl Fn(&mut List) -> bool) -> Result<List, String> 
     Ok(list)
 }
 
+/// Put this instance's list, as its file holds it, into the state folder of another, which
+/// is about to take this one's place. One that cannot be read ignores nothing now, and is
+/// left behind.
+pub(crate) fn copy_instance_list_to(folder: &Path) -> Result<(), String> {
+    let path = Scope::Instance.path().ok_or("no directory to keep it in")?;
+    match read_list(&path) {
+        Ok(list) if list.is_empty() => Ok(()),
+        Ok(list) => write_list(Scope::Instance, &folder.join(FILE), &list),
+        Err(e) => {
+            log::warn!("spelling: a list of ignored words is not taken along: {e}");
+            Ok(())
+        }
+    }
+}
+
 fn write_list(scope: Scope, path: &Path, list: &List) -> Result<(), String> {
     let text = toml::to_string(list).map_err(|e| e.to_string())?;
     if let Some(dir) = path.parent() {
@@ -213,6 +228,31 @@ mod tests {
         for miss in ["fOo", "FoO", "ipad", "IPAD", "bar", "BAR", "food", ""] {
             assert!(!holds(&list, miss), "{miss}");
         }
+    }
+
+    /// TDD 33.4: a session saved under another name takes this instance's words with it, and
+    /// a list that cannot be read holds nothing up. Mutations: the global list copied; an
+    /// unreadable list an error.
+    #[test]
+    fn an_instances_words_go_with_a_session_saved_under_another_name() {
+        let state = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(state.path(), || {
+            let other = state.path().join("other");
+            std::fs::create_dir_all(&other).unwrap();
+            copy_instance_list_to(&other).unwrap();
+            assert!(!other.join(FILE).exists(), "there were none");
+            load();
+            add(Scope::Instance, "en_US", "zzinstance").unwrap();
+            copy_instance_list_to(&other).unwrap();
+            let own = Scope::Instance.path().unwrap();
+            assert_eq!(
+                read_list(&other.join(FILE)).unwrap(),
+                read_list(&own).unwrap()
+            );
+            std::fs::write(&own, "not a list = [").unwrap();
+            copy_instance_list_to(&other).unwrap();
+        });
+        load();
     }
 
     /// TDD 31.16, 31.17: the two scopes are two files, each survives a reload, and

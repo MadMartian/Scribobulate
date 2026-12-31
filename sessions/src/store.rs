@@ -2,7 +2,9 @@
 //! its key. `app_state` below is the everyday session's state folder.
 //!
 //! A folder that holds nothing but the locks and what was logged is not yet a session,
-//! whoever holds them: a start that was refused or crashed leaves that much.
+//! whoever holds them: a start that was refused or crashed leaves that much. One in which a
+//! session was being replaced when its process crashed holds the one it settles to
+//! ([`crate::replace`]).
 //!
 //! Reading here creates, changes and locks nothing beyond the instant [`is_open`] asks. Of
 //! a session file only `name` is read, the session's name as typed (SCHEMA § The session's
@@ -12,8 +14,9 @@ use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use crate::lock::{is_lock_file, is_open, is_owned};
+use crate::lock::{is_open, is_owned};
 use crate::name::{state_dir_for, SessionName, INSTANCES_DIR};
+use crate::replace;
 use support::forensics::is_forensic_file;
 
 /// The session file in a session's state folder.
@@ -84,6 +87,9 @@ pub fn exists(app_state: &Path, name: &SessionName) -> bool {
 /// Whether `folder` holds anything of a session: something besides its locks and logs.
 /// One that cannot be read is taken to.
 fn is_session(folder: &Path) -> bool {
+    if let Some(is_one) = replace::holds_a_session_unsettled(folder) {
+        return is_one;
+    }
     holds_a_session(
         std::fs::read_dir(folder)
             .map(|entries| entries.map(|entry| entry.map(|entry| entry.file_name()))),
@@ -97,9 +103,9 @@ where
 {
     match names {
         // An entry that cannot be read is something of a session too.
-        Ok(mut names) => {
-            names.any(|name| !name.is_ok_and(|name| is_lock_file(&name) || is_forensic_file(&name)))
-        }
+        Ok(mut names) => names.any(|name| {
+            !name.is_ok_and(|name| replace::is_not_the_sessions(&name) || is_forensic_file(&name))
+        }),
         Err(e) => !matches!(
             e.kind(),
             io::ErrorKind::NotFound | io::ErrorKind::NotADirectory

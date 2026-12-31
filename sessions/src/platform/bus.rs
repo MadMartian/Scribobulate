@@ -345,8 +345,26 @@ impl Identity {
         match self.app.dbus_connection() {
             Some(bus) => Ok(bus),
             None => gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+                .inspect(|_bus| {
+                    #[cfg(windows)]
+                    self.outlive(_bus);
+                })
                 .map_err(|e| ClaimError::Unavailable(e.to_string())),
         }
+    }
+
+    /// Go on when `bus` ends, where GLib would end the process with its unsaved text (TDD
+    /// 33.19a), and say so to launches of the session this copy then is. Nobody else has seen
+    /// to a connection the application did not register on.
+    #[cfg(windows)]
+    fn outlive(&self, bus: &gio::DBusConnection) {
+        bus.set_exit_on_close(false);
+        let base = self.base.clone();
+        // Once more for each claim that asks for it, which says the same thing again.
+        bus.connect_closed(move |_, _, error| {
+            log::warn!("the session bus has ended ({error:?}): no launch reaches this copy now");
+            crate::platform::win32::mark_off_the_bus(&app_id_for(&base, crate::current()));
+        });
     }
 
     /// Take the ID of the session `name` beside the one held. Changes nothing when it

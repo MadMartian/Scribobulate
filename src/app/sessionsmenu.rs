@@ -26,7 +26,7 @@ pub(super) const NEW: &str = "session-new";
 pub(super) const OPEN: &str = "session-open";
 /// Never activated: the Open submenu row is greyed while it is off.
 pub(super) const OPEN_SUBMENU: &str = "session-open-submenu";
-pub(super) const SAVE_AS: &str = "session-save-as";
+pub(super) use super::sessionsaveas::SAVE_AS;
 
 /// How often New looks whether its questions have been answered.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);

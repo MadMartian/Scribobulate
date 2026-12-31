@@ -647,23 +647,24 @@ fn ask_once(sock_path: &Path, deadline: Instant) -> Result<bool, Unserved> {
 pub(crate) fn come_forward(
     name: Option<&SessionName>,
 ) -> impl FnOnce() -> Reached + Send + 'static {
-    let at = paths(name);
+    let (at, state) = (paths(name), crate::reach::state_folder(name));
     #[cfg(not(any(test, feature = "test-support")))]
     let patience = ANSWER_TIMEOUT;
     #[cfg(any(test, feature = "test-support"))]
     let patience = testing::patience().unwrap_or(ANSWER_TIMEOUT);
     move || {
-        at.map_or(Reached::NotRunning, |(lock_path, sock_path)| {
-            come_forward_at(&lock_path, &sock_path, patience)
-        })
+        match at {
+            Some((lock_path, sock_path)) if is_locked(&lock_path) => {
+                come_forward_at(&sock_path, patience)
+            }
+            // Nobody answers launches for it, which is not yet that nobody has it open.
+            _ => crate::reach::unanswered(state.as_deref()),
+        }
     }
 }
 
-/// [`come_forward`] at this lock and socket.
-fn come_forward_at(lock_path: &Path, sock_path: &Path, patience: Duration) -> Reached {
-    if !is_locked(lock_path) {
-        return Reached::NotRunning;
-    }
+/// [`come_forward`] for the primary listening at this socket.
+fn come_forward_at(sock_path: &Path, patience: Duration) -> Reached {
     let deadline = Instant::now() + patience;
     let told = ask(sock_path, deadline).and_then(|confirms| {
         // An older build would open the word as a file.

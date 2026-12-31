@@ -307,13 +307,7 @@ fn settle_claim(tab_id: winstate::TabId, generation: u64, peeked: Option<Vec<u8>
 /// Keep `tab`'s document id or take a fresh one, by what already sits at its destination.
 fn apply_claim(tab: &Rc<TabState>, peeked: Option<Vec<u8>>) {
     tab.swap.id_claimed.set(true);
-    // Lossy: the peek may end inside a multi-byte character of the body, which the header
-    // does not care about and a strict UTF-8 check would refuse the whole file for.
-    let existing = peeked.and_then(|bytes| {
-        swapfile::decode(String::from_utf8_lossy(&bytes).as_bytes())
-            .ok()
-            .map(|(header, _)| header)
-    });
+    let existing = peeked.and_then(|head| swapfile::decode_head(&head));
     let current = tab.doc_id();
     if swapfile::claim_doc_id(
         existing.as_ref(),
@@ -493,12 +487,15 @@ thread_local! {
     /// this, so a directory deleted mid-session is simply re-created on the next attempt.
     /// That is the reason it is a latch and not a `Once` — a `Once` could never retry.
     ///
-    /// It records **which** directory it created, not merely that it created one. In
-    /// production the state directory cannot change during a process's life, so the
-    /// distinction looks academic — but a latch that does not say what it is a latch for
-    /// is a claim about the wrong thing, and it silently skipped creation the moment
-    /// anything did move the directory (which a test harness does routinely).
+    /// It records **which** directory it created, not merely that it created one: the state
+    /// directory changes when the session is saved under another name (`app::rebind`), and
+    /// the next snapshot must then make the new one.
     static SWAP_DIR_READY: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+}
+
+/// The next snapshot makes sure of its directory again.
+pub(super) fn forget_swap_dir() {
+    SWAP_DIR_READY.with(|ready| *ready.borrow_mut() = None);
 }
 
 /// Create the swap directory if this process has not already done so.
@@ -776,6 +773,14 @@ fn commit_now(tab: &Rc<TabState>) -> bool {
     if is_on_disk {
         return true;
     }
+    write_on_this_thread(tab)
+}
+
+/// Write the copy `tab` needs now, whatever is on disk, and only then remove the one it
+/// supersedes. False when it could not be written: the earlier one stays, and is still its
+/// copy.
+pub(super) fn write_on_this_thread(tab: &Rc<TabState>) -> bool {
+    cancel_pending(tab);
     tab.swap.deadline.set(None);
     match write_blocking(tab) {
         Ok(destination) => {
@@ -807,7 +812,7 @@ fn write_blocking(tab: &Rc<TabState>) -> Result<std::path::PathBuf, String> {
             .ok_or_else(|| "there is no state directory".to_string())
     };
     // Made again whatever the latch says: there is no further attempt.
-    SWAP_DIR_READY.with(|ready| *ready.borrow_mut() = None);
+    forget_swap_dir();
     ensure_swap_dir(&swapfile::swap_directory().ok_or("there is no state directory")?)?;
     if !tab.swap.id_claimed.get() {
         apply_claim(

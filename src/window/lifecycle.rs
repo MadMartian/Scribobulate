@@ -229,9 +229,14 @@ pub(crate) fn save_a_new_session(app: &gtk::Application) {
 /// a different window whose toolbar was showing, and the session recorded
 /// "showing" for everyone.
 pub(crate) fn persist_all_windows_session(closing: &ApplicationWindow) {
-    let Some(app) = closing.application() else {
-        return;
-    };
+    if let Some(app) = closing.application() {
+        crate::session::save(&open_session(&app));
+    }
+}
+
+/// The session as it is open now: every window of `app` that shows documents, and the
+/// application-wide settings.
+pub(crate) fn open_session(app: &gtk::Application) -> crate::session::Session {
     let windows: Vec<crate::session::WindowSession> = app
         .windows()
         .into_iter()
@@ -280,13 +285,13 @@ pub(crate) fn persist_all_windows_session(closing: &ApplicationWindow) {
     // App-wide, off the `app.split-*` actions' own state — one value, no "which
     // window's?" question (TDD 7.3).
     let crate::window::arrangement::SplitArrangement { swapped, vertical } =
-        crate::window::arrangement::current(&app);
+        crate::window::arrangement::current(app);
     // App-wide for the same reason and on the same mechanism — off the
     // `app.show-toolbar` / `app.show-tbtn-<id>` states (TDD 9.22).
     let crate::window::toolbarchrome::ToolbarLayout {
         shown: toolbar_shown,
         sections: toolbar_sections,
-    } = crate::window::toolbarchrome::current(&app);
+    } = crate::window::toolbarchrome::current(app);
     // The saved values, not this process's: the choice is written when it is made
     // (`app::spellmenu`), and another process sharing this session may have made the last.
     let crate::session::Session {
@@ -295,7 +300,7 @@ pub(crate) fn persist_all_windows_session(closing: &ApplicationWindow) {
         updates,
         ..
     } = crate::session::load();
-    crate::session::save(&crate::session::Session {
+    crate::session::Session {
         split_swap: swapped,
         split_vertical: vertical,
         show_toolbar: toolbar_shown,
@@ -311,14 +316,14 @@ pub(crate) fn persist_all_windows_session(closing: &ApplicationWindow) {
         // being persisted (TDD 27.7). `app` here is the same `GtkApplication` every
         // window shares, so — like `preview_theme` above — there is exactly one
         // value and no "which window's?" question to answer.
-        play_animations: crate::animation::policy::reader_choice(&app),
+        play_animations: crate::animation::policy::reader_choice(app),
         spell_check,
         spell_language,
         // App-wide, like the theme: one memory for every window (TDD 1.12).
         last_dialog_dir: crate::app::last_dialog_dir(),
         updates,
         windows,
-    });
+    }
 }
 
 /// `window`'s tabs in VISUAL strip order, which is what a session must record (TDD 15.10):

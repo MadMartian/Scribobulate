@@ -133,13 +133,20 @@ fn is_any_ending(id: &str) -> bool {
 /// they reach, and a mark would let it stand in for the copy it left the session to.
 pub(crate) fn outlive(connection: &gio::DBusConnection, id: &str) {
     connection.set_exit_on_close(false);
-    let id = id.to_owned();
+    let (id, was) = (id.to_owned(), sessions::current());
     connection.connect_closed(move |_, _, error| {
         log::warn!("the session bus has ended ({error:?}): no launch reaches this copy now");
         if crate::session::is_held_elsewhere() {
             withdraw();
         } else {
-            mark_off_the_bus(&id);
+            // The session may have been saved under another name since, and launches of that
+            // one are what looks for the mark.
+            let now = sessions::current();
+            if now == was {
+                mark_off_the_bus(&id);
+            } else {
+                mark_off_the_bus(&sessions::name::app_id_for(crate::APP_ID, now));
+            }
         }
     });
 }

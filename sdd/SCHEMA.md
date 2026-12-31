@@ -33,6 +33,7 @@ member. For a stateful action the work is driven by `change-state`, not
 | `app.new` | — | — | Open a new empty document window. |
 | `app.open` | — | — | Present the file chooser and open the chosen file. |
 | `app.quit` | — | — | Quit the application, prompting for unsaved documents. |
+| `app.session-save-as` | — | — | Ask for a name and become the session of that name (TDD 33.4). Disabled in a separate copy (`--new-instance`), and once a copy goes on without a session manager. |
 | `app.play-animations` | — | `b` | Whether animated images play (TDD 27.5). |
 | `app.spell-check` | — | `b` | Whether spell checking is on (TDD §31). Never disabled: with no dictionary to use, the Language menu says why nothing is marked. |
 | `app.spell-language` | `s` | `s` | The language checked, a dictionary's tag (`en_GB`), or `""` for the system's. Radio group backing Spell Checker ▸ Language. |
@@ -487,6 +488,27 @@ folder spells.
 | Key | Type | Meaning |
 |---|---|---|
 | `name` | string, top level | Absent for the everyday session. Taken only when it is a valid name whose key is the folder's; otherwise the folder's spelling is shown. |
+
+## A session being replaced (`save-as.*`)
+
+Entries of a named session's folder, there while a running copy is saved under that name
+(TDD 33.4–33.9). The names say how far that got, and are all that is read of them. Whoever next
+holds the session's lock and finds one, after a crash, finishes or undoes it before it reads
+anything else.
+
+| Entry | Holds | When found |
+|---|---|---|
+| `save-as.part` | Some of what the closed session had: the rest is still in place | All of it is put back |
+| `save-as.undo` | All the closed session had. What is beside it is the new one's, not whole yet | What is beside it is removed, and all of it is put back |
+| `save-as.done`, with `save-as.whole` | The same, no longer wanted: the new session is whole | It is removed, then `save-as.whole` |
+| `save-as.done`, without it | The same, still wanted: the new session was whole, and taken back | As for `save-as.undo` |
+| `save-as.whole` | Nothing: a file. Made just before `save-as.done` is, and removed first of all when the new session is taken back | Alone, it is removed |
+
+The logs, crash reports, `open.lock` and `lent.lock` stay where they are, and so do the
+snapshots of a copy that still runs. `lent.returned` does not: nobody holds the loan by then.
+Listing the sessions counts what is in `save-as.part` and `save-as.undo` as the session's, and
+what is in `save-as.done` only while there is no `save-as.whole`. A version that does not know
+these entries leaves them as they are.
 
 ## Open-session lock (`open.lock`)
 

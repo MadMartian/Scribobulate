@@ -7,6 +7,7 @@
 //! ([`crate::identity::RemoteAction`]).
 
 use crate::name::SessionName;
+use std::path::{Path, PathBuf};
 
 /// The application action that brings a session's windows forward.
 pub const COME_FORWARD: &str = "come-forward";
@@ -37,7 +38,7 @@ pub async fn come_forward(
     use std::collections::HashMap;
 
     let Some(bus) = bus else {
-        return unanswered(name.as_ref());
+        return unanswered(state_folder(name.as_ref()).as_deref());
     };
     let id = crate::name::app_id_for(&base, name.as_ref());
     // Where `GApplication` exports itself.
@@ -71,7 +72,7 @@ pub async fn come_forward(
                 // A connection that has ended asks nobody.
                 || e.matches(gio::IOErrorEnum::Closed) =>
         {
-            unanswered(name.as_ref())
+            unanswered(state_folder(name.as_ref()).as_deref())
         }
         Err(e) => {
             log::warn!("{id} did not take the request to come forward: {e}");
@@ -80,16 +81,20 @@ pub async fn come_forward(
     }
 }
 
-/// What it means that the bus reached no copy of the session `name`: a copy that its lock
-/// shows open runs all the same, on another bus or not yet on this one. One that cannot be
-/// asked about counts as open.
-#[cfg(not(target_os = "macos"))]
-fn unanswered(name: Option<&SessionName>) -> Reached {
-    let Some(app_state) = crate::statehome::app_state_directory() else {
+/// Where the session `name` keeps its state, and so the lock that shows it open.
+pub(crate) fn state_folder(name: Option<&SessionName>) -> Option<PathBuf> {
+    let app_state = crate::statehome::app_state_directory()?;
+    Some(crate::name::state_dir_for(app_state, name))
+}
+
+/// What it means that no copy of the session kept in `folder` was there to be asked: a copy
+/// that its lock shows open runs all the same, on another bus or not yet on this one (macOS:
+/// with another folder for temporary files). One that cannot be asked about counts as open.
+pub(crate) fn unanswered(folder: Option<&Path>) -> Reached {
+    let Some(folder) = folder else {
         return Reached::NotRunning;
     };
-    let folder = crate::name::state_dir_for(app_state, name);
-    match crate::lock::is_open(&folder) {
+    match crate::lock::is_open(folder) {
         Ok(false) => Reached::NotRunning,
         Ok(true) => Reached::Silent,
         Err(e) => {

@@ -45,6 +45,32 @@ struct FoundSwap {
     body: String,
 }
 
+thread_local! {
+    static RECOVERING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The recovery pass is under way for as long as this lives.
+pub(crate) struct Recovering(());
+
+impl Recovering {
+    pub(crate) fn new() -> Self {
+        RECOVERING.set(true);
+        Self(())
+    }
+}
+
+impl Drop for Recovering {
+    fn drop(&mut self) {
+        RECOVERING.set(false);
+    }
+}
+
+/// Whether snapshots of an earlier process are still being put into tabs, so that some
+/// belong to none yet.
+pub(crate) fn is_recovering() -> bool {
+    RECOVERING.get()
+}
+
 /// The startup entry point: recover everything the last unclean exit left behind.
 ///
 /// A no-op in the overwhelmingly common case, and cheaply so: a clean quit resolves every
@@ -62,6 +88,7 @@ struct FoundSwap {
 /// they are ours, they are small, they live in the state directory, and their
 /// contents decide whether this pass does anything at all.
 pub(crate) async fn recover_after_restore(app: &Application) {
+    let _under_way = Recovering::new();
     let mut found = scan_swap_directory();
     if found.is_empty() {
         return;

@@ -60,6 +60,11 @@ thread_local! {
     static TAKEN_ON: Cell<bool> = const { Cell::new(false) };
     /// When the wait for a Manager is given up.
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The connection under the name this session had, until the Manager has spoken on the one
+    /// that took its place.
+    static LEAVING: RefCell<Option<Link>> = const { RefCell::new(None) };
+    /// Counts the connections. What an earlier one still brings is not heard.
+    static LATEST: Cell<u64> = const { Cell::new(0) };
     static SEPARATE_COPY: Cell<bool> = const { Cell::new(false) };
     /// The session's lock is asked for and not had: without it no Manager is depended on.
     static AWAITS_THE_LOCK: Cell<bool> = const { Cell::new(false) };
@@ -130,6 +135,42 @@ pub(super) fn join_unless_joined() {
     }
 }
 
+/// Whether this process was started with `--new-instance`.
+pub(super) fn is_a_separate_copy() -> bool {
+    SEPARATE_COPY.get()
+}
+
+/// This process has become another session: be joined under that one's name, which the
+/// Manager keeps for as long as a connection lasts. To the Manager the session of the old
+/// name quits and another starts, which one of any version understands. When it does, the
+/// Manager gives what the old one showed to the session last in front, so by then it must know
+/// the new one and that it is in front: each connection is read by itself, and only an answer
+/// on the new one tells how far that is.
+pub(super) fn rejoin() {
+    match STATE.replace(Connection::None) {
+        Connection::Open(before) => {
+            // The wait for a Manager starts anew: the first one's end is long past.
+            DEADLINE.set(Some(Instant::now() + JOIN_LIMIT));
+            // One still being left from the time before.
+            leave();
+            LEAVING.set(Some(before));
+            join(1);
+            say(&Say::Front);
+        }
+        // A try yet to come joins under the name of its own moment.
+        other => STATE.set(other),
+    }
+}
+
+/// Quit the session this process no longer is, for the Manager.
+fn leave() {
+    if let Some(before) = LEAVING.take() {
+        if let Err(e) = before.say(&Say::Quitting) {
+            log::debug!("cannot tell the session manager that a session is left: {e}");
+        }
+    }
+}
+
 /// Report each window of `app` that comes to the front.
 pub(crate) fn watch_windows(app: &gtk::Application) {
     app.connect_window_added(|_, window| {
@@ -183,6 +224,7 @@ pub(super) fn reset_for_test() {
         timer.remove();
     }
     TAKEN_ON.set(false);
+    LEAVING.take();
     DEADLINE.set(None);
     OPENED.set(None);
     LAST_ERROR.take();
@@ -242,7 +284,14 @@ fn connect(who: Who, hear: impl FnMut(FromManager) + Send + 'static) -> std::io:
 /// One try, and another later if there is no Manager to be reached. `tries` counts them.
 fn join(tries: u32) {
     let who = sessions::current().map_or(Who::Everyday, |name| Who::Named(name.clone()));
-    match connect(who, hear) {
+    let this_one = LATEST.get() + 1;
+    LATEST.set(this_one);
+    let heard_while_latest = move |from| {
+        if LATEST.get() == this_one {
+            hear(from);
+        }
+    };
+    match connect(who, heard_while_latest) {
         Ok(link) => {
             TAKEN_ON.set(false);
             OPENED.set(Some(Instant::now()));
@@ -269,6 +318,7 @@ fn give_up() {
     let why = why.as_deref().unwrap_or("it ended each connection");
     log::warn!("no session manager could be joined: {why}");
     STATE.set(Connection::Over);
+    LEAVING.take();
     heard(Heard::Over { had_one: false });
 }
 
@@ -286,6 +336,9 @@ fn join_later(tries: u32) {
 
 /// Say `say` to the Manager. False when there is none to say it to.
 pub(super) fn say(say: &Say) -> bool {
+    if *say == Say::Quitting {
+        leave();
+    }
     let sent = STATE.with_borrow(|connection| match connection {
         Connection::Open(link) | Connection::ForACheck(link) => Some(link.say(say)),
         Connection::None | Connection::Waiting(_) | Connection::Over => None,
@@ -316,6 +369,7 @@ fn gone() {
         return;
     } else if TAKEN_ON.get() {
         STATE.set(Connection::Over);
+        LEAVING.take();
         // Not from inside a say: what was being done finishes first, so that the discards
         // of an update are back before recovery copies are written.
         glib::idle_add_local_once(|| heard(Heard::Over { had_one: true }));
@@ -359,10 +413,12 @@ fn hear(from: FromManager) {
         }
         FromManager::Told(tell) => {
             TAKEN_ON.set(true);
+            leave();
             heard(Heard::From(&FromManager::Told(tell)));
         }
         FromManager::Refused => {
             TAKEN_ON.set(true);
+            leave();
             if !REFUSED.replace(true) {
                 log::debug!("the session manager said something that is not understood");
             }
@@ -532,6 +588,79 @@ mod gtk_integration_tests {
             drain_for(Clock::Worker, TRY_EVERY * 5);
             assert!(is_over());
             assert_eq!(starts_for_test(), starts);
+        });
+    }
+
+    /// TDD 33.4: a session saved under another name is known to the Manager by that one,
+    /// and only the old name quits, once the Manager has the new one and knows that it is in
+    /// front. Mutations: still joined under the old name; the old connection ended without a
+    /// word, or before the Manager has spoken; its end taken for a Manager lost; the front not
+    /// told of.
+    #[gtktest::test]
+    fn a_session_saved_as_another_is_joined_under_the_new_name() {
+        with_no_manager(|| {
+            let manager = crate::app::update::gtk_integration_tests::Manager::listening();
+            let over = Rc::new(Cell::new(false));
+            let told = Rc::clone(&over);
+            listen(move |what| told.set(told.get() || matches!(what, Heard::Over { .. })));
+            join_unless_joined();
+            until(Clock::Worker, "the control", || manager.joined().len() == 1);
+            // As once the Manager has spoken: a loss from then on is for good.
+            TAKEN_ON.set(true);
+            DEADLINE.set(Some(Instant::now()));
+            let name = sessions::SessionName::parse("Vet notes").unwrap();
+            sessions::set_current(Some(name.clone()));
+            rejoin();
+            sessions::set_current(None);
+            until(Clock::Worker, "the new name", || {
+                manager.joined().len() == 2
+            });
+            assert_eq!(manager.joined(), [Who::Everyday, Who::Named(name)]);
+            until(Clock::Worker, "the front", || manager.heard_front());
+            drain_for(Clock::Worker, TRY_EVERY);
+            assert!(
+                !manager.heard().contains(&Say::Quitting),
+                "not answered yet"
+            );
+            manager.tells(Tell::Automatic(sessions::messages::Consent::Unasked));
+            manager.hears(Say::Quitting, 1);
+            drain_for(Clock::Worker, TRY_EVERY * 2);
+            assert!(is_joined() && !over.get());
+        });
+    }
+
+    /// TDD 33.4: the old name's connection lost before the Manager has spoken on the new one
+    /// is no loss of the Manager. Mutation: what an earlier connection brings heard.
+    #[gtktest::test]
+    fn the_end_of_the_connection_being_left_is_not_heard() {
+        with_no_manager(|| {
+            let manager = crate::app::update::gtk_integration_tests::Manager::listening();
+            join_unless_joined();
+            until(Clock::Worker, "the control", || manager.joined().len() == 1);
+            rejoin();
+            until(Clock::Worker, "the new one", || manager.joined().len() == 2);
+            manager.drops_the_first_connection();
+            drain_for(Clock::Worker, TRY_EVERY * 3);
+            assert_eq!(manager.joined().len(), 2, "joined once more");
+            assert!(is_joined());
+        });
+    }
+
+    /// TDD 33.4: with the Manager gone that very moment, one is waited for as at the start.
+    /// Mutation: the first wait's end left standing, which gives up at once.
+    #[gtktest::test]
+    fn a_session_saved_as_another_waits_anew_for_a_manager() {
+        with_no_manager(|| {
+            let _manager = crate::app::update::gtk_integration_tests::Manager::listening();
+            join_unless_joined();
+            until(Clock::Worker, "the control", is_joined);
+            DEADLINE.set(Some(Instant::now()));
+            // None is met there. The caller holds the lock on this, and restores it.
+            let elsewhere = tempfile::tempdir().unwrap();
+            std::env::set_var("XDG_STATE_HOME", elsewhere.path());
+            rejoin();
+            assert!(!is_over());
+            assert!(STATE.with_borrow(|state| matches!(state, Connection::Waiting(_))));
         });
     }
 }

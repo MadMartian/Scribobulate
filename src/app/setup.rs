@@ -101,10 +101,10 @@ pub(crate) fn re_render_all_windows(app: &Application) {
 // ── application wiring ────────────────────────────────────────────────────────
 
 pub(crate) fn setup_app(app: &Application) {
-    app.connect_startup(on_startup);
     // Only the process that keeps the files starts up, and by then it knows whether the
-    // session is its own (TDD 8.21).
+    // session is its own (TDD 8.21). Ahead of the rest, which reads the session.
     app.connect_startup(|_| crate::session::hold_open_lock());
+    app.connect_startup(on_startup);
     app.connect_activate(on_activate);
     app.connect_open(super::openbatch::on_open);
     crate::window::wire_system_close(app);
@@ -231,6 +231,7 @@ fn on_startup(app: &Application) {
     super::updatefailed::add_action(app);
     super::sessionsmenu::add_actions(app);
     once_windows_exist(app, super::sessionsmenu::watch);
+    super::sessionsaveas::add_action(app);
     // With the windows there, not on the way to them.
     once_windows_exist(app, crate::window::save_a_new_session);
     once_windows_exist(app, super::update::begin);

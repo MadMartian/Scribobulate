@@ -7,6 +7,7 @@
 //! | [`current`] | which session this process is |
 //! | [`lock`] | the lock that says a session is open |
 //! | [`store`] | the sessions on disk |
+//! | [`replace`] | putting one session in place of a closed one, or not at all |
 //! | [`statehome`] | where the state of every session lives |
 //! | [`messages`] | what one program says to another |
 //! | [`manager`] | how an editor sees that the Manager runs |
@@ -23,6 +24,7 @@ pub mod messages;
 pub mod name;
 pub mod platform;
 pub mod reach;
+pub mod replace;
 pub mod statehome;
 pub mod store;
 

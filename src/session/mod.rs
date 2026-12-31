@@ -32,6 +32,7 @@
 //! |---|---|
 //! | [`schema`] | the structs the file serialises to and from, and the SCOPE each value is held at |
 //! | [`migrate`] | reading files written by superseded schema versions |
+//! | [`replaced`] | what of a closed session another may take the place of, and ending what a crash left of that |
 //! | [`lent`] | the session while a separate copy holds it, and its return to the everyday copy |
 //! | [`statedir`] | where the state directory is and how it is created, privately |
 //!
@@ -40,6 +41,7 @@
 
 pub(crate) mod lent;
 mod migrate;
+pub(crate) mod replaced;
 mod schema;
 mod statedir;
 
@@ -52,7 +54,7 @@ pub(crate) use statedir::state_directory;
 pub(crate) use statedir::with_state_home_for_test;
 pub(crate) use support::privatedir::create_state_dir;
 
-use statedir::session_path;
+use statedir::{session_path, SESSION_FILE};
 use std::cell::{Cell, RefCell};
 
 thread_local! {
@@ -282,6 +284,24 @@ fn is_recorded_elsewhere(session: &Session) -> bool {
 }
 
 fn write(session: &Session) {
+    let Some(folder) = state_directory() else {
+        return;
+    };
+    if let Err(e) = write_to(&folder, sessions::current(), session) {
+        log::warn!(
+            "session::save: could not write in {}: {e}",
+            folder.display()
+        );
+    }
+}
+
+/// Write `session` as that of `name`, whose state folder is `folder`: this process's own, or
+/// the one it is about to become or has just left.
+pub(crate) fn write_to(
+    folder: &std::path::Path,
+    name: Option<&sessions::SessionName>,
+    session: &Session,
+) -> std::io::Result<()> {
     let without;
     let session = if is_recorded_elsewhere(session) {
         without = Session {
@@ -326,24 +346,12 @@ fn write(session: &Session) {
          scratch directory (see session::with_state_home_for_test)."
     );
 
-    let Some(path) = session_path() else { return };
-    if let Some(dir) = path.parent() {
-        // Through the one seam, so `session.toml` lands inside a private directory —
-        // it records the paths of every open document.
-        if let Err(e) = create_state_dir(dir) {
-            log::warn!("session::save: could not create {}: {e}", dir.display());
-            return;
-        }
-    }
-    match toml::to_string(session) {
-        Ok(text) => {
-            let text = named(text, sessions::current());
-            if let Err(e) = support::atomic_io::write_atomic(&path, &text) {
-                log::warn!("session::save: could not write {}: {e}", path.display());
-            }
-        }
-        Err(e) => log::warn!("session::save: could not serialize the session: {e}"),
-    }
+    // Through the one seam, so `session.toml` lands inside a private directory —
+    // it records the paths of every open document.
+    create_state_dir(folder)?;
+    let text = toml::to_string(session).map_err(std::io::Error::other)?;
+    support::atomic_io::write_atomic(&folder.join(SESSION_FILE), &named(text, name))
+        .map_err(std::io::Error::other)
 }
 
 /// `text`, a session serialized, with a named session's name as typed ahead of it, for
@@ -358,13 +366,24 @@ fn named(text: String, name: Option<&sessions::SessionName>) -> String {
 
 /// Hold the lock that says this process's session is open (TDD 8.21), if the session is
 /// this process's: a guest owns nothing, and a separate copy that borrowed the session
-/// holds the lock of its loan, which counts just as well.
+/// holds the lock of its loan, which counts just as well. Whichever of the two it holds, it
+/// first ends what a crash left of a Save As in that folder, so this comes before anything
+/// there is read.
 pub(crate) fn hold_open_lock() {
-    if is_held_elsewhere() || lent::is_ours() {
+    if is_held_elsewhere() {
         return;
     }
-    if let Some(folder) = state_directory() {
+    let Some(folder) = state_directory() else {
+        return;
+    };
+    if !lent::is_ours() {
         sessions::lock::hold(&folder);
+        if !sessions::lock::is_had() {
+            return;
+        }
+    }
+    if let Err(e) = replaced::settle(&folder) {
+        log::error!("a Save As that a crash stopped cannot be put in order: {e}");
     }
 }
 
@@ -393,6 +412,33 @@ mod tests {
     use super::*;
     use schema::sample_session;
     use statedir::with_state_home_for_test as with_state_home;
+
+    /// TDD 33.7: a start puts back a session that a crash left half replaced, before it reads
+    /// anything, but only once the session is its own. Mutations: not settled at a start;
+    /// settled whoever holds the lock.
+    #[test]
+    fn a_start_settles_what_a_crash_left_of_a_save_as() {
+        let dir = tempfile::tempdir().unwrap();
+        with_state_home(dir.path(), || {
+            let folder = state_directory().unwrap();
+            let aside = folder.join("save-as.undo");
+            std::fs::create_dir_all(&aside).unwrap();
+            let themed = |name: &str| Session {
+                preview_theme: name.to_owned(),
+                ..Session::default()
+            };
+            write_to(&aside, None, &themed("closed")).unwrap();
+            write_to(&folder, None, &themed("new")).unwrap();
+            let other = sessions::lock::SessionLock::claim(&folder).unwrap();
+            hold_open_lock();
+            assert_eq!(load().preview_theme, "new", "another process has it");
+            std::mem::drop(other);
+            hold_open_lock();
+            assert_eq!(load().preview_theme, "closed");
+            assert!(!aside.exists());
+            sessions::lock::release();
+        });
+    }
 
     /// Every file and folder under `root`, with each file's bytes, in a stable order.
     fn tree(root: &std::path::Path) -> Vec<(std::path::PathBuf, Option<Vec<u8>>)> {

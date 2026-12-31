@@ -215,7 +215,7 @@ impl SessionLock {
             return Ok(None);
         };
         lock.unused = Some(folder.to_owned());
-        Ok((!is_held(&lent_lock_path(folder))?).then_some(lock))
+        Ok((!is_lent(folder)?).then_some(lock))
     }
 }
 
@@ -227,6 +227,13 @@ pub(crate) fn is_lock_file(name: &std::ffi::OsStr) -> bool {
 /// The lock a separate copy that borrowed the session in `folder` holds.
 pub fn lent_lock_path(folder: &Path) -> PathBuf {
     folder.join(LENT_LOCK)
+}
+
+/// Whether a separate copy has borrowed the session in `folder`. One that borrows takes its
+/// lock and then looks for the session's name, so whoever takes both the lock and the name
+/// of a session asks this again once it has the name: one of the two then sees the other.
+pub fn is_lent(folder: &Path) -> io::Result<bool> {
+    is_held(&lent_lock_path(folder))
 }
 
 /// How long a lock held only by those asking about it, or a lock file being removed, is
@@ -408,6 +415,11 @@ pub fn once_held(then: impl FnOnce() + Send + 'static) {
     } else {
         own.then = Some(Box::new(then));
     }
+}
+
+/// Whether this process holds its session's lock now.
+pub fn is_had() -> bool {
+    own().lock.is_some()
 }
 
 /// Take `lock`, claimed for another session, as this process's own, giving up the one held

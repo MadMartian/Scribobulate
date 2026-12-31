@@ -6245,6 +6245,40 @@ that each release carries to say which version it is.
 - **When** the user chooses Sessions ▸ New
 - **Then** the everyday session comes forward with the windows it has or remembers, and the named session stays as it is
 
+### 33.4 Save As turns the running copy into the named session
+- **Given** any running session, with or without unsaved changes
+- **When** the user saves it under a name no session has
+- **Then** the same windows stay open with their text, unsaved changes and undo history, and their titles show the new name
+- **And** launches for the new name reach this copy, launches for its old name do not, and it can be saved under another name again
+
+### 33.5 Save As never replaces an open session
+- **Given** a session with the chosen name is open in another process, even one that is not responding
+- **When** the user saves under that name
+- **Then** an error says that session is open, and neither session changes
+
+### 33.6 Replacing a closed session is confirmed
+- **Given** a closed session with the chosen name
+- **When** the user saves under that name
+- **Then** they are asked first, and told if that session holds recoverable unsaved work
+- **And** declining changes nothing
+
+### 33.7 A failed Save As changes nothing
+- **Given** the new session cannot be written, for whatever reason
+- **When** the user saves under its name
+- **Then** an error says why, and the running copy is still the session it was, with its unsaved work still protected
+
+### 33.8 The old session keeps the right things
+- **Given** a session that is saved under a new name
+- **When** the old one is next opened
+- **Then** the everyday session opens blank, and a named one opens the windows it had at that moment
+- **And** neither offers unsaved work that went to the new session
+- **But** if the application dies in the moment between the new session being whole and the everyday one being cleared, the everyday session opens the windows it last saved, and still none of the unsaved work that had gone to the new one
+
+### 33.9 A crash after Save As belongs to the new session
+- **Given** a copy that was saved under a new name
+- **When** it crashes with unsaved work
+- **Then** the new session offers that work and reports the crash, and the old one does neither
+
 ### 33.12 The menu opens a session directly
 - **Given** at least one session besides the running one
 - **When** the user opens Sessions ▸ Open

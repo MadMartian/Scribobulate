@@ -145,8 +145,8 @@ pub(crate) use import::{ADDRESS as IMPORT_ADDRESS, HTML as IMPORT_HTML};
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use lifecycle::persist_all_windows_session as persist_for_test;
 pub(crate) use lifecycle::{
-    close_for_the_system, commit_unsaved_work, is_on_its_way_out, persist_all_windows_session,
-    quit_all_windows, quit_now, save_a_new_session, wire_system_close,
+    close_for_the_system, commit_unsaved_work, is_on_its_way_out, open_session,
+    persist_all_windows_session, quit_all_windows, quit_now, save_a_new_session, wire_system_close,
 };
 pub(crate) use outline_nav::apply_scroll_spy;
 pub(crate) use outline_nav::refresh_outline;
@@ -173,7 +173,12 @@ pub(crate) use swap::{clear_snapshot_failure_for_test, report_snapshot_failure_f
 #[cfg(test)]
 pub(crate) use swap::{close_windows_opened_since_for_test, toplevels_for_test};
 pub(crate) use swap::{discard_tab_swap, sync_tab_swap, wire_swap_snapshots};
-pub(crate) use swaprecovery::{close_blank_beside_recovery, recover_after_restore};
+pub(crate) use swapmove::{flush_every_window, is_a_write_out, move_snapshots, protect_now};
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) use swaprecovery::Recovering;
+pub(crate) use swaprecovery::{
+    close_blank_beside_recovery, is_recovering, owner_is_live, recover_after_restore,
+};
 pub(crate) use tabs::add_new_document_tab;
 pub(crate) use tabs::badge_tab_label;
 /// Reached directly only by `farscroll`'s integration tests, so they exercise the
@@ -235,6 +240,8 @@ mod navhistory;
 pub(crate) mod pointergrab;
 mod restore;
 mod rewatch;
+mod sessiondialogs;
+pub(crate) use sessiondialogs::{ask_session_name, ask_to_replace_session, say_session_not_saved};
 mod sidebar;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod sidebar_split_tests;
@@ -253,6 +260,7 @@ pub(crate) use statusbar::{
 mod paste_caret_tests;
 mod splitview;
 mod swap;
+mod swapmove;
 mod swaprecovery;
 mod tabs;
 pub(crate) mod toast;

@@ -474,7 +474,8 @@ pub fn run() -> glib::ExitCode {
     // exists to run a dev build alongside the everyday one (TDD 8.5).
     //
     // The guard must outlive `run_with_args` — dropping it releases the lock and
-    // unlinks the socket — so it is bound to a local that lives to the end of `run`.
+    // unlinks the socket — so it goes to what keeps this copy's identity, which a session
+    // saved under another name changes, and is given up at the end of `run`.
     //
     // AND NEVER WHEN argv CARRIES AN OPTION. The handoff sends its arguments to the primary,
     // which opens what it receives as documents, so an unrecognised switch became a file
@@ -483,18 +484,18 @@ pub fn run() -> glib::ExitCode {
     // and it is why the two platforms disagreed at all, since GIO parses options before it
     // forwards and Linux therefore never showed the defect.
     #[cfg(target_os = "macos")]
-    let single_instance = if force_new || app::carries_option_argument(&args) {
-        None
-    } else {
+    if !force_new && !app::carries_option_argument(&args) {
         let args = args.get(1..).unwrap_or_default();
         match platform::mac::handoff::elect(&app, args) {
             None => {
                 updater::platform::mac::update::launch_was_forwarded();
                 return glib::ExitCode::SUCCESS;
             }
-            guard => guard,
+            Some(guard) => {
+                app::rebind::answer_through(platform::mac::handoff::identity(&app, guard));
+            }
         }
-    };
+    }
 
     #[cfg(target_os = "macos")]
     platform::mac::update::once_a_window_is_built(&app, || {
@@ -512,10 +513,14 @@ pub fn run() -> glib::ExitCode {
 
     // What was answered for an update is answered: nothing takes it back from here.
     app::departed_for_update(code != glib::ExitCode::SUCCESS);
+    // A name taken since the start is given up before the application is, whose own GLib has
+    // released by now.
+    #[cfg(not(target_os = "macos"))]
+    app::rebind::answer_no_more();
     drop(app);
     sessions::lock::release();
     drop(separate_copy);
     #[cfg(target_os = "macos")]
-    drop(single_instance);
+    app::rebind::answer_no_more();
     code
 }

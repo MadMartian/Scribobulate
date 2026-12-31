@@ -144,6 +144,11 @@ pub(super) fn is_underway() -> bool {
     UNDER.get().is_some()
 }
 
+/// Whether an update has asked anything of this session, shown here or not.
+pub(super) fn has_a_part() -> bool {
+    is_underway() || PART.with_borrow(|part| !matches!(part, Part::Idle))
+}
+
 fn notice() -> Option<Notice> {
     UNDER.get().map(|(version, size, step)| Notice::Updating {
         version,

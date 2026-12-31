@@ -167,8 +167,10 @@ pub(crate) fn keep(published: Result<Published, u32>) {
         log::warn!("cannot publish the running instance's pid (error {error}); a file opened from Explorer may leave its window behind");
     }
     *PRIMARY.lock().unwrap_or_else(PoisonError::into_inner) = published.ok();
-    // No guest of the ID it answered to before.
-    *GUEST.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    // Neither a guest of the ID it answered to before nor out of reach under it.
+    for before in [&GUEST, &OFF_THE_BUS] {
+        *before.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 }
 
 /// Say that this process has the session of `app_id` and is on the bus.
@@ -342,10 +344,31 @@ mod tests {
         assert_eq!(primary_pid(&id), None, "withdrawn");
     }
 
+    /// What this process publishes is one per process, and so is a test at a time.
+    static PUBLISHING: Mutex<()> = Mutex::new(());
+
+    /// TDD 33.4, 33.19a. Mutation: the mark of the ID it had before left standing.
+    #[test]
+    fn a_copy_that_takes_another_name_is_not_marked_under_the_old_one() {
+        let _alone = PUBLISHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let (old, new) = (test_id("markedold"), test_id("markednew"));
+        mark_off_the_bus(&old);
+        assert_eq!(
+            off_the_bus_pid(&old),
+            Some(std::process::id()),
+            "the control"
+        );
+        keep(publish(&new));
+        assert_eq!(off_the_bus_pid(&old), None);
+        assert_eq!(primary_pid(&new), Some(std::process::id()));
+        withdraw();
+    }
+
     /// A guest is reached by launches, and never stands in for the copy that has the
     /// session. Mutation: `publish_guest` under the ID itself.
     #[test]
     fn a_guest_is_reached_and_is_not_the_running_copy() {
+        let _alone = PUBLISHING.lock().unwrap_or_else(PoisonError::into_inner);
         let id = test_id("guest");
         let copy = publish_pid(&id, 1).expect("published");
         assert_eq!(owner_pid(&id), Some(1));

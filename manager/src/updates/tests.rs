@@ -802,3 +802,21 @@ fn a_version_is_installable_only_with_an_installer_and_while_it_is_the_one_found
     rig.fails(updater::FetchError::Status(500));
     assert!(rig.updates.installable(v("9.9.10")).is_some(), "no answer");
 }
+
+/// TDD 32.1, 33.4: what a session shows stays there when it is saved as another, which joins
+/// and is in front before the old name quits (the editor's `managerlink::rejoin`). Mutation:
+/// given to whichever session was there before.
+#[test]
+fn a_question_stays_with_a_session_saved_as_another() {
+    let mut rig = Rig::saved(second_launch());
+    assert_eq!(rig.session(1).heard(), [UNASKED, QUESTION], "the control");
+    let other = rig.session(2);
+    other.heard();
+    let name = sessions::SessionName::parse("Vet notes").unwrap();
+    let renamed = rig.join(3, Who::Named(name));
+    rig.front(3);
+    rig.say(1, Say::Quitting);
+    rig.gone(1);
+    assert_eq!(other.heard(), [], "it is still up in the renamed one");
+    assert!(renamed.heard().contains(&QUESTION));
+}

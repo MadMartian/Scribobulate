@@ -562,6 +562,12 @@ pub(crate) async fn import_address(address: String) -> Result<(String, Option<St
     .await
 }
 
+/// Clear away what a session saved under another name replaced there, which may be large
+/// (`app::rebind`).
+pub(crate) async fn settle_session(folder: PathBuf) -> std::io::Result<()> {
+    off_main(move || crate::session::replaced::settle(&folder)).await
+}
+
 /// Do what an editor does about updates that must not hold up the main thread, off it:
 /// reading what is installed, and removing what is left of a download (`app::update`).
 pub(crate) async fn work_on_update<T: Send + 'static>(
