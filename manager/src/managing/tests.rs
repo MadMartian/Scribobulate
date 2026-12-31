@@ -173,7 +173,8 @@ fn a_change_waits_for_no_other_and_for_no_update() {
     assert_eq!(rig.sessions(), ["Trip", "Vet notes", "Work"]);
 }
 
-/// TDD 33.36. Mutation: the check left out.
+/// TDD 33.36. Mutations: the check left out; made of a Manager that has no more rights than
+/// the user's other programs.
 #[test]
 fn a_manager_that_runs_as_administrator_changes_nothing() {
     let mut rig = Rig::new();
@@ -189,6 +190,10 @@ fn a_manager_that_runs_as_administrator_changes_nothing() {
         assert!(matches!(outcome.failed, Some(Why::Elevated)));
         rig.left_alone();
     }
+    let as_every_program = StandIn::new();
+    as_every_program.be_elevated_as_every_program();
+    rig.editors = Editors::under(&as_every_program.platform());
+    assert!(rig.begin(Change::Add(name("Trip"))).is_none(), "begun");
 }
 
 /// TDD 33.11a. Mutations: closed before it is ready; deleted before its lock is free.

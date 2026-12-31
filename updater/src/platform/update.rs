@@ -147,6 +147,7 @@ trait Supplies: Send + Sync {
     fn installed_version(&self) -> Option<String>;
     fn can_update_itself(&self) -> bool;
     fn is_elevated(&self) -> bool;
+    fn outranks_the_user(&self) -> bool;
     fn lock_installer(&self, path: &Path) -> io::Result<Box<dyn Startable>>;
     fn explain(&self, code: i32) -> Failure;
     fn pass_front(&self);
@@ -175,6 +176,10 @@ impl Supplies for Native {
 
     fn is_elevated(&self) -> bool {
         native::is_elevated()
+    }
+
+    fn outranks_the_user(&self) -> bool {
+        support::privatedir::outranks_the_user()
     }
 
     fn lock_installer(&self, path: &Path) -> io::Result<Box<dyn Startable>> {
@@ -252,6 +257,13 @@ impl Platform {
     /// nothing afterwards.
     pub fn is_elevated(&self) -> bool {
         self.0.is_elevated()
+    }
+
+    /// Whether it has rights that the user's ordinary programs lack
+    /// (`support::privatedir::outranks_the_user`): with User Account Control off an elevated
+    /// one has none.
+    pub fn outranks_the_user(&self) -> bool {
+        self.0.outranks_the_user()
     }
 
     /// Open the downloaded installer against every change. **May block**; not for the main

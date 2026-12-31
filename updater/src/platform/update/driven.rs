@@ -34,6 +34,10 @@ impl Supplies for Driven {
         false
     }
 
+    fn outranks_the_user(&self) -> bool {
+        false
+    }
+
     fn lock_installer(&self, path: &Path) -> io::Result<Box<dyn Startable>> {
         Ok(Box::new(Script {
             file: File::open(path)?,

@@ -40,6 +40,8 @@ pub(crate) struct Editors<C> {
     front: Vec<u64>,
     /// Whether this Manager runs as administrator.
     elevated: bool,
+    /// Whether it has rights the user's ordinary programs lack.
+    outranks_the_user: bool,
 }
 
 struct Joined<C> {
@@ -67,6 +69,7 @@ impl<C: Told> Editors<C> {
             joined: BTreeMap::new(),
             front: Vec::new(),
             elevated: false,
+            outranks_the_user: false,
         }
     }
 
@@ -74,13 +77,14 @@ impl<C: Told> Editors<C> {
     pub(crate) fn under(platform: &Platform) -> Self {
         Self {
             elevated: platform.is_elevated(),
+            outranks_the_user: platform.outranks_the_user(),
             ..Self::new()
         }
     }
 
-    /// Whether this Manager runs as administrator.
-    pub(crate) fn runs_elevated(&self) -> bool {
-        self.elevated
+    /// Whether this Manager changes sessions (`managing.rs` says which does not).
+    pub(crate) fn may_change_sessions(&self) -> bool {
+        !self.outranks_the_user
     }
 
     /// The connected editor that has the session `name`: the newest, where an older

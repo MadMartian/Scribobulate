@@ -457,7 +457,7 @@ impl Manager<'_> {
                 self.window.is_open = true;
                 self.window.asked_by.push(id);
                 let right = right.map(|right| right.as_str().to_owned());
-                let may_change = !self.editors.runs_elevated();
+                let may_change = self.editors.may_change_sessions();
                 self.desk.show(right, may_change, self.editors.names());
                 return;
             }
@@ -674,7 +674,7 @@ pub(crate) fn editor_program() -> io::Result<PathBuf> {
 /// Clear away, off this thread, what a crash left of a change. A Manager that runs as
 /// administrator changes no session (TDD 33.36), and leaves that to the next one.
 fn tidy(app_state: &Path, platform: &Platform) -> Option<std::thread::JoinHandle<()>> {
-    if platform.is_elevated() {
+    if platform.outranks_the_user() {
         return None;
     }
     let app_state = app_state.to_owned();

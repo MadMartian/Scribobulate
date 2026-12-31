@@ -36,6 +36,7 @@ struct Shared {
     installed: Option<String>,
     can_update: bool,
     is_elevated: bool,
+    outranks_the_user: bool,
     installer: Installer,
     started: Option<Started>,
     /// How often the right to come to the front was passed on.
@@ -89,6 +90,7 @@ impl StandIn {
             installed: None,
             can_update: true,
             is_elevated: false,
+            outranks_the_user: false,
             installer: Installer::NotStarted,
             started: None,
             fronted: 0,
@@ -122,6 +124,12 @@ impl StandIn {
 
     /// Have this process run as administrator.
     pub fn be_elevated(&self) {
+        self.be_elevated_as_every_program();
+        self.0.lock().unwrap().outranks_the_user = true;
+    }
+
+    /// Have it do so where the user's other programs do as well: User Account Control is off.
+    pub fn be_elevated_as_every_program(&self) {
         self.0.lock().unwrap().is_elevated = true;
     }
 
@@ -160,6 +168,10 @@ impl Supplies for StandIn {
 
     fn is_elevated(&self) -> bool {
         self.0.lock().unwrap().is_elevated
+    }
+
+    fn outranks_the_user(&self) -> bool {
+        self.0.lock().unwrap().outranks_the_user
     }
 
     fn lock_installer(&self, path: &Path) -> io::Result<Box<dyn Startable>> {
