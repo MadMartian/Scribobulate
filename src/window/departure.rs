@@ -1,4 +1,4 @@
-//! Closing for an update: every question about unsaved work is asked before any window
+//! Closing for an update, or for Sessions ▸ New (`app::sessionsmenu`): every question about unsaved work is asked before any window
 //! closes, so that a refusal leaves everything as it was (TDD 32.15).
 //!
 //! An ordinary quit closes the windows with nothing unsaved at once, and a Cancel in
@@ -37,41 +37,51 @@ struct Inner {
     answered: Cell<bool>,
     /// The closes that are part of this, each with the discards it holds.
     sweeps: RefCell<Vec<Rc<CloseSweep>>>,
+    /// The windows asked about and to be closed: every one there is, at each look, when
+    /// none were named.
+    only: Option<Vec<glib::WeakRef<ApplicationWindow>>>,
+    /// What Enter answers to its questions.
+    default: gtk::ResponseType,
 }
 
 thread_local! {
-    /// The one under way, for the closes it causes to find.
-    static UNDERWAY: RefCell<std::rc::Weak<Inner>> = const { RefCell::new(std::rc::Weak::new()) };
+    /// Those under way, for the closes they cause to find. An update's can begin while
+    /// Sessions ▸ New is asking.
+    static UNDERWAY: RefCell<Vec<std::rc::Weak<Inner>>> = const { RefCell::new(Vec::new()) };
 }
 
-fn underway() -> Option<Rc<Inner>> {
-    UNDERWAY.with_borrow(std::rc::Weak::upgrade)
+fn underway() -> Vec<Rc<Inner>> {
+    UNDERWAY.with_borrow(|all| all.iter().filter_map(std::rc::Weak::upgrade).collect())
 }
 
 /// `sweep` was called off, and with it the departure it is part of, if any.
 pub(super) fn sweep_called_off(sweep: &CloseSweep) {
-    let Some(inner) = underway() else { return };
-    let is_part = inner
-        .sweeps
-        .borrow()
-        .iter()
-        .any(|part| std::ptr::eq(Rc::as_ptr(part), sweep));
-    if is_part {
-        inner.call_off();
+    for inner in underway() {
+        let is_part = inner
+            .sweeps
+            .borrow()
+            .iter()
+            .any(|part| std::ptr::eq(Rc::as_ptr(part), sweep));
+        if is_part {
+            inner.call_off();
+        }
     }
 }
 
 /// Whether `window` has text given up for a departure that can still be called off. One
 /// given up for the reader's own close is not: that close goes on.
 pub(super) fn holds_a_discard_of(window: &ApplicationWindow) -> bool {
-    let (Some(inner), Some(chrome)) = (underway(), winstate::chrome(window)) else {
+    let Some(chrome) = winstate::chrome(window) else {
         return false;
     };
-    let sweeps = inner.sweeps.borrow();
-    inner.phase.get() == Phase::Asking
-        && sweeps
-            .iter()
-            .any(|sweep| sweep.holds(&chrome.discarded_in_close))
+    underway().iter().any(|inner| {
+        inner.phase.get() == Phase::Asking
+            && inner
+                .sweeps
+                .borrow()
+                .iter()
+                .any(|sweep| sweep.holds(&chrome.discarded_in_close))
+    })
 }
 
 impl Inner {
@@ -91,14 +101,54 @@ impl Inner {
 pub(crate) struct Departure(Rc<Inner>);
 
 impl Departure {
+    /// An update's: every window, and Enter cancels, the reader having asked for no close
+    /// in this session.
     pub(crate) fn new() -> Self {
+        Self::with(None, gtk::ResponseType::Cancel)
+    }
+
+    /// The reader's close of `windows`, and of no other: Enter saves, as at any close.
+    pub(crate) fn of(windows: &[ApplicationWindow]) -> Self {
+        let only = windows.iter().map(|window| window.downgrade()).collect();
+        Self::with(Some(only), gtk::ResponseType::Accept)
+    }
+
+    fn with(
+        only: Option<Vec<glib::WeakRef<ApplicationWindow>>>,
+        default: gtk::ResponseType,
+    ) -> Self {
         let inner = Rc::new(Inner {
             phase: Cell::new(Phase::Asking),
             answered: Cell::new(false),
             sweeps: RefCell::default(),
+            only,
+            default,
         });
-        UNDERWAY.set(Rc::downgrade(&inner));
+        UNDERWAY.with_borrow_mut(|all| {
+            all.retain(|one| one.strong_count() > 0);
+            all.push(Rc::downgrade(&inner));
+        });
         Self(inner)
+    }
+
+    /// The named windows that are still open.
+    pub(crate) fn windows(&self) -> Vec<ApplicationWindow> {
+        self.0
+            .only
+            .iter()
+            .flatten()
+            .filter_map(glib::WeakRef::upgrade)
+            .filter(|window| window.application().is_some())
+            .collect()
+    }
+
+    /// Whether `window` is one of those named.
+    pub(crate) fn is_closing(&self, window: &ApplicationWindow) -> bool {
+        self.windows().contains(window)
+    }
+
+    fn asks_about(&self, window: &ApplicationWindow) -> bool {
+        self.0.only.is_none() || self.is_closing(window)
     }
 
     /// Go on as far as possible.
@@ -108,17 +158,19 @@ impl Departure {
             Phase::Asking if self.0.answered.get() => {}
             // Another close or quit is asking, or this one's own question is up.
             Phase::Asking if crate::session::is_frozen() || is_a_window_asking(app) => {}
-            Phase::Asking => match next_to_ask(app) {
+            Phase::Asking => match document_windows(app)
+                .find(|window| self.asks_about(window) && is_unanswered(window))
+            {
                 Some(window) => {
                     // The reader chose the update in another session's window, which would
                     // hide the question. First, so that the prompt takes the focus.
                     crate::platform::raise_for_second_launch(&window);
-                    let sweep = ask_before_leaving(&window);
+                    let sweep = ask_before_leaving(&window, self.0.default);
                     self.0.sweeps.borrow_mut().push(sweep);
                 }
                 // The quit would cancel it, and close its window only once it has stopped,
                 // when this may long have been called off.
-                None if is_exporting(app) => {}
+                None if is_exporting(app, |window| self.asks_about(window)) => {}
                 None => self.0.answered.set(true),
             },
             Phase::CalledOff | Phase::Done => {}
@@ -155,18 +207,17 @@ fn is_a_window_asking(app: &gtk::Application) -> bool {
         .any(|chrome| chrome.asking_to_close.get())
 }
 
-fn is_exporting(app: &gtk::Application) -> bool {
+fn is_exporting(app: &gtk::Application, asked: impl Fn(&ApplicationWindow) -> bool) -> bool {
     document_windows(app)
+        .filter(|window| asked(window))
         .filter_map(|window| winstate::chrome(&window))
         .any(|chrome| chrome.export_op.borrow().is_some())
 }
 
-/// A window with a document nobody was asked about, looked up anew each time: documents
-/// can be edited, and windows opened, between two questions.
-fn next_to_ask(app: &gtk::Application) -> Option<ApplicationWindow> {
-    document_windows(app).find(|window| {
-        winstate::tabs_for_window(window)
-            .iter()
-            .any(|tab| tab.awaits_an_answer())
-    })
+/// Whether `window` has a document nobody was asked about. Looked up anew each time:
+/// documents can be edited, and windows opened, between two questions.
+fn is_unanswered(window: &ApplicationWindow) -> bool {
+    winstate::tabs_for_window(window)
+        .iter()
+        .any(|tab| tab.awaits_an_answer())
 }

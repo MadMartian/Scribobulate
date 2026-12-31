@@ -4,6 +4,7 @@
 
 use super::{Served, CONFIRMED_TAG, FAILED_UPDATE, MAX_MESSAGE_BYTES, PROTOCOL_TAG, READY, TAKEN};
 use crate::platform::uri::is_local_file_uri;
+use crate::reach::COME_FORWARD;
 use gio::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::os::unix::fs::PermissionsExt;
@@ -356,6 +357,11 @@ fn dispatch(app: &gio::Application, served: Served, line: &[u8]) {
         log::warn!("single-instance: ignoring message with an unrecognised protocol tag");
         return;
     };
+
+    if payload.trim() == COME_FORWARD {
+        app.activate_action(COME_FORWARD, None);
+        return;
+    }
 
     let mut files = Vec::new();
     let mut rejected = 0usize;

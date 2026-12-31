@@ -193,8 +193,7 @@ fn served() {
 }
 
 /// The Manager is gone or never came, for the rest of this process's life: turn off what
-/// needs one and withdraw what it would have to answer. The session commands, once there
-/// are any, are to be turned off here too.
+/// needs one, the session commands among them, and withdraw what it would have to answer.
 fn without_a_manager(app: &Application, had_one: bool) {
     log::warn!("updates are off until Scribobulate is started again");
     // First: what was discarded for an update is unsaved work again, and the thaw turns
@@ -205,6 +204,7 @@ fn without_a_manager(app: &Application, had_one: bool) {
             action.set_enabled(false);
         }
     }
+    crate::app::sessionsmenu::apply(app);
     drop_news();
     drop_held_question();
     HELD.with_borrow_mut(|held| {

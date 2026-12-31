@@ -759,6 +759,24 @@ fn build_help_menu() -> Menu {
     help_menu
 }
 
+/// The Sessions menu (`app::sessionsmenu`). Its Open submenu is the one model here that
+/// changes: the application's single list of sessions, shared by every window and never
+/// frozen.
+fn build_sessions_menu() -> Menu {
+    use super::sessionsmenu as sessions;
+    let menu = Menu::new();
+    menu.append_item(&item("New", &format!("app.{}", sessions::NEW)));
+    let open = MenuItem::new_submenu(Some(&mnem("Open")), &sessions::open_list());
+    // A submenu row with no action is always sensitive (GTK4Rs/AP-394).
+    open.set_attribute_value(
+        "action",
+        Some(&format!("app.{}", sessions::OPEN_SUBMENU).to_variant()),
+    );
+    menu.append_item(&open);
+    menu.append_item(&item("Save As…", &format!("app.{}", sessions::SAVE_AS)));
+    menu
+}
+
 /// The bar's top-level menus, plus the two submenu handles whose CONTENT is
 /// mutated at runtime.
 pub(crate) struct TopLevelMenus {
@@ -795,6 +813,7 @@ struct SharedMenus {
     file: Menu,
     edit: Menu,
     help: Menu,
+    sessions: Menu,
     view: ViewSections,
     format_inline: Menu,
 }
@@ -805,6 +824,7 @@ impl SharedMenus {
             file: build_file_menu(),
             edit: build_edit_menu(),
             help: build_help_menu(),
+            sessions: build_sessions_menu(),
             view: build_view_sections(themes),
             format_inline: build_format_inline_section(),
         };
@@ -812,6 +832,7 @@ impl SharedMenus {
             &shared.file,
             &shared.edit,
             &shared.help,
+            &shared.sessions,
             &shared.format_inline,
         ]
         .into_iter()
@@ -841,6 +862,7 @@ impl SharedMenus {
                 ("_Edit", edit_menu),
                 ("Fo_rmat", format_menu),
                 ("_View", view_menu),
+                ("_Sessions", self.sessions.clone()),
                 ("_Help", self.help.clone()),
             ],
             documents_menu,
@@ -1002,6 +1024,30 @@ mod tests {
     /// Minimize from its own menus (TDD 15.23).
     const SHORTCUT_ONLY: &[&str] = &["win.minimize"];
     use std::collections::BTreeSet;
+
+    /// TDD 33.12. Sessions comes just before Help, with New, Open as a submenu that can
+    /// be greyed, and Save As…. Mutations: any of them moved, renamed or bound elsewhere.
+    #[test]
+    fn the_sessions_menu_comes_just_before_help() {
+        let menus = build_top_level_menus_with(&crate::theme::Themes::builtin()).menus;
+        let titles: Vec<&str> = menus.iter().map(|(title, _)| *title).collect();
+        assert_eq!(&titles[titles.len() - 2..], ["_Sessions", "_Help"]);
+        let menu = &menus[menus.len() - 2].1;
+        let text = |i: i32, name: &str| {
+            menu.item_attribute_value(i, name, None)
+                .and_then(|v| v.str().map(str::to_owned))
+        };
+        let items: Vec<_> = (0..menu.n_items())
+            .map(|i| (text(i, "label").unwrap(), text(i, "action").unwrap()))
+            .collect();
+        let expected = [
+            ("_New", "app.session-new"),
+            ("_Open", "app.session-open-submenu"),
+            ("Save _As…", "app.session-save-as"),
+        ];
+        assert_eq!(items, expected.map(|(l, a)| (l.to_owned(), a.to_owned())));
+        assert!(menu.item_link(1, "submenu").is_some());
+    }
 
     /// Every `action` a shipped menubar item drives, sections and submenus flattened.
     /// Derived from [`build_top_level_menus_with`] — the model `build_menubar` actually

@@ -16,7 +16,7 @@ thread_local! {
 }
 
 /// Whether the session is frozen.
-pub(super) fn is_held() -> bool {
+pub(crate) fn is_held() -> bool {
     HELD.get()
 }
 

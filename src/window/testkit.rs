@@ -261,6 +261,13 @@ pub(crate) fn resize_until_reached(window: &impl IsA<gtk::Window>, width: i32, h
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 const DRAIN_CAP: usize = 10_000;
 
+/// How long the loop may go on being busy past [`DRAIN_CAP`]. GTK's X11 `startup_timeout`,
+/// 30 s after a launch nobody confirmed (Sessions ▸ Open makes one), rounds what is left to
+/// whole seconds: for the last half second it adds itself again with no delay, thousands of
+/// turns in a few milliseconds, in whichever test is being torn down then. MEASURED on 4.6.9.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+const DRAIN_PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Survivors a closed window leaves that GTK itself holds, each with why: a substring of
 /// the survivor's description, and the holder. Keep it short, and justify each line.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -353,16 +360,20 @@ fn watch(window: &gtk::Window, out: &mut Vec<Watched>) {
 }
 
 /// Run the main loop until no source is ready, and report whether that happened within
-/// [`DRAIN_CAP`] turns. "Nothing pending" is a COUNT of ready sources reaching zero, not a
-/// value holding still for a while: a starved runner reaches it later, never falsely.
+/// [`DRAIN_CAP`] turns or [`DRAIN_PATIENCE`], whichever is later. "Nothing pending" is a
+/// COUNT of ready sources reaching zero, not a value holding still for a while: a starved
+/// runner reaches it later, never falsely.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 fn drain() -> bool {
     let ctx = gtk::glib::MainContext::default();
-    for _ in 0..DRAIN_CAP {
+    let start = std::time::Instant::now();
+    let mut turns = 0;
+    while turns < DRAIN_CAP || start.elapsed() < DRAIN_PATIENCE {
         if !ctx.pending() {
             return true;
         }
         ctx.iteration(false);
+        turns += 1;
     }
     !ctx.pending()
 }
@@ -495,7 +506,9 @@ fn close_out<W: IsA<gtk::Window>, H>(
         if quiesced {
             "the main loop drained".to_string()
         } else {
-            format!("the main loop still had a ready source after {DRAIN_CAP} turns")
+            format!(
+                "the main loop still had a ready source after {DRAIN_CAP} turns and {DRAIN_PATIENCE:?}"
+            )
         }
     );
 }

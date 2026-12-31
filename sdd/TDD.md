@@ -10,7 +10,7 @@
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
 | 8 | Single-instance lifecycle | 8.1 – 8.23 |
-| 9 | Menu bar, toolbar, and actions | 9.1 – 9.50 |
+| 9 | Menu bar, toolbar, and actions | 9.1 – 9.51 |
 | 10 | Markdown formatting commands | 10.1 – 10.32 |
 | 11 | Find & replace | 11.1 – 11.28 |
 | 12 | Document outline | 12.1 – 12.30 |
@@ -34,7 +34,7 @@
 | 30 | Importing a document | 30.1 – 30.10 |
 | 31 | Spell checking | 31.1 – 31.24 |
 | 32 | Updates, installing and removing | 32.1 – 32.34 |
-| 33 | Sessions | 33.1 – 33.24 |
+| 33 | Sessions | 33.1 – 33.28 |
 
 ---
 
@@ -2517,6 +2517,12 @@
 - **And** a paste and its renumbering are one undo step
 - **And** the page shows the caret after a Paste that changes numbers, however much was pasted and however many changed. A middle click leaves the page where it is
 - **And** any other text lands as it is: text put inside a line, text with no numbered item, and a numbered list with no list there to join
+
+### 9.51 Choosing from a submenu opens no other menu
+- **Given** a menu-bar menu with a submenu, on a platform whose menu bar is in the window
+- **When** the user clicks an item of the submenu, wherever on the item the pointer is
+- **Then** every menu closes, and no other menu of the bar opens in their place
+- **And** moving the pointer from an open menu along the bar still opens the menu it reaches
 
 ---
 
@@ -6226,6 +6232,25 @@ that each release carries to say which version it is.
 - **When** they start, use and close the application
 - **Then** nothing asks about sessions, and their windows, titles and files are as they were without the feature
 
+### 33.2 New gives a blank everyday session
+- **Given** the everyday session, with any documents open
+- **When** the user chooses Sessions ▸ New
+- **Then** it asks about unsaved changes as closing does, and ends with one blank window
+- **And** cancelling leaves every window and document as it was
+- **And** a window opened while it asks stays open, and the blank window keeps the zoom and the chrome
+- **And** a quit or an update that begins to ask gives New up, and New does nothing while an update asks
+
+### 33.3 New in a named session clears nothing
+- **Given** a named session, whether or not the everyday session is open
+- **When** the user chooses Sessions ▸ New
+- **Then** the everyday session comes forward with the windows it has or remembers, and the named session stays as it is
+
+### 33.12 The menu opens a session directly
+- **Given** at least one session besides the running one
+- **When** the user opens Sessions ▸ Open
+- **Then** the sessions are listed, and choosing one starts it or brings it forward
+- **And** choosing one again while it is starting starts no second copy
+
 ### 33.15 Existing ways of starting it still work
 - **Given** any command, launcher, script or file association that started the application before the Manager existed
 - **When** it is used
@@ -6248,7 +6273,7 @@ that each release carries to say which version it is.
 - **Given** open sessions, some with unsaved documents
 - **When** the Manager crashes or is ended, or none can be started within 30 seconds of a launch
 - **Then** every session stays open with nothing asked, and can be edited, saved and quit as before
-- **And** what needs the Manager is unavailable in it until it is started again: Check for Updates, the choice of automatic checks, and the news and questions about updates that were on screen
+- **And** what needs the Manager is unavailable in it until it is started again: Check for Updates, the choice of automatic checks, the commands of the Sessions menu, and the news and questions about updates that were on screen
 - **And** the status bar of each of its windows says so briefly, as soon as the Manager's end is seen or the 30 seconds are over, and covers no standing report of a lost file
 - **And** an update that was under way in a session still open is off: the reader can go on typing at once, and text given up for the update is unsaved text again
 - **And** a check or an update the reader waited for is answered, by a notice that it failed
@@ -6291,3 +6316,27 @@ that each release carries to say which version it is.
 - **When** it is called off, or its installer does not go on, after sessions have closed
 - **Then** only the sessions that ran as administrator are started again
 - **And** where one stays closed, the reader is told that the sessions that closed have to be opened again
+
+### 33.25 The list names every other session
+- **Given** named sessions on disk, or a named session running
+- **When** the user opens Sessions ▸ Open
+- **Then** it lists every session but the one running, the everyday one first and each named one by its name as typed, one still open for the first time included
+- **And** a start that was refused or crashed before anything was saved is not listed
+- **And** the submenu is greyed while there is none to list
+
+### 33.26 Quitting while New is asking asks again
+- **Given** New asking about unsaved changes in the everyday session, some already answered with Discard
+- **When** the user quits, or the system ends the application
+- **Then** New is given up, nothing it was told to discard is lost, and the quit asks about it as it would have
+
+### 33.27 A copy that depends on no Manager offers no session commands
+- **Given** a copy started with `--new-instance`, or one whose session another copy holds
+- **When** its Sessions menu is opened
+- **Then** its commands are greyed
+
+### 33.28 A session that cannot be reached is said
+- **Given** a session chosen from the Sessions menu
+- **When** it cannot be started, or is running and does not come forward when asked
+- **Then** the status bar of the window where it was chosen says so for a while, by the session's name, with no dialog
+- **And** no other copy is started beside one that is running
+

@@ -22,6 +22,7 @@ pub mod manager;
 pub mod messages;
 pub mod name;
 pub mod platform;
+pub mod reach;
 pub mod statehome;
 pub mod store;
 

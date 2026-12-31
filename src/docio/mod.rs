@@ -570,6 +570,14 @@ pub(crate) async fn work_on_update<T: Send + 'static>(
     off_main(work).await
 }
 
+/// The named sessions under `app_state` (`app::sessionsmenu`), read off the main thread
+/// through the same gate as every document read: the folder can be on a share.
+pub(crate) async fn list_sessions(
+    app_state: PathBuf,
+) -> std::io::Result<Vec<sessions::store::Stored>> {
+    off_main(move || sessions::store::list(&app_state)).await
+}
+
 /// Which directory stands at `dir` — an open document's folder — asked off the main
 /// thread (`window::rewatch`). Through the same admission gate as every document read,
 /// so a folder on a hung share holds one of this application's slots rather than a

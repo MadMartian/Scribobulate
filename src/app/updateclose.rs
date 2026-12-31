@@ -133,6 +133,12 @@ pub(super) fn cancel() {
     clear_shown();
 }
 
+/// Whether an update is asking this session about its unsaved documents, or has been
+/// answered and is yet to close it.
+pub(super) fn is_asking() -> bool {
+    PART.with_borrow(|part| matches!(part, Part::Asked(_) | Part::Closing(_) | Part::Ending(_)))
+}
+
 /// Whether this session is shown an update under way.
 pub(super) fn is_underway() -> bool {
     UNDER.get().is_some()
@@ -242,6 +248,8 @@ pub(super) fn ask(app: &Application) {
     match take() {
         // Said at once: the reader may take as long as they like after it.
         Part::Idle if managerlink::say(&Say::Asking) => {
+            // New gives way: the two would take each other's answers.
+            crate::app::give_up_new_session();
             put(Part::Asked(departure(app)));
             tick(app);
         }

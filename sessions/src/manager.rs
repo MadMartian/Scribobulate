@@ -95,6 +95,17 @@ fn once_when_idle(then: fn()) {
 /// name, and no folder can then be told from that.
 fn beside_this_program() -> &'static io::Result<PathBuf> {
     static FOUND: OnceLock<io::Result<PathBuf>> = OnceLock::new();
+    FOUND.get_or_init(|| match this_program() {
+        Ok(this) => Ok(this.with_file_name(PROGRAM)),
+        Err(e) => Err(io::Error::new(e.kind(), e.to_string())),
+    })
+}
+
+/// This program's file, as found the first time it was asked for, which [`on_start`] does:
+/// what another copy of it is started by. Asked at the time of a start, Linux would name a
+/// deleted file after an upgrade.
+pub fn this_program() -> &'static io::Result<PathBuf> {
+    static FOUND: OnceLock<io::Result<PathBuf>> = OnceLock::new();
     FOUND.get_or_init(|| {
         let this = std::env::current_exe()?;
         // Windows: a program started by the `\\?\` path this gives runs in such a folder
@@ -102,7 +113,7 @@ fn beside_this_program() -> &'static io::Result<PathBuf> {
         // installation's.
         #[cfg(not(windows))]
         let this = this.canonicalize()?;
-        Ok(this.with_file_name(PROGRAM))
+        Ok(this)
     })
 }
 
@@ -203,17 +214,37 @@ pub const BEHIND: &str = "SCRIB_OPEN_BEHIND";
 /// macOS: from the Manager's bundle, the application around it is started instead of
 /// `editor`, as one the user opens is.
 pub fn start_editor(editor: &Path, instance: Option<&str>, behind: bool) -> io::Result<()> {
-    let args: Vec<OsString> = instance
-        .map(|name| [OsString::from(INSTANCE_SWITCH), OsString::from(name)])
-        .into_iter()
-        .flatten()
-        .collect();
+    let args = of_the_instance(instance);
     #[cfg(target_os = "macos")]
     if let Some(bundle) = platform::manager::our_bundle() {
         return platform::manager::start_editor_from_the_manager(&bundle, args, behind);
     }
     let keep = |name: &str| !is_of_one_launch(name);
     support::detached::start_for_the_user(editor, &args, keep, behind)
+}
+
+fn of_the_instance(instance: Option<&str>) -> Vec<OsString> {
+    instance
+        .map(|name| [OsString::from(INSTANCE_SWITCH), OsString::from(name)])
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// [`start_editor`] for an editor, which has a main loop and a reader to tell: in front,
+/// and `not_started` runs at most once, on this thread, when the start cannot be made, now
+/// or from the main loop once the system has said so.
+pub fn start_session(editor: &Path, instance: Option<&str>, not_started: impl FnOnce() + 'static) {
+    let args = of_the_instance(instance);
+    #[cfg(target_os = "macos")]
+    if let Some(bundle) = platform::manager::our_bundle() {
+        return platform::manager::start_editor(&bundle, args, not_started);
+    }
+    let keep = |name: &str| !is_of_one_launch(name);
+    if let Err(e) = support::detached::start_for_the_user(editor, &args, keep, false) {
+        log::warn!("cannot start another session: {e}");
+        not_started();
+    }
 }
 
 /// Open `files` in the everyday session, as a launch of its own would: it runs apart from
@@ -226,8 +257,8 @@ pub fn start_editor(editor: &Path, instance: Option<&str>, behind: bool) -> io::
 /// `not_opened` runs at most once, on this thread, when that launch cannot be made: now, or
 /// from the main loop once the system has said so.
 pub fn open_in_everyday_session(files: &[PathBuf], not_opened: impl FnOnce() + 'static) {
-    match std::env::current_exe() {
-        Ok(editor) => open_with(&editor, files, not_opened),
+    match this_program() {
+        Ok(editor) => open_with(editor, files, not_opened),
         Err(e) => {
             log::warn!("cannot tell which program this is: {e}");
             not_opened();
@@ -279,6 +310,21 @@ mod tests {
         report(&failing, Ok(()));
         fails();
         assert_eq!(warnings(&capture), 3);
+    }
+
+    /// TDD 33.28. Mutation: a start that fails is only logged.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_session_that_cannot_be_started_is_told_of() {
+        let folder = tempfile::tempdir().unwrap();
+        let told = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = std::rc::Rc::clone(&told);
+        start_session(
+            &folder.path().join("no-such-editor"),
+            Some("Work"),
+            move || count.set(count.get() + 1),
+        );
+        assert_eq!(told.get(), 1);
     }
 
     /// Mutations: no flag, so that each asks for its own; a flag never lowered, so that no

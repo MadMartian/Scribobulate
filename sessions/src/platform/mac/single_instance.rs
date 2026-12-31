@@ -44,6 +44,7 @@
 //! Builds before this one neither confirm nor expect it, and may be at either end. The first
 //! question shows which kind the primary is, because only a newer one says [`READY`].
 
+use crate::reach::{Reached, COME_FORWARD};
 use gio::prelude::*;
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
@@ -428,6 +429,8 @@ pub(super) fn paths(name: Option<&SessionName>) -> Option<(PathBuf, PathBuf)> {
     // The uid keeps the directory name per-user under the `/tmp` fallback;
     // under a real `$TMPDIR` it is merely redundant.
     let dir = rendezvous_dir(&base);
+    #[cfg(any(test, feature = "test-support"))]
+    let dir = testing::folder().unwrap_or(dir);
 
     if !ensure_private_dir(&dir) {
         return None;
@@ -637,6 +640,55 @@ fn ask_once(sock_path: &Path, deadline: Instant) -> Result<bool, Unserved> {
     Ok(hear_reply(primary)? == READY)
 }
 
+/// Tell the running primary of the session `name` to come forward ([`crate::reach`]).
+///
+/// Where that is found is settled here; the returned closure asks, for any thread. It
+/// blocks for [`ANSWER_TIMEOUT`] at most.
+pub(crate) fn come_forward(
+    name: Option<&SessionName>,
+) -> impl FnOnce() -> Reached + Send + 'static {
+    let at = paths(name);
+    #[cfg(not(any(test, feature = "test-support")))]
+    let patience = ANSWER_TIMEOUT;
+    #[cfg(any(test, feature = "test-support"))]
+    let patience = testing::patience().unwrap_or(ANSWER_TIMEOUT);
+    move || {
+        at.map_or(Reached::NotRunning, |(lock_path, sock_path)| {
+            come_forward_at(&lock_path, &sock_path, patience)
+        })
+    }
+}
+
+/// [`come_forward`] at this lock and socket.
+fn come_forward_at(lock_path: &Path, sock_path: &Path, patience: Duration) -> Reached {
+    if !is_locked(lock_path) {
+        return Reached::NotRunning;
+    }
+    let deadline = Instant::now() + patience;
+    let told = ask(sock_path, deadline).and_then(|confirms| {
+        // An older build would open the word as a file.
+        if !confirms {
+            return Ok(Reached::Silent);
+        }
+        let mut primary = connect(sock_path, deadline)?;
+        let to = primary.pid();
+        primary
+            .write_all(format!("{CONFIRMED_TAG} {COME_FORWARD}\n").as_bytes())
+            .map_err(|e| unserved(&e))?;
+        Ok(if hear_reply(primary)? == TAKEN {
+            Reached::Told(to)
+        } else {
+            Reached::Silent
+        })
+    });
+    match told {
+        Ok(reached) => reached,
+        // Ending, or not there to be reached: a launch elects itself or joins.
+        Err(Unserved::Leaving | Unserved::NobodyThere) => Reached::NotRunning,
+        Err(Unserved::Withheld | Unserved::TooLong) => Reached::Silent,
+    }
+}
+
 /// Hand `args` to the running primary, which `confirms` what it takes or does not.
 fn forward(
     sock_path: &Path,
@@ -694,10 +746,79 @@ fn forward(
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing {
     pub use super::reception::Reception;
-    use super::{Path, Served};
+    use super::{become_primary, paths, File, Guard, Held, Path, PathBuf, Served, SessionName};
     pub use super::{CONFIRMED_TAG, PROTOCOL_TAG, READY, TAKEN};
+    use std::cell::RefCell;
+    use std::os::unix::net::UnixListener;
     use std::rc::Rc;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
+
+    thread_local! {
+        static MEETING: RefCell<Option<(PathBuf, Duration)>> = const { RefCell::new(None) };
+    }
+
+    /// While it lives, this thread finds the copies that run in a folder of its own, never
+    /// the user's.
+    pub struct Meeting(());
+
+    impl Drop for Meeting {
+        fn drop(&mut self) {
+            MEETING.take();
+        }
+    }
+
+    /// Meet other copies in a private folder within `folder`.
+    pub fn meet_in(folder: &Path) -> Meeting {
+        MEETING.set(Some((folder.join("meet"), super::ANSWER_TIMEOUT)));
+        Meeting(())
+    }
+
+    /// Give a copy asked to come forward only `patience` to answer, while [`meet_in`] holds.
+    pub fn answer_within(patience: Duration) {
+        MEETING.with_borrow_mut(|m| m.as_mut().expect("meet_in comes first").1 = patience);
+    }
+
+    pub(super) fn folder() -> Option<PathBuf> {
+        MEETING.with_borrow(|m| m.as_ref().map(|(folder, _)| folder.clone()))
+    }
+
+    pub(super) fn patience() -> Option<Duration> {
+        MEETING.with_borrow(|m| m.as_ref().map(|(_, patience)| *patience))
+    }
+
+    /// The lock of the session `name`, taken, and where its socket belongs. Only where
+    /// [`meet_in`] says.
+    fn hold(name: Option<&SessionName>) -> (File, PathBuf) {
+        assert!(folder().is_some(), "a test has its own meeting place");
+        let (lock_path, sock_path) =
+            paths(name).expect("a private folder short enough for a socket");
+        let lock = File::create(lock_path).unwrap();
+        lock.try_lock().unwrap();
+        (lock, sock_path)
+    }
+
+    /// Have `app` stand in for the running copy of the session `name`.
+    pub fn run_as(app: &gio::Application, name: Option<&SessionName>, served: Served) -> Guard {
+        let (lock, sock_path) = hold(name);
+        let guard = become_primary(app, lock, sock_path, served);
+        assert!(guard.reception.is_some(), "the stand-in listens");
+        guard
+    }
+
+    /// A copy that runs and answers nobody, as a stopped process does.
+    pub struct Frozen {
+        _lock: Held,
+        _listener: UnixListener,
+    }
+
+    /// Hold the session `name` as a [`Frozen`] copy.
+    pub fn freeze_as(name: Option<&SessionName>) -> Frozen {
+        let (lock, sock_path) = hold(name);
+        Frozen {
+            _lock: Held(lock),
+            _listener: UnixListener::bind(sock_path).unwrap(),
+        }
+    }
 
     /// [`super::reception::listen`], following the windows of `app`.
     pub fn listen(

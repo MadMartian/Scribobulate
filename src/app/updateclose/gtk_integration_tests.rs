@@ -1124,3 +1124,42 @@ fn a_close_with_the_managers_end_behind_it_closes_nothing() {
         assert!(is_open(&edited) && takes_input(&edited) && !is_discarded(&edited));
     });
 }
+
+use crate::app::sessionsmenu;
+/// TDD 32.33, 33.26. Mutation: New is given up after the quit has begun.
+#[gtktest::test]
+fn a_quit_that_gives_up_new_does_not_refuse_the_update() {
+    updating("updating.quitnew", |updating| {
+        let app = &updating.rig.app;
+        sessionsmenu::add_actions(app);
+        let _edited = updating.window(true);
+        app.activate_action(sessionsmenu::NEW, None);
+        until(Clock::Worker, "New's question", || prompt().is_some());
+        updating.asked();
+        crate::window::quit_all_windows(app);
+        until(Clock::Worker, "the quit's question", || prompt().is_some());
+        wait_some_polls();
+        assert!(!updating.manager.heard().contains(&Say::NotClosing));
+        updating.answers(gtk::ResponseType::Cancel);
+    });
+}
+/// TDD 33.2, 32.33. Mutation: New goes on asking beside the update.
+#[gtktest::test]
+fn an_update_that_asks_gives_up_new() {
+    updating("updating.overnew", |updating| {
+        let app = &updating.rig.app;
+        sessionsmenu::add_actions(app);
+        let (one, two) = (updating.window(true), updating.window(true));
+        app.activate_action(sessionsmenu::NEW, None);
+        until(Clock::Worker, "New's question", || prompt().is_some());
+        updating.asked();
+        updating.answers(gtk::ResponseType::Reject);
+        tick(app); // The update's poll comes before New's.
+        updating.answers(gtk::ResponseType::Reject);
+        wait_some_polls();
+        assert!(
+            is_open(&one) && is_open(&two),
+            "New closed what the update asked about"
+        );
+    });
+}

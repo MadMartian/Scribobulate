@@ -755,6 +755,7 @@ pub(super) fn build_chrome(
         outer_box.append(bar);
         // GTK leaves the keyboard on the bar when one of its menus closes.
         super::menufocus::install(window, bar);
+        crate::app::refresh_sessions_on_menu_use(window, bar);
     }
     outer_box.append(toolbar);
     outer_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));

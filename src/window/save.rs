@@ -902,11 +902,14 @@ impl CloseSweep {
 /// Ask about `window`'s documents without closing it: a departure's part in one window
 /// (`window::departure`). What the reader discards is held until the window closes or this
 /// is called off.
-pub(super) fn ask_before_leaving(window: &ApplicationWindow) -> Rc<CloseSweep> {
+pub(super) fn ask_before_leaving(
+    window: &ApplicationWindow,
+    default: gtk::ResponseType,
+) -> Rc<CloseSweep> {
     let asking = winstate::chrome(window)
         .map(|chrome| Rc::clone(&chrome.asking_to_close))
         .unwrap_or_default();
-    sweep(window, asking, gtk::ResponseType::Cancel, |_| {})
+    sweep(window, asking, default, |_| {})
 }
 
 fn sweep(

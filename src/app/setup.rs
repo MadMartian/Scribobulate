@@ -229,6 +229,10 @@ fn on_startup(app: &Application) {
     super::spellmenu::add_actions(app);
     super::update::add_actions(app);
     super::updatefailed::add_action(app);
+    super::sessionsmenu::add_actions(app);
+    once_windows_exist(app, super::sessionsmenu::watch);
+    // With the windows there, not on the way to them.
+    once_windows_exist(app, crate::window::save_a_new_session);
     once_windows_exist(app, super::update::begin);
     install_keymap(app);
     register_accelerators(app);

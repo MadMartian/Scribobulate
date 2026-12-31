@@ -496,7 +496,8 @@ lock counts. A separate copy that borrowed the session holds `lent.lock` instead
 counts the same. The folder and the file are the user's alone. A claim of another session's
 name that is abandoned removes the file, and the folder if that leaves it empty and is no link, so a taker
 makes and opens them again while they are going, and checks after locking that the file is still the one at that path. A folder holding nothing but
-`open.lock` or `lent.lock` is not yet a session.
+`open.lock` or `lent.lock`, logs (`scribobulate.log` and its rotation) and crash reports
+(`crash-*`) is not yet a session.
 
 ## Session loan files (`lent.lock`, `lent.returned`)
 

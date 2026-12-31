@@ -80,7 +80,7 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
 pub(crate) fn is_on_its_way_out(window: &ApplicationWindow) -> bool {
     winstate::chrome(window).is_some_and(|chrome| {
         chrome.asking_to_close.get() || !chrome.after_export.borrow().is_empty()
-    })
+    }) || crate::app::is_being_cleared_by_new(window)
 }
 
 /// Coordinated app quit (File ▸ Exit / Ctrl+Q — `app.quit_action`): snapshot the
@@ -100,7 +100,9 @@ pub(crate) fn is_on_its_way_out(window: &ApplicationWindow) -> bool {
 /// NOT `app.quit()`: that destroys windows without close-request, bypassing the
 /// unsaved-changes prompt (the same reason the quit action already looped `close`).
 pub(crate) fn quit_all_windows(app: &gtk::Application) {
-    // Before the looks below: an update's answers, and its questions, give way to the reader's.
+    // Before the looks below. New first: given up once the quit has begun, it would count
+    // as the quit called off. Then an update's answers and questions give way.
+    crate::app::give_up_new_session();
     crate::app::reader_quits();
     // Already quitting, and asking. A window opened since is the one thing a second round
     // could still close, and it is not in the session the first round saved: closing it
@@ -145,6 +147,8 @@ pub(crate) fn wire_system_close(app: &gtk::Application) {
     // A sign-out announced by `query-end` can still be called off, so only the write
     // happens there; one that goes through comes to `shutdown` with the windows open.
     app.connect_query_end(|app| {
+        // What it was told to discard is unsaved work until its windows close.
+        crate::app::give_up_new_session();
         commit_unsaved_work(app);
     });
     app.connect_shutdown(|app| {
@@ -153,6 +157,7 @@ pub(crate) fn wire_system_close(app: &gtk::Application) {
         if app.windows().iter().any(|w| w.is::<ApplicationWindow>()) {
             crate::app::system_is_closing();
         }
+        crate::app::give_up_new_session();
         commit_unsaved_work(app);
     });
 }
@@ -163,6 +168,7 @@ pub(crate) fn wire_system_close(app: &gtk::Application) {
 pub(crate) fn close_for_the_system(app: &gtk::Application) {
     log::info!("ending at once: unsaved work is kept, and nothing is asked");
     crate::app::system_is_closing();
+    crate::app::give_up_new_session();
     commit_unsaved_work(app);
     quit_now(app);
 }
@@ -192,6 +198,22 @@ pub(crate) fn commit_unsaved_work(app: &gtk::Application) -> bool {
         persist_all_windows_session(anchor);
     }
     is_kept
+}
+
+/// Save a named session that has no session file yet, so that it is listed by its name
+/// as typed from its first run and not only once it has closed (TDD 33.25). A file that
+/// is there is left as it is.
+pub(crate) fn save_a_new_session(app: &gtk::Application) {
+    if sessions::current().is_none() || crate::session::is_saved() {
+        return;
+    }
+    let window = app
+        .windows()
+        .into_iter()
+        .find_map(|w| w.downcast::<ApplicationWindow>().ok());
+    if let Some(window) = window {
+        persist_all_windows_session(&window);
+    }
 }
 
 /// Snapshot every currently-open, registered window (`closing` included — it is
@@ -337,6 +359,40 @@ fn window_place(window: &ApplicationWindow) -> winplace::Place {
 mod tests {
     use super::*;
     use crate::animation::policy::EnableAnimationsGuard;
+
+    /// TDD 33.25. Mutations: nothing saved; a file that is there written over; the
+    /// everyday session saved too.
+    #[gtktest::test]
+    fn a_session_open_for_the_first_time_is_listed_under_the_name_as_typed() {
+        let state = tempfile::tempdir().unwrap();
+        crate::session::with_state_home_for_test(state.path(), || {
+            let _teardown = crate::window::testkit::Teardown::new();
+            let app = crate::window::testkit::test_app(
+                "com.extollit.scribobulate.integrationtest.firstsave",
+            );
+            crate::window::new_window(&app, "IT-firstsave", "text\n", None);
+            let folder = sessions::statehome::app_state_directory().unwrap();
+
+            save_a_new_session(&app);
+            assert!(!crate::session::is_saved(), "the everyday session");
+
+            sessions::current::testing::as_session("Vet Notes", || {
+                save_a_new_session(&app);
+                let listed = sessions::store::list(&folder).unwrap();
+                let names: Vec<_> = listed.iter().map(|s| s.name.shown()).collect();
+                assert_eq!(names, ["Vet Notes"]);
+
+                let file = sessions::store::folder(&folder, sessions::current().unwrap())
+                    .join("session.toml");
+                std::fs::write(&file, "not ours to change").unwrap();
+                save_a_new_session(&app);
+                assert_eq!(
+                    std::fs::read_to_string(&file).unwrap(),
+                    "not ours to change"
+                );
+            });
+        });
+    }
 
     /// TDD 8.20b: a window waiting for an export to stop before it closes is on its way
     /// out, as one being asked about is.

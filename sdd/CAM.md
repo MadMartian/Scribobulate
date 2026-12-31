@@ -185,6 +185,7 @@ Current members:
 
 | Command | Why uncommon |
 |---|---|
+| `app.session-new`, `app.session-open`, `app.session-save-as` | about which session the reader is in rather than a document (TDD §33). The Sessions menu only; no shortcut |
 | `win.export` (PDF/HTML) | peripheral to this app's primary audience (developers reviewing agent-written prose); `File ▸ Export` submenu only |
 | `win.import` (HTML, From URL) | Export's counterpart, and peripheral for the same reason; `File ▸ Import` submenu only |
 | `win.find-next`, `win.find-previous` | step through the find bar's matches from the document (TDD 11.21). The find bar's own Next/Previous buttons are their in-bar surface; a permanent toolbar seat beside them would duplicate the bar. Edit menu items and keymap shortcuts only. Each step to a match, from any surface, is a Back/Forward navigation, and a Back or Forward that lands on one makes it the match these step on from (TDD 23.16) |

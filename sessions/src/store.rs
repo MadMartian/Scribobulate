@@ -1,7 +1,8 @@
 //! The sessions on disk: one folder per named session under [`INSTANCES_DIR`], called by
 //! its key. `app_state` below is the everyday session's state folder.
 //!
-//! A folder that holds nothing but the locks is not yet a session, whoever holds them.
+//! A folder that holds nothing but the locks and what was logged is not yet a session,
+//! whoever holds them: a start that was refused or crashed leaves that much.
 //!
 //! Reading here creates, changes and locks nothing beyond the instant [`is_open`] asks. Of
 //! a session file only `name` is read, the session's name as typed (SCHEMA § The session's
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::lock::{is_lock_file, is_open, is_owned};
 use crate::name::{state_dir_for, SessionName, INSTANCES_DIR};
+use support::forensics::is_forensic_file;
 
 /// The session file in a session's state folder.
 const SESSION_FILE: &str = "session.toml";
@@ -79,8 +81,8 @@ pub fn exists(app_state: &Path, name: &SessionName) -> bool {
     is_session(&folder(app_state, name))
 }
 
-/// Whether `folder` holds anything of a session: something besides its locks. One that
-/// cannot be read is taken to.
+/// Whether `folder` holds anything of a session: something besides its locks and logs.
+/// One that cannot be read is taken to.
 fn is_session(folder: &Path) -> bool {
     holds_a_session(
         std::fs::read_dir(folder)
@@ -95,7 +97,9 @@ where
 {
     match names {
         // An entry that cannot be read is something of a session too.
-        Ok(mut names) => names.any(|name| !name.is_ok_and(|name| is_lock_file(&name))),
+        Ok(mut names) => {
+            names.any(|name| !name.is_ok_and(|name| is_lock_file(&name) || is_forensic_file(&name)))
+        }
         Err(e) => !matches!(
             e.kind(),
             io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
@@ -184,6 +188,29 @@ mod tests {
         }
         out.sort();
         out
+    }
+
+    /// TDD 33.25: a start that was refused or crashed leaves no session. Mutation: a log
+    /// taken for something saved.
+    #[test]
+    fn a_folder_holding_only_what_was_logged_is_no_session() {
+        let state = tempfile::tempdir().unwrap();
+        let name = name("Vet notes");
+        let folder = folder(state.path(), &name);
+        std::fs::create_dir_all(&folder).unwrap();
+        for file in [
+            "open.lock",
+            "scribobulate.log",
+            "scribobulate.log.1",
+            "crash-20260729T015439Z-1.log",
+            "crash-last-seen",
+        ] {
+            std::fs::write(folder.join(file), "").unwrap();
+        }
+        assert!(!exists(state.path(), &name));
+        assert_eq!(list(state.path()).unwrap(), []);
+        std::fs::write(folder.join(SESSION_FILE), "").unwrap();
+        assert!(exists(state.path(), &name));
     }
 
     /// TDD 8.21: names as typed where the session file has one, open ones marked, and

@@ -205,6 +205,14 @@ pub(crate) fn prune_open_tabs<D>(
         .collect()
 }
 
+/// Whether there is a session file, of any kind or content. One that cannot be looked
+/// for is taken to be there.
+pub(crate) fn is_saved() -> bool {
+    session_path().is_some_and(|path| {
+        !matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
 /// Load the saved session, falling back to defaults when missing or unparseable.
 pub(crate) fn load() -> Session {
     let Some(path) = session_path() else {

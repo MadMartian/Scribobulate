@@ -153,6 +153,15 @@ pub(crate) fn raise_for_second_launch(window: &gtk::ApplicationWindow) {
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn raise_for_second_launch(_window: &gtk::ApplicationWindow) {}
 
+/// Pass the right to come to the front to the process `pid`, which was told to come
+/// forward. Only macOS does that by process; elsewhere the request itself carries it.
+pub(crate) fn give_the_front_to(pid: i32) {
+    #[cfg(target_os = "macos")]
+    mac::giveway::the_front_to(pid);
+    #[cfg(not(target_os = "macos"))]
+    let _ = pid;
+}
+
 /// Called before the first window: stay behind if this copy was started to
 /// (`win32::behind`, `mac::behind`).
 pub(crate) fn stay_behind_if_told() {
