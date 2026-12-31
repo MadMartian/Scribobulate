@@ -10,6 +10,11 @@
 //! the same moment, in either order, and one request is not enough: it was granted in 3 of 4
 //! questions, and in none of 4 without the letting go. Asked for again for a short while, it
 //! came in 8 of 8 (macOS 27.3).
+//!
+//! A session asked to come forward with its window on another Space came forward with a window
+//! on the current one instead (2 of 2, GTK 4.24.1, macOS 26.7): `present` does not change
+//! Space, and the activation keyed what AppKit had on screen. [`bring_back`] makes the chosen
+//! window key once the application is active, which takes the reader to its Space (TDD 33.40).
 
 use std::ffi::{c_char, c_ulong, c_void};
 use std::time::Duration;
@@ -35,6 +40,10 @@ unsafe extern "C" {
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
+
+unsafe extern "C" {
+    fn gdk_macos_surface_get_native_window(surface: *mut c_void) -> Id;
+}
 
 /// Ask macOS for the front in place of another copy of this application, until this one has
 /// it, for two seconds at most.
@@ -146,4 +155,80 @@ pub fn the_front_to(pid: libc::pid_t) {
         }
         objc_autoreleasePoolPop(pool);
     }
+}
+
+/// Show `window` again where it was asked for and make it the key window once this
+/// application is active (TDD 33.40): on another Space the activation keys a window on the
+/// current one (measured, GTK 4.24.1). Unhiding and un-minimising are for what `present` may
+/// not do; it did both in every run here, so they are belt and braces. Nothing here activates
+/// the application, so a reader working elsewhere keeps the keyboard.
+pub fn bring_back(window: &gtk::Window) {
+    use gtk::prelude::*;
+    let Some(native) = native_window(window) else {
+        return;
+    };
+    // SAFETY: on the main thread; `native` is the live NSWindow of a realized surface, and
+    // each selector is sent through its exact signature (`NSApplication.h`, `NSWindow.h`).
+    unsafe {
+        let get: extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let send: extern "C" fn(Id, Sel) = std::mem::transmute(objc_msgSend as *const ());
+        let ask: extern "C" fn(Id, Sel) -> bool = std::mem::transmute(objc_msgSend as *const ());
+        let with: extern "C" fn(Id, Sel, Id) = std::mem::transmute(objc_msgSend as *const ());
+        let application = get(
+            objc_getClass(c"NSApplication".as_ptr()),
+            sel_registerName(c"sharedApplication".as_ptr()),
+        );
+        send(
+            application,
+            sel_registerName(c"unhideWithoutActivation".as_ptr()),
+        );
+        if ask(native, sel_registerName(c"isMiniaturized".as_ptr())) {
+            with(
+                native,
+                sel_registerName(c"deminiaturize:".as_ptr()),
+                std::ptr::null_mut(),
+            );
+        }
+    }
+    let window = window.downgrade();
+    let mut left = TIMES;
+    let make_key = move || {
+        let Some(native) = window.upgrade().and_then(|window| native_window(&window)) else {
+            return true;
+        };
+        if !is_active() {
+            return false;
+        }
+        // SAFETY: as above; `makeKeyAndOrderFront:` takes a sender, which may be nil.
+        unsafe {
+            let with: extern "C" fn(Id, Sel, Id) = std::mem::transmute(objc_msgSend as *const ());
+            with(
+                native,
+                sel_registerName(c"makeKeyAndOrderFront:".as_ptr()),
+                std::ptr::null_mut(),
+            );
+        }
+        true
+    };
+    if make_key() {
+        return;
+    }
+    glib::timeout_add_local(AGAIN_AFTER, move || {
+        left -= 1;
+        if left == 0 || make_key() {
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+/// The NSWindow of `window`'s surface, once it has one.
+fn native_window(window: &gtk::Window) -> Option<Id> {
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::prelude::*;
+    let surface = window.surface()?;
+    let surface: *mut gtk::gdk::ffi::GdkSurface = surface.to_glib_none().0;
+    // SAFETY: a live surface of the macOS backend, the only one on this platform.
+    let native = unsafe { gdk_macos_surface_get_native_window(surface.cast()) };
+    (!native.is_null()).then_some(native)
 }

@@ -206,7 +206,7 @@ fn an_open_session_is_asked_and_closed_before_it_is_deleted() {
     assert_eq!(rig.heard(), []);
     // Its question may be behind every other window.
     let shown = rig.managing.asks(rig.now);
-    assert_eq!(shown, Some(name("Vet notes")));
+    assert_eq!(shown, Some(Some(name("Vet notes"))));
     assert_eq!(rig.managing.asks(rig.now), None, "once");
     assert!(rig.say(Say::Ready).is_none());
     assert_eq!(rig.heard(), [Tell::Close]);
@@ -472,4 +472,168 @@ fn a_session_a_separate_copy_works_in_is_left_open() {
         "{refused:?}"
     );
     rig.left_alone();
+}
+
+const EVERYDAY_EDITOR: u64 = 3;
+
+fn close(raw: Option<&str>) -> Change {
+    Change::Close(raw.map(name))
+}
+
+/// TDD 33.11b. Mutations: closed before it is ready; called done before its lock is free;
+/// its question not brought forward; the session deleted after all.
+#[test]
+fn an_open_session_is_closed_as_its_quit_would() {
+    let (mut rig, lock) = Rig::with_vet_open();
+    assert!(rig.begin(close(Some("Vet notes"))).is_none());
+    assert_eq!(
+        rig.heard(),
+        [Tell::AskUnsaved],
+        "a quit's questions, no delete"
+    );
+    assert_eq!(
+        rig.managing.waits_for().as_deref(),
+        Some("Waiting for “Vet notes” to close…")
+    );
+    assert!(rig.say(Say::Asking).is_none());
+    rig.now += QUESTION_AFTER;
+    assert_eq!(rig.managing.asks(rig.now), Some(Some(name("Vet notes"))));
+    assert!(rig.managing.can_stop());
+    assert!(rig.say(Say::Ready).is_none());
+    assert_eq!(rig.heard(), [Tell::Close]);
+    rig.say(Say::Quitting);
+    rig.ends();
+    assert!(rig.tick().is_none(), "its lock is held yet");
+    drop(lock);
+    assert_eq!(words(rig.tick()), "“Vet notes” was closed.");
+    rig.left_alone();
+}
+
+/// TDD 33.11b: the everyday session too, whose lock is the state folder's. Mutations: its
+/// editor looked for by a name it has not; its lock looked for in a session's folder.
+#[test]
+fn the_everyday_session_can_be_closed() {
+    let mut rig = Rig::new();
+    let lock = SessionLock::claim(rig.dir.path()).unwrap().expect("free");
+    let everyday = Fake::default();
+    rig.editors
+        .join(EVERYDAY_EDITOR, Who::Everyday, everyday.clone());
+    assert!(rig.begin(close(None)).is_none());
+    assert_eq!(*everyday.0.borrow(), [Tell::AskUnsaved]);
+    let said = rig
+        .editors
+        .hear(EVERYDAY_EDITOR, FromEditor::Said(Say::Ready))
+        .unwrap();
+    rig.managing
+        .said(&mut rig.editors, EVERYDAY_EDITOR, &said, rig.now);
+    assert_eq!(everyday.0.borrow().last(), Some(&Tell::Close));
+    rig.editors.hear(EVERYDAY_EDITOR, FromEditor::Gone);
+    drop(lock);
+    assert_eq!(words(rig.tick()), "“Everyday Session” was closed.");
+    rig.left_alone();
+}
+
+/// TDD 33.11b. Mutations: each way out taken for closed, or its editor not told to go on.
+#[test]
+fn a_session_that_is_not_closed_stays_open_and_says_so() {
+    let refuses = |rig: &mut Rig| rig.say(Say::NotClosing);
+    let is_frozen = |rig: &mut Rig| {
+        rig.now += ACKNOWLEDGE_LIMIT;
+        rig.tick()
+    };
+    let is_stopped = |rig: &mut Rig| {
+        rig.say(Say::Asking);
+        rig.managing.stop(&mut rig.editors)
+    };
+    let hangs_closing = |rig: &mut Rig| {
+        rig.say(Say::Ready);
+        rig.now += CLOSE_LIMIT;
+        rig.tick()
+    };
+    type Way<'a> = (&'a dyn Fn(&mut Rig) -> Option<Outcome>, &'a str);
+    let ways: [Way<'_>; 4] = [
+        (&refuses, "closing it was cancelled, so it is still open"),
+        (&is_frozen, "did not answer"),
+        (&is_stopped, "still open"),
+        (&hangs_closing, "did not close in time"),
+    ];
+    for (way, says) in ways {
+        let (mut rig, _lock) = Rig::with_vet_open();
+        rig.begin(close(Some("Vet notes")));
+        let said = words(way(&mut rig));
+        assert!(said.starts_with("“Vet notes” was not closed"), "{said}");
+        assert!(said.contains(says), "{said}");
+        assert_eq!(rig.heard().last(), Some(&Tell::GoOn), "{says}");
+        rig.left_alone();
+    }
+    // One that ended without a word was not closed by anybody's quit.
+    let (mut rig, _lock) = Rig::with_vet_open();
+    rig.begin(close(Some("Vet notes")));
+    rig.ends();
+    let outcome = rig.tick().unwrap();
+    assert!(matches!(outcome.failed, Some(Why::Crashed)));
+}
+
+/// TDD 33.11b: the reader quitting it meanwhile closes it all the same. Mutation: taken for
+/// a crash.
+#[test]
+fn a_session_its_reader_quits_meanwhile_is_closed() {
+    let (mut rig, lock) = Rig::with_vet_open();
+    rig.begin(close(Some("Vet notes")));
+    rig.say(Say::Asking);
+    rig.say(Say::Quitting);
+    rig.ends();
+    assert!(rig.tick().is_none(), "its lock is held yet");
+    drop(lock);
+    assert_eq!(words(rig.tick()), "“Vet notes” was closed.");
+}
+
+/// TDD 33.11b. Mutations: an editor asked about a closed session; something said of it.
+#[test]
+fn a_session_that_is_closed_already_is_so_quietly() {
+    let mut rig = Rig::new();
+    let outcome = rig.begin(close(Some("Work"))).unwrap();
+    assert!(outcome.failed.is_none());
+    assert_eq!(outcome.to_string(), "");
+    assert_eq!(rig.heard(), []);
+    rig.left_alone();
+}
+
+/// TDD 33.11b, 33.36. Mutations: closing refused to a Manager that runs as administrator;
+/// allowed during an update or another change; the delete's words for one that cannot be
+/// asked.
+#[test]
+fn closing_is_refused_only_where_a_rename_would_be() {
+    let (mut rig, _lock) = Rig::with_vet_open();
+    let outcome = rig
+        .managing
+        .begin(&mut rig.editors, close(Some("Vet notes")), true, rig.now)
+        .unwrap();
+    assert!(matches!(outcome.failed, Some(Why::AnUpdate)));
+    rig.begin(Change::Add(name("Trip")));
+    let outcome = rig.begin(close(Some("Vet notes"))).unwrap();
+    assert!(matches!(outcome.failed, Some(Why::AnotherChange)));
+    assert_eq!(rig.heard(), []);
+
+    let (mut rig, _lock) = Rig::with_vet_open();
+    let stand_in = StandIn::new();
+    stand_in.be_elevated();
+    rig.editors = Editors::under(&stand_in.platform());
+    rig.editors
+        .join(VET, Who::Named(name("Vet notes")), rig.vet.clone());
+    assert!(rig.begin(close(Some("Vet notes"))).is_none());
+    assert_eq!(
+        rig.heard(),
+        [Tell::AskUnsaved],
+        "its editor does the closing"
+    );
+
+    let mut rig = Rig::new();
+    let _lock = rig.claim("Work");
+    let said = words(rig.begin(close(Some("Work"))));
+    assert!(
+        said.contains("Quit it from one of its own windows"),
+        "{said}"
+    );
+    assert!(!said.contains("Close it first"), "{said}");
 }

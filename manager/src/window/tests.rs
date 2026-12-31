@@ -27,6 +27,10 @@ pub(crate) const CASES: &[Case] = cases![
     closed_it_is_gone,
     the_usual_keys_close_it,
     what_goes_wrong_in_it_is_its_own,
+    an_open_session_can_be_closed_and_a_closed_one_cannot,
+    done_closes_the_window_and_no_session,
+    the_keyboard_is_not_lost_when_close_session_goes_grey,
+    what_acts_on_the_session_stands_apart_from_done,
 ];
 
 fn name(raw: &str) -> SessionName {
@@ -256,7 +260,7 @@ fn every_control_has_a_name() {
         controls.len()
     };
     let shown = shown();
-    assert_eq!(looked_at(&shown.window), 9, "5 buttons, the list, 3 rows");
+    assert_eq!(looked_at(&shown.window), 11, "7 buttons, the list, 3 rows");
     shown.add.emit_clicked();
     let asking = dialog();
     assert_eq!(looked_at(&asking), 3);
@@ -406,6 +410,15 @@ fn a_manager_that_runs_as_administrator_only_lists() {
     }
     assert!(shown.open.is_sensitive());
     assert!(shown.said.text().contains("runs as administrator"));
+    assert!(
+        shown.said.text().contains("Close Session"),
+        "what it can do"
+    );
+    // Its editor closes it; this Manager writes nothing.
+    let _open = _rig.claim("work");
+    _rig.desk.refresh(Vec::new());
+    pump("it open", || rows().contains(&"work: Open".to_owned()));
+    assert!(shown.close.is_visible() && shown.close.is_sensitive());
 }
 
 /// TDD 33.10. Mutations: the Manager not told; the window kept.
@@ -495,4 +508,108 @@ fn a_list_from_before_a_change_does_not_move_the_choice() {
 fn the_desktop_can_tell_whose_window_it_is() {
     let _rig = Rig::new();
     assert_eq!(glib::prgname().as_deref(), Some(crate::updating::APP_ID));
+}
+
+/// TDD 33.11b. Mutations: Close Session for a closed session, or while a change is under way;
+/// the order without the session; the everyday session left out.
+fn an_open_session_can_be_closed_and_a_closed_one_cannot() {
+    let rig = Rig::new();
+    let shown = shown();
+    choose(Some("work"));
+    assert!(!shown.close.is_sensitive(), "it is closed");
+    let _open = rig.claim("work");
+    rig.desk.refresh(Vec::new());
+    pump("it open", || rows().contains(&"work: Open".to_owned()));
+    choose(Some("work"));
+    assert!(shown.close.is_sensitive());
+    assert!(shown.open.is_sensitive(), "brings it forward");
+    shown.close.emit_clicked();
+    let work = Some(name("work"));
+    assert_eq!(rig.orders(), [Order::Change(Change::Close(work))]);
+    assert!(!shown.close.is_sensitive(), "one at a time");
+    rig.desk.over("“work” was closed.".into(), None);
+    pump("it to be ready again", || shown.close.is_sensitive());
+
+    let _everyday = SessionLock::claim(rig.dir.path()).unwrap().unwrap();
+    rig.desk.refresh(Vec::new());
+    pump("it open", || rows()[0] == format!("{EVERYDAY}: Open"));
+    choose(None);
+    assert!(shown.close.is_sensitive(), "the everyday session too");
+    shown.close.emit_clicked();
+    assert_eq!(rig.orders(), [Order::Change(Change::Close(None))]);
+}
+
+/// TDD 33.41. Mutations: Done closing a session, or nothing; Done with the accent.
+fn done_closes_the_window_and_no_session() {
+    let rig = Rig::new();
+    let _open = rig.claim("work");
+    rig.desk.refresh(Vec::new());
+    pump("it open", || rows().contains(&"work: Open".to_owned()));
+    choose(Some("work"));
+    let (done, window) = {
+        let shown = shown();
+        (shown.done.clone(), shown.window.downgrade())
+    };
+    assert!(!done.has_css_class("suggested-action"));
+    done.emit_clicked();
+    pump("the Manager to be told", || {
+        !rig.orders.lock().unwrap().is_empty()
+    });
+    assert_eq!(rig.orders(), [Order::Closed], "and no change");
+    pump("it to go", || window.upgrade().is_none());
+}
+
+/// TDD 33.11b. Mutation: the keyboard left with a button that cannot be used. On macOS GTK
+/// 4.24.1 the mutation stays green: GTK moves the focus to the selected row itself
+/// (measured), so the hand-back in `apply` is for the GTKs that do not.
+fn the_keyboard_is_not_lost_when_close_session_goes_grey() {
+    let rig = Rig::new();
+    let _open = rig.claim("work");
+    rig.desk.refresh(Vec::new());
+    pump("it open", || rows().contains(&"work: Open".to_owned()));
+    choose(Some("work"));
+    let shown = shown();
+    // The window's own focus: whether it is the active window is the desktop's to decide.
+    let focus = || GtkWindowExt::focus(&shown.window);
+    GtkWindowExt::set_focus(&shown.window, Some(&shown.close));
+    assert_eq!(focus().as_ref(), Some(shown.close.upcast_ref()));
+    shown.close.emit_clicked();
+    assert!(!shown.close.is_sensitive());
+    let row = shown.rows.selected_row().unwrap();
+    assert_eq!(focus().as_ref(), Some(row.upcast_ref()));
+}
+
+/// TDD 33.41. Mutations: Done among the buttons for the session; a button called "Close"; a
+/// mnemonic used twice.
+fn what_acts_on_the_session_stands_apart_from_done() {
+    let _rig = Rig::new();
+    let shown = shown();
+    let column = shown.open.parent().unwrap();
+    assert_eq!(shown.close.parent().as_ref(), Some(&column));
+    assert!(!shown.done.is_ancestor(&column));
+    for button in [&shown.add, &shown.rename, &shown.delete] {
+        assert!(button.is_ancestor(&column), "{:?}", button.label());
+    }
+    let labels: Vec<String> = all_under(shown.window.upcast_ref())
+        .into_iter()
+        .filter_map(|one| one.downcast::<gtk::Button>().ok())
+        .filter_map(|button| ButtonExt::label(&button).map(|label| label.to_string()))
+        .collect();
+    assert!(
+        labels.iter().all(|label| label.replace('_', "") != "Close"),
+        "{labels:?}"
+    );
+    let keys: Vec<char> = labels
+        .iter()
+        .filter_map(|label| {
+            label
+                .split_once('_')
+                .and_then(|(_, rest)| rest.chars().next())
+        })
+        .map(|key| key.to_ascii_lowercase())
+        .collect();
+    let mut unique = keys.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), keys.len(), "{labels:?}");
 }

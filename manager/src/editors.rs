@@ -92,6 +92,14 @@ impl<C: Told> Editors<C> {
             .map(|(id, _)| *id)
     }
 
+    /// The editor of `session`, the everyday one being `None`, that joined last.
+    pub(crate) fn of(&self, session: &crate::restart::Session) -> Option<u64> {
+        let mut joined = self.joined.iter().rev();
+        joined
+            .find(|(_, editor)| crate::managing::is_the(&editor.who, session))
+            .map(|(id, _)| *id)
+    }
+
     /// The names of the sessions that are connected, as typed: one that has saved nothing yet
     /// has its name nowhere else.
     pub(crate) fn names(&self) -> Vec<SessionName> {

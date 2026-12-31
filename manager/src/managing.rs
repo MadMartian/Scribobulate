@@ -1,10 +1,11 @@
-//! Adding, renaming and deleting sessions for the reader of the Manager's window (TDD 33.11,
-//! 33.11a), one at a time.
+//! Adding, renaming, deleting and closing sessions for the reader of the Manager's window
+//! (TDD 33.11, 33.11a, 33.11b), one at a time.
 //!
 //! | | A closed session | An open one |
 //! |---|---|---|
 //! | Rename | `sessions::alter`, under its lock | its editor is told to, by a moment that the editor checks |
 //! | Delete | `sessions::alter`, under its lock | its editor asks what Quit asks, closes, and lets go of the lock first |
+//! | Close | nothing to do | as a delete, without the delete: its windows are remembered, as at Quit |
 //!
 //! **Whether a session is open is what its lock says**, never a connection: one that is open
 //! and not connected cannot be asked, and is left alone. Nothing of a session is touched
@@ -19,7 +20,8 @@
 //!
 //! **Windows: a Manager that runs as administrator changes no session** (TDD 33.36). It would
 //! work with those rights in a folder that every program of the user's can change, and an
-//! editor it started would have them too.
+//! editor it started would have them too. It closes one all the same: the editor does that,
+//! and the Manager writes nothing.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -31,6 +33,7 @@ use sessions::{lock, store, SessionName};
 
 use crate::editors::{Editors, Told};
 use crate::resident::LOG_TARGET;
+use crate::restart::Session;
 
 /// How long an editor, once asked, has to say that it is putting its questions.
 const ACKNOWLEDGE_LIMIT: Duration = Duration::from_secs(10);
@@ -61,6 +64,8 @@ pub(crate) enum Change {
         name: SessionName,
         unsaved: usize,
     },
+    /// Quit the session, the everyday one being `None`.
+    Close(Session),
 }
 
 /// What came of a change, in the words the window shows.
@@ -68,6 +73,8 @@ pub(crate) enum Change {
 pub(crate) struct Outcome {
     pub(crate) change: Change,
     pub(crate) failed: Option<Why>,
+    /// Nothing was to be done, which is not worth saying: a session closed already.
+    pub(crate) quietly: bool,
 }
 
 /// Why a change was not made.
@@ -80,6 +87,8 @@ pub(crate) enum Why {
     Elevated,
     /// It is open, and its editor is not connected.
     CannotBeAsked,
+    /// The same, of a session to be closed.
+    CannotBeAskedToClose,
     /// It is open, and its reader chose not to close it.
     Kept,
     NoAnswer,
@@ -96,6 +105,9 @@ pub(crate) enum Why {
 
 impl fmt::Display for Outcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.quietly {
+            return Ok(());
+        }
         let Some(why) = &self.failed else {
             return match &self.change {
                 Change::Add(name) => write!(f, "“{}” was added.", name.shown()),
@@ -103,14 +115,16 @@ impl fmt::Display for Outcome {
                     write!(f, "“{}” is now called “{}”.", from.shown(), to.shown())
                 }
                 Change::Delete { name, .. } => write!(f, "“{}” was deleted.", name.shown()),
+                Change::Close(session) => write!(f, "“{}” was closed.", called(session)),
             };
         };
         let (name, done) = match &self.change {
-            Change::Add(name) => (name, "added"),
-            Change::Rename { from, .. } => (from, "renamed"),
-            Change::Delete { name, .. } => (name, "deleted"),
+            Change::Add(name) => (name.shown(), "added"),
+            Change::Rename { from, .. } => (from.shown(), "renamed"),
+            Change::Delete { name, .. } => (name.shown(), "deleted"),
+            Change::Close(session) => (called(session), "closed"),
         };
-        write!(f, "“{}” was not {done}: {why}.", name.shown())
+        write!(f, "“{name}” was not {done}: {why}.")
     }
 }
 
@@ -121,6 +135,9 @@ impl fmt::Display for Why {
             Self::AnUpdate => "an update is under way. Try again once it is over",
             Self::Elevated => "Scribobulate runs as administrator",
             Self::CannotBeAsked => "it is open and cannot be asked. Close it first",
+            Self::CannotBeAskedToClose => {
+                "it cannot be asked from here. Quit it from one of its own windows"
+            }
             Self::Kept => "closing it was cancelled, so it is still open",
             Self::NoAnswer => "it is open and did not answer",
             Self::DidNotClose => "it did not close in time",
@@ -202,6 +219,8 @@ pub(crate) fn carry_out(app_state: &Path, change: &Change) -> Result<(), Unalter
         Change::Add(name) => alter::create(app_state, name),
         Change::Rename { from, to } => alter::rename(app_state, from, to),
         Change::Delete { name, unsaved } => alter::delete(app_state, name, *unsaved),
+        // A session that is closed is closed already.
+        Change::Close(_) => Ok(()),
     }
 }
 
@@ -225,6 +244,9 @@ impl Managing {
             (Step::Asking { .. } | Step::Closing { .. }, Change::Delete { name, .. }) => {
                 Some(format!("Waiting for “{}” to close…", name.shown()))
             }
+            (Step::Asking { .. } | Step::Closing { .. }, Change::Close(session)) => {
+                Some(format!("Waiting for “{}” to close…", called(session)))
+            }
             (Step::Renaming { .. }, Change::Rename { from, .. }) => {
                 Some(format!("Renaming “{}”…", from.shown()))
             }
@@ -234,15 +256,18 @@ impl Managing {
 
     /// The session whose question its reader is to be shown, once for each time it asks: it
     /// may be behind every other window, and the change waits for its answer.
-    pub(crate) fn asks(&mut self, now: Instant) -> Option<SessionName> {
+    pub(crate) fn asks(&mut self, now: Instant) -> Option<Session> {
         let under_way = self.under_way.as_mut()?;
-        let (Step::Asking { question, .. }, Change::Delete { name, .. }) =
-            (&mut under_way.step, &under_way.change)
-        else {
+        let Step::Asking { question, .. } = &mut under_way.step else {
             return None;
         };
+        let session = match &under_way.change {
+            Change::Delete { name, .. } => Some(name.clone()),
+            Change::Close(session) => session.clone(),
+            Change::Add(_) | Change::Rename { .. } => return None,
+        };
         question.take_if(|at| now >= *at)?;
-        Some(name.clone())
+        Some(session)
     }
 
     /// Whether what is waited for can be given up: a session that has not agreed to close.
@@ -260,7 +285,9 @@ impl Managing {
         now: Instant,
     ) -> Option<Outcome> {
         let is_added = matches!(change, Change::Add(_));
-        let refused = if editors.runs_elevated() {
+        let is_closed = matches!(change, Change::Close(_));
+        // Closing is the editor's, which writes what it writes with its own rights.
+        let refused = if editors.runs_elevated() && !is_closed {
             Some(Why::Elevated)
         } else if self.is_busy() {
             Some(Why::AnotherChange)
@@ -272,10 +299,14 @@ impl Managing {
         if refused.is_some() {
             return over(change, refused);
         }
+        if let Change::Close(session) = &change {
+            return self.begin_closing(editors, change.clone(), session.clone(), now);
+        }
         let (name, to) = match &change {
             Change::Add(name) => (name, None),
             Change::Rename { from, to } => (from, Some(to)),
             Change::Delete { name, .. } => (name, None),
+            Change::Close(_) => unreachable!("closed above"),
         };
         if is_added || !self.is_open(name) {
             self.on_disk(change);
@@ -316,6 +347,34 @@ impl Managing {
         None
     }
 
+    /// Ask the session to close as its Quit would. One that is closed already is so quietly,
+    /// and a separate copy working in it is no matter: it is closed, not deleted.
+    fn begin_closing<C: Told>(
+        &mut self,
+        editors: &mut Editors<C>,
+        change: Change,
+        session: Session,
+        now: Instant,
+    ) -> Option<Outcome> {
+        if !self.is_session_open(&session) {
+            return quietly(change);
+        }
+        let Some(id) = editors.of(&session) else {
+            return over(change, Some(Why::CannotBeAskedToClose));
+        };
+        editors.tell(id, &Tell::AskUnsaved);
+        self.under_way = Some(UnderWay {
+            change,
+            step: Step::Asking {
+                id,
+                due: Some(now + ACKNOWLEDGE_LIMIT),
+                question: None,
+            },
+            is_quitting: editors.is_quitting(id),
+        });
+        None
+    }
+
     fn on_disk(&mut self, change: Change) {
         self.under_way = Some(UnderWay {
             change: change.clone(),
@@ -327,6 +386,14 @@ impl Managing {
 
     fn is_open(&self, name: &SessionName) -> bool {
         lock::is_owned(&store::folder(&self.app_state, name))
+    }
+
+    /// The everyday session's lock is in the state folder itself.
+    fn is_session_open(&self, session: &Session) -> bool {
+        match session {
+            Some(name) => self.is_open(name),
+            None => lock::is_owned(&self.app_state),
+        }
     }
 
     fn is_lent(&self, name: &SessionName) -> bool {
@@ -420,7 +487,7 @@ impl Managing {
                 };
                 self.fail(editors, why)
             }
-            (Step::Asking { id, due, .. }, Change::Delete { name, .. }) => {
+            (Step::Asking { id, due, .. }, Change::Delete { .. } | Change::Close(_)) => {
                 if editors.is_connected(*id) {
                     let is_late = due.is_some_and(|due| now >= due);
                     return is_late.then(|| self.fail(editors, Why::NoAnswer)).flatten();
@@ -430,18 +497,18 @@ impl Managing {
                     return self.fail(editors, Why::Crashed);
                 }
                 // Its reader quit it, which asked the same. The lock follows in a moment.
-                if self.is_open(name) {
+                if self.is_closing_open() {
                     let (id, until) = (*id, now + CLOSE_LIMIT);
                     if let Some(under_way) = &mut self.under_way {
                         under_way.step = Step::Closing { id, until };
                     }
                     return None;
                 }
-                self.delete_it()
+                self.closed()
             }
-            (Step::Closing { until, .. }, Change::Delete { name, .. }) => {
-                if !self.is_open(name) {
-                    return self.delete_it();
+            (Step::Closing { until, .. }, Change::Delete { .. } | Change::Close(_)) => {
+                if !self.is_closing_open() {
+                    return self.closed();
                 }
                 (now >= *until)
                     .then(|| self.fail(editors, Why::DidNotClose))
@@ -451,9 +518,21 @@ impl Managing {
         }
     }
 
-    /// The session has let go of its lock.
-    fn delete_it(&mut self) -> Option<Outcome> {
+    /// Whether the session being closed, to be deleted or not, still holds its lock.
+    fn is_closing_open(&self) -> bool {
+        match self.under_way.as_ref().map(|under_way| &under_way.change) {
+            Some(Change::Delete { name, .. }) => self.is_open(name),
+            Some(Change::Close(session)) => self.is_session_open(session),
+            _ => false,
+        }
+    }
+
+    /// The session has let go of its lock: deleted now, or simply closed.
+    fn closed(&mut self) -> Option<Outcome> {
         let under_way = self.under_way.take()?;
+        if matches!(under_way.change, Change::Close(_)) {
+            return over(under_way.change, None);
+        }
         self.on_disk(under_way.change);
         None
     }
@@ -469,12 +548,30 @@ impl Managing {
 }
 
 fn over(change: Change, failed: Option<Why>) -> Option<Outcome> {
-    let outcome = Outcome { change, failed };
+    log_and_give(Outcome {
+        change,
+        failed,
+        quietly: false,
+    })
+}
+
+/// Done, with nothing to have done or to say.
+fn quietly(change: Change) -> Option<Outcome> {
+    log_and_give(Outcome {
+        change,
+        failed: None,
+        quietly: true,
+    })
+}
+
+fn log_and_give(outcome: Outcome) -> Option<Outcome> {
     // By the sessions' keys, as all of this log.
     let (what, key) = match &outcome.change {
         Change::Add(name) => ("add", name.key()),
         Change::Rename { from, .. } => ("rename", from.key()),
         Change::Delete { name, .. } => ("delete", name.key()),
+        Change::Close(Some(name)) => ("close", name.key()),
+        Change::Close(None) => ("close", "(everyday)"),
     };
     match &outcome.failed {
         None => log::info!(target: LOG_TARGET, "session {key}: {what}: done"),
@@ -495,6 +592,19 @@ fn is_renamed(app_state: &Path, from: &SessionName, to: &SessionName) -> bool {
 /// Whether `who` is the session `name`.
 pub(crate) fn is(who: &Who, name: &SessionName) -> bool {
     matches!(who, Who::Named(other) if other.key() == name.key())
+}
+
+/// Whether `who` is `session`, the everyday one being `None`.
+pub(crate) fn is_the(who: &Who, session: &Session) -> bool {
+    match session {
+        Some(name) => is(who, name),
+        None => matches!(who, Who::Everyday),
+    }
+}
+
+/// What a session is called in the window's words.
+fn called(session: &Session) -> &str {
+    crate::window::called(session)
 }
 
 #[cfg(test)]

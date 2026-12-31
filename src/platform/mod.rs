@@ -146,8 +146,9 @@ pub(crate) fn raise_for_second_launch(window: &gtk::ApplicationWindow) {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn raise_for_second_launch(window: &gtk::ApplicationWindow) {
-    use gtk::prelude::GtkWindowExt;
+    use gtk::prelude::{Cast, GtkWindowExt};
     window.present();
+    gtkbase::platform::mac::giveway::bring_back(window.upcast_ref());
     mac::giveway::take_the_front();
 }
 #[cfg(not(any(windows, target_os = "macos")))]
