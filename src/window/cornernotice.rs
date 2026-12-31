@@ -62,6 +62,8 @@ struct Corner {
     up: Cell<bool>,
     /// What to do once the notice up has been on screen, in the order asked.
     seen: RefCell<Vec<Box<dyn FnOnce()>>>,
+    /// What to do once the notice up is taken down.
+    gone: RefCell<Vec<Box<dyn FnOnce()>>>,
     /// The notices this one gives way to. Weak: their overlay owns them.
     others: Vec<glib::WeakRef<gtk::Widget>>,
     /// The window watched for becoming the active one, while the notice is in one.
@@ -99,6 +101,7 @@ impl CornerNotice {
             root: root.downgrade(),
             up: Cell::new(false),
             seen: RefCell::default(),
+            gone: RefCell::default(),
             others: others
                 .iter()
                 .map(|other| other.upcast_ref::<gtk::Widget>().downgrade())
@@ -123,6 +126,11 @@ impl CornerNotice {
             buttons,
             corner,
         }
+    }
+
+    /// Look at the corner again, where what is in it changed without a notification.
+    pub(super) fn settle(&self) {
+        self.corner.settle();
     }
 
     /// For mounting into the content overlay.
@@ -190,6 +198,13 @@ impl CornerNotice {
         }
     }
 
+    /// Do `act` once the notice up is taken down, by an answer or otherwise.
+    pub(super) fn when_gone(&self, act: impl FnOnce() + 'static) {
+        if self.is_up() {
+            self.corner.gone.borrow_mut().push(Box::new(act));
+        }
+    }
+
     /// Take the notice down, if one is up or waiting.
     pub(super) fn withdraw(&self) {
         self.corner.seen.take();
@@ -211,6 +226,11 @@ impl Corner {
     fn put_up(self: &Rc<Self>, up: bool) {
         self.up.set(up);
         self.settle();
+        if !up {
+            for act in self.gone.take() {
+                act();
+            }
+        }
     }
 
     /// Show the notice exactly while it has something to say and the corner is free.
@@ -222,7 +242,8 @@ impl Corner {
             .others
             .iter()
             .filter_map(glib::WeakRef::upgrade)
-            .any(|other| other.get_visible());
+            // Not one a frozen window keeps off the screen (`window::freeze`).
+            .any(|other| other.get_visible() && other.is_child_visible());
         let shown = self.up.get() && !taken;
         if !shown {
             self.give_back_focus();
@@ -327,10 +348,11 @@ impl Drop for ReaderBefore {
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
     use super::*;
+    use crate::app::Notice;
     use crate::launch::NotOpened;
     use crate::testpump::{until, Clock};
     use crate::window::testkit::{new_window_sized, test_app_suffixed, Teardown, ThemeSheet};
-    use updater::{Notice, Origin};
+    use updater::Origin;
 
     const HEIGHT: i32 = 700;
     /// The largest text, in percent, whose notices are also held to the window's height.
@@ -582,9 +604,8 @@ mod gtk_integration_tests {
     /// Every notice there is, each with whether its text is of one line, where that does not
     /// turn on the font.
     fn every_notice() -> Vec<(Put, Option<bool>)> {
-        let offer = updater::testing::Signer::new().offer("1.4.0", b"setup");
-        let version = offer.version;
-        let step = updater::Step::Downloading { received: 0 };
+        let version = "1.4.0".parse().unwrap();
+        let step = crate::app::Step::Downloading { received: 0 };
         let update = |notice| Put::Update(notice);
         vec![
             (update(Notice::Question), LONG),
@@ -602,12 +623,20 @@ mod gtk_integration_tests {
                 }),
                 LONG,
             ),
-            (update(Notice::Updatable { offer }), SHORT),
-            (update(Notice::Updating { offer, step }), None),
+            (update(Notice::Updatable { version }), SHORT),
             (
                 update(Notice::Updating {
-                    offer,
-                    step: updater::Step::Preparing,
+                    version,
+                    size: 1,
+                    step,
+                }),
+                None,
+            ),
+            (
+                update(Notice::Updating {
+                    version,
+                    size: 1,
+                    step: crate::app::Step::Preparing,
                 }),
                 LONG,
             ),
@@ -615,8 +644,7 @@ mod gtk_integration_tests {
             (
                 update(Notice::NotUpdated {
                     version: Some(version),
-                    why: updater::failure_told(updater::platform::update::Failure::Runtime)
-                        .to_owned(),
+                    why: "a component the new version needs could not be installed".to_owned(),
                 }),
                 LONG,
             ),
@@ -800,14 +828,18 @@ mod gtk_integration_tests {
         let window = new_window_sized(&app, "IT", "text\n", WIDE, HEIGHT);
         window.present();
         change_action_state(&window, "outline", &false.to_variant());
-        let offer = updater::testing::Signer::new().offer("1.4.0", b"setup");
-        let updating = |step| Notice::Updating { offer, step };
-        let downloading = updating(updater::Step::Downloading { received: 0 });
+        let version = "1.4.0".parse().unwrap();
+        let updating = |step| Notice::Updating {
+            version,
+            size: 1,
+            step,
+        };
+        let downloading = updating(crate::app::Step::Downloading { received: 0 });
         let shown = put_up(&app, &window, &Put::Update(downloading.clone()));
         let button = parts_of(&shown).2.first_child().expect("Cancel");
         assert!(is_beside("downloading", &shown, true));
         for (notice, one_line) in [
-            (updating(updater::Step::Preparing), false),
+            (updating(crate::app::Step::Preparing), false),
             (downloading, true),
         ] {
             assert!(super::super::refresh_update_notice(&app, &notice));
@@ -831,8 +863,7 @@ mod gtk_integration_tests {
             window.width() == MIN_WINDOW_WIDTH
         });
         let chrome = winstate::chrome(&window).expect("chrome");
-        let offer = updater::testing::Signer::new().offer("10.20.30", b"setup");
-        let version = offer.version;
+        let version = "10.20.30".parse().unwrap();
         let updates = [
             Notice::Question,
             Notice::Available {
@@ -846,15 +877,16 @@ mod gtk_integration_tests {
             Notice::Failed {
                 why: "GitHub could not be reached".to_owned(),
             },
-            Notice::Updatable { offer },
+            Notice::Updatable { version },
             Notice::Updating {
-                offer,
-                step: updater::Step::Preparing,
+                version,
+                size: 1,
+                step: crate::app::Step::Preparing,
             },
             Notice::AlreadyInstalled { version },
             Notice::NotUpdated {
                 version: Some(version),
-                why: updater::failure_told(updater::platform::update::Failure::Runtime).to_owned(),
+                why: "some of its files were in use".to_owned(),
             },
         ];
         let file = std::path::PathBuf::from(format!("{}.html", "long".repeat(20)));

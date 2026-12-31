@@ -1,12 +1,13 @@
 //! The helper: this executable, started by [`super::LockedInstaller::start`] to exchange
-//! the bundle once the application that started it has ended.
+//! the application's bundle once the session manager, which started it, has ended, and the
+//! editors with it.
 //!
 //! It believes nothing it is told. It works on the bundle it runs from itself, takes no
 //! path from anyone, and its two open files are only ever inherited. Its code is in memory
 //! before it says it is ready, so exchanging the files it was started from changes nothing.
 
 use super::staging::{command, Installed, Staging, Steps, STEP_LIMIT};
-use super::{explain, is_socket, Ending, Word, HELPER_SWITCH, PROTOCOL};
+use super::{explain, is_socket, Ending, Word, HELPER_SWITCH, PROTOCOL, STATE_HOME};
 use crate::platform::update::Failure;
 use crate::{Host, SessionName};
 use std::fs::File;
@@ -26,6 +27,12 @@ const LOOK_EVERY: Duration = Duration::from_millis(50);
 
 /// How long the application may take from its promise to end until it has.
 const GONE_WITHIN: Duration = Duration::from_secs(60);
+
+/// How long the editors may take to be gone once the manager is. It ends only after every
+/// session has been let go of, so what is left of one is its last few milliseconds. A
+/// separate copy goes on running, and is told from those only by holding no session: it
+/// costs this wait.
+const EDITORS_GONE_WITHIN: Duration = Duration::from_secs(5);
 
 /// How long a new copy may take to appear. macOS examines a bundle it has not seen before
 /// starting it.
@@ -51,15 +58,20 @@ pub(super) fn note(text: &str) {
 }
 
 /// Run as the helper if `argv` says so. Before anything of GTK, of the application's
-/// settings or of its log is touched.
-pub fn run_if_asked(argv: &[String], host: Host) -> Option<glib::ExitCode> {
+/// settings or of its log is touched. `any_session_open` says whether an editor still holds
+/// a session once the manager has ended: nothing is replaced under one.
+pub fn run_if_asked(
+    argv: &[String],
+    host: Host,
+    any_session_open: fn() -> bool,
+) -> Option<glib::ExitCode> {
     let [_, switch, arguments @ ..] = argv else {
         return None;
     };
     if switch != HELPER_SWITCH {
         return None;
     }
-    Some(match run(arguments, &host) {
+    Some(match run(arguments, &host, any_session_open) {
         Ok(()) => glib::ExitCode::SUCCESS,
         Err(ending) => {
             note(&format!("ended without updating: {ending:?}"));
@@ -88,7 +100,7 @@ impl Orders {
     }
 }
 
-fn run(arguments: &[String], host: &Host) -> Result<(), Ending> {
+fn run(arguments: &[String], host: &Host, any_session_open: fn() -> bool) -> Result<(), Ending> {
     let orders = Orders::read(arguments, host).ok_or(Ending::Failed)?;
     let failed = |_| Ending::Failed;
     let stdin = std::io::stdin();
@@ -112,7 +124,13 @@ fn run(arguments: &[String], host: &Host) -> Result<(), Ending> {
 
     // The application has ended to be updated, so from here on one is started whatever
     // happens.
-    install(&mut staging, &installed, orders.name.as_ref(), host).inspect_err(|ending| {
+    editors_gone(
+        || is_running(&installed.program()),
+        any_session_open,
+        EDITORS_GONE_WITHIN,
+    )
+    .and_then(|()| install(&mut staging, &installed, orders.name.as_ref(), host))
+    .inspect_err(|ending| {
         let why = explain(*ending as i32);
         if let Err(why) = start(&installed, orders.name.as_ref(), Some(why), host) {
             note(&format!(
@@ -120,6 +138,24 @@ fn run(arguments: &[String], host: &Host) -> Result<(), Ending> {
             ));
         }
     })
+}
+
+/// Wait until no editor `runs`, but for no longer than `limit`. One that still holds a
+/// session then ends the update; a separate copy does not.
+fn editors_gone(
+    mut runs: impl FnMut() -> bool,
+    any_session_open: impl FnOnce() -> bool,
+    limit: Duration,
+) -> Result<(), Ending> {
+    let since = Instant::now();
+    while runs() && since.elapsed() < limit {
+        std::thread::sleep(LOOK_EVERY);
+    }
+    if any_session_open() {
+        note("a session is still open");
+        return Err(Ending::Expired);
+    }
+    Ok(())
 }
 
 /// Exchange the bundles and start the new one; if it does not run, exchange them back.
@@ -167,6 +203,10 @@ fn start(
 /// Start a new copy of `bundle` with `args`, in front as one started from the Dock is.
 pub(super) fn open_bundle(bundle: &Path, args: &[String]) -> Result<(), String> {
     let mut open = command(OPEN);
+    // `open` hands it on to what it starts.
+    if let Some(home) = std::env::var_os(STATE_HOME) {
+        open.env(STATE_HOME, home);
+    }
     open.args(["-n", "-a"]).arg(bundle);
     if !args.is_empty() {
         open.arg("--args").args(args);
@@ -221,7 +261,7 @@ fn watch(mut look: impl FnMut() -> Seen, patience: &Patience) -> Result<(), Stri
                 return Err("it did not appear".to_owned())
             }
             (Some(_), false) if look().confirmed => return Ok(()),
-            (Some(_), false) => return Err("it ended before it had a window".to_owned()),
+            (Some(_), false) => return Err("it ended before it had started".to_owned()),
             (Some(at), true) if at.elapsed() > patience.at_most => return Ok(()),
             _ => {}
         }

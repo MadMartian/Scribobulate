@@ -680,6 +680,13 @@ fn save_as_tab(
                 "tab {}: closed or discarded while Save As asked; abandoning",
                 st.id
             );
+            // Chosen by name, so the reader is told it was not written.
+            if st.text_is_discarded() {
+                st.chrome().push_info_notice(
+                    "Not saved: the changes to this document were discarded",
+                    super::toast::INFO_STATUS_TIME,
+                );
+            }
             if let Some(f) = after.borrow_mut().take() {
                 f(&w, false);
             }
@@ -858,6 +865,11 @@ pub(super) struct CloseSweep {
 }
 
 impl CloseSweep {
+    /// Whether this is about the window with that list, and something is on it.
+    pub(super) fn holds(&self, of_window: &Rc<std::cell::RefCell<Vec<winstate::TabId>>>) -> bool {
+        Rc::ptr_eq(&self.discarded, of_window) && !of_window.borrow().is_empty()
+    }
+
     /// The user called the close off: the window can be closed anew, and the session is
     /// saved again in case this was part of a coordinated quit (TDD 15.10). A standalone
     /// close never froze it, so thawing is then a harmless no-op.
@@ -873,6 +885,7 @@ impl CloseSweep {
         }
         self.asking.set(false);
         crate::session::thaw();
+        crate::app::quit_called_off();
         // A tab the user discarded is still open after all, unsaved, and its recovery copy
         // went with the answer. Asked for again here: waiting for the next edit would leave
         // the text unprotected for as long as nobody types (TDD 22.2a).
@@ -931,13 +944,12 @@ pub(super) fn confirm_close(window: &ApplicationWindow, asking: &Rc<Cell<bool>>)
     // The close-request handler lets this one through, because no document awaits an answer
     // any more. Never from within that handler, where GTK ignores it: it is called with
     // something to ask.
-    let default = if super::departure::is_leaving() {
-        gtk::ResponseType::Cancel
-    } else {
-        gtk::ResponseType::Accept
-    };
-    let sweep = sweep(window, Rc::clone(asking), default, ApplicationWindow::close);
-    super::departure::join(&sweep);
+    sweep(
+        window,
+        Rc::clone(asking),
+        gtk::ResponseType::Accept,
+        ApplicationWindow::close,
+    );
 }
 
 /// See [`confirm_close`]. Which tab is next is asked of the window each time, never of a

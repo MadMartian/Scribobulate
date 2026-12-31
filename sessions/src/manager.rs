@@ -3,8 +3,9 @@
 //!
 //! An editor that holds its session's lock starts a Manager, found beside itself, and
 //! waits for nothing. Where one already runs, the one just started finds itself not
-//! elected, asks that one to look at the sessions again, and ends. So the editor speaks
-//! to no socket, holds no thread for an answer, and a frozen Manager costs it nothing.
+//! elected, asks that one to look at the sessions again, and ends. The editor also keeps a
+//! connection to the Manager (`messages`), and goes on without it once it is lost. Neither
+//! is waited for, so a frozen Manager holds no editor up.
 
 use std::ffi::OsString;
 use std::io;
@@ -14,9 +15,7 @@ use std::sync::OnceLock;
 
 use gio::prelude::*;
 
-use crate::messages::Address;
 use crate::platform;
-use crate::statehome::app_state_directory;
 
 /// After it, the editor reads every argument as a file.
 const END_OF_OPTIONS: &str = "--";
@@ -49,32 +48,30 @@ pub const LEAVE_EVENT: &str = "Local\\com.extollit.scribobulate.session-manager.
 /// Start a Manager: it becomes the one, or has the one that runs look, and ends. How is
 /// the platform's (`platform/manager_beside.rs`, `platform/mac/manager.rs`).
 pub fn start() {
+    static FAILING: AtomicBool = AtomicBool::new(false);
     let redirected = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|home| home.is_absolute());
-    if let Err(e) = platform::manager::start(redirected.as_deref()) {
-        log::warn!("cannot start the session manager: {e}");
+    report(&FAILING, platform::manager::start(redirected.as_deref()));
+}
+
+/// An editor asks again while no Manager can be joined: a failure is said once, until a
+/// start works.
+fn report(failing: &AtomicBool, started: io::Result<()>) {
+    match started {
+        Ok(()) => failing.store(false, Ordering::Relaxed),
+        Err(e) if !failing.swap(true, Ordering::Relaxed) => {
+            log::warn!("cannot start the session manager: {e}");
+        }
+        Err(e) => log::debug!("cannot start the session manager: {e}"),
     }
 }
 
-/// Call `tell` when `app` starts, and again whenever a launch is handed to it, which is when
-/// a Manager that has died is replaced (TDD 33.18): a running copy takes its session's lock
-/// only once. A launch arrives as `activate`, as `open`, or as one of `actions`, which the
-/// application has added by the end of `startup`.
-pub fn on_every_launch(app: &gio::Application, actions: &'static [&'static str], tell: fn()) {
+/// Call `tell` once `app` has started.
+pub fn on_start(app: &gio::Application, tell: fn()) {
     // While the program's file is still where it was started from.
     let _ = beside_this_program();
-    app.connect_startup(move |app| {
-        tell();
-        for name in actions {
-            match app.lookup_action(name).and_downcast::<gio::SimpleAction>() {
-                Some(action) => drop(action.connect_activate(move |_, _| tell())),
-                None => log::warn!("no action {name} to hear a launch by"),
-            }
-        }
-    });
-    app.connect_activate(move |_| tell());
-    app.connect_open(move |_, _, _| tell());
+    app.connect_startup(move |_| tell());
 }
 
 /// [`start`] once the main loop is idle, so that nothing waits on it: once for all who ask
@@ -124,21 +121,10 @@ pub(crate) fn start_beside_this_program() -> io::Result<()> {
     support::detached::start_one_that_leaves(program, &args, is_kept_by_the_manager)
 }
 
-/// Ask the Manager of this state folder to end, so that the next editor starts the
-/// installed one: for an update about to replace it, on every platform. Blocks for half a
-/// second at most. Nothing happens where none runs.
-pub fn ask_to_leave() {
-    let Some(address) = app_state_directory().and_then(|folder| Address::of(&folder)) else {
-        return;
-    };
-    if let Err(e) = address.leave() {
-        log::debug!("no session manager answered: {e}");
-    }
-}
-
 /// The variables the Manager is started with: where the user's files and desktop are, and
-/// how to speak to them. It outlives the launch that started it, so nothing else of that
-/// launch's environment goes with it, whatever secrets it holds.
+/// how to speak to them and to the network. It outlives the launch that started it, so
+/// nothing else of that launch's environment goes with it. A proxy's password, held in a
+/// proxy's address, does go along, which is accepted.
 pub fn is_kept_by_the_manager(name: &str) -> bool {
     const NAMES: &[&str] = &[
         "HOME",
@@ -154,6 +140,17 @@ pub fn is_kept_by_the_manager(name: &str) -> bool {
         "XAUTHORITY",
         "DBUS_SESSION_BUS_ADDRESS",
         "RUST_BACKTRACE",
+        // How the Manager's update checks reach the network, as the editor's did.
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
         // Where a build that measures coverage writes what it ran.
         "LLVM_PROFILE_FILE",
         // Windows, where names are not told apart by case.
@@ -173,6 +170,10 @@ pub fn is_kept_by_the_manager(name: &str) -> bool {
         "PATHEXT",
     ];
     const PREFIXES: &[&str] = &["LC_", "XDG_", "GDK_", "GTK_", "GSK_", "G_"];
+    // A development build is pointed at a test server by these (`updater::Source`).
+    if cfg!(debug_assertions) && name.starts_with("SCRIB_UPDATE_TEST_") {
+        return true;
+    }
     let name = if cfg!(windows) {
         name.to_uppercase()
     } else {
@@ -185,6 +186,34 @@ pub fn is_kept_by_the_manager(name: &str) -> bool {
 /// A token that lets one launch come to the front.
 fn is_of_one_launch(name: &str) -> bool {
     matches!(name, "XDG_ACTIVATION_TOKEN" | "DESKTOP_STARTUP_ID")
+}
+
+/// Before a session's name, has the editor run as that session.
+pub const INSTANCE_SWITCH: &str = "--instance";
+
+/// macOS: the variable, set to anything, that has an editor open its windows behind the one in
+/// front. It takes it out of its own environment.
+#[cfg(target_os = "macos")]
+pub const BEHIND: &str = "SCRIB_OPEN_BEHIND";
+
+/// Start `editor` as the session named `instance`, or the everyday one, detached: for the
+/// Manager, which brings back the sessions an update closed. Only the one the reader chose
+/// the update in is not to be `behind`.
+///
+/// macOS: from the Manager's bundle, the application around it is started instead of
+/// `editor`, as one the user opens is.
+pub fn start_editor(editor: &Path, instance: Option<&str>, behind: bool) -> io::Result<()> {
+    let args: Vec<OsString> = instance
+        .map(|name| [OsString::from(INSTANCE_SWITCH), OsString::from(name)])
+        .into_iter()
+        .flatten()
+        .collect();
+    #[cfg(target_os = "macos")]
+    if let Some(bundle) = platform::manager::our_bundle() {
+        return platform::manager::start_editor_from_the_manager(&bundle, args, behind);
+    }
+    let keep = |name: &str| !is_of_one_launch(name);
+    support::detached::start_for_the_user(editor, &args, keep, behind)
 }
 
 /// Open `files` in the everyday session, as a launch of its own would: it runs apart from
@@ -224,6 +253,33 @@ fn open_with(editor: &Path, files: &[PathBuf], not_opened: impl FnOnce() + 'stat
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    /// The Manager is not beside a test program. Mutations: a warning for every try; none
+    /// again after one that worked.
+    #[test]
+    fn a_manager_that_cannot_be_started_is_warned_of_once() {
+        assert!(!beside_this_program().as_ref().unwrap().is_file());
+        let warnings = |capture: &support::testlog::Capture| {
+            let records = capture.records();
+            records
+                .iter()
+                .filter(|r| r.level == log::Level::Warn)
+                .count()
+        };
+        let capture = support::testlog::capture();
+        for _ in 0..3 {
+            start();
+        }
+        assert_eq!(warnings(&capture), 1);
+
+        let failing = AtomicBool::new(false);
+        let fails = || report(&failing, Err(io::ErrorKind::NotFound.into()));
+        fails();
+        fails();
+        report(&failing, Ok(()));
+        fails();
+        assert_eq!(warnings(&capture), 3);
+    }
 
     /// Mutations: no flag, so that each asks for its own; a flag never lowered, so that no
     /// later launch is heard.
@@ -301,7 +357,22 @@ mod tests {
 
     #[test]
     fn the_manager_is_given_no_more_of_a_launch_than_it_needs() {
-        for kept in ["HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "LC_ALL"] {
+        for kept in [
+            "HOME",
+            "XDG_STATE_HOME",
+            "XDG_RUNTIME_DIR",
+            "LC_ALL",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "no_proxy",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+        ] {
             assert!(is_kept_by_the_manager(kept), "{kept}");
         }
         for dropped in [

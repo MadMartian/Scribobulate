@@ -288,7 +288,7 @@ fn document_within(uri: &str, time: Duration) -> Result<FetchedDocument, FetchEr
 
 /// GET the update manifest at `uri`, over HTTPS alone: `ureq` tests every request it makes,
 /// so a redirect to plain HTTP is refused as well. **Blocks the calling thread** for up to
-/// [`MANIFEST_TIMEOUT`], so it is called on GLib's pool.
+/// [`MANIFEST_TIMEOUT`], so it is called off the main thread.
 pub fn fetch_manifest(uri: &str) -> Result<Vec<u8>, FetchError> {
     manifest_over(
         uri,

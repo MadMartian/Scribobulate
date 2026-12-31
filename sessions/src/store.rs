@@ -11,7 +11,7 @@ use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use crate::lock::{is_lock_file, is_open};
+use crate::lock::{is_lock_file, is_open, is_owned};
 use crate::name::{state_dir_for, SessionName, INSTANCES_DIR};
 
 /// The session file in a session's state folder.
@@ -108,6 +108,13 @@ pub fn folder(app_state: &Path, name: &SessionName) -> PathBuf {
     state_dir_for(app_state.to_owned(), Some(name))
 }
 
+/// Whether an editor holds any session under `app_state` as its own. Where that cannot be
+/// told, one does.
+pub fn is_any_owned(app_state: &Path) -> bool {
+    is_owned(app_state)
+        || folders(app_state).map_or(true, |all| all.iter().any(|(_, folder)| is_owned(folder)))
+}
+
 /// The name the session file in `folder` records, if it is a spelling of `keyed`.
 fn typed_name(folder: &Path, keyed: &SessionName) -> Option<SessionName> {
     #[derive(serde::Deserialize)]
@@ -138,6 +145,22 @@ mod tests {
 
     fn name(raw: &str) -> SessionName {
         SessionName::parse(raw).expect("a valid name")
+    }
+
+    /// Mutations: the everyday session, or a named one, not looked at.
+    #[test]
+    fn any_session_an_editor_holds_is_noticed() {
+        let state = tempfile::tempdir().unwrap();
+        assert!(!is_any_owned(state.path()));
+        for folder in [
+            state.path().to_owned(),
+            folder(state.path(), &name("Vet notes")),
+        ] {
+            let held = SessionLock::claim(&folder).unwrap();
+            assert!(is_any_owned(state.path()), "{folder:?}");
+            drop(held);
+            assert!(!is_any_owned(state.path()), "{folder:?}");
+        }
     }
 
     /// Every path under `root`, with each file's bytes; of a lock only its length, since

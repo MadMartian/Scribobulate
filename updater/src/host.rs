@@ -13,8 +13,6 @@ pub struct Host {
     pub installer_limit: u64,
     /// The switch that starts the application as a named session.
     pub session_switch: &'static str,
-    /// The name of the session this process is, if it is a named one.
-    pub current_session: fn() -> Option<&'static str>,
     /// `raw` as a session's name, or `None` if the application takes no such name.
     pub session_name: fn(&str) -> Option<String>,
 }
@@ -23,11 +21,6 @@ impl Host {
     /// The session named `raw`, under the application's own rule for names.
     pub fn session(&self, raw: &str) -> Option<SessionName> {
         (self.session_name)(raw).map(SessionName)
-    }
-
-    /// The session this process is.
-    pub(crate) fn current(&self) -> Option<SessionName> {
-        (self.current_session)().map(|name| SessionName(name.to_owned()))
     }
 }
 

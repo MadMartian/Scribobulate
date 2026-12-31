@@ -133,18 +133,40 @@ fn platform_symbol_fallback_family() -> Option<&'static str> {
 }
 
 /// Bring `window` to the front for a file, or a bare launch, that a second launch handed
-/// to this process (TDD 8.2).
+/// to this process (TDD 8.2), or for a question an update has it ask (TDD 32.15).
 ///
-/// Only Windows answers, because `present()` there never asks for the foreground and
-/// nothing passes this process the right to it (see `win32::foreground`). Linux and macOS
+/// Windows, because `present()` there never asks for the foreground and nothing passes this
+/// process the right to it (see `win32::foreground`), and macOS, where a program that is not
+/// in front gets its window on top but not the keyboard (`mac::giveway`). Linux
 /// keep what `present()` already does.
 #[cfg(windows)]
 pub(crate) fn raise_for_second_launch(window: &gtk::ApplicationWindow) {
     win32::foreground::raise(window);
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(crate) fn raise_for_second_launch(window: &gtk::ApplicationWindow) {
+    use gtk::prelude::GtkWindowExt;
+    window.present();
+    mac::giveway::take_the_front();
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn raise_for_second_launch(_window: &gtk::ApplicationWindow) {}
+
+/// Called before the first window: stay behind if this copy was started to
+/// (`win32::behind`, `mac::behind`).
+pub(crate) fn stay_behind_if_told() {
+    #[cfg(target_os = "macos")]
+    mac::behind::stay_if_told();
+    #[cfg(windows)]
+    win32::behind::stay_if_told();
+}
+
+/// The windows this copy opens at its start are there.
+pub(crate) fn windows_are_open() {
+    #[cfg(windows)]
+    win32::behind::windows_are_open();
+}
 
 /// The face to set a base letter AND its combining marks in, where the run's own face
 /// has the letter but not every mark — or `None` where nothing is to be changed.

@@ -18,7 +18,7 @@
 #      launches, so a launch test alone reports success on a half-done rewrite. And no
 #      LC_RPATH may point outside the bundle (packaging/macos/rpath.sh's header).
 #
-#   2. DYNAMIC. The binary starts with the Homebrew prefix made unreadable. This is what
+#   2. DYNAMIC. Each program starts with the Homebrew prefix made unreadable. This is what
 #      the static check cannot see -- a library found through some path the walk did not
 #      model still fails here -- and it is run under `sandbox-exec` rather than by
 #      manipulating DYLD_* variables, WHICH WOULD BE VACUOUS: an absolute load command
@@ -103,8 +103,15 @@ if [ "$APP" = "--self-test" ]; then
 fi
 
 [ -d "$APP" ] || { echo "error: no bundle at $APP" >&2; exit 1; }
-BIN="$APP/Contents/MacOS/scribobulate"
-[ -x "$BIN" ] || { echo "error: no executable at $BIN" >&2; exit 1; }
+# Both programs, relative to the bundle: the second reaches the same libraries by an rpath
+# of its own, so the first one starting says nothing about it.
+PROGRAMS=(
+    "Contents/MacOS/scribobulate"
+    "Contents/Helpers/ScribManager.app/Contents/MacOS/scrib-manager"
+)
+for program in "${PROGRAMS[@]}"; do
+    [ -x "$APP/$program" ] || { echo "error: no executable at $APP/$program" >&2; exit 1; }
+done
 
 echo ":: Condition 1 — no library resolved from outside the bundle"
 findings=0
@@ -128,7 +135,7 @@ if [ "$findings" -ne 0 ]; then
 fi
 echo "   PASS — $checked Mach-O files, every reference internal"
 
-echo ":: Condition 2 — launches with the Homebrew prefix unreadable"
+echo ":: Condition 2 — each program launches with the Homebrew prefix unreadable"
 # A private directory, removed on every exit: `mktemp -t X` creates X itself, so appending
 # `.sb` to its name used to strand an empty X in $TMPDIR on every run.
 PROFILE_DIR="$(mktemp -d -t scribo-selfcontained)"
@@ -148,12 +155,14 @@ PROFILE_EOF
 # LC_ALL=C is retained deliberately though it is no longer load-bearing: the marker is
 # ours and untranslated. It costs nothing and keeps this invocation independent of the
 # tester's environment, which is the property the previous version of this check lost.
-out="$(LC_ALL=C sandbox-exec -f "$PROFILE" "$BIN" --probe-startup 2>&1 || true)"
+for program in "${PROGRAMS[@]}"; do
+name="$(basename "$program")"
+out="$(LC_ALL=C sandbox-exec -f "$PROFILE" "$APP/$program" --probe-startup 2>&1 || true)"
 
 # Here-strings, never `printf | grep -q`: under pipefail grep quitting at its first match
 # can SIGPIPE the writer and fail the pipeline (rpath.sh's header).
 if grep -q 'Library not loaded\|dyld\[' <<< "$out"; then
-    echo "   FAIL — dyld could not resolve the graph with the prefix hidden:" >&2
+    echo "   FAIL — $name: dyld could not resolve the graph with the prefix hidden:" >&2
     printf '%s\n' "$out" | head -4 >&2
     exit 1
 fi
@@ -172,18 +181,19 @@ fi
 # went red on a good bundle in German. LC_ALL=C above is now belt-and-braces rather than
 # load-bearing, and stays because it costs nothing.
 #
-# WHAT REACHING THIS PROVES, AND WHAT IT DOES NOT. The probe is the first statement in
-# run(), ahead of the renderer pin, the logger and GTK, so reaching it proves the LIBRARY
+# WHAT REACHING THIS PROVES, AND WHAT IT DOES NOT. The probe is the first thing either
+# program looks at (the editor in run(), the session manager in main()), ahead of the renderer pin, the logger and GTK, so reaching it proves the LIBRARY
 # GRAPH bound and nothing else -- which is exactly the question this gate asks. It says
 # nothing about anything dlopen'ed later: pixbuf loaders, GIO modules, GSettings schemas.
 # A zero exit here is not "the bundle is complete", the same way an internal-LOOKING
 # @rpath reference is not an internal one. The resource assertions are what cover that.
 if ! grep -qF 'scribobulate: startup-probe ok' <<< "$out"; then
-    echo "   FAIL — no dyld error, but the application never spoke either." >&2
-    echo "          Silence is not a pass; it never reached the probe in run()." >&2
+    echo "   FAIL — $name: no dyld error, but the program never spoke either." >&2
+    echo "          Silence is not a pass; it never reached the probe at its start." >&2
     printf '   output: %s\n' "${out:-<empty>}" | head -3 >&2
     exit 1
 fi
-echo "   PASS — dyld resolved the whole graph and main() was reached"
+echo "   PASS — $name: dyld resolved the whole graph and main() was reached"
+done
 
 echo ":: self-contained"

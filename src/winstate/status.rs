@@ -282,6 +282,12 @@ impl StatusStack {
         self.sync();
     }
 
+    /// Whether a message with `words` is up, shown or beneath another.
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    pub(crate) fn holds(&self, words: &str) -> bool {
+        self.stack.entries.iter().any(|e| e.msg.contains(words))
+    }
+
     /// Whether the label is currently showing nothing — no base message and no
     /// transient notice pushed. Used by tests asserting a silent outcome (e.g.
     /// an unmatched cross-document link fragment) actually stayed silent,

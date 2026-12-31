@@ -41,6 +41,29 @@ pub fn contents_for_exe(exe: &Path) -> Option<PathBuf> {
     Some(contents.to_path_buf())
 }
 
+/// The application this program belongs to, as its path is now: the `.app` it runs from, or
+/// the one that is nested in, as the session manager's is. `None` outside one.
+pub fn application() -> Option<PathBuf> {
+    application_for_exe(&std::env::current_exe().ok()?)
+}
+
+/// [`application`] for the executable at `exe`.
+pub fn application_for_exe(exe: &Path) -> Option<PathBuf> {
+    let contents = contents_for_exe(exe)?;
+    let bundle = contents.parent().filter(|bundle| is_app(bundle))?;
+    // `<ours>.app/Contents/Helpers/<nested>.app`
+    let around = bundle
+        .parent()
+        .filter(|folder| folder.ends_with("Contents/Helpers"))
+        .and_then(|folder| folder.ancestors().nth(2))
+        .filter(|around| is_app(around));
+    Some(around.unwrap_or(bundle).to_path_buf())
+}
+
+fn is_app(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "app")
+}
+
 /// A staged bundle, for the tests here and the application's.
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing {
@@ -60,8 +83,8 @@ pub mod testing {
 
 #[cfg(test)]
 mod tests {
-    use super::contents_for_exe;
     use super::testing::staged_bundle;
+    use super::{application_for_exe, contents_for_exe};
 
     #[test]
     fn a_launch_through_the_path_symlink_still_finds_the_bundle() {
@@ -100,6 +123,30 @@ mod tests {
             contents_for_exe(&exe),
             Some(std::fs::canonicalize(&contents).unwrap())
         );
+    }
+
+    /// TDD 32.22: what an update replaces. Mutations: the nested application taken for the
+    /// whole; any folder around a bundle taken for one.
+    #[test]
+    fn a_nested_program_belongs_to_the_application_around_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, contents) = staged_bundle(dir.path());
+        let ours = std::fs::canonicalize(contents.parent().unwrap()).unwrap();
+        assert_eq!(application_for_exe(&exe), Some(ours.clone()));
+
+        let nested = |helpers: &std::path::Path| {
+            let macos = helpers.join("ScribManager.app/Contents/MacOS");
+            std::fs::create_dir_all(&macos).unwrap();
+            std::fs::write(macos.join("scrib-manager"), "").unwrap();
+            macos.join("scrib-manager")
+        };
+        let manager = nested(&contents.join("Helpers"));
+        assert_eq!(application_for_exe(&manager), Some(ours));
+
+        // Beside others in a folder that is no application, it is its own.
+        let alone = nested(&dir.path().join("Contents/Helpers"));
+        let itself = std::fs::canonicalize(alone.ancestors().nth(3).unwrap()).unwrap();
+        assert_eq!(application_for_exe(&alone), Some(itself));
     }
 
     #[test]

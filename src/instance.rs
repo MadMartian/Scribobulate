@@ -13,7 +13,7 @@ use std::fmt;
 use sessions::{NameError, SessionName};
 
 /// The command-line switch. Also accepted as `--instance=NAME`.
-pub(crate) const SWITCH: &str = "--instance";
+pub(crate) const SWITCH: &str = sessions::manager::INSTANCE_SWITCH;
 
 /// Why the command line's instance switch was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]

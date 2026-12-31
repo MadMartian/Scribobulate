@@ -10,8 +10,9 @@
 //!   already runs would start nothing, and a new session would go unseen.
 //! - `-g -j`: neither in front nor shown.
 //!
-//! **An editor** started this way comes to the front, as one the user opened does. One a
-//! running copy started directly stays behind it (measured).
+//! **An editor** started this way comes to the front, as one the user opened does, also with
+//! `-g`, which GTK undoes (measured): one that is to stay behind is told so by
+//! [`crate::manager::BEHIND`]. One a running copy started directly stays behind it (measured).
 //!
 //! `open` hands its own environment to what it starts (measured), so it is given only what
 //! a Manager may keep, for an editor too: that one belongs to another session than the one
@@ -25,7 +26,7 @@ use std::ffi::OsString;
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use glib::thread_guard::ThreadGuard;
 
@@ -47,10 +48,10 @@ pub(crate) fn start(redirected_state_home: Option<&Path>) -> io::Result<()> {
     Ok(())
 }
 
-/// The application this program runs from; `None` outside one.
+/// The application this program runs from, the Manager's being the one it is nested in;
+/// `None` outside one.
 pub(crate) fn our_bundle() -> Option<PathBuf> {
-    let contents = support::platform::mac::bundle::contents_dir()?;
-    contents.parent().map(Path::to_path_buf)
+    support::platform::mac::bundle::application()
 }
 
 /// Start another editor of `bundle` on `args`, in front. `not_started` runs at most once,
@@ -66,6 +67,24 @@ pub(crate) fn start_editor(
     });
 }
 
+/// Start an editor of `bundle` on `args`, for the Manager, which has no main loop: a
+/// thread waits for `open`, and logs a start that failed.
+pub(crate) fn start_editor_from_the_manager(
+    bundle: &Path,
+    args: Vec<OsString>,
+    behind: bool,
+) -> io::Result<()> {
+    let mut open = request(OPEN, arguments(how(behind), bundle, args))?;
+    std::thread::Builder::new()
+        .name("open".into())
+        .spawn(move || match open.wait() {
+            Ok(status) if status.success() => {}
+            Ok(status) => log::warn!("macOS did not start a session: {status}"),
+            Err(e) => log::warn!("cannot tell whether a session was started: {e}"),
+        })
+        .map(drop)
+}
+
 /// Have Launch Services start an application: run `program`, which is `open`, on `args`.
 /// `failed` runs at most once: now if there is no running it, or from the main loop if it
 /// ends with anything but success. Only `open` finds out that the bundle has been moved
@@ -77,16 +96,7 @@ pub(crate) fn start_editor(
 /// 20 ms, growing with the documents open, for each launch a running copy is handed
 /// (measured). Without `pre_exec`, `Command` uses `posix_spawn` and copies nothing.
 fn open(program: &str, args: Vec<OsString>, failed: impl FnOnce() + Send + 'static) {
-    let started = Command::new(program)
-        .args(args)
-        .env_clear()
-        .envs(std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(is_kept)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn();
-    let open = match started {
+    let open = match request(program, args) {
         Ok(open) => open,
         Err(e) => {
             log::warn!("cannot run {program}: {e}");
@@ -108,6 +118,26 @@ fn open(program: &str, args: Vec<OsString>, failed: impl FnOnce() + Send + 'stat
     ended.attach(Some(&glib::MainContext::ref_thread_default()));
 }
 
+fn request(program: &str, args: Vec<OsString>) -> io::Result<Child> {
+    Command::new(program)
+        .args(args)
+        .env_clear()
+        .envs(std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(is_kept)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+}
+
+/// How `open` starts an editor for the Manager.
+fn how(behind: bool) -> &'static [&'static str] {
+    match behind {
+        true => &["-n", "-g", "--env", "SCRIB_OPEN_BEHIND=1"],
+        false => &["-n"],
+    }
+}
+
 /// The command line of `open`.
 fn arguments(how: &[&str], app: &Path, args: Vec<OsString>) -> Vec<OsString> {
     let mut all: Vec<OsString> = how.iter().map(OsString::from).collect();
@@ -122,6 +152,7 @@ fn arguments(how: &[&str], app: &Path, args: Vec<OsString>) -> Vec<OsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manager::BEHIND;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -155,6 +186,14 @@ mod tests {
         assert_eq!(failures_of("/usr/bin/false"), 1);
         assert_eq!(failures_of("/usr/bin/true"), 0);
         assert_eq!(failures_of("/usr/bin/no such program"), 1);
+    }
+
+    /// TDD 32.34. Mutations: told to one that is to be in front; another variable's name.
+    #[test]
+    fn only_an_editor_that_is_to_stay_behind_is_told_so() {
+        assert_eq!(how(false), ["-n"]);
+        let told = how(true).last().unwrap();
+        assert_eq!(told.split_once('='), Some((BEHIND, "1")));
     }
 
     #[test]

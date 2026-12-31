@@ -302,6 +302,15 @@ pub fn is_open(folder: &Path) -> io::Result<bool> {
     Ok(is_held(&folder.join(OPEN_LOCK))? || is_held(&lent_lock_path(folder))?)
 }
 
+/// Whether an editor holds the session in `folder` as its own, a separate copy that has
+/// borrowed it apart. One that cannot be asked about counts as held.
+pub fn is_owned(folder: &Path) -> bool {
+    is_held(&folder.join(OPEN_LOCK)).unwrap_or_else(|e| {
+        log::warn!("cannot tell whether a session is open, so it counts as open: {e}");
+        true
+    })
+}
+
 /// The lock files of the session in `folder` that a process holds now: what to
 /// [`wait_while_held`] on. Empty when the session is not open. One that cannot be asked
 /// about counts as held.

@@ -1,4 +1,4 @@
-//! What a built copy carries to say where it came from (`notice::Origin`), as text that can
+//! What a built copy carries to say where it came from (`origin::Origin`), as text that can
 //! be found in the executable. Compiled into `xtask` too, whose `check-published` reads it
 //! back out of what the packaging workflow packaged.
 

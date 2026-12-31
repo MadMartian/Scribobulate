@@ -108,6 +108,7 @@ pub(crate) fn setup_app(app: &Application) {
     app.connect_activate(on_activate);
     app.connect_open(super::openbatch::on_open);
     crate::window::wire_system_close(app);
+    super::managerlink::watch_windows(app);
     // Ends the main loop's wait after each of the two above. macOS delivers a file to open
     // from inside that wait, and without this the file appears only at the next input
     // event. After both handlers, so what they start is there to be run.
@@ -541,6 +542,8 @@ pub(super) async fn recover_if_cold_start(app: &Application, cold_start: bool) {
     if !cold_start {
         return;
     }
+    // Here because both routes come by.
+    crate::platform::windows_are_open();
     crate::window::recover_after_restore(app).await;
 }
 

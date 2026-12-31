@@ -1,8 +1,9 @@
 ; Scribobulate -- the installer's update mode, included by scribobulate.iss.
 ;
-; "Update and Restart": the running copy starts Setup, Setup waits for that copy to quit,
-; installs with only a progress window, and starts Scribobulate again. The other half is
-; updater/src/platform/win32/update.rs, which builds the command line and the three events.
+; "Update and Restart": the session manager (scrib-manager.exe) starts Setup, Setup waits
+; for that process to quit, installs with only a progress window, and starts Scribobulate
+; again. The other half is updater/src/platform/win32/update.rs, which builds the command
+; line and the three events.
 ;
 ; OFF UNLESS /SCRIBUPDATE IS GIVEN. Every function here returns at once without it, so an
 ; ordinary install is unchanged.
@@ -21,11 +22,12 @@
 ;     it installs for all users and there is a first Setup to ask;
 ;   - the only text passed on is an instance name of ASCII letters, digits, spaces, hyphens
 ;     and underscores, quoted on the command line it is put on;
-;   - nothing changes unless the process named was that same program, created at the exact
-;     time given (a reused pid has another), and it ended with exit code 0 uncancelled.
+;   - nothing changes unless the process named was that installation's program or session
+;     manager, created at the exact time given (a reused pid has another), and it ended
+;     with exit code 0 uncancelled.
 ;
 ;   /SCRIBUPDATE=1         update mode
-;   /SCRIBPID=n            the copy to wait for
+;   /SCRIBPID=n            the process to wait for
 ;   /SCRIBSTARTED=n        its creation FILETIME, in decimal
 ;   /SCRIBWAIT=seconds     how long to wait for it, 1 to 3600
 ;   /SCRIBINSTANCE=name    the instance to start again; absent for the default one
@@ -215,8 +217,10 @@ begin
   SetLength(Image, Size);
   if not UpdImageName(H, 0, Image, Size) then exit;
   SetLength(Image, Size);
-  { A copy that stayed open through another copy's update runs from where that put it. }
+  { The session manager starts an update; a copy that stayed open through another copy's
+    update runs from where that put it. }
   Result := (CompareText(Image, UpdExe) = 0) or
+            (CompareText(Image, UpdDir + '\bin\{#ManagerExeName}') = 0) or
             (Pos(Lowercase(UpdAsideFolder + '\'), Lowercase(Image)) = 1);
 end;
 
@@ -606,9 +610,9 @@ begin
   end;
 end;
 
-{ Ask the session manager to end. It outlives the last window by a moment, and stays for
-  as long as another copy is open; the sessions go on without it, and the next one that
-  opens starts another. Its event is there only while one runs. }
+{ Ask the session manager to end. It outlives the last window by a moment. It heeds this
+  only while no session is open: one watching sessions of a copy that runs from elsewhere
+  stays, as they would be left without updates. Its event is there only while one runs. }
 procedure UpdAskManagerToLeave;
 var
   Event: THandle;

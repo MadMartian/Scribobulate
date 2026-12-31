@@ -13,9 +13,9 @@
 
 use super::manifest::Version;
 use super::staging::Staging;
-use super::{describe, Failure, Offer, Source};
-use crate::platform::update::{self as platform, Pending, Platform, Refusal, State, Verified};
-use crate::Host;
+use super::{Failure, NotUpdated, Offer, Source};
+use crate::platform::update::{Pending, Platform, Refusal, State, Verified};
+use crate::{Host, SessionName};
 use fetch::download::{DownloadError, Progress};
 use fetch::FetchError;
 use std::rc::Rc;
@@ -45,14 +45,13 @@ pub enum Now {
 pub enum Outcome {
     /// The version, or this later one, was installed already.
     AlreadyInstalled(Version),
-    /// Why there is none, to follow "Scribobulate was not updated:".
-    Failed(String),
+    Failed(NotUpdated),
 }
 
 impl Outcome {
     fn failed(failure: Failure) -> Self {
         log::warn!("updates: not updated: {}", failure.logged);
-        Self::Failed(failure.told)
+        Self::Failed(failure.why)
     }
 }
 
@@ -77,22 +76,21 @@ enum Stage {
 pub struct Update {
     offer: Offer,
     platform: Platform,
-    host: Host,
+    restart: Option<SessionName>,
     progress: Arc<Progress>,
     off_main: Rc<dyn Fn(Work)>,
     stage: Stage,
 }
 
-/// How the reader is told that the download is not to be trusted.
-const NOT_WHAT_WAS_SIGNED: &str = "the download is not the file the project signed";
-
 impl Update {
-    /// Start updating to `offer`, from `source`. `off_main` runs each slow part.
+    /// Start updating to `offer`, from `source`, after which the installer starts the session
+    /// `restart` again (`None` for the everyday one). `off_main` runs each slow part.
     pub fn begin(
         offer: Offer,
         source: Source,
         platform: Platform,
         host: Host,
+        restart: Option<SessionName>,
         off_main: impl Fn(Work) + 'static,
     ) -> Self {
         let progress: Arc<Progress> = Arc::default();
@@ -107,7 +105,7 @@ impl Update {
         Self {
             offer,
             platform,
-            host,
+            restart,
             progress,
             off_main: Rc::new(off_main),
             stage: Stage::Downloading(prepared),
@@ -125,7 +123,7 @@ impl Update {
                 Err(TryRecvError::Empty) => return self.downloading(),
                 Ok(Ok(Prepared::Checked(installer, staging))) => {
                     log::info!("updates: {} is checked; starting it", self.offer.version);
-                    let pending = installer.start(self.host.current().as_ref());
+                    let pending = installer.start(self.restart.as_ref());
                     self.stage = Stage::Started(pending, staging);
                 }
                 Ok(Ok(Prepared::AlreadyInstalled(version))) => {
@@ -178,7 +176,7 @@ impl Update {
             let outcome = match installed_at_least(&platform, wanted) {
                 Some(version) => Outcome::AlreadyInstalled(version),
                 None => Outcome::failed(Failure::new(
-                    failure_told(platform.explain(code)),
+                    NotUpdated::Installer(platform.explain(code)),
                     format!("the installer ended with {code}"),
                 )),
             };
@@ -214,18 +212,7 @@ impl Drop for Update {
 
 /// The part that ended without a word: it panicked, and the log has why.
 fn stopped() -> Outcome {
-    Outcome::Failed("something went wrong; the log has the details".to_owned())
-}
-
-/// What a failure is called to the reader, to follow "Scribobulate was not updated:".
-pub fn failure_told(failure: platform::Failure) -> &'static str {
-    match failure {
-        platform::Failure::AnotherUpdate => "another update is in progress",
-        platform::Failure::InUse => "some of its files were in use",
-        platform::Failure::Approval => "approval was not given",
-        platform::Failure::Runtime => "a component the new version needs could not be installed",
-        platform::Failure::Failed => "the installer failed",
-    }
+    Outcome::Failed(NotUpdated::WentWrong)
 }
 
 /// The version on disk, if it is `wanted` or later.
@@ -251,16 +238,11 @@ fn prepare(
     if let Some(version) = installed_at_least(platform, offer.version) {
         return Ok(Prepared::AlreadyInstalled(version));
     }
-    let wanted = offer.download.ok_or_else(|| {
-        Failure::new(
-            "its release has no installer for this system",
-            "no installer",
-        )
-    })?;
+    let wanted = offer
+        .download
+        .ok_or_else(|| Failure::new(NotUpdated::NoInstaller, "no installer"))?;
     let _ = super::sweep(host);
-    let unsaved = |e: std::io::Error| {
-        Failure::new("the download could not be saved", format!("staging: {e}"))
-    };
+    let unsaved = |e: std::io::Error| Failure::new(NotUpdated::NotSaved, format!("staging: {e}"));
     let staging = Staging::new(host).map_err(unsaved)?;
     let (path, mut file) = staging.create(&wanted.file_name()).map_err(unsaved)?;
     log::info!("updates: downloading {}", offer.version);
@@ -269,18 +251,16 @@ fn prepare(
         .map_err(|error| not_downloaded(&error, progress.received() > 0))?;
     // Closed first: the platform may refuse to lock a file somebody can write to.
     drop(file);
-    let unreadable = |e: std::io::Error| {
-        Failure::new(
-            "the download could not be read",
-            format!("the installer: {e}"),
-        )
-    };
+    let unreadable =
+        |e: std::io::Error| Failure::new(NotUpdated::NotRead, format!("the installer: {e}"));
     let installer = platform
         .lock_installer(&path)
         .map_err(unreadable)?
         .verify(wanted.size, &wanted.sha256)
         .map_err(|refusal| match refusal {
-            Refusal::Different => Failure::new(NOT_WHAT_WAS_SIGNED, "size or digest differs"),
+            Refusal::Different => {
+                Failure::new(NotUpdated::NotWhatWasSigned, "size or digest differs")
+            }
             Refusal::Unreadable(e) => unreadable(e),
         })?;
     // The download took a while, and another copy may have updated meanwhile.
@@ -291,17 +271,20 @@ fn prepare(
 }
 
 fn not_downloaded(error: &DownloadError, has_begun: bool) -> Failure {
-    let told = match error {
-        DownloadError::Fetch(FetchError::TooLarge) => NOT_WHAT_WAS_SIGNED.to_owned(),
-        DownloadError::Fetch(_) if has_begun => {
-            "the download failed: the connection to GitHub was lost".to_owned()
+    let why = match error {
+        // Longer than the manifest says, so it is not what was signed.
+        DownloadError::Fetch(FetchError::TooLarge) => NotUpdated::NotWhatWasSigned,
+        DownloadError::Fetch(_) if has_begun => NotUpdated::ConnectionLost,
+        DownloadError::Fetch(FetchError::Status(code)) => NotUpdated::DownloadError(*code),
+        DownloadError::Fetch(FetchError::Certificate(_)) => NotUpdated::DownloadCertificate,
+        DownloadError::Fetch(FetchError::UnsupportedScheme | FetchError::Transport(_)) => {
+            NotUpdated::DownloadUnreachable
         }
-        DownloadError::Fetch(error) => format!("the download failed: {}", describe(error).told),
-        DownloadError::Incomplete => "the download failed: it was cut short".to_owned(),
-        DownloadError::Store(_) => "the download could not be saved".to_owned(),
-        DownloadError::Cancelled => "it was cancelled".to_owned(),
+        DownloadError::Incomplete => NotUpdated::CutShort,
+        DownloadError::Store(_) => NotUpdated::NotSaved,
+        DownloadError::Cancelled => NotUpdated::Cancelled,
     };
-    Failure::new(told, format!("download: {error}"))
+    Failure::new(why, format!("download: {error}"))
 }
 
 #[cfg(test)]

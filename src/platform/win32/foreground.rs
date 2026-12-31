@@ -36,6 +36,7 @@ extern "system" {
 
 /// In the running instance: show `window` and ask Windows to bring it to the front.
 pub(crate) fn raise(window: &gtk::ApplicationWindow) {
+    super::behind::end();
     // Restores a minimized window, and creates the surface of one never shown.
     window.present();
     let Some(surface) = window.surface() else {

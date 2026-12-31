@@ -54,6 +54,7 @@
 //! stays satisfiable with no `#[allow]`.
 
 pub(crate) mod appearance;
+pub(crate) mod behind;
 pub(crate) mod console;
 pub(crate) mod folder_identity;
 pub(crate) mod foreground;

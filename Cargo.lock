@@ -947,6 +947,8 @@ dependencies = [
  "sessions",
  "support",
  "tempfile",
+ "toml 0.8.23",
+ "updater",
  "winresource",
 ]
 

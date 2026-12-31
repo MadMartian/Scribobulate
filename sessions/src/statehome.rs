@@ -4,6 +4,10 @@
 
 use std::path::PathBuf;
 
+/// The session manager's record of updates, in [`app_state_directory`] (SCHEMA § The
+/// update record). An editor looks only for whether it is there.
+pub const UPDATE_RECORD: &str = "updates.toml";
+
 /// The everyday session's state folder, or `None` when the environment names no place.
 ///
 /// A relative `XDG_STATE_HOME` is ignored, as the XDG specification says: each program

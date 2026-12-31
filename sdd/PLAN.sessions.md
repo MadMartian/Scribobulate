@@ -1,7 +1,7 @@
 # Plan: Sessions
-> **Status**: Approved. Stage 1, the foundation, is on `master`. Stage 2, the split into a Manager and editors, is built, reviewed and tested on `feature/sessions-split`; the operator uses that build for a few hours before it goes to `master`. Next: stage 3, on a branch of its own, beginning with [the security question](#security-to-judge-again-before-stage-3). Read [Recommendation](#recommendation), [Architecture](#architecture) and [Proposed TDD Rubrics](#proposed-tdd-rubrics).
+> **Status**: In progress. Stages 1 to 3 are on `master`: the foundation, the split into a Manager and editors, and updates in the Manager. Next: [updating a copy that runs as administrator](#after-stage-3-updating-a-copy-that-runs-as-administrator-on-windows), then stage 4, the Sessions menu, and stage 5, the Manager's window. It is blocked on nothing. Before the next release two things of stage 3 need a person: a real download on macOS (MANUAL-TEST 26.8) and an update for all users on Windows (MANUAL-TEST 32.15). Read [How stage 3 works](#-how-stage-3-works), [the security rules](#security-judged-again-for-stage-3), then [Architecture](#architecture).
 >
-> **Date/Time**: 2026-12-29 21:40
+> **Date/Time**: 2026-12-30 20:38
 
 ## Problem
 
@@ -120,8 +120,8 @@ and clears neither. Only **New** chosen in the everyday session itself clears an
 ### ✅ One resident Manager, beside the editors
 
 A launch starts `scribobulate`, the editor, which finds its session's running copy or becomes it, by the rules
-that hold today. An editor that has a session open makes sure a Manager is running, without waiting for
-it. The Manager quits with the last session. It leaves GTK alone until its window is wanted, which keeps it to
+that hold today. An editor that has a session open starts a Manager if none is running, and its windows
+do not wait for that. The Manager quits with the last session. It leaves GTK alone until its window is wanted, which keeps it to
 between 2 and 8 MB.
 
 One process then owns the update answer and knows which sessions are open.
@@ -136,15 +136,52 @@ by an editor of that launch ends with it, and the next launch starts another.
 however the session ends. It looks at every lock again before it quits. If waiting proves
 unsound on a platform, it looks once a second instead.
 
-**It is reached by a private lock and socket** (on Windows a mutex and a pipe), not by the session bus, so
+**It is reached by a private lock and socket** (on Windows a lock and a pipe), not by the session bus, so
 it works where there is no bus and stays small. The lock is in the state folder whose sessions it
-watches, so that there is one Manager for each folder whatever runtime folder a launch names. On Linux
-and macOS an idle Manager wakes once a second to keep its socket reachable: measured on macOS at 7 ms of
-processor time a minute.
+watches, so that there is one Manager for each folder whatever runtime folder a launch names. An
+idle Manager wakes once a second to stay reachable: its socket on Linux and macOS, its record on Windows.
+Measured on macOS at 7 ms of processor time a minute; not measured on Windows.
 
 Rejected: a Manager that every launch reaches first and that starts the editors. It would have to pass on
 each launch's terminal, folder, environment, exit status and right to come to the front; the editor
 would need another name; and pinned icons, the Dock and the installers would see a different program.
+
+### ✅ An editor goes on without its Manager
+
+**When the Manager is gone, every session stays open, and what needs the Manager is switched off.** That is
+updates now, and the session commands from stage 4 on. The editor edits, saves and quits as before. It
+is switched off for the life of that process: nothing starts another Manager for it, and it joins none
+that a later launch starts. Whether a lost Manager is ever started again is left open.
+
+- **No Manager to be had.** An editor that cannot join one within 30 seconds of first asking for one goes
+  on in the same way.
+- **The status bar says so briefly**, in every window of the session, as soon as the connection's end is seen or
+  the 30 seconds are over. No dialog and no notice.
+- **One place.** Everything that needs the Manager is switched off by one function of the editor. A new
+  command that needs it is added there.
+- **An update under way is off.** Frozen windows take input again at once, and what the reader discarded
+  for the update is unsaved text again.
+- **Nothing is installed around such a session.** A Manager started by a later launch sees that it is open
+  by its lock, and refuses an update while it is.
+- **On macOS** a new version counts as started once its Manager answers, or once its editor has given
+  up waiting for one. One that ends before either brings the previous version back.
+- **Every quit tells the Manager first, and waits for no answer.** The Manager holds nothing up. An editor
+  whose connection ends without that word has crashed. Only its own session is affected.
+- **A frozen Manager is not a missing one.** Editors carry on, and nothing waits for it. Accepted: what an
+  editor tells it fills the connection after some hundreds of lines, which that editor takes for the
+  Manager's end. So does one held for about a minute during a download, which takes no more
+  progress lines.
+- **An editor without its session's lock** depends on no Manager.
+- **An upgrade under open sessions** leaves the old Manager until the last session closes, and a newer
+  editor joins it. So what the two say to each other may grow, and what is there keeps its meaning.
+- **Nobody can ask the Manager to leave while a session is open.** Otherwise any program could switch
+  updates off with one word.
+- **A copy started with `--new-instance`** depends on no Manager.
+
+Rejected: closing every session with the Manager. It has one way of running fewer, but a fault in a
+helper then takes the reader's windows. Rejected too: editors that start another Manager and tell it what they
+missed, as stage 2 began to. That has to be built, tested and kept right for a case that means
+something is seriously wrong anyway.
 
 ### ✅ The editor stays `scribobulate`, the Manager is `scrib-manager`
 
@@ -214,13 +251,15 @@ request on, and show the notice when asked.
 
 - **Each copy's saved answer is replaced by one.** By then the feature will have been released, so the
   everyday session's answer is taken over. Where there is none, the user is asked once.
-- **The Manager replaces itself too.** It starts the new Manager as its last act.
+- **The Manager is replaced too.** Its last act is to tell the installer to go on, and the first editor of the
+  new version starts the new Manager.
 
 ### ✅ An update restarts every session that was open
 
 One click updates everything, and each session that was open comes back with its windows. All of them
 ask about unsaved documents before any of them closes, and cancelling in one cancels the update
-for all. No old editor is left running on new files, which could fail when a version brings a
+for all. A session that has agreed is frozen until it closes or the update is called off, so that nothing
+is typed into it that nobody would be asked about. No old editor is left running on new files, which could fail when a version brings a
 different GTK.
 
 ## Previously attempted
@@ -254,8 +293,7 @@ Loses undo history, and closes and reopens every window.
 ## Recommendation
 
 **The Manager keeps no list of open sessions.** Each editor holds its session's name and lock, and
-the Manager asks the system who is there. So a Manager that crashed or was replaced finds every
-open session again, and no session depends on it once it is running.
+the Manager asks the system who is there. So what it knows cannot differ from what is so.
 
 **Save As** happens in the editor, which takes its new name by approach 1. A failure at any step
 before 4 leaves everything as it was:
@@ -277,11 +315,9 @@ before 4 leaves everything as it was:
   program and of the session bus it starts. They have to know both programs from stage 2 on, and
   the Manager may outlive the last window. The updates section of TDD (previous version kept, nothing
   left running in the way, no other program touched, no work lost) holds unchanged for the two
-  together, and is part of the stage 2 gate.
-- **Its own update.** After an update it replaces itself before starting another session, so old and
-  new never mix.
-- **Not answering.** An editor never waits for it. One that is missing is started, and one that is frozen
-  costs a launch nothing.
+  together.
+- **Its own update.** After an update the new Manager starts the sessions, so old and new never mix.
+- **Not answering.** An editor's windows never wait for it, and one that is frozen costs a launch nothing.
 - **Its name** is `com.extollit.scribobulate.session-manager`. No session's ID can equal it, since a session's
   key holds no hyphen. Editors keep the IDs they have, so a copy from before the split is still found.
 - **Notices.** It has no window of its own to show one in, so it asks a session to.
@@ -289,8 +325,8 @@ before 4 leaves everything as it was:
   through macOS (`open`) and not by the editor itself. Started directly, it keeps the Dock showing
   Scribobulate as running after the editor has quit; and as a bare program in our bundle that uses macOS's
   application services it is taken for Scribobulate, and a file opened from Finder is lost (all measured).
-- **An update replaces it.** The new version's editor would otherwise go on with the old Manager still running
-  (measured on macOS), so installing an update ends it, and the next editor starts the new one.
+- **An update replaces it.** The Manager that installs an update ends once every session has closed, and the
+  new version's first editor starts the new one.
 
 `--new-instance` leaves the Manager out of it, since it exists to run
 a development build beside the installed one. `--help` and `--version` are answered on the spot.
@@ -299,98 +335,16 @@ The QA reviewer verifies every stage before it is merged, and its blocking findi
 
 Build it in five stages:
 
-1. **Foundation**: the shared crates are moved out, names can change while running, and a session
-   can tell it is open.
-2. **The split**: Manager and editor, with nothing new to see. Every existing launch rule still holds.
-3. **Updates move to the Manager**, straight after the split and before anything new is added.
+1. ✅ **Foundation**: the shared crates are moved out, names can change while running, and a session
+   can tell it is open. On `master`.
+2. ✅ **The split**: Manager and editor, with nothing new to see. Every launch rule from before still holds.
+   On `master`. Its manual checks are in [MANUAL-TEST.md](../tests/MANUAL-TEST.md), section 33.
+3. **Updates move to the Manager**, before anything new is added. Built, being reworked and reviewed.
 4. **The Sessions menu**: New, Open and Save As.
 5. **The Manager's window.**
 
-**Stage 2 is a gate: stage 3 does not start until it has passed on all three platforms**, by the
-[test plan below](#test-plan-for-the-split-stage-2). It changes
-how every launch works, and it can be judged cleanly because the user should notice nothing. It
-passes when:
-
-- **The existing launch rules hold unchanged** (TDD §8, crash recovery and session restore). A test
-  that has to be edited to pass is a change in behaviour, and is explained before it is accepted.
-- **A subset of MANUAL-TEST gives the same results** on the last single-process build and on the split
-  one.
-- **Each check shows that the Manager took part.** Sessions run without one, so a broken Manager could
-  otherwise look like success.
-- **It costs little**: at most 100 ms slower to start, and 10 MB more memory.
-- **The operator has used it for a few hours** and nothing went wrong.
-
-The last point may be met later than the rest. Until it is, stages 3 to 5 are built on a branch of
-their own on top of the split, which stays available as a build by itself, and nothing from stage 2
-on is merged to master.
-
-These differences are expected:
-
-- a second process in the process list;
-- on macOS, a file opened from Finder reaching the everyday session instead of the copy that has run
-  longest;
-- on macOS, a launch handed to a running copy bringing that copy to the front;
-- on Windows, a launch waiting up to 60 seconds for a copy that is still ending;
-- on Windows, open sessions going on when the session bus ends;
-- a relative `XDG_STATE_HOME` ignored, so that whoever sets one finds an empty session.
-
-## Test plan for the split (stage 2)
-
-Three parts: the existing unit and integration tests, unchanged; a subset of
-[MANUAL-TEST.md](../tests/MANUAL-TEST.md); and a few new entries there for the Manager.
-
-### The subset
-
-Run on all three platforms, first on the last single-process build and then on the split one. The
-first run is what the second is judged against. A result that was already wrong is not blamed on
-the split.
-
-| Entries | Why |
-|---|---|
-| All of §8, and 1.6 | Launching, handing over files, named instances, switches, freezes, quitting |
-| 15.10, 15.10d, 15.10f, 15.10g, 15.11 | Windows and documents come back; unsaved text on quitting |
-| 15.15, 15.16, 15.23 | Several files at once; a file already open; minimized windows |
-| 22.1, 22.5, 22.8, 22.14, 22.16, 22.17 | Unsaved text after a crash, with one copy and with several |
-| 26.1, 26.2, 26.11m | macOS: the package still stands alone with a second program inside it |
-| 32.1, 32.4 | The update question and notice |
-| 26.10w, and one update by 32.15 | Installing, updating and removing, now with two programs to wait for |
-
-TDD 8.19 (a file opened while the application is in front) has no entry in MANUAL-TEST. It gets one
-first.
-
-### New entries for the Manager
-
-- **It took part.** The Manager's log shows each session above opening and ending, except for
-  `--new-instance`, `--help` and `--version`. Without this, a Manager that never worked would go unseen.
-- **An editor that ends takes nothing with it**: end the editor that started the Manager, by Quit, by a
-  kill, and by ending its whole process group or terminal. The Manager and the other sessions stay.
-- **Killed or frozen**: sessions carry on, the next launch opens its file once, and a new Manager
-  finds every session.
-- **Two launches at the same moment with no Manager running**: one Manager, and both files open.
-  Repeated many times, since one pass proves little.
-- **The last session closes**: the Manager ends too, and a launch made at that moment still opens, with a
-  Manager.
-- **Updating from a version before the split** installs both programs and brings the windows back.
-- **A copy from before the split is still running**: its windows and unsaved text are safe, and a
-  launch still opens its file.
-- **Terminal launches**: relative paths, the current folder and environment variables reach the
-  editor.
-- **Out of sight**: one icon in the taskbar or Dock, grouped and pinned as before.
-
-### Cost
-
-Time from launch to a usable window, median of 20, on the same machine for both builds. The limits
-are 100 ms slower, and 10 MB more memory with one session.
-
-### Everyday use
-
-The operator uses the split build for a few hours of ordinary work, because focus and timing faults
-tend to show there first.
-
-### To pass
-
-Every entry gives the same result as before or has an explained difference, on all three platforms,
-the cost is within its limits, and everyday use raised nothing.
+**The limits stage 2 was accepted under still hold**: at most 100 ms slower to start than one process, and
+10 MB more memory. That is the Manager's own memory; pages it shares with other programs do not count.
 
 ## Architecture
 
@@ -422,10 +376,15 @@ the cost is within its limits, and everyday use raised nothing.
 | Component | Responsibility |
 |---|---|
 | `manager/` (crate) | The Manager: watches the open sessions, later starts and brings them forward from its window, checks for updates, and quits with the last session |
+| `manager/src/editors.rs` | Stage 3: the editors that are connected, which was last in front, and asking them all something and gathering the answers |
+| `manager/src/updates.rs`, `manager/src/record.rs` | Stage 3: when to check and what to announce; and the record of the answers in a file of the Manager's |
+| `manager/src/updating.rs`, `manager/src/restart.rs` | Stage 3: the one update, from the download to every session closed; and the list of sessions to open again after it |
+| `src/app/managerlink.rs` | Stage 3: the editor's end of the connection. Hands what arrives to `src/app/update.rs` on the main thread, and says when the editor is to go on without a Manager |
+| `src/app/updateclose.rs` | Stage 3: this editor's part in an update: the steps it shows, the questions about unsaved documents, freezing, and closing |
 | `manager/src/window.rs` | Its window: the list, and add, rename and delete |
 | `sessions/src/store.rs` | The sessions on disk: list, whether open, create, rename, delete, replace. Used by the menu, Save As and the Manager |
 | `src/sessions/rebind.rs` | Save As's five steps, in order, and undoing them on failure |
-| `sessions/src/messages.rs` | What one process may ask another: open these files, come forward, take another name, close, show this notice. A request carries a time limit |
+| `sessions/src/messages.rs` | What the two programs say to each other, as a closed set of values with one spelling each, and the connection that carries it. A request carries a time limit |
 | `sessions/src/identity.rs` | Claiming and giving up names while running; the only place that knows how each platform does it |
 
 **Retired**: nothing. `--instance NAME` keeps working, so existing launchers do too.
@@ -438,24 +397,133 @@ two. The Manager never edits an open session's files.
 `manager` depends on `updater` and `sessions`, and the editor on `sessions` and `fetch`. All of them may use `support`, which uses none of them. Neither program's
 crate depends on the other, and a check in the pipeline refuses a change that makes one do so.
 
-## Security, to judge again before stage 3
+## ✅ How stage 3 works
 
-A hostile program running as the same user can take the Manager's names, or those the Windows editors
-publish under, before they do. It can then keep this user without a Manager, delay a launch on Windows
-by up to 60 seconds, and by 25 more where the name it gave is not answered, or name a running copy of
-another session, so that a launch leaves its own session alone and comes up empty. Other accounts of the
-machine can deny the Manager too: by its pipe's name, and, in the same logon session, by the mutex and
-the event. Every effect is a denial: no text is read or lost. Read from the code, not driven, but
-for the names, which such a program was seen to take. Not measured: an elevated editor, and an update
-for all users started by a second administrator. Accepted while nothing depends on the Manager's
-answers. Stage 3 makes it matter, and the owner check cannot tell such a program from the real one.
+- **One connection from each editor.** An editor that holds its session opens a connection to the
+  Manager and keeps it. News goes one way over it and the reader's answers the other. The Manager
+  never looks an editor up by name, and either side sees at once that the other has gone. An editor
+  that loses it [goes on without](#-an-editor-goes-on-without-its-manager).
+- **One record.** What `[updates]` in each session file holds moves to one file of the Manager's. The
+  first Manager to find none takes the everyday session's. No answer is kept anywhere else.
+- **One notice**, in the session whose window was last in front.
+- **An update** is `updater::Update`, driven by the Manager. Once the installer is ready, the
+  editors ask about their unsaved documents one after the other, the one where the update was chosen
+  first, and close nothing: questions of several sessions at once would cover each other. One that is
+  done says so and freezes: its windows take no input and say why. Only when all have agreed does the Manager tell them to close. One
+  refusal, one that does not answer, one that crashes, or one that is open but not connected calls it
+  off for all, and thaws them. Cancel is offered in the session where the update was chosen
+  until the sessions are told to close. A session whose reader quits it takes its answer back, saying that
+  it is asking again, so that none closes while the quit asks. Once it has quit it is simply closed, unless
+  the update was chosen there.
+- **The Manager leaves for an update only once every editor has ended.** An installer run by hand, on
+  Windows, waits until no session is open, as it always did, and may then ask the Manager to end.
+- **An editor may run another version than the Manager**, after an upgrade under open sessions. The answer to
+  a check carries the version found, and each editor compares it with its own.
+- **Coming back.** Before it tells any to close, the Manager writes down every open session, and closes
+  none if it cannot. The installer starts the session where the update was chosen, as it does now, and
+  the new Manager removes the list and starts the others, behind that one. So the installers' own way of
+  restarting, and of going back to the old version, stays as it is. A calling off removes the list and
+  starts again whatever closed, also a session that closes only afterwards; one its reader quit stays
+  closed. Should the Manager die while sessions close, the list is there for the next launch, for an hour.
+
+A copy started with `--new-instance` starts no Manager and is asked nothing. Its Check for Updates asks a
+Manager if one runs, and is a failed check with a link to the release page if none does.
+
+**What is said over the connection.** One line each, at most 256 bytes, of fixed words, versions and
+numbers; a line that is not understood is dropped, and logged once.
+
+| From | Says |
+|---|---|
+| Editor | which session it is, by its name as typed, or that it is a separate copy; that a window of it came to the front; check; automatic checks on or off; the question was on screen; skip this version; the notice about this version was put away; update to this version; cancel; quitting; asking; ready to close; not closing |
+| Manager | the standing answer about automatic checks; the notice to show, by kind, with its version, sizes, step or reason; that a check failed quietly; take down the notice about this version; answers about unsaved documents are awaited; ask about unsaved documents; close; go on as before |
+
+A reason is one of a fixed list. The Manager's log has the details.
+
+### After stage 3: updating a copy that runs as administrator on Windows
+
+**Decided, not built.** Until then such a copy offers the release page. It is to install the update like any
+other, but nothing is started afterwards: Setup says in a message that the update is in and that
+Scribobulate can be opened again. The reason is what an elevated Setup starts: it has no ordinary user to hand
+back to, so every session, also those opened normally, would come back with administrator rights and
+nobody asked. The list of sessions stays, so that the reader's own start brings them back with the
+rights of that start.
+
+To settle while building it: what the notice offers before the update, so that nobody waits for a
+restart that does not come; and whether an ordinary editor may start an update that an elevated Manager
+installs without Windows' prompt. It changes how an update is installed, so it has a security
+review of its own (POLICY).
+
+### Slices of stage 3
+
+1. **The connection**: `sessions/src/messages.rs` and its transport on each platform, and the Manager's side of
+   it. Editors join and are counted. Nothing a user sees changes.
+2. **Checks and answers**: the Manager's record, schedule and checks; the editor shows what it is told.
+   `[updates]` leaves the session file.
+3. **Updating**: the Manager drives the update, all sessions are asked and closed, and all come back.
+4. **macOS installation**, by the Manager. Its helper waits for every editor to end, not only for its parent.
+
+### Who starts the installer
+
+The Manager, on both platforms. On macOS (27.3.1, ad-hoc signed test application) it could replace the bundle
+around it without a prompt, and the restarted window came to the front. That Mac let an unrelated
+application do the same, so it did not show what happens where macOS guards an application against others.
+If it refuses there, the update fails, the old version stays, and the reader is sent to the release page.
+
+On Windows the Manager can start the installer (measured on Windows 10): the restarted window came to the
+front in every run, and the approval prompt came up the same whoever started it. Each session
+passes on its right to the front as it agrees, for the next one's question, and again as it closes. Not measured:
+what follows an approval for all users, and Windows 11.
+
+## Security, judged again for stage 3
+
+**The risk.** Another program running as the same user can pose as the Manager, or as an editor. Neither
+side can tell: every proof the real one could give, such a program can read or copy. Until now that
+could only keep a user without a Manager or delay a launch. From stage 3 on the Manager's word counts, and
+its end switches updates off in every session.
+
+**What it could then do**
+
+| Posing as | It could | It could not |
+|---|---|---|
+| The Manager | Hide that a new version is out; announce a version that does not exist; ask sessions to close, or switch updates off by ending | Put its own words or links in our windows, install anything through us, or close a document with unsaved changes unasked |
+| An editor | Change the answer about automatic checks; skip a version; start an update | Install anything but what the project signed, or close another session unasked |
+
+Such a program can already replace the application itself where it is installed for one user, and change its
+settings anywhere, so this gives it nothing it lacks.
+
+**Other accounts.** None may be able to take the meeting place first, or it could keep every session
+without updates. Nothing another account can name in advance is relied on: the place is
+recorded in the user's state folder, and where the usual socket folder cannot be used the Manager
+makes one under a random name (Windows: the pipe's name is random at every start). Accepted:
+another account that both takes the usual folder in `/tmp` and fills `/tmp` leaves nowhere to meet; and
+where two computers use one state folder at once, only one has a Manager, and an editor on the other
+goes on without one unless its session is open on the first.
+
+**The rules that keep it so**
+
+- An editor accepts a fixed set of messages holding versions, numbers and fixed words. It writes every
+  sentence and makes every address itself.
+- A request to close is a Quit: unsaved documents are asked about, whoever asks.
+- The installer is started only by the process that checked its signature and digest itself.
+- No answer from the Manager is a failed check that says so within a limited time and offers the release
+  page. It never reads as "you have the latest version".
+- The Manager checks the project's signature on the very file it installs. Editors hold no key: checking
+  there too would catch a false announcement of a version, and change nothing about what is installed.
+- An editor running as administrator on Windows gets no rule of its own: it joins the Manager, or starts it,
+  like any other. A Manager with administrator rights installs nothing and offers the release page,
+  until [that is built](#after-stage-3-updating-a-copy-that-runs-as-administrator-on-windows). What another program could make such an editor do is what the table says.
+
+**The remaining risk is accepted under these rules.** The alternative was to leave updates in each editor,
+with a check, a question and an installer for every open session.
 
 ## Proposed TDD Rubrics
 
 A new section, 33, Sessions. TDD 8.10 and 8.11 change with the name rules, and 8.16 changes because a
 name can now arrive while running.
 
-33.1, 33.15 and 33.16 to 33.19a are built: their text is in [TDD.md](TDD.md#33-sessions), section 33.
+33.1, 33.15 and 33.16 to 33.19a are built: their text is in [TDD.md](TDD.md#33-sessions), section 33. What
+stage 3 promises is in section 32 there: one answer for all sessions, one check, notice and
+installation, and every session asked and brought back (32.2, 32.4, 32.21, 32.33, 32.34).
 
 ### 33.2 New gives a blank everyday session
 - **Given** the everyday session, with any documents open
@@ -530,28 +598,11 @@ name can now arrive while running.
 - **When** each is used for a session
 - **Then** they are two sessions, whatever the platform
 
-### 33.14 Application-wide answers are asked once
-- **Given** the user has answered the question about automatic update checks in any session
-- **When** any other session runs
-- **Then** the question is not asked again, and the same answer applies
-
 ### 33.15a The command line says that an instance is a session
 - **Given** someone who knows sessions only from the menu
 - **When** they read the command-line help, or a message refusing a name they gave
 - **Then** it says that `--instance` takes the name of a session, and that `--new-instance` does not make one
 - **And** neither switch is reported as outdated
-
-### 33.20 Updates are handled once for all sessions
-- **Given** any number of open sessions
-- **When** a check is due, a newer version is found, or the user updates
-- **Then** there is one check, one notice and one installation, whichever sessions are open
-- **And** a choice about updates made in one session holds at once in all of them
-
-### 33.21 An update brings back every session that was open
-- **Given** several open sessions, some with unsaved documents
-- **When** the user updates from any of them
-- **Then** each asks about its unsaved documents, and once all have been answered the update is installed and exactly the sessions that were open return with their windows
-- **And** cancelling in any one, or a session that does not answer, leaves every session open and nothing installed
 
 ## Technical details preserved
 

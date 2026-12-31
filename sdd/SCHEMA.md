@@ -371,11 +371,19 @@ table) is read as the even split, `0.5`, logged at `warn`: it costs that window 
 remembered divider, never the session. A number of any magnitude is accepted as read and
 made harmless where it is used (TDD 20.21).
 
-## Updates in the session file (`[updates]`)
+## The update record (`updates.toml`)
 
-What is remembered about updates (TDD §32), for the instance the session belongs to. Read
-by `session::UpdateSession`; a table that does not read is logged and starts again, which
-also withdraws consent. Each key is written as it changes.
+What is remembered about updates (TDD §32), one record for every session, in the everyday
+session's state folder. The session manager alone reads and writes it (`manager/src/record.rs`),
+replacing it whole. The keys are at the top level. A record whose content does not read is
+logged and starts again, which also withdraws consent. Where the record, or the session file
+it would be taken over from, is there but cannot be read, the Manager writes nothing by
+itself: only an answer of the reader's (automatic checks on or off, a skipped version) writes,
+and the record is then that Manager's. The Manager reads the record again before each change
+and before deciding that a check is due, since on Windows a user signed in twice has two
+Managers and one record. Where it cannot be read then, no scheduled check is made and only
+an answer of the reader's changes anything. A record that could not be written is written
+again at the next change, at each join and before the Manager ends.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -383,8 +391,14 @@ also withdraws consent. Each key is written as it changes.
 | `asked` | boolean | `false` | Whether the first-time question has been on screen, or answered on the Help menu. |
 | `launched` | boolean | `false` | Whether a version that can ask was launched before. |
 | `last_check` | integer | absent | When a check last had an answer, in seconds since 1970. A failed check does not count, nor a rehearsal build's. |
-| `skipped` | string | absent | The version the reader chose to skip. It and any older one are not announced. A rehearsal build writes none. |
+| `skipped` | string | absent | The version the reader chose to skip. It and any older one are not announced. It is only ever raised. A rehearsal build writes none. |
 | `newest` | string | absent | The newest version that update information the project signed was ever about; a rehearsal build writes none. Information about an older one is a failed check (TDD 32.10). A value that is no version is disregarded. |
+
+**`[updates]` in a session file** is the same keys as copies before the session manager kept
+them, each for its own session. The first Manager that finds no record takes over the
+everyday session file's table, and no other session's. An editor uses nothing in it. It
+keeps the table as it read it when it saves while `updates.toml` does not exist, and leaves
+it out once it does.
 
 ## Update manifest (`scribobulate-update.toml`)
 
@@ -418,23 +432,43 @@ The installer comes from `…/releases/download/v<version>/<name>`, over HTTPS a
 
 ## Downloaded installers (`updates/`)
 
-A folder in the instance's state directory, with one folder in it for each update while that
-runs: `updates/<32 hexadecimal digits>/`, named at random and private to the user.
+A folder in the everyday session's state folder, with one folder in it for each update while
+that runs: `updates/<32 hexadecimal digits>/`, named at random and private to the user.
 
 | File | Meaning |
 |---|---|
-| `lock` | Empty, and held locked by the copy that made the folder for as long as it uses it. |
+| `lock` | Empty, and held locked by the session manager that made the folder for as long as it uses it. |
 | *the installer* | Under the name it has on the release. |
 
 The folder goes with its update, or some seconds later where its installer still has it open,
-except that one whose installer is running stays until a later start. A start, and each new update, removes every such folder nobody holds locked, and
+except that one whose installer is running stays until a later start. An editor's start, and each new update, removes every such folder nobody holds locked, and
 leaves anything else in `updates/` alone.
+
+## The sessions to start again (`restart.toml`)
+
+Written into the everyday session's state folder by the session manager before it tells any
+editor to close for an update (`manager/src/restart.rs`): every session that is open, the one
+where the update was chosen included, each once and at most 64. There is no file when there
+is none. It is private to the user and replaced whole. A list that cannot be written calls
+the update off before anything closes. Every calling off removes it, before any session is
+started again. It stays when the Manager dies while sessions close. The next Manager elected there reads it, removes it, and only then starts
+each listed session that is not open, behind the window in front (on macOS by
+`SCRIB_OPEN_BEHIND` in its environment, which the editor removes at its start); one whose lock is held at that moment and then let go
+is started too, for as long as an editor has to close. One it cannot remove starts nothing.
+On macOS the installer reads the list before it starts the new version, and writes it back
+if it then returns to the previous one, whose Manager starts the sessions; its helper is
+given `XDG_STATE_HOME` and `HOME` and nothing else of the environment.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `at` | integer | When it was written, in seconds since 1970. A list more than an hour from the reader's clock is removed and ignored. |
+| `everyday` | boolean | Whether the everyday session is one of them. |
+| `sessions` | array of strings | The named sessions' names, as their readers typed them. One that no session may be called is left out. |
 
 ## A failed update (`--update-failed`)
 
 `--update-failed=<word>` is how an installer, starting the application again, says that it did
-not update it, and how the application says so to itself when the installer did not go on. It
-is not in `--help`.
+not update it. It is not in `--help`.
 
 | Word | Meaning |
 |---|---|
@@ -478,16 +512,116 @@ both are harmless when left behind.
 ## Session manager messages and log
 
 The Manager listens on a socket (Windows: a named pipe) of the user's own, one for each
-state folder. On Linux and macOS a lock on `manager.lock` in that state folder elects it, and
-the socket is in the user's private runtime folder (Windows: a mutex of the logon session). The
-elected Manager writes its socket's path, the bytes alone, into `manager.lock`; a launch connects
-there rather than where its own runtime folder would put it (or to its own, if the file is empty because
-that could not be written), and the Manager binds the socket again
-within a second of its being removed. One line goes each way, at most 256 bytes: `scrib 1 look` asks it to look at
-the sessions again, `scrib 1 leave` asks it to end because an update is about to replace
-it, and `ok 1` says it will. A line it does not know gets no answer. Windows also: the
-event `Local\com.extollit.scribobulate.session-manager.leave`, set, asks every Manager of
-the logon session to end, for Setup, which speaks no pipe.
+state folder. On Linux and macOS a lock on `manager.lock` in that state folder elects it
+(Windows: on `manager-<session>-<tag>.lock` there, one for each logon session, which nobody
+can delete while it is held). Every message is one line of fixed words, versions,
+numbers and a session's name, at most 256 bytes with its newline; no free text crosses but a
+name its rules bound. A request is one line each way: `scrib 1 look` asks it to look at
+the sessions again, and `ok 1` says it will. A line it does not know gets no answer. Windows
+also: the event `Local\com.extollit.scribobulate.session-manager.leave`, set, asks every
+Manager of the logon session with no session open and no update under way to end, for
+Setup, which speaks no pipe.
+
+**Where it is met.** The usual socket is `scribobulate-<uid>/manager-<tag>.sock` under
+`XDG_RUNTIME_DIR`, else `TMPDIR`, else `/tmp`; `<tag>` is eight hex digits of the state
+folder's path. Where that folder is not private to the user, the path is 100 bytes or more,
+or the socket cannot be bound, the Manager listens at `/tmp/scrib-mgr-XXXXXX/manager-<tag>.sock`
+instead, in a folder it makes (mode `0700`, the `X`s chosen by the system). The elected Manager
+writes its socket's path, the bytes alone, into `manager.lock`; a launch connects there, or to
+the usual socket if the file is empty. An empty file is accepted only for the usual socket:
+a Manager elsewhere that cannot write its path gives up. The Manager binds the socket again
+within a second of its being removed, elsewhere if it must, and records that; a record that no
+longer names its socket it writes again. A folder it made
+is removed when it ends, or else by the next Manager, which removes only a recorded one that
+is directly in `/tmp`, named as above and private to the user, holding its own socket's name.
+
+On Windows the pipe is `\\.\pipe\com.extollit.scribobulate.session-manager-<session>-<tag>-<uuid>`,
+where `<session>` is the logon session's number and `<uuid>` is new and random at each start.
+With the pipe made, the Manager writes that name, UTF-8 and nothing else, whole into
+`manager-<session>-<tag>.pipe` in the state folder. A launch reads it, and opens no name
+that does not begin as this address's do. A Manager that cannot write it as it is elected gives
+up. While nobody calls, it looks at the file every second and writes it again if it is missing or
+names another pipe. The file stays when the Manager ends.
+
+An editor keeps its connection instead. It opens it with a join line, the Manager answers
+`ok 1`, and lines then go both ways until either side ends. A line that is not understood
+is dropped. Neither side waits to write: a line there is no room for ends the connection.
+At most 64 editors are connected at once. A `<version>` is `MAJOR.MINOR.PATCH`, a `<n>` is
+decimal with no sign or leading zero, and each message has that one spelling. Every line
+but `ok 1` begins `scrib 1 `.
+
+| An editor says | |
+|---|---|
+| `join everyday`, `join session <name>`, `join separate` | The first line: which session it is, by the name as its reader gave it (the rest of the line, blanks included), or that it is a separate copy |
+| `front` | A window of it came to the front |
+| `check`, `automatic on`, `automatic off`, `question-seen` | Check now; automatic checks on or off; the first-time question was on screen |
+| `skip <version>`, `dismiss <version>` | Skip this version; the news of it was put away |
+| `update <version>`, `cancel` | Install the version the Manager found, and no other; stop it. Only a session's editor may ask, and only the one that asked may stop it. Having said `cancel` it is as before at once, and until `go-on` it answers `close` with `not-closing`; where `close` is read already, it says `not-closing` after `cancel` |
+| `asking` | It has `ask-unsaved` and is putting its questions. Said again when its reader's quit begins to ask before `close` has come, which takes back a `ready` |
+| `quitting` | Its reader quits it. Not said for an end the update or the system asked for, nor one with a failing exit code. An editor gone without it during the questions is taken to have crashed |
+| `ready`, `not-closing` | It can close, or will not. `not-closing` also follows a reader's quit that was cancelled, or left the session open, in a session asked or agreed. Having said it, a session answers `close` with `not-closing` until `go-on` |
+
+| The Manager says | |
+|---|---|
+| `automatic unasked`, `automatic on`, `automatic off` | The standing answer about automatic checks |
+| `notice <notice>` | A notice to show, below |
+| `failed-quietly <reason>` | A check nobody asked for failed |
+| `ask-unsaved`, `close`, `go-on` | Ask about unsaved documents and close nothing; close; go on as before, the update called off |
+| `withdraw <version>` | Take this version's news down: it was skipped, or now shows in another session. The editor that skipped is told too, and by that a separate copy knows it was heard |
+
+A `<notice>` is `question`, `available <version>`, `updatable <version> <size>`,
+`downloading <version> <received> <size>`, `checking <version>`, `preparing <version>`,
+`asking-all <version>`, `leaving <version>`, `installed <version>`, `not-updated <version or unknown> <reason>`,
+`check-failed <reason>`, `up-to-date <version>` or `none-known <version or unknown>`; sizes
+are in bytes. The version of the last two is the newest release's: the Manager may be another
+version than the editor, which compares it with its own, as it does `available`. A `<reason>` is
+`went-wrong`, `no-key`, `unreachable`, `certificate`, `damaged`, `out-of-date`, `unsigned`,
+`not-ours`, `newer-format`, `other-product`, `github-error <code>`, `no-installer`,
+`not-saved`, `not-read`, `not-what-was-signed`, `download-error <code>`,
+`download-unreachable`, `download-certificate`, `connection-lost`, `cut-short`, `cancelled`,
+`another-update`, `in-use`, `approval`, `runtime`, `installer-failed`, `refused`,
+`no-answer`, `not-connected` or `did-not-close`. The Manager's log has the details.
+
+**One update**, one at a time. `updatable` stands for `available` where the Manager can
+replace this installation. After `update` the Manager tells that editor alone `downloading`,
+`checking` and `preparing`, a `downloading` further along at most once a second. With the installer ready it tells that editor `asking-all` and
+says `ask-unsaved` to one session's editor at a time, that one first and each next one once
+the one before has said `ready`, one that joins meanwhile last; from each asking, `asking`
+is due within 10 seconds, and `ready` or `not-closing` whenever the reader has answered. An editor that has said `ready` takes no
+input until the update is over. When every asked editor is ready and connected, the
+Manager writes `restart.toml`, tells the one that asked `leaving <version>` and says `close`
+to all; each acts on `close` only after reading what is queued behind it, asks nothing more,
+writes its recovery copies and ends, saying `not-closing` instead if a copy cannot be written.
+The list also names each session that has closed for an earlier update and is yet to be
+started. When
+every session's lock is free, within 30 seconds, the Manager starts the installer's last
+step and ends. It calls the update off with `go-on` to all, and to the one that asked
+`not-updated` (`updatable` again, where that one's reader chose it), for: a `not-closing`; no
+`asking` in time; an editor gone without `quitting`, or with its session's lock still held;
+the one that asked quitting; a session open and not connected; a session that does not end
+in time; a list that cannot be written; the installer ending. Every session that had closed,
+or closes afterwards for this update, is then started again, one its reader quit excepted.
+A Manager that dies while sessions close leaves the list for the next one. An `update` for a version this Manager has not found is answered
+as a `check`. A separate copy is asked nothing.
+
+The Manager says `automatic …` to every editor when it joins and when the
+answer changes. A check is answered to each editor that asked, with `available`, `up-to-date`,
+`none-known` or `check-failed`; an editor gives it 30 seconds. A check nobody asked for
+starts only while an editor that is not a separate copy is joined. An editor offers its
+reader no choice it cannot say, and keeps none; a separate copy joins to
+say a `skip` and leaves once it is told `withdraw`. `withdraw` is also said of an older
+version when a later one becomes the news. Ending, the Manager first takes what editors have
+written. The proxy and certificate variables of the launch that started the Manager decide
+them for every session, which is accepted.
+
+**An editor goes on without its Manager.** One that holds its session tries for one for 30
+seconds, starting one. The 30 seconds run from its first try, and anew when a connection
+that had lasted is lost before the Manager said anything. If none can be joined, or once a connection
+on which the Manager has said something ends, the editor makes no further connection:
+what needs the Manager is unavailable in it until it is started again, and an update under way there
+is off as by `go-on` (TDD 33.18). A separate copy started with `--new-instance` depends on none, and
+neither does one that has not had its session's lock. The Manager does not end while a
+session's editor is connected.
 
 `session-manager.log`, in the everyday session's state folder, is private to the user and
 bounded; the one rotated file beside it is `session-manager.log.1`, and only a Manager rotates it. Each run that writes
@@ -496,7 +630,9 @@ pid <n>` for a Manager, or `scrib-manager <version>, pid <n>, not the Manager` f
 that gave up with something to say. Every other line is `<time> <LEVEL> <target>: <message>`,
 the target of the Manager's own being `scribobulate::manager`. The messages are
 `session <key>: open`, `session <key>: ended` (the everyday session is `(everyday)`),
-`ending: <why>`, and warnings: of a session or folder that cannot be asked about, and of what
+`session <key>: editor joined`, `session <key>: editor gone` (`a separate copy: …` for one),
+`ending: <why>`, `updates: automatic checks on` or `off`, `updates: check found <finding>`,
+`updates: check failed: <why>`, `updates: <version> skipped`, and warnings: of a session or folder that cannot be asked about, and of what
 the shared code warns.
 
 `scrib-manager` takes two switches: `--detach`, first, with which it leaves whoever started

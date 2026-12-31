@@ -24,7 +24,7 @@ pub struct Source {
     keys: Vec<String>,
     fetch: fn(&str) -> Result<Vec<u8>, FetchError>,
     installers: Installers,
-    /// Whether what it says counts for every other build as well: they share one session.
+    /// Whether what it says counts for every other build as well: they share one record.
     is_genuine: bool,
 }
 
@@ -109,7 +109,7 @@ impl Source {
         !matches!(self.installers, Installers::OnTheRelease)
     }
 
-    /// Whether what comes of asking it may be kept in the session, which a rehearsal shares
+    /// Whether what comes of asking it may be kept in the update record, which a rehearsal shares
     /// with the published copy: that one would refuse every real release older than the
     /// version rehearsed, and put off its own next check (TDD 32.10).
     pub fn is_genuine(&self) -> bool {
@@ -120,7 +120,7 @@ impl Source {
         &self.keys
     }
 
-    /// Fetch the manifest. **Blocks the calling thread**, so it is called on GLib's pool.
+    /// Fetch the manifest. **Blocks the calling thread**, so it is called on a thread of its own.
     pub fn fetch(&self) -> Result<Vec<u8>, FetchError> {
         (self.fetch)(&self.address)
     }

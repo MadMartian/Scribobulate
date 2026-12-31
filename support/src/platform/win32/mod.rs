@@ -3,6 +3,7 @@
 pub mod crash;
 pub(crate) mod detach;
 pub mod device_name;
+pub(crate) mod environment;
 pub mod owner;
 pub mod privacy;
 pub mod spawn;

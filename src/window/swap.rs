@@ -208,10 +208,11 @@ fn write_snapshot(tab: &Rc<TabState>) {
         swapfile::swap_temp_path(path.as_deref(), &doc_id),
         swapfile::swap_directory(),
     ) else {
+        report_snapshot_failure(tab, "there is no state directory");
         return;
     };
     if let Err(e) = ensure_swap_dir(&dir) {
-        log::warn!("crash recovery: cannot create the swap directory: {e}");
+        report_snapshot_failure(tab, &e);
         return;
     }
     if !tab.swap.id_claimed.get() {
@@ -221,7 +222,7 @@ fn write_snapshot(tab: &Rc<TabState>) {
     let payload = match swapfile::encode(&header_for(tab), &tab.editor_text()) {
         Ok(bytes) => bytes,
         Err(e) => {
-            log::error!("crash recovery: refusing to write a swap file: {e}");
+            report_snapshot_failure(tab, &e.to_string());
             return;
         }
     };
@@ -748,28 +749,32 @@ pub(crate) fn flush_window_swaps(window: &ApplicationWindow) {
 ///
 /// The shortest documents first: the system allows only so long, and one long document must
 /// not cost the others. A write that fails is reported and the rest go on.
-pub(crate) fn commit_window_swaps(windows: &[ApplicationWindow]) {
+pub(crate) fn commit_window_swaps(windows: &[ApplicationWindow]) -> bool {
     let mut tabs: Vec<_> = windows.iter().flat_map(winstate::tabs_for_window).collect();
     tabs.sort_by_key(|tab| tab.editor_buf.char_count());
-    tabs.iter().for_each(commit_now);
+    // Every one is written, whatever failed before it.
+    tabs.iter().filter(|tab| !commit_now(tab)).count() == 0
 }
 
-fn commit_now(tab: &Rc<TabState>) {
+/// False when the copy `tab` needs could not be written.
+fn commit_now(tab: &Rc<TabState>) -> bool {
     if !tab.wants_recovery_copy() {
         sync_tab_swap(tab);
-        return;
+        return true;
     }
     let armed = tab.swap.pending.take();
     let is_on_disk = armed.is_none()
         && tab.swap.deadline.get().is_none()
         && !tab.swap.in_flight.get()
         && tab.swap_fail_status.get().is_none()
-        && tab.swap.on_disk.borrow().is_some();
+        // Looked for, not remembered: something else may have removed it, and no text is
+        // to be lost by an end nobody was asked about. Only the system's close comes here.
+        && tab.swap.on_disk.borrow().as_deref().is_some_and(std::path::Path::is_file);
     if let Some(id) = armed {
         id.remove();
     }
     if is_on_disk {
-        return;
+        return true;
     }
     tab.swap.deadline.set(None);
     match write_blocking(tab) {
@@ -781,6 +786,7 @@ fn commit_now(tab: &Rc<TabState>) {
                 .set(tab.swap.generation.get().wrapping_add(1));
             record_promoted(tab, destination);
             clear_snapshot_failure(tab);
+            true
         }
         Err(why) => {
             report_snapshot_failure(tab, &why);
@@ -789,6 +795,7 @@ fn commit_now(tab: &Rc<TabState>) {
             if tab.swap.in_flight.get() {
                 tab.swap.coalesced.set(true);
             }
+            false
         }
     }
 }
@@ -799,6 +806,8 @@ fn write_blocking(tab: &Rc<TabState>) -> Result<std::path::PathBuf, String> {
         swapfile::swap_path(tab.path.borrow().as_deref(), &tab.doc_id())
             .ok_or_else(|| "there is no state directory".to_string())
     };
+    // Made again whatever the latch says: there is no further attempt.
+    SWAP_DIR_READY.with(|ready| *ready.borrow_mut() = None);
     ensure_swap_dir(&swapfile::swap_directory().ok_or("there is no state directory")?)?;
     if !tab.swap.id_claimed.get() {
         apply_claim(

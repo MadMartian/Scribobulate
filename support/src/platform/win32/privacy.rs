@@ -384,8 +384,14 @@ pub(crate) fn create_private_directory(dir: &std::path::Path) -> std::io::Result
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    // One look: another process may remove it at any moment.
+    let found = std::fs::metadata(dir);
+    let existed = found.is_ok();
+    // A file there would take the permissions below as well as a directory does.
+    if found.is_ok_and(|entry| !entry.is_dir()) {
+        return Err(std::io::ErrorKind::NotADirectory.into());
+    }
     let (descriptor, sddl) = private_descriptor().map_err(io)?;
-    let existed = dir.exists();
 
     let result = if existed {
         // Migration. `PROTECTED_DACL_SECURITY_INFORMATION` is what severs the inherited

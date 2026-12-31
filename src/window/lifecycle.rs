@@ -9,6 +9,15 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
         .map(|chrome| Rc::clone(&chrome.asking_to_close))
         .unwrap_or_default();
     window.connect_close_request(move |win| {
+        // A session waiting for an update takes no input, the title bar's close included.
+        // Nor does a window close over text given up for an update that can still be
+        // called off, which would give it back (TDD 32.15). A quit still closes it
+        // (TDD 32.33).
+        let is_held_for_an_update =
+            super::freeze::is_held() || super::departure::holds_a_discard_of(win);
+        if is_held_for_an_update && !crate::session::is_frozen() {
+            return glib::Propagation::Stop;
+        }
         // A close during a PDF export cancels the export and closes once it has
         // stopped, rather than destroying the window beneath it.
         let reclose = win.downgrade();
@@ -51,9 +60,8 @@ pub(super) fn wire_close_request(window: &ApplicationWindow) {
         // discarding the content, and a clean doc over a deleted file confirms
         // too — closing it without a Save would lose its only copy.
         // Not one the reader has discarded: the close that follows the last answer comes
-        // here too, and so does the quit of an update, which asks before it closes anything
-        // (`window::departure`). Nothing else says that a window was answered for, so a
-        // window that stays open can never be closed on the strength of old answers.
+        // here too. Nothing else says that a window was answered for, so a window that stays
+        // open can never be closed on the strength of old answers.
         let needs_prompt = winstate::tabs_for_window(win)
             .iter()
             .any(|t| t.awaits_an_answer());
@@ -92,16 +100,13 @@ pub(crate) fn is_on_its_way_out(window: &ApplicationWindow) -> bool {
 /// NOT `app.quit()`: that destroys windows without close-request, bypassing the
 /// unsaved-changes prompt (the same reason the quit action already looped `close`).
 pub(crate) fn quit_all_windows(app: &gtk::Application) {
+    // Before the looks below: an update's answers, and its questions, give way to the reader's.
+    crate::app::reader_quits();
     // Already quitting, and asking. A window opened since is the one thing a second round
     // could still close, and it is not in the session the first round saved: closing it
     // would lose it from the next start (TDD 8.20a).
     if crate::session::is_frozen() {
         log::info!("quit ignored: an earlier one is still asking about unsaved changes");
-        return;
-    }
-    // It asks about every window before it closes any, and quits by itself after the last.
-    if super::departure::is_asking() {
-        log::info!("quit ignored: an update is asking about unsaved changes");
         return;
     }
     let windows = app.windows();
@@ -139,44 +144,54 @@ pub(crate) fn quit_all_windows(app: &gtk::Application) {
 pub(crate) fn wire_system_close(app: &gtk::Application) {
     // A sign-out announced by `query-end` can still be called off, so only the write
     // happens there; one that goes through comes to `shutdown` with the windows open.
-    app.connect_query_end(commit_unsaved_work);
+    app.connect_query_end(|app| {
+        commit_unsaved_work(app);
+    });
     app.connect_shutdown(|app| {
-        // After the quit of an update no window is left, and the update goes on.
+        // At the end for an update the windows are open too: that one is not taken back
+        // (`app::updateclose`), and what was written for it is only written again.
         if app.windows().iter().any(|w| w.is::<ApplicationWindow>()) {
-            super::departure::system_is_closing();
+            crate::app::system_is_closing();
         }
         commit_unsaved_work(app);
     });
 }
 
-/// End the application because the system is ending the session, and tells it so only by a
-/// quit (macOS) or a `SIGTERM` (unix). Written at once: nothing says how long the process has
-/// left.
+/// End the application with nothing asked: the system is ending the session, and tells it so
+/// only by a quit (macOS) or a `SIGTERM` (unix). Written at once: nothing says how long the
+/// process has left.
 pub(crate) fn close_for_the_system(app: &gtk::Application) {
-    log::info!("the system is ending the session: unsaved work is kept, and nothing is asked");
-    super::departure::system_is_closing();
+    log::info!("ending at once: unsaved work is kept, and nothing is asked");
+    crate::app::system_is_closing();
     commit_unsaved_work(app);
+    quit_now(app);
+}
+
+/// Quit with the windows as they are, what is unsaved having been written down.
+pub(crate) fn quit_now(app: &gtk::Application) {
     app.quit();
     // The quit is looked for between two turns of the main loop, and macOS delivers the event
     // inside a wait that it does not end: with a question open nothing else would (GTK4Rs/AP-185).
     glib::MainContext::default().wakeup();
 }
 
-fn commit_unsaved_work(app: &gtk::Application) {
+/// Write every recovery copy and the session. False when a copy could not be written.
+pub(crate) fn commit_unsaved_work(app: &gtk::Application) -> bool {
     let windows: Vec<ApplicationWindow> = app
         .windows()
         .into_iter()
         .filter_map(|w| w.downcast().ok())
         .collect();
     let Some(anchor) = windows.first() else {
-        return;
+        return true;
     };
     // The copies first: writing one can give its document a new id, which the session names.
-    super::swap::commit_window_swaps(&windows);
+    let is_kept = super::swap::commit_window_swaps(&windows);
     // A half-restored session would replace the whole one it is being read from.
     if !super::restore::is_restoring_session() {
         persist_all_windows_session(anchor);
     }
+    is_kept
 }
 
 /// Snapshot every currently-open, registered window (`closing` included — it is
@@ -251,7 +266,7 @@ pub(crate) fn persist_all_windows_session(closing: &ApplicationWindow) {
         sections: toolbar_sections,
     } = crate::window::toolbarchrome::current(&app);
     // The saved values, not this process's: the choice is written when it is made
-    // (`app::spellmenu`, `app::update`), and another process sharing this session may have made the last.
+    // (`app::spellmenu`), and another process sharing this session may have made the last.
     let crate::session::Session {
         spell_check,
         spell_language,

@@ -219,28 +219,27 @@ fn whatever_ends_the_editor_that_started_it_the_manager_goes_on() {
 }
 
 /// The event reaches every Manager of the logon session, so no other test runs beside this
-/// one ([`Rig::alone`]). TDD 33.18.
+/// one ([`Rig::alone`]). TDD 33.18. Mutations: the event heeded with a session open; not
+/// heard a second time.
 #[test]
-fn an_installers_event_ends_the_manager_and_the_next_editor_starts_another() {
+fn an_installers_event_ends_no_open_session() {
     let rig = Rig::alone();
     let work = rig.open("work");
-    let old = rig.manager_of(&["work"]);
+    let manager = rig.manager_of(&["work"]);
     let name = wide(sessions::manager::LEAVE_EVENT);
-    // SAFETY: the name is NUL-terminated and outlives the call, and the handle is new.
-    unsafe {
-        let event = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
-        assert!(!event.is_null(), "{}", std::io::Error::last_os_error());
-        let event = OwnedHandle::from_raw_handle(event);
-        assert_ne!(SetEvent(event.as_raw_handle()), 0);
+    for times in 1..=2 {
+        // SAFETY: the name is NUL-terminated and outlives the call, and the handle is new.
+        unsafe {
+            let event = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
+            assert!(!event.is_null(), "{}", std::io::Error::last_os_error());
+            let event = OwnedHandle::from_raw_handle(event);
+            assert_ne!(SetEvent(event.as_raw_handle()), 0);
+        }
+        wait_for("it to be ignored", || {
+            rig.said("asked to leave while there is work: ignored") == times
+        });
     }
-    wait_for("it to go", || !alive(old));
-    assert_eq!(rig.said("ending: asked to by an installer's event"), 1);
-
-    let everyday = rig.open("-");
-    wait_for("another to see both", || {
-        rig.said("session work: open") == 2 && rig.said("session (everyday): open") == 1
-    });
+    stays(manager);
     work.quit();
-    everyday.quit();
     wait_for("the Manager to end", || rig.endings() == 1);
 }

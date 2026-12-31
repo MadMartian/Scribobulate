@@ -158,29 +158,6 @@ pub(crate) fn borrow_or_stand_beside(app_id: &str) -> Option<gio::DBusConnection
     crate::session::lent::borrow_unless_beside_another(|| start_separate_copy(app_id))
 }
 
-/// `ReleaseName`'s answer when another connection owns the name.
-const NOT_OWNER: u32 = 3;
-
-/// Let go of `app_id` before this process ends, so that a launch it makes does not join it.
-/// It returns once the bus has done so, and gives up after half a second: another copy has
-/// the name then, and the launch belongs with that one.
-///
-/// GLib gives the name up when an application has ended, but only sends word of it.
-pub(super) fn let_go(app_id: &str) {
-    #[cfg(windows)]
-    sessions::platform::win32::withdraw();
-    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
-        return; // Nobody can be joined either.
-    };
-    for _ in 0..RETRIES {
-        let answer = bus::ask::<u32>(&bus, "ReleaseName", &(app_id,).to_variant());
-        if answer != Some(NOT_OWNER) {
-            return;
-        }
-        std::thread::sleep(RETRY_WAIT);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,46 +281,5 @@ mod register_tests {
         let app = self::app(ApplicationFlags::FLAGS_NONE);
         assert!(register(&app, |_| Ok(()), || panic!("retried")).is_none());
         assert!(!app.flags().contains(ApplicationFlags::NON_UNIQUE));
-    }
-}
-
-#[cfg(all(test, feature = "gtk-integration-tests"))]
-pub(super) mod gtk_integration_tests {
-    use super::*;
-
-    fn ask<T: glib::variant::FromVariant>(method: &str, arguments: &glib::Variant) -> Option<T> {
-        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
-            .expect("a session bus: run through scripts/gtk-run.sh");
-        bus::ask(&bus, method, arguments)
-    }
-
-    pub(in crate::app) fn is_held(name: &str) -> bool {
-        ask("NameHasOwner", &(name,).to_variant()).expect("the bus answers")
-    }
-
-    /// Hold `name` as a running instance does, for as long as the connection returned lives:
-    /// without a reference to it the shared connection closes, and the name goes with it.
-    #[must_use]
-    pub(in crate::app) fn hold(name: &str) -> gio::DBusConnection {
-        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
-            .expect("a session bus: run through scripts/gtk-run.sh");
-        bus::ask::<u32>(&bus, "RequestName", &(name, 0u32).to_variant());
-        assert!(is_held(name), "precondition");
-        bus
-    }
-
-    /// TDD 32.18: a copy started while this one ends must not join it. Mutations: leave the
-    /// name, or on Windows the published pid, to go with the process.
-    #[gtktest::test]
-    fn a_name_let_go_can_be_taken_at_once() {
-        const ID: &str = "com.extollit.scribobulate.test.letgo";
-        let _bus = hold(ID);
-        #[cfg(windows)]
-        sessions::platform::win32::publish_primary(ID);
-        let_go(ID);
-        assert!(!is_held(ID));
-        #[cfg(windows)]
-        assert_eq!(sessions::platform::win32::primary_pid(ID), None);
-        let_go(ID);
     }
 }

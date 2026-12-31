@@ -6,7 +6,7 @@
 # both directions — and the rest are about each row's text. They are separated because
 # they fail for different reasons and a reader needs to know which.
 #
-#   1. Every staged Mach-O and every bundled icon maps to a row, through the formula the
+#   1. Every Mach-O but our own two programs, wherever it is, and every bundled icon maps to a row, through the formula the
 #      bundle's own record names for it (attribution.sh). An unattributed binary is the
 #      breach itself.
 #   2. Every row maps to a staged Mach-O or icon. Attribution for something not shipped is not
@@ -358,6 +358,20 @@ self_test() {
     check icon-unrecorded fail "" "UNRECORDED   $icon"
     mk library-unrecorded;  drop library-unrecorded "$lib"
     check library-unrecorded fail "" "UNRECORDED   $lib"
+    # Our own two programs need no row; any other does, wherever it is.
+    mk our-programs
+    for f in MacOS/scribobulate Helpers/ScribManager.app/Contents/MacOS/scrib-manager; do
+        mkdir -p "$(dirname "$tmp/our-programs/Contents/$f")"
+        cp /bin/ls "$tmp/our-programs/Contents/$f"
+    done
+    check our-programs ok
+    for f in MacOS/zzz-helper Helpers/Other.app/Contents/MacOS/scrib-manager Resources/zzz; do
+        rm -rf "$tmp/program-unrecorded"
+        mk program-unrecorded
+        mkdir -p "$(dirname "$tmp/program-unrecorded/Contents/$f")"
+        cp /bin/ls "$tmp/program-unrecorded/Contents/$f"
+        check program-unrecorded fail "" "UNRECORDED   $f"
+    done
     mk icon-no-formula;     drop icon-no-formula "$icon"
     printf '%s\t\n' "$icon" >> "$(record icon-no-formula)"
     check icon-no-formula fail "" "MALFORMED    record line 3"

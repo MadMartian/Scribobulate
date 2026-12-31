@@ -5,9 +5,10 @@ use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 
+use super::environment::{self, CREATE_UNICODE_ENVIRONMENT};
 use super::{wide, CloseHandle};
 
-/// `STARTUPINFOW`, of which only the size is set.
+/// `STARTUPINFOW`, of which only the size and the show command are set.
 #[repr(C)]
 pub struct StartupInfo {
     size: u32,
@@ -87,6 +88,7 @@ pub(super) fn start_from_the_shell(
     args: &[String],
     flags: u32,
     environment: &[u16],
+    show: Option<u16>,
 ) -> io::Result<OwnedHandle> {
     let mut shell_id = 0;
     // SAFETY: the window may be null, and `shell_id` is valid for the write.
@@ -133,6 +135,7 @@ pub(super) fn start_from_the_shell(
             args,
             flags | EXTENDED_STARTUPINFO_PRESENT,
             Some(environment),
+            show,
             attributes,
         )
     };
@@ -148,19 +151,43 @@ pub(super) fn start_from_the_shell(
 /// held this process's connection to GLib's session bus, so the bus never saw its last
 /// client go, kept running from the folder being replaced, and every update waited its
 /// full time limit and swapped files nobody had open.
+///
+/// It has the user's own environment under this process's: the Manager starts Setup, which
+/// starts the application, and has few of the user's variables itself.
 pub fn start_inheriting_nothing(program: &Path, args: &[String]) -> io::Result<OwnedHandle> {
-    start_with(program, args, 0, None)
+    let environment = environment::of_the_user_with(std::env::vars_os().collect());
+    let block = environment::block(&environment);
+    start_with(
+        program,
+        args,
+        CREATE_UNICODE_ENVIRONMENT,
+        Some(&block),
+        None,
+    )
 }
 
-/// [`start_inheriting_nothing`] with creation flags, and an environment block in place of
-/// this process's.
+/// [`start_inheriting_nothing`] with creation flags, an environment block in place of that
+/// one, and `show` for how its first window is to open.
 pub(super) fn start_with(
     program: &Path,
     args: &[String],
     flags: u32,
     environment: Option<&[u16]>,
+    show: Option<u16>,
 ) -> io::Result<OwnedHandle> {
-    create(program, args, flags, environment, std::ptr::null_mut())
+    create(
+        program,
+        args,
+        flags,
+        environment,
+        show,
+        std::ptr::null_mut(),
+    )
+}
+
+fn flags_for(show: Option<u16>) -> u32 {
+    const STARTF_USESHOWWINDOW: u32 = 1;
+    show.map_or(0, |_| STARTF_USESHOWWINDOW)
 }
 
 /// `attributes` is an attribute list, with [`EXTENDED_STARTUPINFO_PRESENT`], or null.
@@ -169,6 +196,7 @@ fn create(
     args: &[String],
     flags: u32,
     environment: Option<&[u16]>,
+    show: Option<u16>,
     attributes: *mut c_void,
 ) -> io::Result<OwnedHandle> {
     let text = |path: &Path| path.to_str().map(wide).ok_or(io::ErrorKind::InvalidInput);
@@ -184,8 +212,8 @@ fn create(
         startup: StartupInfo {
             size: size as u32,
             reserved: [std::ptr::null_mut(); 3],
-            geometry_and_flags: [0; 8],
-            show_and_reserved: [0; 2],
+            geometry_and_flags: [0, 0, 0, 0, 0, 0, 0, flags_for(show)],
+            show_and_reserved: [show.unwrap_or(0), 0],
             handles: [std::ptr::null_mut(); 4],
         },
         attributes,
@@ -219,5 +247,52 @@ fn create(
     unsafe {
         CloseHandle(started.thread);
         Ok(OwnedHandle::from_raw_handle(started.process))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Set where this test program was started by the test below.
+    const AGAIN: &str = "SCRIB_TEST_STARTS_SETUP";
+
+    /// TDD 32.34. As the Manager, which lacks `PUBLIC`, starts Setup. Mutations: this
+    /// process's environment alone; the user's alone.
+    #[test]
+    fn what_is_started_has_the_users_variables_and_this_process_s() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+            fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
+        }
+        if std::env::var_os(AGAIN).is_some() {
+            assert!(std::env::var_os("PUBLIC").is_none());
+            let root = std::env::var("SystemRoot").unwrap();
+            let shell = Path::new(&root).join("System32\\cmd.exe");
+            let asks = format!("if defined PUBLIC if defined {AGAIN} exit 7");
+            let args = ["/d".to_owned(), "/c".to_owned(), asks];
+            let process = start_inheriting_nothing(&shell, &args).unwrap();
+            let mut code = 0;
+            // SAFETY: a live process handle, and `code` is valid for the write.
+            unsafe {
+                assert_eq!(WaitForSingleObject(process.as_raw_handle(), 20_000), 0);
+                GetExitCodeProcess(process.as_raw_handle(), &mut code);
+            }
+            assert_eq!(code, 7);
+            return;
+        }
+        let name = "platform::win32::spawn::tests::what_is_started_has_the_users_variables_and_this_process_s";
+        let again = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env_remove("PUBLIC")
+            .env(AGAIN, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&again.stdout);
+        assert!(
+            again.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
     }
 }

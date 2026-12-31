@@ -1,10 +1,11 @@
 //! Replacing this copy's `.app` with a newer one, and starting that.
 //!
-//! Nothing on macOS installs a `.dmg`, so the application replaces its own bundle. It cannot
-//! do that while it runs, so a second process does: this same executable in a mode of its
-//! own ([`helper`]), answered before GTK starts. It gets the new bundle ready beside the
-//! running application, says so, waits for the application to end, exchanges the two bundles
-//! in one step and starts the new one.
+//! Nothing on macOS installs a `.dmg`, so the application replaces its own bundle: the one
+//! around the session manager, which drives the update and is nested in it. It cannot do that
+//! while it runs, so a second process does: the manager's own executable in a mode of its
+//! own ([`helper`]). It gets the new bundle ready beside the running application, says so,
+//! waits for the manager and the editors to end, exchanges the two bundles in one step and
+//! starts the new one.
 //!
 //! **What was verified is what is installed.** [`lock_installer`] copies the download into a
 //! file that has no name, and the caller checks *that*. The helper inherits the open file and
@@ -31,11 +32,13 @@ use std::io::{ErrorKind, Read, Seek, Write};
 use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::OnceLock;
+
 use std::time::Duration;
+use support::platform::mac::bundle::application as own_bundle;
 
 /// The first argument of a helper. It is a mode, not an option: it counts nowhere else.
 const HELPER_SWITCH: &str = "--update-helper";
@@ -91,15 +94,9 @@ pub fn explain(code: i32) -> Failure {
     }
 }
 
-/// The `.app` this process was started from, as its path is now.
-fn own_bundle() -> Option<PathBuf> {
-    let contents = support::platform::mac::bundle::contents_dir()?;
-    let bundle = contents.parent()?;
-    bundle
-        .extension()
-        .is_some_and(|e| e == "app")
-        .then(|| bundle.to_path_buf())
-}
+/// The two variables a helper is given: where the sessions it starts again are kept.
+const STATE_HOME: &str = "XDG_STATE_HOME";
+const KEPT_VARIABLES: [&str; 2] = [STATE_HOME, "HOME"];
 
 /// The version installed where this copy was started from. Read from the file each time,
 /// because another copy may have replaced the bundle and `NSBundle` keeps its first answer.
@@ -232,14 +229,20 @@ impl LockedInstaller {
         let (ours, theirs) = UnixStream::pair()?;
         ours.set_nonblocking(true)?;
         // The socket and the installer travel as the standard streams, which is the one way
-        // to hand over open files without unsafe code between fork and exec. The environment
-        // is not handed over: nothing in it should decide what an installation does.
+        // to hand over open files without unsafe code between fork and exec. Of the
+        // environment it gets where the sessions are, and nothing that could decide what an
+        // installation does.
         let child = Command::new(exe)
             .arg(HELPER_SWITCH)
             .arg(PROTOCOL)
             .arg(wait_secs.to_string())
             .args(name.map(SessionName::shown))
             .env_clear()
+            .envs(
+                KEPT_VARIABLES
+                    .iter()
+                    .filter_map(|name| std::env::var_os(name).map(|value| (*name, value))),
+            )
             .current_dir("/")
             .stdin(Stdio::from(OwnedFd::from(theirs)))
             .stdout(Stdio::from(self.file))
@@ -352,7 +355,8 @@ fn accepted(socket: &mut UnixStream) -> std::io::Result<()> {
 }
 
 /// This launch was handed to a running copy, which is all the start there will be. Where that
-/// copy runs this very program it speaks for itself, once it has its windows; any other says
+/// copy runs this very program it speaks for itself, once it has its windows and a session
+/// manager; any other says
 /// nothing about this version, so this process does.
 pub fn launch_was_forwarded() {
     let program = std::env::current_exe().and_then(std::fs::canonicalize);
@@ -361,22 +365,50 @@ pub fn launch_was_forwarded() {
     }
 }
 
-/// Start the program this process runs, with `args`, and leave it to itself.
+/// Let another copy of this application come to the front in place of this one, which macOS
+/// does not let it do by itself: the one with a question about unsaved documents. The new
+/// version needs none of it: Launch Services opens it in front.
 ///
-/// LaunchServices is asked, so that the copy comes to the front: macOS leaves a program that
-/// another one has spawned behind the rest, where typing does not reach it.
-pub fn start_this_program(args: &[String]) -> std::io::Result<()> {
-    if let Some(bundle) = own_bundle() {
-        match helper::open_bundle(&bundle, args) {
-            Ok(()) => return Ok(()),
-            Err(why) => log::warn!("update: this copy is started directly: {why}"),
-        }
+/// `-[NSApplication yieldActivationToApplicationWithBundleIdentifier:]`, which changes nothing
+/// until that copy asks. Nothing where there is no bundle, or no AppKit in the process.
+pub fn pass_front() {
+    use std::ffi::{c_char, c_void};
+    type Id = *mut c_void;
+    type Sel = *const c_void;
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> Id;
+        fn sel_registerName(name: *const c_char) -> Sel;
+        /// Untyped on purpose: cast to the exact signature of each message.
+        fn objc_msgSend();
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
     }
-    crate::platform::update::spawn_this_program(args)
+    // SAFETY: on the main thread. The names are NUL-terminated literals; the runtime answers
+    // null for a class that is not loaded, and a message to null does nothing. The signatures
+    // are those of `NSApplication.h` and `NSBundle.h`; the method is macOS 14's, and the
+    // bundle requires a later one.
+    unsafe {
+        let get: extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let give: extern "C" fn(Id, Sel, Id) = std::mem::transmute(objc_msgSend as *const ());
+        let pool = objc_autoreleasePoolPush();
+        let selector = |name: &std::ffi::CStr| sel_registerName(name.as_ptr());
+        let bundle = get(objc_getClass(c"NSBundle".as_ptr()), selector(c"mainBundle"));
+        let identifier = get(bundle, selector(c"bundleIdentifier"));
+        let application = objc_getClass(c"NSApplication".as_ptr());
+        if !identifier.is_null() && !application.is_null() {
+            give(
+                get(application, selector(c"sharedApplication")),
+                selector(c"yieldActivationToApplicationWithBundleIdentifier:"),
+                identifier,
+            );
+        }
+        objc_autoreleasePoolPop(pool);
+    }
 }
 
-/// Tell the helper that started this copy, if one did, that it runs: once it shows a window,
-/// or has handed its launch to another ([`launch_was_forwarded`]). Until then a copy that
+/// Tell the helper that started this copy, if one did, that it runs: once it shows a window
+/// and a session manager serves it, or it has handed its launch to another ([`launch_was_forwarded`]). Until then a copy that
 /// ends, with whatever code, is taken to be broken and the old one put back.
 ///
 /// The marker's name is made from this bundle's own identity, so no argument and no other
@@ -392,7 +424,7 @@ pub fn confirm_started() {
 
 /// Clear what earlier updates left behind, on a thread of its own: it can be a whole
 /// bundle. For a copy that is a bundle itself, so that no build in a source tree does it, and
-/// only once it has shown a window: what is left may be the version before this one, whose
+/// only once it runs as [`confirm_started`] means it: what is left may be the version before this one, whose
 /// helper the Mac's restart ended before it could put it back.
 pub fn clear_leftovers() {
     if own_bundle().is_none() {

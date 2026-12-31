@@ -16,17 +16,18 @@
 //! | `Pending::cancel(self)` | End the installer with nothing changed. Dropping one does the same. |
 //! | `Pending::proceed(self) -> Result<(), State>` | This process is ending: go on once it has. |
 //! | `explain(i32) -> Failure` | What the platform's own end code means. |
+//! | `pass_front()` | Let what the installer starts come to the front, which only the program in front can do. |
 //!
 //! An installer that starts the application again after a failure passes it
 //! [`Failure::SWITCH`], `=` and [`Failure::word`]. Where `proceed` fails, no installer is
-//! left to do that, and this process does it instead ([`Platform::start_again`]).
+//! left to do that, and whoever drives the update does it instead.
 //!
 //! Then point `native` at it, below. The first three may be slow and are called off the main
 //! thread; `start` and everything on `Pending` are called on it.
 //!
-//! `proceed` is called after the application's `run_with_args` has returned and immediately
-//! before `main` returns 0. Nothing calls `process::exit` before it, and nothing aborts
-//! after it, so an `atexit` handler still runs.
+//! `proceed` is the last thing the session manager does before it returns from `main`.
+//! Nothing calls `process::exit` before it, and nothing aborts after it, so an `atexit`
+//! handler still runs.
 //!
 //! # Only a checked file can be started
 //!
@@ -41,6 +42,13 @@
 
 #[allow(dead_code)] // Only tests use it where the platform has a half of its own.
 mod absent;
+#[cfg(all(
+    debug_assertions,
+    not(published_build),
+    not(rehearsal_build),
+    target_os = "linux"
+))]
+pub(crate) mod driven;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 
@@ -139,7 +147,7 @@ trait Supplies: Send + Sync {
     fn can_update_itself(&self) -> bool;
     fn lock_installer(&self, path: &Path) -> io::Result<Box<dyn Startable>>;
     fn explain(&self, code: i32) -> Failure;
-    fn start_again(&self, args: &[String]) -> io::Result<()>;
+    fn pass_front(&self);
 }
 
 trait Startable: Read + Send {
@@ -153,31 +161,6 @@ trait Awaits {
 }
 
 struct Native(Host);
-
-/// Start the program this process runs, with `args`, and leave it to itself.
-#[cfg(unix)]
-pub(super) fn spawn_this_program(args: &[String]) -> io::Result<()> {
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
-    Command::new(std::env::current_exe()?)
-        .args(args)
-        .stdin(Stdio::null())
-        // Not ended with the terminal, if this process was started from one.
-        .process_group(0)
-        .spawn()
-        .map(drop)
-}
-
-/// `std::process::Command` would let it inherit this process's handles, the connection to
-/// the session bus among them.
-#[cfg(windows)]
-use crate::platform::win32::update::start_this_program;
-
-#[cfg(target_os = "macos")]
-use crate::platform::mac::update::start_this_program;
-
-#[cfg(all(unix, not(target_os = "macos")))]
-use spawn_this_program as start_this_program;
 
 impl Supplies for Native {
     fn installed_version(&self) -> Option<String> {
@@ -196,8 +179,8 @@ impl Supplies for Native {
         native::explain(code)
     }
 
-    fn start_again(&self, args: &[String]) -> io::Result<()> {
-        start_this_program(args)
+    fn pass_front(&self) {
+        native::pass_front();
     }
 }
 
@@ -232,6 +215,15 @@ impl Platform {
         if crate::selection::is_selected() {
             return testing::in_force();
         }
+        #[cfg(all(
+            debug_assertions,
+            not(published_build),
+            not(rehearsal_build),
+            target_os = "linux"
+        ))]
+        if driven::is_asked_for() {
+            return Self(Arc::new(driven::Driven));
+        }
         Self::real(host)
     }
 
@@ -261,9 +253,10 @@ impl Platform {
         self.0.explain(code)
     }
 
-    /// Start this copy again with `args`, beside this process, which is ending.
-    pub fn start_again(&self, args: &[String]) -> io::Result<()> {
-        self.0.start_again(args)
+    /// Let what a ready installer starts come to the front. Only the program in front can,
+    /// so it is called by the one whose window the reader clicked in.
+    pub fn pass_front(&self) {
+        self.0.pass_front();
     }
 }
 

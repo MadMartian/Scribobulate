@@ -33,7 +33,7 @@
 | 29 | Formatted content on the clipboard | 29.1 – 29.12 |
 | 30 | Importing a document | 30.1 – 30.10 |
 | 31 | Spell checking | 31.1 – 31.24 |
-| 32 | Updates, installing and removing | 32.1 – 32.32 |
+| 32 | Updates, installing and removing | 32.1 – 32.34 |
 | 33 | Sessions | 33.1 – 33.19a |
 
 ---
@@ -5977,22 +5977,29 @@ that each release carries to say which version it is.
 
 ### 32.2 The reader is asked once
 - **Given** a reader who has never been asked about automatic checks
-- **When** they launch the application for the second time, whether bare or with files
-- **Then** a notice in the window in front asks whether to check automatically, saying who would be asked and how often, failed checks included, and nothing asks on the first launch
-- **And** once it has been on screen it is never put again, whether it was answered, ignored or answered on the Help menu first; unanswered, automatic checks stay off
+- **When** they launch the application for the second time, whether bare or with files. A launch, here, is the first session to open while none was.
+- **Then** a notice in one session, the one whose window was last in front, asks whether to check automatically, saying who would be asked and how often, failed checks included, and nothing asks on the first launch
+- **And** once it has been answered in any session, that answer holds in every session, and none asks it
+- **And** once it has been on screen it is not asked again after every session has closed, whether it was answered, ignored or answered on the Help menu first; unanswered, automatic checks stay off
+- **And** if its session ends while it is unanswered, another open session shows it
 - **And** the status bar says the question only once it is on screen, and never over a message already up, such as the count of recovered documents (22.8)
 
 ### 32.3 Consent can be changed at any time
 - **Given** a reader who has answered the question either way
 - **When** they change Check for Updates Automatically on the Help menu
-- **Then** the new choice applies at once, in every window, and is kept after a restart
+- **Then** the new choice applies at once, in every window of every session, and is kept after a restart
+- **And** a choice that could not be saved at that moment is saved later, and no automatic check is made meanwhile on an answer that can no longer be read
 
 ### 32.4 A newer release is announced once, quietly
 - **Given** a reader who agreed to automatic checks, and a release newer than theirs
 - **When** a check completes
-- **Then** a notice in the window in front names the new version and offers its release notes, without taking the keyboard or interrupting typing
+- **Then** one notice, however many sessions are open, in the session whose window was last in front, names the new version and offers its release notes, without taking the keyboard or interrupting typing
+- **And** if that session ends while the notice is unanswered, another open session shows it, unless automatic checks have been turned off meanwhile
+- **And** a notice of a failed update is not replaced by it: it follows once that one is gone
 - **And** it, the first-time question and the notice of a failed check are whole and usable in the narrowest window, as an export's notice is (25.32), with their buttons beside or beneath the text by the rule of 9.38
-- **And** it is not repeated for that version while the application runs
+- **And** it is not otherwise repeated for that version while any session is open
+- **And** once a later version is announced, the notice of an older one is taken down
+- **And** one still waiting to be shown does not appear once the reader has seen or answered that version, has turned automatic checks off, or has been told that there is nothing newer
 
 ### 32.5 What the reader is doing comes before updates
 - **Given** a notice about updates
@@ -6002,9 +6009,10 @@ that each release carries to say which version it is.
 - **And** a notice in a minimised or hidden window has not been on screen: it counts once its window is the one in use
 
 ### 32.6 A skipped version stays skipped
-- **Given** a reader who chose to skip a version
+- **Given** a reader who chose to skip a version, in any session
 - **When** later automatic checks find that same version
 - **Then** no notice appears, and a still newer version is announced as usual
+- **And** skipping an older version does not bring back a newer one skipped before
 
 ### 32.7 A check the reader asked for always answers
 - **Given** any update setting, and a version skipped or not
@@ -6012,11 +6020,12 @@ that each release carries to say which version it is.
 - **Then** they are told that a version is available, that they have the latest, or that the check failed and why
 - **And** a release that carries no update information counts as no newer version known, not as a failure
 - **And** however a check ended, one that broke off without an answer included, the next can begin
+- **And** an answer that comes while an update is under way leaves the notice of that update up
 
 ### 32.8 An automatic check that fails says so quietly
 - **Given** a computer that is offline or cannot reach the release
 - **When** an automatic check fails
-- **Then** the status bar of the window in front reports the failure for a moment and nothing else appears, the keyboard stays where it was, the application is not delayed, the reason is logged, and it is tried again later
+- **Then** the status bar of the window in front reports the failure for a moment and nothing else appears, or does so once a notice of a failed update is gone, the keyboard stays where it was, the application is not delayed, the reason is logged, and it is tried again later
 - **And** the report covers no other status message, nor a lost file's (16.16); where one stays up throughout, the log alone holds the failure
 - **And** a release that carries no update information is no failure (32.7), and a check whose consent was withdrawn meanwhile reports nothing
 
@@ -6032,6 +6041,7 @@ that each release carries to say which version it is.
 - **Then** no update is offered, and it counts as the latest
 - **And given** genuine information for a version older than the running one, or than any the application was told of before, in this run or an earlier one, **Then** the check has failed: nothing is offered from it, and nothing says that the reader has the latest version
 - **But given** a copy built from source, which may be ahead of every release, **Then** its own version does not make a check fail: the reader who asks is told that nothing newer has been announced, and an automatic check says nothing
+- **And given** a session still running a newer version than the one a check found, **Then** it says that nothing newer has been announced, and not that the reader has the latest version
 - **And** only what the project signed counts as told of before: neither a version found installed on disk, nor one a rehearsal named, which leaves nothing behind that a published copy would go by, its time of asking included
 
 ### 32.11 Each copy is told how it is updated
@@ -6057,24 +6067,28 @@ that each release carries to say which version it is.
 ### 32.14 An update can be followed, and cancelled
 - **Given** an update the reader has chosen
 - **When** it downloads, is checked and gets ready, for however long that takes
-- **Then** a notice says how far it is and offers to cancel it, and the reader goes on working
+- **Then** a notice says how far it is and offers to cancel it, until the sessions begin to close, and the reader goes on working
+- **And** when the window that holds the notice closes, another window of that session shows it
 - **And** each new line it says is placed afresh by the rule of 9.38, with the same Cancel button: beside a short line, beneath one of more
+- **And** the notice is in the session where the update was chosen, which alone can cancel it
 - **And** cancelling brings the offer back, so that the version can be chosen again, and leaves nothing of the update behind, or only for the moment an installer takes to end
+- **And** that session is as before the moment Cancel is pressed, what was given up for the update unsaved again, whether or not the Manager answers
 
 ### 32.15 Updating loses no work
-- **Given** open windows, some with unsaved documents
+- **Given** open sessions and windows, some with unsaved documents
 - **When** the update is ready to replace the application, and not before
-- **Then** each unsaved document is asked about as on any quit, and no window closes until every question is answered
+- **Then** each unsaved document is asked about as on any quit, and no window of any session closes until every question in every session is answered
 - **And** such a question, which comes up by itself, takes an Enter for Cancel, so that one meant for the document neither saves nor closes; on an ordinary close or quit Enter still saves
-- **And** a window opened after the last answer, before the application has closed, calls the update off
+- **And** once every question is answered nothing more is asked: what was discarded is discarded, even if its file goes meanwhile, and whatever else has come to be unsaved since, such as a document whose file another program has deleted, is kept and offered when its session returns, as at a sign-out; where it cannot be kept, the update is called off
 - **And** refusing any question cancels the update and leaves every window and every unsaved change as it was, those given up a moment earlier included
-- **And** an application that closes, crashes or is killed in any other way meanwhile is not updated
+- **And** a system that is ending the application calls the update off, and nothing given up for the update is lost by it
+- **But** a session that has already closed for the update has given up for good what was discarded in it, even if the update is then called off
 - **And** however the update is called off, even after every question was answered, text that is still unsaved is asked about again by any later close or quit, and nothing of the update holds one up
 - **And** a PDF being exported is finished first
-- **And** after the update the windows return as they were
+- **And** after the update the windows of every session return as they were
 
 ### 32.16 An update already installed is not installed again
-- **Given** several running copies that announced the same version, and that version or a later one since installed, from one of them or in any other way
+- **Given** several running sessions or copies that announced the same version, and that version or a later one since installed, from one of them or in any other way
 - **When** the reader chooses Update and Restart in another copy
 - **Then** nothing is installed again, that copy's windows and documents stay as they are, and it says that the version is used the next time it starts
 - **And** a check in such a copy says the same and offers no update
@@ -6082,7 +6096,7 @@ that each release carries to say which version it is.
 ### 32.17 A failed update leaves a working application
 - **Given** an update that fails, is refused or is interrupted at any point
 - **When** it does so before the application has closed
-- **Then** the application stays open, any question about closing is taken back, and the reader is told why and offered the release's page
+- **Then** every session stays open, or is started again if it had closed for the update, one its reader quit excepted, any question about closing is taken back, and the reader is told why, in the session where the update was chosen, and offered the release's page
 - **And** however far it came, a working version starts the next time, and no partial download is used
 - **And** the one exception is Windows with another copy open: cut off in the moment its files are exchanged, the application may need its installer run again, which repairs it
 
@@ -6090,7 +6104,8 @@ that each release carries to say which version it is.
 - **Given** an update that failed after the application had closed for it
 - **When** the installer starts the application again
 - **Then** a notice says that it was not updated and why, in plain words, and offers the release's page, whether the launch opens windows of its own or joins a copy already running
-- **And** where the installer is gone or does not answer at that moment, so that nobody else can, the application starts itself again, as the same named instance, and says so
+- **And** every session that was open before comes back, the previous version's included
+- **And** where the installer is gone or does not answer at that moment, so that nobody else can, the session manager starts every session again, and the one where the update was chosen says so
 - **And** nothing else about that start differs: what the installer said is never opened as a document or shown as it was given
 
 ### 32.19 A copy that cannot replace itself links to the release page
@@ -6106,15 +6121,15 @@ that each release carries to say which version it is.
 - **And** the new version runs with the user's own rights
 
 ### 32.21 Two copies do not update at once
-- **Given** two running copies of the same installation
+- **Given** two sessions, or two running copies of the same installation
 - **When** the reader chooses Update and Restart in both
-- **Then** one is updated, and the other goes on running and says that another update is in progress, or that the version is installed already (32.16)
+- **Then** there is one installation, and the other says that another update is in progress, or that the version is installed already (32.16)
 - **And** on Windows an installation for one user and one for all users that share a folder do not change it at the same time either: the later installer changes nothing
 
 ### 32.22 On macOS a new version that cannot start gives way to the previous one
-- **Given** an update on macOS whose new version ends before it has opened a window
+- **Given** an update on macOS whose new version ends before it has a window and has either heard from its session manager or stopped waiting for one
 - **When** the application restarts
-- **Then** the previous version, the original itself and not a copy, is back in its place and starts, and says that the update failed
+- **Then** the previous version, the original itself and not a copy, is back in its place and starts, every session that was open returns unless the new version's session manager had already begun to open them, and it says that the update failed
 - **And** neither that start nor a later one is held up by a question from macOS about reopening windows
 
 ### 32.23 A release that copies could not follow is refused before it is published
@@ -6175,6 +6190,32 @@ that each release carries to say which version it is.
 - **And** what could not be put back, a file, a shortcut or a file association, is named in a list in the installation, and the reader is told where that is and to install Scribobulate again
 - **And** what an installation cut off part way kept for this is gone after the next installation, and after an uninstall
 
+### 32.33 Every session agrees before any closes
+- **Given** several open sessions, some with unsaved documents
+- **When** the reader updates from any of them and the installer is ready
+- **Then** the sessions ask about their unsaved documents one at a time, the one where the update was chosen first and each next one once the one before has agreed, so that no two questions cover each other
+- **And** the question asked is in front of every other session's window and has the keyboard; on macOS, a reader who has gone on to another program keeps the keyboard there
+- **And** none closes until all have agreed, however long a reader takes over a question, within the time the installer waits for an answer
+- **And** after one refuses, those not yet asked are asked nothing
+- **And** meanwhile the session where the update was chosen says that answers are awaited in the open sessions, and offers to cancel
+- **And** a session that has agreed takes no input in any of its windows, each of which says why, until the update goes ahead or is called off: the title bar's close does nothing, and a dialog still open is closed, a file dialog too, with word that nothing was saved or opened; where the update was chosen, cancelling stays usable by pointer and keyboard, also in a window opened over the others meanwhile
+- **And** a window already answered with Discard does not close by its title bar while the update can still give its text back
+- **And** a quit in a session that is being asked or has agreed first makes unsaved again what was given up for the update, then asks as any quit does, and no session closes while it asks; where that is cancelled, or leaves the session open, the update is called off; where the update was chosen, quitting calls it off
+- **And** refusing in any one, or cancelling or quitting where the update was chosen, leaves every other session open and nothing installed
+- **And** so does a session that does not answer, one that cannot be asked, one that crashes or is killed while asked, and one that does not close in time
+- **But** a session other than that one, quit by its reader meanwhile, is simply closed, and the update goes on for the others
+- **And** a separate copy is asked nothing and holds nothing up
+- **And** on macOS, a session that is open at the moment the application would be replaced ends the update, and nothing is replaced
+
+### 32.34 An update brings back every session that was open
+- **Given** several open sessions
+- **When** the update is installed, or is called off or fails after they began to close
+- **Then** exactly the sessions that were open return with their windows, each once, under the names their readers gave them, one its reader quit excepted
+- **But** one quit in the very moment the sessions close comes back all the same, and so does one that was quit later, where the Manager was lost while they closed and another starts within the hour
+- **And** the one where the update was chosen is in front with the keyboard, and the others open behind it, unless the reader has gone on to another program
+- **And** a list of them that is more than an hour old starts nothing
+- **But** where the new version's Manager cannot run, only the one where the update was chosen returns by itself; the others open when their reader opens them, or with the next Manager within the hour
+
 ---
 
 ## 33. Sessions
@@ -6202,11 +6243,19 @@ that each release carries to say which version it is.
 - **When** it starts a session
 - **Then** the session has that environment and folder, and the Manager started with it keeps neither its terminal nor its files open
 
-### 33.18 Losing the Manager loses nothing
-- **Given** open sessions, and a Manager that crashed, was ended or does not answer
-- **When** the user goes on working, or launches the application again
-- **Then** every session works as before and the launch opens what it asked for
-- **And** a Manager that crashed or was ended is followed by a new one, which finds every open session; one that only does not answer is neither waited for nor replaced
+### 33.18 Losing the Manager closes nothing
+- **Given** open sessions, some with unsaved documents
+- **When** the Manager crashes or is ended, or none can be started within 30 seconds of a launch
+- **Then** every session stays open with nothing asked, and can be edited, saved and quit as before
+- **And** what needs the Manager is unavailable in it until it is started again: Check for Updates, the choice of automatic checks, and the news and questions about updates that were on screen
+- **And** the status bar of each of its windows says so briefly, as soon as the Manager's end is seen or the 30 seconds are over, and covers no standing report of a lost file
+- **And** an update that was under way in a session still open is off: the reader can go on typing at once, and text given up for the update is unsaved text again
+- **And** a check or an update the reader waited for is answered, by a notice that it failed
+- **And** a session without a Manager starts and joins no other, and while it is open a Manager that a later launch started installs no update
+- **And** another account of the same computer cannot keep a Manager from starting, by taking first the place where the two programs meet
+- **And** a Manager that only does not answer is neither waited for nor replaced, for as long as its connection holds what editors tell it, and a copy started with `--new-instance` depends on none
+- **But** a session so stuck that for about a minute it takes none of the progress of a download loses its connection, and goes on without a Manager as above
+- **And** the Manager ends no session of its own accord: after an upgrade it serves until the last session closes, and an installer's request that it leave is heeded only while no session is open and no update is under way
 
 ### 33.19 The Manager is not noticed
 - **Given** any session open

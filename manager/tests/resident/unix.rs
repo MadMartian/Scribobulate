@@ -43,6 +43,24 @@ pub(super) fn alive(pid: u32) -> bool {
     unsafe { libc::kill(pid.cast_signed(), 0) == 0 }
 }
 
+/// Wait for every program run from `install` to end. A Manager started late gets to run
+/// after its sessions have gone, and would make the state folder again once removed. Linux
+/// alone can be asked.
+pub(super) fn wait_for_the_late(install: &std::path::Path) {
+    let runs_there = || {
+        std::fs::read_dir("/proc").is_ok_and(|processes| {
+            processes.flatten().any(|process| {
+                std::fs::read_link(process.path().join("exe"))
+                    .is_ok_and(|program| program.starts_with(install))
+            })
+        })
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while runs_there() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// TDD 33.17.
 #[test]
 fn the_manager_keeps_nothing_of_the_editor_that_started_it() {
@@ -163,35 +181,6 @@ fn whatever_ends_the_editor_that_started_it_the_manager_goes_on() {
     }
 }
 
-/// TDD 33.18.
-#[test]
-fn a_manager_whose_program_was_replaced_makes_way_for_the_installed_one() {
-    let rig = Rig::new();
-    let work = rig.open("work");
-    let old = rig.manager_of(&["work"]);
-    // As installers do it: a new file under the old name. Copied by another process, so
-    // that no test's fork holds it open for writing.
-    let program = rig.install.path().join(PROGRAM);
-    std::fs::remove_file(&program).unwrap();
-    let copied = Command::new("cp")
-        .arg(env!("CARGO_BIN_EXE_scrib-manager"))
-        .arg(&program)
-        .status()
-        .unwrap();
-    assert!(copied.success());
-
-    let everyday = rig.open("-");
-    wait_for("the old one to end", || !alive(old));
-    wait_for("the new one to see both", || {
-        rig.said("session work: open") == 2 && rig.said("session (everyday): open") == 1
-    });
-    assert_eq!(rig.managers().len(), 2, "{}", rig.log());
-    assert_eq!(rig.said("ending: this program was replaced"), 1);
-    work.quit();
-    everyday.quit();
-    wait_for("the Manager to end", || rig.endings() == 1);
-}
-
 /// TDD 33.19. The runtime folder may be cleaned under a running Manager, which must not
 /// gain a second beside it, and must go on being reached. Mutations: the electing lock
 /// kept in the runtime folder; a socket that is gone not bound again.
@@ -257,22 +246,37 @@ fn a_state_folder_reached_by_two_spellings_has_one_manager() {
     wait_for("the Manager to end", || !alive(manager));
 }
 
-/// TDD 33.18. An upgrade puts another file under the editor's name while it runs.
-/// Mutation: the Manager looked for each time it is started.
+/// TDD 33.18. An upgrade puts other files under the programs' names while a session is
+/// open; a newer editor joins the Manager that runs. Mutation: the Manager makes way for
+/// the newer build, and every open session ends with it.
 #[test]
-fn an_editor_whose_program_was_replaced_still_starts_the_manager() {
+fn an_upgrade_under_open_sessions_leaves_the_manager_running() {
     let rig = Rig::new();
-    let mut work = rig.open("work");
-    let first = rig.manager_of(&["work"]);
-    std::fs::remove_file(rig.install.path().join(EDITOR)).unwrap();
-    kill(first);
-    wait_for("it to die", || !alive(first));
-    work.hand("activate");
-    wait_for("another Manager to see it", || {
-        rig.said("session work: open") == 2
+    let work = rig.open("work");
+    let manager = rig.manager_of(&["work"]);
+    let editor = std::env::current_exe().unwrap();
+    let programs = [
+        (PROGRAM, Path::new(env!("CARGO_BIN_EXE_scrib-manager"))),
+        (EDITOR, editor.as_path()),
+    ];
+    for (name, program) in programs {
+        let there = rig.install.path().join(name);
+        std::fs::remove_file(&there).unwrap();
+        // A copy is another file, as an upgrade's is. Written by a process of its own: a
+        // program another test starts meanwhile would hold a descriptor of this one's for a
+        // moment, and nothing open for writing can be started.
+        let copied = Command::new("cp").arg(program).arg(&there).status();
+        assert!(copied.unwrap().success());
+    }
+    let everyday = rig.open("-");
+    wait_for("the one Manager to be asked", || {
+        rig.said("session (everyday): open") == 1
     });
+    stays(manager);
+    assert_eq!(rig.managers(), [manager], "{}", rig.log());
+    everyday.quit();
     work.quit();
-    wait_for("the Manager to end", || rig.endings() == 1);
+    wait_for("the Manager to end", || !alive(manager));
 }
 
 /// TDD 33.18. A detached Manager has nowhere but its log to say why it gives up.
@@ -280,16 +284,17 @@ fn an_editor_whose_program_was_replaced_still_starts_the_manager() {
 #[test]
 fn a_manager_that_cannot_be_one_says_why_in_its_log() {
     let rig = Rig::new();
-    // Too long a path to hold a socket.
-    let long = rig.home.path().join("x".repeat(120));
-    create_private(&long);
+    // A folder where the electing lock is to be: it cannot be opened.
+    std::fs::create_dir_all(rig.state().join("manager.lock")).unwrap();
     let mut command = Command::new(rig.install.path().join(PROGRAM));
     rig.in_this_home(&mut command);
-    let status = command.env("XDG_RUNTIME_DIR", &long).status().unwrap();
+    let status = command.status().unwrap();
     assert!(!status.success());
     let log = rig.log();
-    assert!(log.contains("is too long for a socket"), "{log}");
-    assert!(log.contains("ending: there is no private place"), "{log}");
+    assert!(
+        log.contains("ERROR scribobulate::manager: ending: "),
+        "{log}"
+    );
 }
 
 /// TDD 33.18. A lock that cannot be read counts as held, and is not tried without pause.
@@ -323,7 +328,7 @@ fn a_lock_that_cannot_be_read_keeps_the_manager_without_keeping_it_busy() {
 
 /// How long `pid` has run on a processor, its threads together.
 #[cfg(target_os = "linux")]
-fn processor_time(pid: u32) -> Duration {
+pub(super) fn processor_time(pid: u32) -> Duration {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
     // After the name: the state, ten numbers, then the time in user and system mode.
     let ticks: u64 = stat

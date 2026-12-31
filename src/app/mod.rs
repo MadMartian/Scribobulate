@@ -12,6 +12,7 @@ pub(crate) mod coldstart;
 mod commands;
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) mod handoff;
+pub(crate) mod managerlink;
 mod menubar;
 mod mnemonics;
 mod open;
@@ -27,7 +28,9 @@ pub(crate) mod spellmenu;
 mod startfront;
 mod update;
 mod updatefailed;
-mod updating;
+mod updatenotice;
+pub(crate) use managerlink::this_is_a_separate_copy;
+mod updateclose;
 #[cfg(test)]
 pub(crate) use commands::command_names;
 
@@ -57,14 +60,19 @@ pub(crate) use setup::{re_render_all_windows, reload_theme_css};
 pub(crate) use shortcuts::make_shortcuts_window;
 
 pub(crate) use application::ScribobulateApplication;
-pub(crate) use updatefailed::{
-    remember as remember_failed_update, update_failed_argv, ACTION as UPDATE_FAILED_ACTION,
+#[cfg(target_os = "macos")]
+pub(crate) use update::once_a_manager_serves;
+pub(crate) use updateclose::{
+    departed as departed_for_update, quit_called_off, reader_quits, system_is_closing,
 };
+pub(crate) use updatefailed::{remember as remember_failed_update, update_failed_argv};
 #[cfg(target_os = "macos")]
 pub(crate) use updatefailed::{
     report as report_failed_update, still_to_tell as failed_update_to_tell,
 };
-pub(crate) use updating::proceed_if_left;
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+pub(crate) use updatenotice::Step;
+pub(crate) use updatenotice::{Answer, Notice};
 
 /// The `--new-instance` / `-n` decision, and the argv it leaves behind.
 ///

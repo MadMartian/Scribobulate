@@ -145,11 +145,6 @@ pub(crate) const MAX_CLIPBOARD_MARKDOWN_BYTES: usize = 2 * MAX_CLIPBOARD_HTML_BY
 /// page's nesting is `<div>`s that leave nothing in the document.
 pub(crate) const MAX_CLIPBOARD_HTML_DEPTH: usize = 128;
 
-/// The largest installer this application downloads to update itself, in bytes. The largest
-/// so far is 41 MB. The signed manifest gives each one's exact size, and no more than that
-/// is read; this is the most a manifest may ask for.
-pub(crate) const MAX_INSTALLER_BYTES: u64 = 256 * 1024 * 1024;
-
 /// The most elements and text runs an imported HTML file may hold. Its bytes are bounded
 /// by [`MAX_DOCUMENT_BYTES`], as is the Markdown it becomes.
 ///

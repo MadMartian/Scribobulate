@@ -1,12 +1,12 @@
-//! Which process owns the frontmost application, via
-//! `-[NSWorkspace frontmostApplication]`.
+//! Which application is frontmost, via `-[NSWorkspace frontmostApplication]`.
 //!
-//! Test-only: a GTK test whose window never becomes active must tell "another
+//! A copy asks it before it takes the front (`giveway.rs`). The process is asked for by tests
+//! alone: a GTK test whose window never becomes active must tell "another
 //! application holds the front" (the suite running behind a developer's other work)
 //! from "this window failed to activate" (a regression). Only the first is a reason
 //! to skip.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{c_char, c_void, CStr};
 
 // Declared by hand rather than by taking `objc2`, as `pasteboard.rs` does: three
 // public, ABI-stable symbols.
@@ -29,6 +29,7 @@ unsafe extern "C" {}
 
 /// The pid of the frontmost application, or `None` if the runtime does not answer
 /// (no `NSWorkspace`, or no frontmost application at all).
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) fn frontmost_pid() -> Option<i32> {
     // SAFETY: `-[NSRunningApplication processIdentifier]` returns pid_t, an `i32`, and
     // `msg_pid` carries exactly that signature.
@@ -40,13 +41,26 @@ pub(crate) fn frontmost_pid() -> Option<i32> {
 }
 
 /// The bundle identifier of the frontmost application (`com.apple.Terminal`), or `None`
-/// when there is none or it has none. For a test's message, so a reader can see which
-/// application a skip blamed.
+/// when there is none or it has none.
 pub(crate) fn frontmost_bundle_id() -> Option<String> {
+    with_frontmost(bundle_id_of)
+}
+
+/// The bundle identifier of this process, or `None` outside a bundle.
+pub(crate) fn own_bundle_id() -> Option<String> {
+    with(
+        c"NSRunningApplication",
+        &[c"currentApplication"],
+        bundle_id_of,
+    )
+}
+
+/// The bundle identifier of `app`, an `NSRunningApplication`.
+fn bundle_id_of(app: Id) -> Option<String> {
     // SAFETY: `-[NSRunningApplication bundleIdentifier]` returns an NSString (or nil) and
     // `-[NSString UTF8String]` a NUL-terminated buffer the string owns, valid until the
-    // pool in `with_frontmost` pops; it is copied out before then.
-    with_frontmost(|app| unsafe {
+    // pool in `with` pops; it is copied out before then.
+    unsafe {
         let bundle_id = sel_registerName(c"bundleIdentifier".as_ptr());
         let utf8 = sel_registerName(c"UTF8String".as_ptr());
         let msg_id: extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
@@ -57,44 +71,43 @@ pub(crate) fn frontmost_bundle_id() -> Option<String> {
             return None;
         }
         let chars = msg_str(name, utf8);
-        (!chars.is_null()).then(|| {
-            std::ffi::CStr::from_ptr(chars)
-                .to_string_lossy()
-                .into_owned()
-        })
-    })
+        (!chars.is_null()).then(|| CStr::from_ptr(chars).to_string_lossy().into_owned())
+    }
 }
 
-/// `read` applied to the frontmost `NSRunningApplication`, inside an autorelease pool, or
-/// `None` if the runtime does not answer.
+/// `read` applied to the frontmost `NSRunningApplication`, or `None` if the runtime does not
+/// answer.
 fn with_frontmost<T>(read: impl FnOnce(Id) -> Option<T>) -> Option<T> {
-    // SAFETY: the class and selector names are NUL-terminated literals, and the runtime
-    // interns what it returns. Each `objc_msgSend` is called through a pointer carrying
-    // the exact signature of the selector it sends: `+[NSWorkspace sharedWorkspace]` and
-    // `-[NSWorkspace frontmostApplication]` (→ id). Every object is +0 and only read;
-    // the pool around the exchange frees anything AppKit autoreleases.
-    unsafe {
-        let class = objc_getClass(c"NSWorkspace".as_ptr());
-        if class.is_null() {
-            return None;
-        }
-        let shared = sel_registerName(c"sharedWorkspace".as_ptr());
-        let frontmost = sel_registerName(c"frontmostApplication".as_ptr());
-        let msg_id: extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
+    with(
+        c"NSWorkspace",
+        &[c"sharedWorkspace", c"frontmostApplication"],
+        read,
+    )
+}
 
+/// `read` applied to what `class` answers to the messages `path`, each sent to the answer to
+/// the one before, inside an autorelease pool; `None` if one is nil. Each must take nothing
+/// and return an object.
+fn with<T>(class: &CStr, path: &[&CStr], read: impl FnOnce(Id) -> Option<T>) -> Option<T> {
+    // SAFETY: the names are NUL-terminated, and the runtime interns what it returns. Each
+    // `objc_msgSend` is called through a pointer carrying the exact signature of the selectors
+    // the callers above pass (→ id); a message to nil answers nil. Every object is +0 and only
+    // read; the pool around the exchange frees anything AppKit autoreleases.
+    unsafe {
+        let msg_id: extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
         let pool = objc_autoreleasePoolPush();
-        let workspace = msg_id(class, shared);
-        let app = if workspace.is_null() {
-            std::ptr::null_mut()
-        } else {
-            msg_id(workspace, frontmost)
-        };
-        let answer = if app.is_null() { None } else { read(app) };
+        let object = path
+            .iter()
+            .fold(objc_getClass(class.as_ptr()), |object, name| {
+                msg_id(object, sel_registerName(name.as_ptr()))
+            });
+        let answer = if object.is_null() { None } else { read(object) };
         objc_autoreleasePoolPop(pool);
         answer
     }
 }
 
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 /// Whether `pid` is this process's parent, or the parent's parent, and so on up to
 /// `launchd`. Bounded, so a cycle in a racing process table cannot hang a test.
 pub(crate) fn is_ancestor(pid: i32) -> bool {
@@ -116,6 +129,7 @@ pub(crate) fn is_ancestor(pid: i32) -> bool {
     false
 }
 
+#[cfg(all(test, feature = "gtk-integration-tests"))]
 /// The parent pid of `pid`, from `proc_pidinfo(PROC_PIDTBSDINFO)`, or `None` when the
 /// process is gone or not ours to read.
 fn parent_of(pid: i32) -> Option<i32> {

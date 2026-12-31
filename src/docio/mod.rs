@@ -562,17 +562,8 @@ pub(crate) async fn import_address(address: String) -> Result<(String, Option<St
     .await
 }
 
-/// Fetch the update manifest from `source`, off the main thread. Like [`import_address`] it
-/// holds one of this module's slots while it waits, so its caller has only one out at a time
-/// (`app::update`).
-pub(crate) async fn fetch_update(source: updater::Source) -> Result<Vec<u8>, fetch::FetchError> {
-    off_main(move || source.fetch()).await
-}
-
-/// Do a part of an update that must not hold up the main thread, off it: above all the
-/// download and its check (`updater::Update`). It holds one of this module's slots for as long as
-/// the download takes, minutes on a slow line, so its caller has only one update at a time
-/// (`app::updating`) and `fetch::download` ends one whose server falls silent.
+/// Do what an editor does about updates that must not hold up the main thread, off it:
+/// reading what is installed, and removing what is left of a download (`app::update`).
 pub(crate) async fn work_on_update<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> T {

@@ -284,6 +284,12 @@ name = "editor_starts_manager"
 harness = false
 required-features = ["gtk-integration-tests"]
 
+# Same shape: built programs, one update.
+[[test]]
+name = "update_every_session"
+harness = false
+required-features = ["gtk-integration-tests"]
+
 # Same shape, same reason. macOS gets no `#[gtk::test]` at all, so the claim that
 # writing `gtk-application-prefer-dark-theme` actually re-themes the Quartz
 # backend — without which the dark-mode detection is inert — has nowhere else to

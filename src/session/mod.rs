@@ -45,7 +45,7 @@ mod statedir;
 
 pub(crate) use schema::{
     sidebar_divider_position, sidebar_split_fraction, ChromeSession, Session, TabSession,
-    ToolbarSections, UpdateSession, WindowSession,
+    ToolbarSections, WindowSession,
 };
 pub(crate) use statedir::state_directory;
 #[cfg(test)]
@@ -263,7 +263,27 @@ pub(crate) fn save(session: &Session) {
     write(session);
 }
 
+/// Whether `[updates]` is to be left out of what is written: the session manager has its
+/// record. Kept past that, an answer since withdrawn would be obeyed by an older version.
+/// The Manager takes over the everyday session's alone; a named session's goes the same
+/// way.
+fn is_recorded_elsewhere(session: &Session) -> bool {
+    session.updates.is_some()
+        && sessions::statehome::app_state_directory()
+            .is_some_and(|folder| folder.join(sessions::statehome::UPDATE_RECORD).is_file())
+}
+
 fn write(session: &Session) {
+    let without;
+    let session = if is_recorded_elsewhere(session) {
+        without = Session {
+            updates: None,
+            ..session.clone()
+        };
+        &without
+    } else {
+        session
+    };
     // TEST BUILDS ONLY — never compiled into the shipped app.
     //
     // A test must never write the *real* state directory. The integration tests
@@ -340,15 +360,16 @@ pub(crate) fn hold_open_lock() {
     }
 }
 
-/// Once this process holds its session's lock, see that a Manager runs and looks at it: at
-/// startup, and again for each launch handed to it.
+/// Once this process holds its session's lock, see that a Manager runs and looks at it, and
+/// join it: at startup.
 /// A guest and a separate copy hold no session of their own, and start none.
 pub(crate) fn tell_the_manager() {
     if is_held_elsewhere() || lent::is_ours() {
         return;
     }
     // Starting it waits for no answer; at idle, so that no window or file waits on it.
-    sessions::lock::once_held(sessions::manager::start_when_idle);
+    crate::app::managerlink::await_the_lock();
+    sessions::lock::once_held(crate::app::managerlink::start_manager_and_join);
 }
 
 // Serialize tests (in THIS module and any other, e.g. a `gtk-integration-tests`

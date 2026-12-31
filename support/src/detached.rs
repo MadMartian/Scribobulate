@@ -17,9 +17,44 @@ use crate::platform::win32::detach as host;
 /// Start `program` with `args`, keeping of this process's environment the variables `keep`
 /// accepts by name, in no folder of this process's. Returns once it is started.
 ///
-/// Windows: an argument with a blank or a quote is refused.
+/// Windows: an argument with a quote is refused, and one with a blank that ends in a
+/// backslash.
 pub fn start(program: &Path, args: &[OsString], keep: impl Fn(&str) -> bool) -> io::Result<()> {
-    host::start(program, args, &kept(keep))
+    #[cfg(unix)]
+    return host::start(program, args, &kept(keep));
+    #[cfg(windows)]
+    host::start(program, args, &kept(keep), None)
+}
+
+/// The Windows show command that has a window open without the keyboard.
+#[cfg(windows)]
+pub const SW_SHOWNOACTIVATE: u16 = 4;
+
+/// [`start`] for a program of ours that the user works in, started by one that itself was
+/// given few of their variables.
+///
+/// On Windows it has the user's own environment under what is kept of this process's, as a
+/// start from Explorer has, for itself and for what it opens. One that is to open its
+/// windows `behind` the one in front is told so by [`SW_SHOWNOACTIVATE`], and has to see to
+/// it itself. Elsewhere this is [`start`].
+pub fn start_for_the_user(
+    program: &Path,
+    args: &[OsString],
+    keep: impl Fn(&str) -> bool,
+    #[cfg_attr(unix, allow(unused_variables))] behind: bool,
+) -> io::Result<()> {
+    #[cfg(unix)]
+    return start(program, args, keep);
+    #[cfg(windows)]
+    {
+        let environment = crate::platform::win32::environment::of_the_user_with(kept(keep));
+        host::start(
+            program,
+            args,
+            &environment,
+            behind.then_some(SW_SHOWNOACTIVATE),
+        )
+    }
 }
 
 /// [`start`] for a program of ours that leaves this process by itself, told so by `args`,
@@ -34,7 +69,7 @@ pub fn start_one_that_leaves(
     #[cfg(unix)]
     return host::start_one_that_leaves(program, args, &kept(keep)).map(drop);
     #[cfg(windows)]
-    host::start(program, args, &kept(keep))
+    host::start(program, args, &kept(keep), None)
 }
 
 /// Linux and macOS: what a program [`start_one_that_leaves`] started does while it still

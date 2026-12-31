@@ -1,8 +1,8 @@
 //! "Update and Restart" on Windows: what is installed, and starting its installer.
 //!
-//! The other half is `packaging/windows/update.iss`, which waits for this copy to quit,
-//! installs, and starts Scribobulate again. This module owns everything the two must agree
-//! on: the command line, and three named events.
+//! The other half is `packaging/windows/update.iss`, which waits for the program that
+//! started it, the session manager, to end, installs, and starts Scribobulate again. This
+//! module owns everything the two must agree on: the command line, and three named events.
 //!
 //! This is the Windows half of [`crate::platform::update`], whose header is the contract.
 //! What it means here:
@@ -51,8 +51,9 @@ use support::platform::win32::spawn::StartupInfo;
 /// The uninstall entry Setup writes: `AppId` in `scribobulate.iss`, plus Inno's suffix.
 const UNINSTALL_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\\
                              {7C4B9F2E-3A61-4D58-9E17-6B0D2F8A5C43}_is1";
-/// The program, inside the installation folder.
-const PROGRAM: &str = "bin\\scribobulate.exe";
+/// The programs of an installation that start its updates, inside its folder: the session
+/// Manager, and the application.
+const PROGRAMS: [&str; 2] = ["bin\\scrib-manager.exe", "bin\\scribobulate.exe"];
 /// The two events are `<this>.<pid>.<creation time>.ready` and `….cancel`.
 const EVENT_PREFIX: &str = "Local\\com.extollit.scribobulate.update";
 
@@ -177,8 +178,12 @@ impl Installation {
             .into_iter()
             .find_map(|root| {
                 let dir = uninstall_entry(root, "InstallLocation").filter(|dir| !dir.is_empty())?;
-                let program = PathBuf::from(dir).join(PROGRAM);
-                let same = program.canonicalize().is_ok_and(|path| path == running);
+                let same = PROGRAMS.iter().any(|program| {
+                    PathBuf::from(&dir)
+                        .join(program)
+                        .canonicalize()
+                        .is_ok_and(|path| path == running)
+                });
                 same.then_some(Self { root })
             })
     }
@@ -306,13 +311,6 @@ fn start_inheriting_nothing(program: &Path, args: &[String]) -> io::Result<Handl
     Ok(Handle(process.into_raw_handle()))
 }
 
-/// Start the program this process runs, with `args`, none of which holds a quote or ends in
-/// a backslash. One may hold a space: a session's name can.
-pub fn start_this_program(args: &[String]) -> io::Result<()> {
-    let quoted: Vec<String> = args.iter().map(|arg| format!("\"{arg}\"")).collect();
-    start_inheriting_nothing(&std::env::current_exe()?, &quoted).map(drop)
-}
-
 /// A downloaded installer nothing can replace while this is held.
 pub struct LockedInstaller {
     file: File,
@@ -391,6 +389,14 @@ impl Read for LockedInstaller {
     }
 }
 
+/// Let Setup's progress window, and the copy it starts, come to the front.
+pub fn pass_front() {
+    // Setup shows its window from a process of its own, whose pid is not known here, and it
+    // starts the new copy: so any process may take the front once.
+    // SAFETY: no pointers; a refusal costs only the window order.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}
+
 /// What an end code means. Besides a refused approval, every code this process can still
 /// see is Setup declining, out of time, or not starting, and none of those has a remedy of
 /// its own. What goes wrong later, Setup tells the copy it starts (`--update-failed=`).
@@ -437,17 +443,12 @@ impl Pending {
 
     pub fn cancel(self) {}
 
-    /// Let Setup go on, and the new copy come to the front, which only the application in
-    /// front can allow. If Setup is no longer waiting, cancels instead.
+    /// Let Setup go on. If it is no longer waiting, cancels instead.
     pub fn proceed(self) -> Result<(), State> {
         let state = self.state();
         if state != State::Ready {
             return Err(state);
         }
-        // Setup shows its progress window from a process of its own, whose pid is not known
-        // here, and it starts the new copy: so any process may take the front once.
-        // SAFETY: no pointers; a refusal costs only the window order.
-        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
         // Not dropped, which would cancel. The process is ending, and Windows then closes
         // the handles; the installer stays locked until it does.
         std::mem::forget(self);
@@ -572,49 +573,23 @@ mod tests {
         assert!(setup.contains(id), "{id}");
     }
 
-    /// Where the copy started below leaves the arguments it was given.
-    const TOLD: &str = "UPDATER_TEST_ARGUMENTS";
-    /// The argument with a space in it, which the harness takes as a test to skip.
-    const SPACED_SKIP: &str = "--skip=Vet notes";
-
-    /// Not a test of its own: what the copy started below does.
+    /// The session manager starts Setup and is the process it waits for. Mutation: the
+    /// comparison gone from `UpdIsOurCopy`, or its name for the program another.
     #[test]
-    fn the_copy_that_is_started_again() {
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        // Only the copy started below has this: the variable is set in the test program
-        // too, where this runs as a test like any other.
-        if !args.iter().any(|arg| arg == SPACED_SKIP) {
-            return;
+    fn setup_waits_for_the_session_manager_as_it_does_for_an_editor() {
+        let setup = include_str!("../../../../packaging/windows/update.iss");
+        let names = include_str!("../../../../packaging/windows/scribobulate.iss");
+        let body = setup
+            .split("function UpdIsOurCopy(")
+            .nth(1)
+            .and_then(|rest| rest.split("\nend;").next())
+            .expect("the check of the process");
+        for program in [r"UpdExe)", r"UpdDir + '\bin\{#ManagerExeName}')"] {
+            let compared = format!("(CompareText(Image, {program} = 0)");
+            assert!(body.contains(&compared), "{compared}");
         }
-        if let Some(told) = std::env::var_os(TOLD) {
-            let whole = Path::new(&told).with_extension("part");
-            std::fs::write(&whole, args.join("\n")).expect("written");
-            std::fs::rename(whole, told).expect("renamed");
-        }
-    }
-
-    /// TDD 32.18, for a session whose name holds a space. Mutation: join them unquoted.
-    #[test]
-    fn a_copy_started_again_gets_each_argument_whole() {
-        let folder = tempfile::tempdir().expect("a folder");
-        let told = folder.path().join("told");
-        // The test harness takes a name to skip as the application takes a session's.
-        let args = [
-            "--exact",
-            "platform::win32::update::tests::the_copy_that_is_started_again",
-            SPACED_SKIP,
-        ]
-        .map(str::to_owned);
-        std::env::set_var(TOLD, &told);
-        let started = start_this_program(&args);
-        std::env::remove_var(TOLD);
-        started.expect("start");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while !told.exists() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let got = std::fs::read_to_string(&told).expect("the copy ran");
-        assert_eq!(got.lines().collect::<Vec<_>>(), args);
+        let program = PROGRAMS[0].rsplit('\\').next().expect("a name");
+        assert!(names.contains(&format!("#define ManagerExeName \"{program}\"")));
     }
 
     #[test]

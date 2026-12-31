@@ -344,6 +344,16 @@ mod tests {
         }
     }
 
+    /// TDD 22.15. Mutation: on Windows, a file there given a directory's permissions and
+    /// taken for one.
+    #[test]
+    fn a_file_where_the_state_directory_belongs_is_no_directory() {
+        let parent = tempfile::tempdir().unwrap();
+        let file = parent.path().join("swap");
+        std::fs::write(&file, "").unwrap();
+        assert!(super::create_state_dir(&file).is_err());
+    }
+
     /// An existing directory that others can enter is refused, whether it was there
     /// first or appeared mid-race. Mutation: any existing entry accepted.
     #[test]

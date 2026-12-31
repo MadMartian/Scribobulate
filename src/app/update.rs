@@ -1,88 +1,101 @@
-//! Updates at the GTK edge: the two Help commands, the first-time question, the checks and
-//! what is said about them (TDD §32). Every decision is `updater`'s.
+//! Updates at the GTK edge: the two Help commands, what the session manager says shown as
+//! notices, and the reader's answers passed back to it (TDD §32).
 //!
-//! **A check runs on GLib's pool, one at a time** ([`UNDERWAY`]), in one of `docio`'s
-//! slots: owned text goes in and owned bytes come out, and the verdict is taken back here. A check asked for while one
-//! is underway joins it rather than starting a second, and is answered by it.
+//! **This process checks nothing.** The Manager keeps the answers, the schedule and the
+//! one check of every session; `managerlink.rs` carries what is said both ways. Every
+//! sentence and address is made here, from the closed vocabulary (`updatenotice.rs`).
 //!
-//! **Nothing is sent without consent.** An automatic check starts only in
-//! [`check_if_due`], whose rule is `updater::check_is_due`; the other route is the reader's
-//! own Check for Updates.
+//! **A check the reader asked for is always answered** ([`PENDING`]): by the Manager, or
+//! after [`ANSWER_LIMIT`] by saying that it did not answer. Silence never reads as having
+//! the latest version. Which version that is, this copy judges against its own: the
+//! Manager may be another.
+//!
+//! **While a failed update is being told**, news waits ([`BEHIND`]).
+//!
+//! **With the Manager gone, or not to be had, the editor goes on**, and what needs one is
+//! off until Scribobulate is started again ([`without_a_manager`]).
 
+use super::managerlink::{self, Heard};
+use super::updateclose;
+use super::updatenotice::{
+    reason_text, Answer, Notice, Step, MANAGER_NOT_STARTED, MANAGER_STOPPED,
+};
 use crate::winstate::BusyNotice;
 use gtk::gio::SimpleAction;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::Application;
+use sessions::messages::{self, Consent, FromManager, Say, Tell};
 use std::cell::{Cell, RefCell};
-use updater::{Answer, Failure, Finding, Notice, Offer, Opening, Origin, Source, Version};
+use std::time::Duration;
+use updater::{Origin, Source, Version};
 
 /// Help ▸ Check for Updates.
 pub(super) const CHECK: &str = "check-for-updates";
 /// Help ▸ Check for Updates Automatically.
 pub(super) const AUTOMATIC: &str = "automatic-updates";
 
-/// Who a check is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum For {
-    /// The reader, who asked and is always answered.
-    Reader,
-    /// Nobody in particular: it speaks of a version worth announcing, and of a failure in
-    /// the status bar alone.
-    Schedule,
-}
+/// How long the Manager has to answer a check: twice what its fetch may take.
+const ANSWER_LIMIT: Duration = Duration::from_secs(30);
 
 thread_local! {
-    /// The check underway, if any.
-    static UNDERWAY: Cell<Option<For>> = const { Cell::new(None) };
-    /// "Checking for updates…", while a check the reader asked for takes a while.
+    /// The timer of the check the reader waits for.
+    static PENDING: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
+    /// "Checking for updates…", while that check takes a while.
     static BUSY: RefCell<Option<BusyNotice>> = const { RefCell::new(None) };
-    /// The version last announced by a scheduled check, so that a copy left running for
-    /// days announces it once.
-    static ANNOUNCED: Cell<Option<Version>> = const { Cell::new(None) };
+    /// Whether windows exist to say things in ([`begin`]).
+    static READY: Cell<bool> = const { Cell::new(false) };
+    /// What the Manager said before that.
+    static HELD: RefCell<Vec<Tell>> = const { RefCell::new(Vec::new()) };
+    /// What waits until the notice of a failed update is gone.
+    static BEHIND: RefCell<Behind> = RefCell::default();
+    /// The version last found newer, until it is withdrawn or checks are turned off.
+    static FOUND: Cell<Option<messages::Version>> = const { Cell::new(None) };
+    /// Whether the standing answer has been told.
+    static GREETED: Cell<bool> = const { Cell::new(false) };
+    /// What waits for a Manager's first word, or for none ([`once_a_manager_serves`]).
+    #[cfg(target_os = "macos")]
+    static UNTIL_SERVED: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    /// Whether a Manager has said anything to this copy, or been given up.
+    #[cfg(target_os = "macos")]
+    static SERVED: Cell<bool> = const { Cell::new(false) };
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    static TEST_LIMIT: Cell<Option<Duration>> = const { Cell::new(None) };
 }
 
-/// The check underway, held by the future that runs it. However that ends, the next check
-/// can begin; one that ends without an answer, as when something in it panics, has failed,
-/// and whoever it was for hears so (TDD 32.7).
-struct Underway(glib::WeakRef<Application>);
+/// State, not the messages that brought it: what has been shown or answered meanwhile is
+/// struck off.
+#[derive(Default)]
+struct Behind {
+    /// The first-time question.
+    question: bool,
+    /// The version there is news of, and whether it can be installed from here.
+    news: Option<(messages::Version, bool)>,
+    /// Why a check nobody asked for failed.
+    quiet: Option<messages::Reason>,
+}
 
-impl Underway {
-    /// It has its answer: who is it for?
-    fn answered(self) -> Option<For> {
-        UNDERWAY.take()
+fn answer_limit() -> Duration {
+    #[cfg(all(test, feature = "gtk-integration-tests"))]
+    if let Some(limit) = TEST_LIMIT.get() {
+        return limit;
     }
+    ANSWER_LIMIT
 }
 
-impl Drop for Underway {
-    fn drop(&mut self) {
-        BUSY.take();
-        let Some(whom) = UNDERWAY.take() else { return };
-        // Later: this may be the middle of a panic.
-        let app = self.0.clone();
-        glib::idle_add_local_once(move || {
-            if let Some(app) = app.upgrade() {
-                answer(&app, whom, Finding::Failed(Failure::cut_short()));
-            }
-        });
-    }
-}
-
-/// Register the two commands.
+/// Register the two commands, and hear the Manager.
 pub(super) fn add_actions(app: &Application) {
     let check = SimpleAction::new(CHECK, None);
     check.connect_activate(glib::clone!(
         #[weak]
         app,
-        move |_, _| start_check(&app, For::Reader)
+        move |_, _| check_asked(&app)
     ));
     app.add_action(&check);
 
-    let can_check = Source::current().is_some();
-    let on = can_check && crate::session::load().updates.automatic;
-    let automatic = SimpleAction::new_stateful(AUTOMATIC, None, &on.to_variant());
-    // A build that could believe no answer has nothing to turn on (TDD 32.9).
-    automatic.set_enabled(can_check);
+    // Off and unavailable until the Manager says what the standing answer is.
+    let automatic = SimpleAction::new_stateful(AUTOMATIC, None, &false.to_variant());
+    automatic.set_enabled(false);
     automatic.connect_change_state(glib::clone!(
         #[weak]
         app,
@@ -93,48 +106,368 @@ pub(super) fn add_actions(app: &Application) {
         }
     ));
     app.add_action(&automatic);
+
+    // The notice of a failed update goes with its window too.
+    app.connect_window_removed(|app, _| release_later(app));
+
+    let weak = app.downgrade();
+    managerlink::listen(move |what| {
+        if let Some(app) = weak.upgrade() {
+            hear(&app, what);
+        }
+    });
 }
 
-/// What a launch does about updates, once it has a window to say anything in, and from
-/// then on while the application runs.
-///
-/// Not in a process beside the one that holds the session: the question, the consent and
-/// the time of the last check are that one's.
+/// What a launch does about updates, once it has a window to say anything in.
 pub(super) fn begin(app: &Application) {
     log::info!("updates: this copy is {}", Origin::MARK);
     // What an update that was cut off left behind.
-    super::updating::remove_downloads();
+    remove_downloads();
     // Ahead of the question and of any news, which would take its place.
-    let has_told = super::updatefailed::tell(app);
-    if Source::current().is_none() || crate::session::is_held_elsewhere() {
-        return;
+    super::updatefailed::tell(app);
+    READY.set(true);
+    for tell in HELD.take() {
+        told(app, tell);
     }
-    match updater::opening(&crate::session::load().updates) {
-        Opening::Remember => crate::session::amend(|s| s.updates.launched = true),
-        Opening::Ask if !has_told => ask(app),
-        Opening::Ask | Opening::Nothing => {}
-    }
-    if !has_told {
-        check_if_due(app);
-    }
-    glib::timeout_add_local(
-        updater::RECHECK_INTERVAL,
-        glib::clone!(
-            #[weak]
-            app,
-            #[upgrade_or]
-            glib::ControlFlow::Break,
-            move || {
-                check_if_due(&app);
-                glib::ControlFlow::Continue
-            }
-        ),
-    );
 }
 
-/// Put the first-time question, once. Its being on screen is what counts as having asked: one
-/// still waiting for the corner when the application closes is put at the next launch.
+/// How long after an attempt to remove what an update left the next one is made. Windows
+/// removes no open file. What is left after the last is for the next start.
+const REMOVAL_RETRIES: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(5),
+    Duration::from_secs(30),
+];
+
+/// Remove what updates have left on disk, trying again for a while.
+fn remove_downloads() {
+    glib::MainContext::default().spawn_local(async {
+        let mut retries = REMOVAL_RETRIES.into_iter();
+        while !crate::docio::work_on_update(|| updater::sweep(crate::handin::updater())).await {
+            let Some(wait) = retries.next() else {
+                log::info!("updates: a download is left on disk");
+                return;
+            };
+            glib::timeout_future(wait).await;
+        }
+    });
+}
+
+/// The menu item can be used where this build can believe an answer and the Manager can
+/// hear the choice: an editor without one would lose it (TDD 32.9).
+fn enable_automatic(app: &Application, on: bool) {
+    if let Some(action) = app.lookup_action(AUTOMATIC).and_downcast::<SimpleAction>() {
+        action.set_enabled(on && Source::current().is_some());
+    }
+}
+
+/// Run `then` once a Manager has spoken to this copy or been given up, or now if it
+/// depends on none. A connection alone proves nothing: it may be to one that is just ending.
+#[cfg(target_os = "macos")]
+pub(crate) fn once_a_manager_serves(then: impl FnOnce() + 'static) {
+    if SERVED.get() || !managerlink::keeps_one() {
+        then();
+    } else {
+        UNTIL_SERVED.set(Some(Box::new(then)));
+    }
+}
+
+/// A Manager has spoken, understood or not, or none is to.
+#[cfg(target_os = "macos")]
+fn served() {
+    SERVED.set(true);
+    // Out of the cell first: what it does may come back here.
+    let waiting = UNTIL_SERVED.take();
+    if let Some(then) = waiting {
+        then();
+    }
+}
+
+/// The Manager is gone or never came, for the rest of this process's life: turn off what
+/// needs one and withdraw what it would have to answer. The session commands, once there
+/// are any, are to be turned off here too.
+fn without_a_manager(app: &Application, had_one: bool) {
+    log::warn!("updates are off until Scribobulate is started again");
+    // First: what was discarded for an update is unsaved work again, and the thaw turns
+    // back on what the freeze turned off.
+    let was_updating = updateclose::manager_gone();
+    for name in [CHECK, AUTOMATIC] {
+        if let Some(action) = app.lookup_action(name).and_downcast::<SimpleAction>() {
+            action.set_enabled(false);
+        }
+    }
+    drop_news();
+    drop_held_question();
+    HELD.with_borrow_mut(|held| {
+        use messages::Notice as Told;
+        held.retain(|tell| {
+            matches!(
+                tell,
+                Tell::Notice(Told::Installed(_) | Told::NotUpdated { .. })
+            )
+        });
+    });
+    crate::window::withdraw_update_notices(app, |notice| {
+        matches!(
+            notice,
+            Notice::Question
+                | Notice::Available { .. }
+                | Notice::Updatable { .. }
+                | Notice::Updating { .. }
+        )
+    });
+    if end_waiting() {
+        unanswered(app, "the session manager is not running");
+    }
+    if was_updating {
+        updateclose::not_updated(app, None);
+    }
+    // A version just installed has started: it is not to be taken back for want of one.
+    // An ending editor's windows are about to go.
+    if !updateclose::is_ending() {
+        let line = if had_one {
+            MANAGER_STOPPED
+        } else {
+            MANAGER_NOT_STARTED
+        };
+        crate::window::mention_in_every_window(app, line);
+    }
+    #[cfg(target_os = "macos")]
+    served();
+}
+
+fn hear(app: &Application, what: Heard) {
+    let from = match what {
+        Heard::From(from) => from,
+        Heard::Over { had_one } => {
+            without_a_manager(app, had_one);
+            return;
+        }
+    };
+    #[cfg(target_os = "macos")]
+    if matches!(from, FromManager::Told(_) | FromManager::Refused) {
+        served();
+    }
+    match from {
+        FromManager::Joined => {
+            if !managerlink::keeps_one() {
+                managerlink::say(&Say::Check);
+                return;
+            }
+            enable_automatic(app, true);
+            if is_waiting() {
+                managerlink::say(&Say::Check);
+            }
+        }
+        FromManager::Told(tell) => {
+            if READY.get() {
+                told(app, *tell);
+            } else {
+                HELD.with_borrow_mut(|held| held.push(*tell));
+            }
+        }
+        FromManager::Gone => {
+            // A connection that keeps is made again; a separate copy's check is over.
+            enable_automatic(app, false);
+            if !managerlink::keeps_one() && end_waiting() {
+                unanswered(app, "the session manager stopped");
+            }
+        }
+        FromManager::Refused => {}
+    }
+}
+
+/// Show what the Manager says, or act on it.
+fn told(app: &Application, tell: Tell) {
+    use messages::Notice as Told;
+    match tell {
+        Tell::Automatic(consent) => heed_consent(app, consent),
+        Tell::Notice(Told::Question) => ask(app),
+        Tell::Notice(Told::Available(version)) => {
+            updateclose::answered();
+            found(app, version, false);
+        }
+        Tell::Notice(Told::Updatable { version, .. }) => {
+            // News, or an offer put back after `go-on`.
+            updateclose::answered();
+            found(app, version, true);
+        }
+        Tell::Notice(Told::Downloading {
+            version,
+            received,
+            size,
+        }) => updateclose::step(app, version, size, Step::Downloading { received }),
+        Tell::Notice(Told::Checking(version)) => {
+            updateclose::step(app, version, 0, Step::Checking);
+        }
+        Tell::Notice(Told::Preparing(version)) => {
+            updateclose::step(app, version, 0, Step::Preparing);
+        }
+        Tell::Notice(Told::AskingAll(version)) => {
+            updateclose::step(app, version, 0, Step::Asking);
+        }
+        Tell::Notice(Told::Leaving(version)) => {
+            updateclose::step(app, version, 0, Step::Leaving);
+        }
+        Tell::AskUnsaved => updateclose::ask(app),
+        Tell::Close => updateclose::close(),
+        Tell::GoOn => {
+            updateclose::go_on();
+            updateclose::over();
+        }
+        Tell::Notice(Told::Installed(version)) => {
+            updateclose::over();
+            end_waiting();
+            if let Some(version) = theirs(version) {
+                say(app, Notice::AlreadyInstalled { version });
+            }
+        }
+        // The Manager's own version may be other than this copy's.
+        Tell::Notice(Told::UpToDate(version)) if is_waiting() && is_newer(version) => {
+            found(app, version, false);
+        }
+        Tell::Notice(Told::NoneKnown(Some(version))) if is_waiting() && is_newer(version) => {
+            found(app, version, false);
+        }
+        Tell::Notice(Told::UpToDate(version)) => {
+            if is_owed_an_answer() {
+                nothing_newer(app, version);
+            }
+        }
+        Tell::Notice(Told::NoneKnown(_)) => {
+            if is_owed_an_answer() {
+                none_newer(app);
+            }
+        }
+        Tell::Notice(Told::CheckFailed(why)) => {
+            log::warn!("updates: check failed: {why:?}");
+            if is_owed_an_answer() {
+                let why = reason_text(why);
+                check_failed(app, why.clone(), Notice::Failed { why });
+            }
+        }
+        Tell::Notice(Told::NotUpdated { version, why }) => {
+            updateclose::over();
+            let version = version.and_then(theirs);
+            let why = reason_text(why);
+            say(app, Notice::NotUpdated { version, why });
+        }
+        Tell::CheckFailedQuietly(why) => {
+            let window = super::setup::front_window(app);
+            if is_telling_of_failure(app) {
+                BEHIND.with_borrow_mut(|behind| behind.quiet = Some(why));
+            } else if let Some(window) = window.filter(|_| is_automatic(app)) {
+                crate::window::mention_failed_check(&window, reason_text(why));
+            }
+        }
+        Tell::Withdraw(version) => {
+            if FOUND.get() == Some(version) {
+                drop_news();
+            }
+            let version = theirs(version);
+            crate::window::withdraw_update_notices(app, |notice| {
+                news_of(notice).is_some() && news_of(notice) == version
+            });
+        }
+    }
+}
+
+/// Whether `version` is later than this copy.
+fn is_newer(version: messages::Version) -> bool {
+    theirs(version) > updater::running_version().parse().ok()
+}
+
+fn is_telling_of_failure(app: &Application) -> bool {
+    notices(app).any(|notice| matches!(notice, Notice::NotUpdated { .. }))
+}
+
+/// The notices up in any window.
+fn notices(app: &Application) -> impl Iterator<Item = Notice> {
+    app.windows()
+        .into_iter()
+        .filter_map(|window| crate::winstate::chrome(window.downcast_ref()?))
+        .filter_map(|chrome| chrome.update_toast.notice())
+}
+
+/// Once the main loop is idle, so that what takes a notice's place is up by then. One
+/// notice at a time: the next is released when that one goes.
+fn release_later(app: &Application) {
+    let weak = app.downgrade();
+    glib::idle_add_local_once(move || {
+        let Some(app) = weak.upgrade() else { return };
+        if super::setup::front_window(&app).is_none() {
+            return;
+        }
+        // The step of an update goes with its reader to the next window.
+        updateclose::keep_shown(&app);
+        if notices(&app).next().is_some() {
+            return;
+        }
+        if let Some(why) = BEHIND.with_borrow_mut(|behind| behind.quiet.take()) {
+            told(&app, Tell::CheckFailedQuietly(why));
+        }
+        if BEHIND.with_borrow_mut(|behind| std::mem::take(&mut behind.question)) {
+            ask(&app);
+        } else if let Some((version, installable)) =
+            BEHIND.with_borrow_mut(|behind| behind.news.take())
+        {
+            found(&app, version, installable);
+        }
+    });
+}
+
+/// The version found is news no longer.
+fn drop_news() {
+    FOUND.set(None);
+    BEHIND.with_borrow_mut(|behind| behind.news = None);
+}
+
+/// `version` as the rest of the application knows one.
+pub(super) fn theirs(version: messages::Version) -> Option<Version> {
+    version.to_string().parse().ok()
+}
+
+/// The version `notice` offers, if it offers one.
+fn news_of(notice: &Notice) -> Option<Version> {
+    match notice {
+        Notice::Available { version, .. } | Notice::AlreadyInstalled { version } => Some(*version),
+        Notice::Updatable { version } => Some(*version),
+        _ => None,
+    }
+}
+
+/// The standing answer, at joining and whenever a session changes it: the menu follows it,
+/// and a question put here has been answered.
+fn heed_consent(app: &Application, consent: Consent) {
+    let changed = GREETED.replace(true);
+    let on = consent == Consent::On;
+    if let Some(action) = app.lookup_action(AUTOMATIC).and_downcast::<SimpleAction>() {
+        action.set_state(&on.to_variant());
+    }
+    // Nothing unasked is to show now.
+    if consent == Consent::Off {
+        drop_news();
+        BEHIND.with_borrow_mut(|behind| behind.quiet = None);
+    }
+    // An off at joining may be no more than the question having been seen.
+    if on || (changed && consent == Consent::Off) {
+        drop_held_question();
+        crate::window::withdraw_update_notices(app, |n| matches!(n, Notice::Question));
+    }
+}
+
+fn drop_held_question() {
+    BEHIND.with_borrow_mut(|behind| behind.question = false);
+}
+
+/// Put the first-time question. Its being on screen is what counts as having asked: one
+/// still waiting for the corner when the application closes is put at another launch.
 fn ask(app: &Application) {
+    // Neither a failure nor an update under way is to be replaced.
+    if is_telling_of_failure(app) || updateclose::is_underway() {
+        BEHIND.with_borrow_mut(|behind| behind.question = true);
+        return;
+    }
     let Some(window) = super::setup::front_window(app) else {
         return;
     };
@@ -142,205 +475,209 @@ fn ask(app: &Application) {
     if let Some(chrome) = crate::winstate::chrome(&window) {
         chrome
             .update_toast
-            .when_seen(|| crate::session::amend(|s| s.updates.asked = true));
+            .when_seen(|| tell_manager(Say::QuestionSeen));
     }
 }
 
-/// The reader's answer about automatic checks, from the question or the menu: in force at
-/// once, in every window, and saved now so that a crash keeps it.
-fn choose(app: &Application, on: bool) {
-    let Some(action) = app
-        .lookup_action(AUTOMATIC)
-        .and_downcast::<gtk::gio::SimpleAction>()
-    else {
+/// A newer version is out: say so, unless it is on disk already, which the platform knows,
+/// off the main thread because it looks there. `installable` is the Manager's word that
+/// this installation can be replaced by it.
+fn found(app: &Application, told_of: messages::Version, installable: bool) {
+    let was_asked = end_waiting();
+    let Some(version) = theirs(told_of) else {
         return;
     };
-    action.set_state(&on.to_variant());
-    log::info!(
-        "updates: automatic checks {}",
-        if on { "on" } else { "off" }
-    );
-    crate::session::amend(|s| {
-        s.updates.automatic = on;
-        s.updates.asked = true;
+    // A Manager older than this copy may announce what this copy is, or is past.
+    if !is_newer(told_of) {
+        if was_asked {
+            nothing_newer(app, told_of);
+        }
+        return;
+    }
+    // There is news enough, and the notice about it is not to be replaced.
+    if updateclose::is_underway() {
+        return;
+    }
+    FOUND.set(Some(told_of));
+    let platform = crate::handin::platform();
+    let weak = app.downgrade();
+    glib::MainContext::default().spawn_local(async move {
+        let installed =
+            crate::docio::work_on_update(move || updater::installed_at_least(&platform, version))
+                .await;
+        let Some(app) = weak.upgrade() else { return };
+        // While the disk was looked at, an update may have begun, the news may have been
+        // withdrawn, or an earlier update's failure may have come to be told.
+        if updateclose::is_underway() || !was_asked && FOUND.get() != Some(told_of) {
+            return;
+        }
+        if !was_asked && is_telling_of_failure(&app) {
+            BEHIND.with_borrow_mut(|behind| behind.news = Some((told_of, installable)));
+            return;
+        }
+        match installed {
+            Some(version) => say(&app, Notice::AlreadyInstalled { version }),
+            // The Manager went while the disk was looked at.
+            None if managerlink::is_over() => {
+                if was_asked {
+                    unanswered(&app, "the session manager is not running");
+                }
+            }
+            None => say(&app, news(version, installable, Origin::current())),
+        }
     });
-    crate::window::withdraw_update_notices(app, |n| matches!(n, Notice::Question));
-    if on {
-        check_if_due(app);
+}
+
+/// The notice of `version`. The update is offered to a published copy that can be
+/// replaced, and whose windows the next start brings back: those of a guest of the copy
+/// that holds the session, and of a separate copy, would be lost (TDD 32.19).
+fn news(version: Version, installable: bool, origin: Origin) -> Notice {
+    if installable && origin == Origin::Published && managerlink::keeps_one() {
+        Notice::Updatable { version }
+    } else {
+        Notice::Available { version, origin }
     }
 }
 
-/// Whether automatic checks are on in this process.
+/// The reader's answer about automatic checks, from the question or the menu.
+fn choose(app: &Application, on: bool) {
+    if let Some(action) = app.lookup_action(AUTOMATIC).and_downcast::<SimpleAction>() {
+        action.set_state(&on.to_variant());
+    }
+    drop_held_question();
+    if !on {
+        drop_news();
+        BEHIND.with_borrow_mut(|behind| behind.quiet = None);
+    }
+    crate::window::withdraw_update_notices(app, |n| matches!(n, Notice::Question));
+    tell_manager(Say::Automatic(on));
+}
+
+/// Pass what the reader did to the Manager. A copy that keeps no connection has a skip to
+/// pass on, and no more.
+fn tell_manager(say: Say) {
+    match say {
+        Say::Skip(version) if !managerlink::keeps_one() => {
+            managerlink::skip_as_a_separate_copy(version)
+        }
+        say => drop(managerlink::say(&say)),
+    }
+}
+
+/// Whether automatic checks are on.
 fn is_automatic(app: &Application) -> bool {
     app.action_state(AUTOMATIC)
         .and_then(|state| state.get::<bool>())
         .unwrap_or(false)
 }
 
-/// Check now if the schedule says so.
-fn check_if_due(app: &Application) {
-    let saved = crate::session::load().updates;
-    if is_automatic(app) && updater::check_is_due(&saved, now()) {
-        start_check(app, For::Schedule);
-    }
+fn is_waiting() -> bool {
+    PENDING.with_borrow(Option::is_some)
 }
 
-/// Seconds since 1970.
-fn now() -> i64 {
-    glib::DateTime::now_utc().map_or(0, |now| now.to_unix())
-}
-
-/// Fetch and judge the manifest, or join the check already doing so.
-fn start_check(app: &Application, whom: For) {
-    let Some(source) = Source::current() else {
-        if whom == For::Reader {
-            let why = "this copy was built without the project's key".to_owned();
-            say(app, Notice::Failed { why });
-        }
-        return;
+/// The check the reader waits for is over. False when none was waited for.
+fn end_waiting() -> bool {
+    let Some(timer) = PENDING.take() else {
+        return false;
     };
+    timer.remove();
+    BUSY.take();
+    managerlink::end_check();
+    true
+}
+
+/// Whether the reader waits for this answer: to a check, or to a click on "Update and
+/// Restart" that became one. What waited is over.
+fn is_owed_an_answer() -> bool {
+    let clicked = updateclose::answered();
+    end_waiting() || clicked
+}
+
+/// Help ▸ Check for Updates.
+fn check_asked(app: &Application) {
+    if Source::current().is_none() {
+        let why = reason_text(messages::Reason::NoKey);
+        say(app, Notice::Failed { why });
+        return;
+    }
     // There is news enough, and the notice about it is not to be replaced.
-    if super::updating::is_underway() {
-        if whom == For::Reader {
-            super::updating::show_again(app);
-        }
+    if updateclose::is_underway() {
+        updateclose::show_again(app);
         return;
     }
-    let underway = UNDERWAY.get();
-    if whom == For::Reader {
-        // Whichever check answers, it now answers the reader.
-        UNDERWAY.set(Some(For::Reader));
-        let chrome = super::setup::front_window(app).and_then(|w| crate::winstate::chrome(&w));
-        BUSY.set(chrome.map(|c| BusyNotice::arm(&c, "Checking for updates…")));
+    if is_waiting() {
+        return; // The one out answers this too.
     }
-    if underway.is_some() {
-        return;
-    }
-    UNDERWAY.set(Some(whom));
-    let app = app.downgrade();
-    let check = Underway(app.clone());
-    glib::MainContext::default().spawn_local(async move {
-        let fetched = crate::docio::fetch_update(source.clone()).await;
-        let newest = crate::session::load().updates.newest;
-        let finding = updater::conclude(
-            fetched,
-            updater::running_version(),
-            newest.as_deref(),
-            Origin::current(),
-            source.keys(),
-            crate::limits::MAX_INSTALLER_BYTES,
-        );
-        if let Some(version) = finding.announced() {
-            keep(|updates| updater::remember(updates, version));
-        }
-        let finding = for_this_copy(finding).await;
-        let whom = check.answered();
-        if let (Some(app), Some(whom)) = (app.upgrade(), whom) {
-            answer(&app, whom, finding);
+    let chrome = super::setup::front_window(app).and_then(|w| crate::winstate::chrome(&w));
+    BUSY.set(chrome.map(|c| BusyNotice::arm(&c, "Checking for updates…")));
+    let weak = app.downgrade();
+    let timer = glib::timeout_add_local_once(answer_limit(), move || {
+        // The source has run: it is not to be removed.
+        let _ran = PENDING.take();
+        BUSY.take();
+        managerlink::end_check();
+        if let Some(app) = weak.upgrade() {
+            unanswered(&app, "the session manager did not answer");
         }
     });
-}
-
-/// `finding` as it is for this copy: a version already on disk is not offered, and the
-/// download is taken out of an offer this copy cannot install. Both are the platform's to
-/// say, off the main thread, because it looks at the disk.
-async fn for_this_copy(finding: Finding) -> Finding {
-    let Finding::Newer(offer) = finding else {
-        return finding;
-    };
-    if offer.download.is_none() {
-        return finding;
-    }
-    let platform = crate::handin::platform();
-    crate::docio::work_on_update(move || {
-        if let Some(version) = updater::installed_at_least(&platform, offer.version) {
-            return Finding::Installed(version);
-        }
-        Finding::Newer(Offer {
-            download: offer.download.filter(|_| platform.can_update_itself()),
-            ..offer
-        })
-    })
-    .await
-}
-
-/// Save what came of a check, unless it was a rehearsal's: the published copy shares the
-/// session and would go by it (TDD 32.10).
-fn keep(change: impl FnOnce(&mut crate::session::UpdateSession)) {
-    if Source::current().is_some_and(|source| source.is_genuine()) {
-        crate::session::amend(|s| change(&mut s.updates));
+    PENDING.set(Some(timer));
+    if managerlink::is_joined() {
+        managerlink::say(&Say::Check);
+    } else if managerlink::keeps_one() {
+        // Asked once it is joined.
+        managerlink::join_unless_joined();
+    } else if !managerlink::join_for_a_check() {
+        end_waiting();
+        unanswered(app, "the session manager could not be reached");
     }
 }
 
-/// Act on what a check for `whom` found.
-fn answer(app: &Application, whom: For, finding: Finding) {
-    match &finding {
-        Finding::Failed(failure) => log::warn!("updates: check failed: {}", failure.logged),
-        found => {
-            log::info!("updates: check found {found:?}");
-            // Only an answer counts, so a check that failed is tried again within the hour.
-            keep(|updates| updates.last_check = Some(now()));
-        }
-    }
-    let running = updater::running_version();
-    if super::updating::is_underway() {
-        return; // Begun while the check was out, from an earlier notice.
-    }
-    match (whom, finding) {
-        (For::Reader, Finding::Newer(offer)) => announce(app, offer),
-        (For::Schedule, Finding::Newer(offer)) if is_news(app, offer.version) => {
-            announce(app, offer);
-        }
-        (For::Reader, Finding::Installed(version)) => {
-            say(app, Notice::AlreadyInstalled { version });
-        }
-        (For::Schedule, Finding::Installed(version)) if is_news(app, version) => {
-            ANNOUNCED.set(Some(version));
-            say(app, Notice::AlreadyInstalled { version });
-        }
-        (For::Schedule, Finding::Newer(_) | Finding::Installed(_)) => {}
-        (For::Schedule, Finding::Failed(failure)) => {
-            // Turned off while the check was out: the reader wants to hear nothing.
-            if let Some(window) = super::setup::front_window(app).filter(|_| is_automatic(app)) {
-                crate::window::mention_failed_check(&window, failure.told);
-            }
-        }
-        (For::Schedule, Finding::UpToDate | Finding::NoneKnown) => {}
-        (For::Reader, Finding::UpToDate) => up_to_date(
+/// The check the reader asked for has no answer to come.
+fn unanswered(app: &Application, why: &'static str) {
+    log::warn!("updates: check failed: {why}");
+    check_failed(app, why.to_owned(), Notice::Unanswered { why });
+}
+
+/// The answer to a check that found nothing newer than this copy: "latest" only where
+/// what was found is this copy (TDD 32.10).
+fn nothing_newer(app: &Application, found: messages::Version) {
+    if theirs(found) == updater::running_version().parse().ok() {
+        let running = updater::running_version();
+        up_to_date(
             app,
             &format!("Scribobulate {running} is the latest version."),
-        ),
-        (For::Reader, Finding::NoneKnown) => up_to_date(
-            app,
-            &format!("No version newer than {running} has been announced."),
-        ),
-        (For::Reader, Finding::Failed(failure)) => {
-            say(app, Notice::Failed { why: failure.told });
-        }
+        );
+    } else {
+        none_newer(app);
     }
 }
 
-/// Whether a check nobody asked for should speak of `version`.
-fn is_news(app: &Application, version: updater::Version) -> bool {
-    // Turned off while the check was out: the reader wants to hear nothing.
-    is_automatic(app)
-        && ANNOUNCED.get() != Some(version)
-        && updater::is_worth_announcing(version, &crate::session::load().updates)
+fn none_newer(app: &Application) {
+    let running = updater::running_version();
+    let text = format!("No version newer than {running} has been announced.");
+    up_to_date(app, &text);
+}
+
+/// Say that the check the reader asked for failed. The notice of an update under way is
+/// not to be replaced: the status bar says it then.
+fn check_failed(app: &Application, why: String, notice: Notice) {
+    if !updateclose::is_underway() {
+        say(app, notice);
+    } else if let Some(window) = super::setup::front_window(app) {
+        crate::window::mention_failed_check(&window, why);
+    }
 }
 
 fn up_to_date(app: &Application, text: &str) {
-    // An older notice, such as a failure, is no longer true.
-    crate::window::withdraw_update_notices(app, |n| !matches!(n, Notice::Question));
+    // An older notice, such as a failure, is no longer true, nor is news still held. An
+    // update under way goes on.
+    drop_news();
+    crate::window::withdraw_update_notices(app, |n| {
+        !matches!(n, Notice::Question | Notice::Updating { .. })
+    });
     if let Some(window) = super::setup::front_window(app) {
         crate::window::show_up_to_date_notice(&window, text);
     }
-}
-
-/// Say that a newer version is out.
-pub(super) fn announce(app: &Application, offer: Offer) {
-    ANNOUNCED.set(Some(offer.version));
-    let is_guest = crate::session::is_held_elsewhere();
-    say(app, Notice::about(offer, Origin::current(), is_guest));
 }
 
 /// Show `notice` in the window in front.
@@ -353,11 +690,51 @@ pub(super) fn say(app: &Application, notice: Notice) {
 
 fn show(app: &Application, window: &gtk::ApplicationWindow, notice: Notice) {
     let weak = app.downgrade();
+    // Putting the news away is an answer the Manager is to know.
+    let news = news_of(&notice);
+    // Held news of it, or of an older one, has nothing left to say.
+    if let Some(shown) = news {
+        BEHIND.with_borrow_mut(|behind| {
+            let is_past = |(held, _): (messages::Version, bool)| theirs(held) <= Some(shown);
+            if behind.news.is_some_and(is_past) {
+                behind.news = None;
+            }
+        });
+    }
     crate::window::show_update_notice(app, window, notice, move |answer| {
         if let Some(app) = weak.upgrade() {
+            if let (Answer::Dismiss, Some(version)) = (answer, news) {
+                pass_on(version, Say::Dismiss);
+            }
             heed(&app, answer);
         }
     });
+    if let Some(chrome) = crate::winstate::chrome(window) {
+        let weak = app.downgrade();
+        chrome.update_toast.when_gone(move || {
+            if let Some(app) = weak.upgrade() {
+                release_later(&app);
+            }
+        });
+    }
+}
+
+/// `version` as a message carries it.
+pub(super) fn said_version(version: Version) -> Option<messages::Version> {
+    let text = version.to_string();
+    let mut numbers = text.split('.').filter_map(|number| number.parse().ok());
+    Some(messages::Version {
+        major: numbers.next()?,
+        minor: numbers.next()?,
+        patch: numbers.next()?,
+    })
+}
+
+/// Tell the Manager something of `version`.
+fn pass_on(version: Version, about: fn(messages::Version) -> Say) {
+    if let Some(version) = said_version(version) {
+        tell_manager(about(version));
+    }
 }
 
 /// Do what the reader answered.
@@ -370,11 +747,11 @@ fn heed(app: &Application, answer: Answer) {
             let page = version.map_or_else(updater::latest_release_page, updater::release_page);
             crate::links::open_url(&page);
         }
-        Answer::UpdateAndRestart(offer) => super::updating::start(app, offer),
-        Answer::Cancel => super::updating::cancel(app),
+        Answer::UpdateAndRestart(version) => updateclose::start(app, version),
+        Answer::Cancel => updateclose::cancel(),
         Answer::Skip(version) => {
             log::info!("updates: {version} skipped");
-            keep(|updates| updates.skipped = Some(version.to_string()));
+            pass_on(version, Say::Skip);
         }
         Answer::Dismiss => {}
     }
@@ -383,603 +760,8 @@ fn heed(app: &Application, answer: Answer) {
 /// The notices up in any window.
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(super) fn notices_for_test(app: &Application) -> Vec<Notice> {
-    app.windows()
-        .iter()
-        .filter_map(|window| crate::winstate::chrome(window.downcast_ref()?))
-        .filter_map(|chrome| chrome.update_toast.notice())
-        .collect()
+    notices(app).collect()
 }
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
-pub(super) mod gtk_integration_tests {
-    use super::*;
-    use crate::session::UpdateSession;
-    use crate::testpump::{until, Clock};
-    use crate::window::testkit::{test_app_suffixed, ReaderBefore, Teardown};
-    use std::io::{Read, Write};
-    use std::sync::{Arc, Mutex};
-    use updater::testing::{InForce, Signer};
-
-    /// A loopback server that gives every request the answer last set, and counts them.
-    pub(in crate::app) struct Server {
-        address: String,
-        state: Arc<Mutex<(u16, Vec<u8>, usize)>>,
-        installer: Arc<Mutex<Vec<u8>>>,
-    }
-
-    impl Server {
-        fn new() -> Self {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-            let address = format!("http://{}/m", listener.local_addr().expect("address"));
-            let state = Arc::new(Mutex::new((404, Vec::new(), 0)));
-            let theirs = Arc::clone(&state);
-            let installer: Arc<Mutex<Vec<u8>>> = Arc::default();
-            let file = Arc::clone(&installer);
-            std::thread::spawn(move || {
-                for stream in listener.incoming() {
-                    let Ok(mut stream) = stream else { return };
-                    // Ends with the test: only this thread is left holding the state.
-                    if Arc::strong_count(&theirs) == 1 {
-                        return;
-                    }
-                    let mut request = [0u8; 2048];
-                    let read = stream.read(&mut request).unwrap_or(0);
-                    let is_manifest = request[..read].starts_with(b"GET /m ");
-                    let (status, body) = {
-                        let mut state = theirs.lock().unwrap();
-                        state.2 += 1;
-                        if is_manifest {
-                            (state.0, state.1.clone())
-                        } else {
-                            (200, file.lock().unwrap().clone())
-                        }
-                    };
-                    let head = format!(
-                        "HTTP/1.1 {status} Answer\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    );
-                    let _ = stream.write_all(head.as_bytes());
-                    let _ = stream.write_all(&body);
-                }
-            });
-            Self {
-                address,
-                state,
-                installer,
-            }
-        }
-
-        /// What any address but the manifest's gives.
-        pub(in crate::app) fn has_installer(&self, content: &[u8]) {
-            *self.installer.lock().unwrap() = content.to_vec();
-        }
-
-        pub(in crate::app) fn answers(&self, status: u16, body: Vec<u8>) {
-            let mut state = self.state.lock().unwrap();
-            (state.0, state.1) = (status, body);
-        }
-
-        pub(in crate::app) fn requests(&self) -> usize {
-            self.state.lock().unwrap().2
-        }
-    }
-
-    /// Everything a test of this module needs, in a session directory of its own.
-    pub(in crate::app) struct Rig {
-        pub(in crate::app) app: Application,
-        pub(in crate::app) window: gtk::ApplicationWindow,
-        pub(in crate::app) server: Server,
-        pub(in crate::app) signer: Signer,
-        _source: InForce,
-    }
-
-    pub(in crate::app) fn rig(name: &str, saved: UpdateSession, body: impl FnOnce(&Rig)) {
-        let dir = tempfile::tempdir().unwrap();
-        crate::session::with_state_home_for_test(dir.path(), || {
-            let _teardown = Teardown::new();
-            // A notice in a rig's window counts as seen, whatever the desktop activates.
-            let _reader = ReaderBefore::new(true);
-            UNDERWAY.set(None);
-            ANNOUNCED.set(None);
-            crate::session::amend(|s| s.updates = saved);
-            let (server, signer) = (Server::new(), Signer::new());
-            let source = InForce::new(&server.address, &signer.public_key());
-            let app = test_app_suffixed(name);
-            add_actions(&app);
-            let window = crate::window::new_window(&app, "updates", "body\n", None);
-            body(&Rig {
-                app,
-                window,
-                server,
-                signer,
-                _source: source,
-            });
-        });
-    }
-
-    impl Rig {
-        fn toast(&self) -> crate::window::UpdateToast {
-            crate::winstate::chrome(&self.window)
-                .unwrap()
-                .update_toast
-                .clone()
-        }
-
-        pub(in crate::app) fn notice(&self) -> Option<Notice> {
-            self.toast().notice()
-        }
-
-        pub(in crate::app) fn status(&self) -> String {
-            let chrome = crate::winstate::chrome(&self.window).unwrap();
-            let text = chrome.status.borrow().label_text();
-            text
-        }
-
-        /// Click the notice's button for `answer`.
-        fn click(&self, label: &str) {
-            let button = find_button(self.toast().widget_for_test().upcast_ref(), label)
-                .unwrap_or_else(|| panic!("no {label:?} button"));
-            button.emit_clicked();
-        }
-
-        /// Click the button for `label` in whichever window has the notice.
-        pub(in crate::app) fn click_anywhere(&self, label: &str) {
-            let button = self
-                .app
-                .windows()
-                .iter()
-                .filter_map(|window| crate::winstate::chrome(window.downcast_ref()?))
-                .filter(|chrome| chrome.update_toast.notice().is_some())
-                .find_map(|chrome| {
-                    find_button(chrome.update_toast.widget_for_test().upcast_ref(), label)
-                })
-                .unwrap_or_else(|| panic!("no {label:?} button"));
-            button.emit_clicked();
-        }
-
-        /// Run `start` and wait for the check it begins to be answered.
-        pub(in crate::app) fn checked(&self, start: impl FnOnce()) {
-            let before = self.server.requests();
-            start();
-            until(Clock::Worker, "the check to be answered", || {
-                self.server.requests() > before && UNDERWAY.get().is_none()
-            });
-        }
-
-        fn due_again(&self) {
-            crate::session::amend(|s| s.updates.last_check = None);
-        }
-    }
-
-    fn find_button(root: &gtk::Widget, label: &str) -> Option<gtk::Button> {
-        if let Some(button) = root.downcast_ref::<gtk::Button>() {
-            if button.label().as_deref() == Some(label) {
-                return Some(button.clone());
-            }
-        }
-        let mut child = root.first_child();
-        while let Some(widget) = child {
-            if let Some(found) = find_button(&widget, label) {
-                return Some(found);
-            }
-            child = widget.next_sibling();
-        }
-        None
-    }
-
-    fn saved() -> UpdateSession {
-        crate::session::load().updates
-    }
-
-    pub(in crate::app) fn agreed() -> UpdateSession {
-        UpdateSession {
-            automatic: true,
-            asked: true,
-            launched: true,
-            ..Default::default()
-        }
-    }
-
-    /// TDD 32.1, 32.2: silent on the first launch, one question on the second, none after; and
-    /// nothing sent through any of it, though a check would have been due.
-    #[gtktest::test]
-    fn the_question_is_put_once_and_nothing_is_sent_before_a_yes() {
-        rig("update.question", UpdateSession::default(), |rig| {
-            begin(&rig.app);
-            assert_eq!(rig.notice(), None, "the first launch");
-            assert!(saved().launched);
-            begin(&rig.app);
-            assert_eq!(rig.notice(), Some(Notice::Question), "the second");
-            assert!(rig.toast().widget_for_test().get_visible());
-            crate::testpump::settle_idles();
-            assert!(saved().asked, "putting it is what counts");
-            rig.click("No Thanks");
-            assert_eq!(rig.notice(), None);
-            assert!(!saved().automatic);
-            begin(&rig.app);
-            assert_eq!(rig.notice(), None, "never again");
-            // A wrongly started check would be underway by now, whether or not the server
-            // has heard of it.
-            assert_eq!(UNDERWAY.get(), None);
-            assert_eq!(rig.server.requests(), 0);
-        });
-    }
-
-    /// TDD 32.3: a yes checks at once and is kept; the menu item shows it and
-    /// changes it, and nothing is sent once it is off.
-    #[gtktest::test]
-    fn consent_is_one_setting_the_menu_changes() {
-        let asked_before = UpdateSession {
-            launched: true,
-            ..Default::default()
-        };
-        rig("update.consent", asked_before, |rig| {
-            begin(&rig.app);
-            rig.checked(|| rig.click("Check Automatically"));
-            assert!(saved().automatic);
-            assert!(is_automatic(&rig.app), "the tick follows the question");
-            assert!(saved().last_check.is_some(), "a 404 is an answer");
-            assert_eq!(rig.notice(), None, "and says nothing");
-
-            rig.app.activate_action(AUTOMATIC, None);
-            assert!(!is_automatic(&rig.app));
-            assert!(!saved().automatic, "kept as it is chosen");
-            rig.due_again();
-            check_if_due(&rig.app);
-            assert_eq!(UNDERWAY.get(), None, "off means nothing is sent");
-
-            let next = test_app_suffixed("update.consent.next");
-            add_actions(&next);
-            assert!(!is_automatic(&next), "after a restart");
-        });
-    }
-
-    /// TDD 32.3: closing a window writes the whole session, and what the reader chose about
-    /// updates is in it. Mutation: write that session with the default choices.
-    #[gtktest::test]
-    fn consent_survives_the_session_a_closing_window_writes() {
-        rig("update.close", agreed(), |rig| {
-            crate::session::amend(|s| {
-                s.updates.skipped = Some("98.0.0".to_owned());
-                s.updates.last_check = Some(now());
-            });
-            let chosen = saved();
-            assert!(crate::session::load().windows.is_empty(), "the control");
-            rig.window.present();
-            rig.window.close();
-            until(Clock::Idle, "the session to be written", || {
-                !crate::session::load().windows.is_empty()
-            });
-            assert_eq!(saved(), chosen);
-            let next = test_app_suffixed("update.close.next");
-            add_actions(&next);
-            assert!(is_automatic(&next), "after a restart");
-        });
-    }
-
-    /// Answering on the menu while the question is up takes the question down.
-    #[gtktest::test]
-    fn the_menu_answers_the_question() {
-        let asked_before = UpdateSession {
-            launched: true,
-            ..Default::default()
-        };
-        rig("update.menuanswer", asked_before, |rig| {
-            begin(&rig.app);
-            assert_eq!(rig.notice(), Some(Notice::Question));
-            rig.checked(|| rig.app.activate_action(AUTOMATIC, None));
-            assert_eq!(rig.notice(), None);
-            assert!(saved().automatic && saved().asked);
-        });
-    }
-
-    /// TDD 32.4, 32.6: one notice, naming the version, that leaves the keyboard alone; a
-    /// skipped version is not mentioned again and a later one is.
-    #[gtktest::test]
-    fn a_newer_version_is_announced_once_and_a_skipped_one_not_again() {
-        rig("update.newer", agreed(), |rig| {
-            let focus = || gtk::prelude::GtkWindowExt::focus(&rig.window);
-            let before = focus();
-            rig.server.answers(200, rig.signer.manifest("98.0.0"));
-            rig.checked(|| begin(&rig.app));
-            let version: Version = "98.0.0".parse().unwrap();
-            assert!(matches!(
-                rig.notice(),
-                Some(Notice::Available { version: v, .. }) if v == version
-            ));
-            assert!(rig.status().contains("98.0.0"), "{}", rig.status());
-            assert_eq!(focus(), before, "the keyboard stays where it was");
-
-            rig.click("Dismiss");
-            rig.due_again();
-            rig.checked(|| check_if_due(&rig.app));
-            assert_eq!(rig.notice(), None, "announced once in one run");
-            rig.checked(|| rig.app.activate_action(CHECK, None));
-            assert!(rig.notice().is_some(), "but always when asked");
-
-            rig.click("Skip This Version");
-            assert_eq!(saved().skipped.as_deref(), Some("98.0.0"));
-            ANNOUNCED.set(None); // As after a restart.
-            rig.due_again();
-            rig.checked(|| check_if_due(&rig.app));
-            assert_eq!(rig.notice(), None, "skipped");
-            rig.server.answers(200, rig.signer.manifest("98.0.1"));
-            rig.due_again();
-            rig.checked(|| check_if_due(&rig.app));
-            assert!(rig.notice().is_some(), "still newer");
-        });
-    }
-
-    /// TDD 32.7: the reader is answered whatever happens, with checks off throughout.
-    #[gtktest::test]
-    fn a_check_the_reader_asks_for_always_answers() {
-        rig("update.reader", UpdateSession::default(), |rig| {
-            let ask = || rig.checked(|| rig.app.activate_action(CHECK, None));
-            let running = updater::running_version();
-            ask();
-            assert!(rig.status().contains(running), "404: {}", rig.status());
-            assert_eq!(rig.notice(), None, "404 is no failure");
-
-            rig.server.answers(200, rig.signer.manifest(running));
-            ask();
-            assert!(rig.status().contains("latest"), "{}", rig.status());
-
-            for (status, body, why) in [
-                (503, Vec::new(), "503"),
-                (200, Signer::new().manifest("98.0.0"), "not signed by"),
-            ] {
-                rig.server.answers(status, body);
-                ask();
-                match rig.notice() {
-                    Some(Notice::Failed { why: told }) => assert!(told.contains(why), "{told}"),
-                    other => panic!("expected a failure, got {other:?}"),
-                }
-            }
-            rig.server.answers(200, rig.signer.manifest(running));
-            ask();
-            assert_eq!(
-                rig.notice(),
-                None,
-                "a failure since put right is taken down"
-            );
-            assert!(!saved().automatic, "asking is not consenting");
-        });
-    }
-
-    /// TDD 32.10, through the saved session: what one check learnt the next one holds to,
-    /// after a restart too, and a refused answer is not the day's. Mutation: do not save it.
-    #[gtktest::test]
-    fn a_version_once_announced_is_never_taken_back() {
-        rig("update.newest", agreed(), |rig| {
-            let ask = || rig.checked(|| rig.app.activate_action(CHECK, None));
-            rig.server.answers(200, rig.signer.manifest("98.0.0"));
-            ask();
-            assert_eq!(saved().newest.as_deref(), Some("98.0.0"));
-            for older in ["97.0.0", updater::running_version()] {
-                rig.due_again();
-                rig.server.answers(200, rig.signer.manifest(older));
-                ask();
-                match rig.notice() {
-                    Some(Notice::Failed { why }) => assert!(why.contains("out of date"), "{why}"),
-                    other => panic!("{older}: expected a failure, got {other:?}"),
-                }
-                assert_eq!(saved().last_check, None);
-                assert_eq!(saved().newest.as_deref(), Some("98.0.0"));
-            }
-            rig.server.answers(200, rig.signer.manifest("98.0.0"));
-            ask();
-            assert!(matches!(rig.notice(), Some(Notice::Available { .. })));
-        });
-    }
-
-    /// TDD 32.10. A rehearsal and the published copy share the session, and the version
-    /// rehearsed is not one of the project's. Mutation: keep it, keep it
-    /// once skipped, or note the time of the check.
-    #[gtktest::test]
-    fn a_rehearsal_leaves_nothing_a_published_copy_would_go_by() {
-        rig("update.rehearsed", agreed(), |rig| {
-            rig._source.rehearse();
-            rig.server.answers(200, rig.signer.manifest("98.0.0"));
-            rig.checked(|| rig.app.activate_action(CHECK, None));
-            assert!(matches!(rig.notice(), Some(Notice::Available { .. })));
-            assert_eq!(saved().newest, None);
-            assert_eq!(saved().last_check, None, "its next check is not put off");
-            rig.click("Skip This Version");
-            assert_eq!(rig.notice(), None);
-            assert_eq!(saved().skipped, None);
-        });
-    }
-
-    /// TDD 32.7. A check that ends in a panic is a failed one, and the next goes ahead.
-    /// Mutation: clear `UNDERWAY` and `BUSY` after the await, or say nothing.
-    #[gtktest::test]
-    fn a_check_that_ends_without_an_answer_leaves_the_next_one_free() {
-        rig("update.panics", UpdateSession::default(), |rig| {
-            let key = rig.signer.public_key();
-            let broken = InForce::fetching(&rig.server.address, &key, |_| panic!("on purpose"));
-            rig.app.activate_action(CHECK, None);
-            assert!(UNDERWAY.get().is_some(), "the control");
-            until(Clock::Worker, "the failure to be told", || {
-                matches!(rig.notice(), Some(Notice::Failed { .. }))
-            });
-            assert_eq!(UNDERWAY.get(), None);
-            assert!(BUSY.with_borrow(Option::is_none));
-            drop(broken);
-
-            let _source = InForce::new(&rig.server.address, &key);
-            rig.checked(|| rig.app.activate_action(CHECK, None));
-            assert_eq!(rig.notice(), None, "the next is answered");
-        });
-    }
-
-    /// TDD 32.8: the status bar alone says so, for a moment, and the check is tried again
-    /// rather than counted as the day's. No newer version known is no failure.
-    #[gtktest::test]
-    fn a_scheduled_check_that_fails_says_so_in_the_status_bar_alone() {
-        rig("update.quiet", agreed(), |rig| {
-            let focus = || gtk::prelude::GtkWindowExt::focus(&rig.window);
-            let (before, status) = (focus(), rig.status());
-            rig.checked(|| begin(&rig.app));
-            assert_eq!(rig.status(), status, "a 404 is no failure");
-
-            rig.server.answers(503, Vec::new());
-            rig.due_again();
-            rig.checked(|| check_if_due(&rig.app));
-            let told = rig.status();
-            assert!(told.starts_with("Could not check for updates"), "{told}");
-            assert!(told.contains("503"), "{told}");
-            assert_eq!(rig.notice(), None);
-            let chrome = crate::winstate::chrome(&rig.window).unwrap();
-            assert!(!chrome.info_toast.widget().get_visible());
-            assert_eq!(focus(), before);
-            assert_eq!(saved().last_check, None);
-            until(Clock::Idle, "the message to pass", || {
-                rig.status() == status
-            });
-        });
-    }
-
-    /// TDD 32.8: whatever the status bar is saying matters more. Mutation: push the message
-    /// on top, or leave out the lost file.
-    #[gtktest::test]
-    fn a_failed_scheduled_check_covers_no_other_message() {
-        rig("update.beneath", agreed(), |rig| {
-            rig.server.answers(503, Vec::new());
-            let fails = || {
-                rig.due_again();
-                rig.checked(|| check_if_due(&rig.app));
-            };
-            let chrome = crate::winstate::chrome(&rig.window).unwrap();
-            let other = chrome.status.borrow_mut().push("Not being backed up");
-            fails();
-            assert_eq!(rig.status(), "Not being backed up");
-            chrome.status.borrow_mut().pop(other);
-            assert!(rig.status().contains("503"), "beneath it: {}", rig.status());
-            chrome.retract_info_notices();
-            assert!(!rig.status().contains("503"), "gives way to a condition");
-
-            let tab = crate::winstate::state(&rig.window).unwrap();
-            tab.backing_loss
-                .set(Some(crate::winstate::BackingLoss::Deleted));
-            let lost = "The file was deleted";
-            chrome.status.borrow_mut().set_base(lost);
-            fails();
-            assert_eq!(rig.status(), lost, "a lost file stays reported");
-        });
-    }
-
-    /// TDD 32.8: a check whose consent was withdrawn while it was out says nothing.
-    #[gtktest::test]
-    fn a_failure_nobody_wants_to_hear_of_is_not_told() {
-        rig("update.withdrawn", agreed(), |rig| {
-            rig.server.answers(503, Vec::new());
-            let status = rig.status();
-            rig.checked(|| {
-                check_if_due(&rig.app);
-                assert_eq!(UNDERWAY.get(), Some(For::Schedule), "the control");
-                choose(&rig.app, false);
-            });
-            assert_eq!(rig.status(), status);
-        });
-    }
-
-    /// A reader's request joins the check already out, and that check answers it.
-    #[gtktest::test]
-    fn a_check_asked_for_during_another_is_answered_by_it() {
-        rig("update.join", agreed(), |rig| {
-            rig.checked(|| {
-                check_if_due(&rig.app);
-                assert_eq!(UNDERWAY.get(), Some(For::Schedule), "the control");
-                rig.app.activate_action(CHECK, None);
-                rig.app.activate_action(CHECK, None);
-            });
-            assert!(
-                rig.status().contains("No version newer"),
-                "{}",
-                rig.status()
-            );
-            assert_eq!(rig.server.requests(), 1);
-        });
-    }
-
-    /// TDD 32.5: the document prompts and the passing notice have the corner first, and this
-    /// one comes back. Mutation: leave any of the four out of the list it is built with.
-    #[gtktest::test]
-    fn the_notice_gives_way_to_every_notice_about_a_document() {
-        rig("update.corner", UpdateSession::default(), |rig| {
-            let shown = || rig.toast().widget_for_test().get_visible();
-            show(&rig.app, &rig.window, Notice::Question);
-            assert!(shown());
-            let chrome = crate::winstate::chrome(&rig.window).unwrap();
-            for (what, other) in [
-                ("conflict", &chrome.conflict_toast),
-                ("recovery", &chrome.recovery_toast),
-                ("backing loss", &chrome.backing_loss_toast),
-                ("passing notice", chrome.info_toast.widget()),
-            ] {
-                other.set_visible(true);
-                assert!(!shown(), "two in one corner cover each other: {what}");
-                assert!(rig.notice().is_some(), "waiting: {what}");
-                other.set_visible(false);
-                assert!(shown(), "after the {what}");
-            }
-        });
-    }
-
-    /// TDD 32.2: a question nobody has seen has not been put. Mutation: record it as asked
-    /// when it is put up.
-    #[gtktest::test]
-    fn a_question_waiting_for_the_corner_does_not_count_as_put() {
-        let second_launch = UpdateSession {
-            launched: true,
-            ..Default::default()
-        };
-        rig("update.unseen", second_launch, |rig| {
-            let chrome = crate::winstate::chrome(&rig.window).unwrap();
-            chrome.recovery_toast.set_visible(true);
-            begin(&rig.app);
-            assert_eq!(rig.notice(), Some(Notice::Question), "waiting");
-            assert!(!saved().asked, "nobody has seen it");
-            // Free for an instant, as in a switch of tabs.
-            chrome.recovery_toast.set_visible(false);
-            chrome.recovery_toast.set_visible(true);
-            crate::testpump::settle_idles();
-            assert!(!saved().asked, "nobody saw it then either");
-            chrome.recovery_toast.set_visible(false);
-            assert!(rig.toast().widget_for_test().get_visible());
-            crate::testpump::settle_idles();
-            assert!(saved().asked && !saved().automatic);
-        });
-    }
-
-    /// TDD 32.9. A test sees no source unless it supplies one, as a build with no key. The
-    /// launch is one that would put the question. Mutation: let `begin` go on with no source.
-    #[gtktest::test]
-    fn a_build_with_no_key_neither_asks_nor_checks() {
-        let dir = tempfile::tempdir().unwrap();
-        crate::session::with_state_home_for_test(dir.path(), || {
-            let _teardown = Teardown::new();
-            crate::session::amend(|s| {
-                s.updates = UpdateSession {
-                    asked: false,
-                    ..agreed()
-                };
-            });
-            assert_eq!(updater::opening(&saved()), Opening::Ask, "the control");
-            let app = test_app_suffixed("update.keyless");
-            add_actions(&app);
-            let window = crate::window::new_window(&app, "updates", "body\n", None);
-            let toast = crate::winstate::chrome(&window)
-                .unwrap()
-                .update_toast
-                .clone();
-            assert!(!is_automatic(&app));
-            assert!(!app.lookup_action(AUTOMATIC).unwrap().is_enabled());
-            begin(&app);
-            assert_eq!((toast.notice(), UNDERWAY.get()), (None, None));
-            assert!(!saved().asked);
-            app.activate_action(CHECK, None);
-            assert!(matches!(toast.notice(), Some(Notice::Failed { .. })));
-        });
-    }
-}
+pub(super) mod gtk_integration_tests;

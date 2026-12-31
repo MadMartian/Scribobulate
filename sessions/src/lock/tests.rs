@@ -174,7 +174,8 @@ fn an_abandoned_lock_file_is_removed_before_it_is_unlocked() {
 
 /// Claims and abandonments racing over one folder never leave two holders: whoever opened
 /// a lock file that was then removed does not take its lock for the session's.
-/// Mutation: `try_take` without `is_still_at`.
+/// Mutations: `try_take` without `is_still_at`; on Windows, a folder removed between two
+/// looks at it, as it is made, taken for a file and not tried again.
 #[cfg_attr(not(unix), allow(unused_variables))]
 #[test]
 fn a_lock_file_removed_under_its_taker_holds_nothing() {
@@ -486,4 +487,27 @@ fn what_waits_for_the_lock_runs_once_it_is_held_and_no_sooner() {
         once_held(count(&ran));
         assert_eq!(ran.load(Ordering::SeqCst), 2, "at once when already held");
     });
+}
+
+/// TDD 32.33: an update goes by this for which sessions are to agree. Mutations: a borrowed
+/// session taken for one an editor owns; one that cannot be asked about taken for closed.
+#[test]
+fn a_session_is_owned_by_its_editor_alone_and_when_nobody_can_tell() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!is_owned(dir.path()), "never opened");
+    let lent = open_lent_lock(dir.path()).unwrap();
+    lent.lock().unwrap();
+    assert!(is_open(dir.path()).unwrap() && !is_owned(dir.path()));
+    let own = File::create(dir.path().join(OPEN_LOCK)).unwrap();
+    assert!(!is_owned(dir.path()), "the file alone");
+    own.lock().unwrap();
+    assert!(is_owned(dir.path()));
+
+    let unreadable = tempfile::tempdir().unwrap();
+    std::fs::create_dir(unreadable.path().join(OPEN_LOCK)).unwrap();
+    assert!(
+        is_held(&unreadable.path().join(OPEN_LOCK)).is_err(),
+        "the control"
+    );
+    assert!(is_owned(unreadable.path()));
 }

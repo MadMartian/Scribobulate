@@ -2,8 +2,7 @@
 //!
 //! Display-free. [`conclude`] turns what a fetch brought back into a [`Finding`], believing
 //! only a manifest one of the built-in keys signed ([`keys`]); [`schedule`] says when to ask
-//! and when to check; [`notice`] says what the reader is told. `app::update` is the edge
-//! that runs the fetch on GLib's pool and shows the answer.
+//! and when to check. The session manager runs the checks; the editor words what it is told.
 //!
 //! [`Update`] is one update carried out, from the reader's click to the installer that
 //! waits for this process to end. It knows no window and no session, so that a process
@@ -15,8 +14,8 @@ mod keys;
 mod kinds;
 mod manifest;
 mod mark;
-mod notice;
 mod offer;
+mod origin;
 pub mod platform;
 mod record;
 #[cfg(any(test, feature = "test-support", rehearsal_build))]
@@ -28,7 +27,7 @@ mod selection;
 mod source;
 mod staging;
 
-use fetch::FetchError;
+pub use fetch::FetchError;
 
 /// The line a program prints for [`STARTUP_PROBE_SWITCH`], having got as far as running
 /// its own code: an installer's copy is asked for it before it takes this one's place.
@@ -45,10 +44,10 @@ pub const STARTUP_PROBE_MARKER: &str = "scribobulate: startup-probe ok";
 pub const STARTUP_PROBE_SWITCH: &str = "--probe-startup";
 pub use host::{Host, SessionName};
 pub use manifest::Version;
-pub use notice::{Answer, Notice, Origin, Step};
 pub use offer::{Download, Offer};
+pub use origin::Origin;
 pub use record::UpdateSession;
-pub use run::{failure_told, installed_at_least, Now, Outcome, Update};
+pub use run::{installed_at_least, Now, Outcome, Update};
 pub use schedule::{
     check_is_due, is_worth_announcing, opening, remember, Opening, RECHECK_INTERVAL,
 };
@@ -69,9 +68,9 @@ pub enum Finding {
     UpToDate,
     /// The newest release says nothing about updates, or is older than this copy, which was
     /// built from source.
-    NoneKnown,
+    NoneKnown(Option<Version>),
     /// Nothing was learnt.
-    Failed(Failure),
+    Failed(CheckFailure),
 }
 
 impl Finding {
@@ -80,35 +79,93 @@ impl Finding {
         match self {
             Finding::Newer(offer) => Some(offer.version),
             Finding::UpToDate => running_version().parse().ok(),
-            Finding::Installed(_) | Finding::NoneKnown | Finding::Failed(_) => None,
+            Finding::Installed(_) | Finding::NoneKnown(_) | Finding::Failed(_) => None,
         }
     }
 }
 
-/// Why a check learnt nothing.
+/// Why a check learnt nothing, for whoever words it to the reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// Something in this copy went wrong.
+    WentWrong,
+    GithubError(u16),
+    Unreachable,
+    Certificate,
+    Damaged,
+    OutOfDate,
+    Unsigned,
+    NotOurs,
+    NewerFormat,
+    OtherProduct,
+}
+
+/// A check that learnt nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Failure {
-    /// For the reader, to follow "Could not check for updates:".
-    pub told: String,
+pub struct CheckFailure {
+    pub why: Why,
     /// For the log.
     pub logged: String,
 }
 
-impl Failure {
+impl CheckFailure {
     /// What is logged is cleaned here, once for every way to fail: some of it quotes what
     /// was fetched.
-    fn new(told: impl Into<String>, logged: impl AsRef<str>) -> Self {
+    fn new(why: Why, logged: impl AsRef<str>) -> Self {
         Self {
-            told: told.into(),
+            why,
             logged: support::quoted::logged(logged.as_ref()),
         }
     }
 
     /// A check that ended without a word, because something in this copy went wrong.
     pub fn cut_short() -> Self {
-        Self::new("something went wrong", "the check ended without an answer")
+        Self::new(Why::WentWrong, "the check ended without an answer")
     }
 }
+
+/// Why an update failed, for whoever words it to the reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotUpdated {
+    /// Something in this copy went wrong.
+    WentWrong,
+    /// The release has no installer for this system.
+    NoInstaller,
+    NotSaved,
+    NotRead,
+    NotWhatWasSigned,
+    /// The download was answered with this HTTP status.
+    DownloadError(u16),
+    DownloadUnreachable,
+    DownloadCertificate,
+    ConnectionLost,
+    CutShort,
+    Cancelled,
+    /// The installer's own end, as the platform reads it.
+    Installer(platform::update::Failure),
+}
+
+/// An update that failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub why: NotUpdated,
+    /// For the log.
+    pub logged: String,
+}
+
+impl Failure {
+    fn new(why: NotUpdated, logged: impl AsRef<str>) -> Self {
+        Self {
+            why,
+            logged: support::quoted::logged(logged.as_ref()),
+        }
+    }
+}
+
+/// The largest installer that is downloaded to update the application, in bytes. The largest
+/// so far is 41 MB. The signed manifest gives each one's exact size, and no more than that
+/// is read; this is the most a manifest may ask for.
+pub const MAX_INSTALLER_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The version of this copy.
 pub fn running_version() -> &'static str {
@@ -142,15 +199,17 @@ pub fn conclude(
 ) -> Finding {
     let bytes = match fetched {
         Ok(bytes) => bytes,
-        Err(FetchError::Status(NOT_FOUND)) => return Finding::NoneKnown,
+        Err(FetchError::Status(NOT_FOUND)) => return Finding::NoneKnown(None),
         Err(error) => return Finding::Failed(describe(&error)),
     };
     let versions = manifest::open(&bytes, keys)
-        .map_err(|refusal| Failure::new(refusal.to_string(), format!("refused: {refusal:?}")))
+        .map_err(|refusal| {
+            CheckFailure::new(why_refused(&refusal), format!("refused: {refusal:?}"))
+        })
         .and_then(|manifest| {
             let parse = |text: &str| {
                 text.parse::<Version>()
-                    .map_err(|why| Failure::new("the update information is damaged", why))
+                    .map_err(|why| CheckFailure::new(Why::Damaged, why))
             };
             Ok((
                 parse(&manifest.version)?,
@@ -164,15 +223,15 @@ pub fn conclude(
             let released = (origin == Origin::Published).then_some(running);
             let known: Option<Version> = newest.max(released);
             if let Some(known) = known.filter(|known| offered < *known) {
-                Finding::Failed(Failure::new(
-                    "the update information is out of date",
+                Finding::Failed(CheckFailure::new(
+                    Why::OutOfDate,
                     format!("refused: it is about {offered}, and {known} is known"),
                 ))
             } else if offered > running {
                 let kind = offer::this_machines_kind();
                 Finding::Newer(Offer::new(offered, &installers, kind, installer_limit))
             } else if offered < running {
-                Finding::NoneKnown
+                Finding::NoneKnown(Some(offered))
             } else {
                 Finding::UpToDate
             }
@@ -181,16 +240,25 @@ pub fn conclude(
     }
 }
 
-fn describe(error: &FetchError) -> Failure {
-    let told = match error {
-        FetchError::Status(code) => format!("GitHub answered with error {code}"),
-        FetchError::TooLarge => "the update information is damaged".to_owned(),
-        FetchError::Certificate(_) => "GitHub's security certificate was not accepted".to_owned(),
-        FetchError::UnsupportedScheme | FetchError::Transport(_) => {
-            "GitHub could not be reached".to_owned()
-        }
+fn why_refused(refusal: &manifest::Refusal) -> Why {
+    use manifest::Refusal;
+    match refusal {
+        Refusal::Unsigned => Why::Unsigned,
+        Refusal::NotOurs => Why::NotOurs,
+        Refusal::LaterFormat(_) => Why::NewerFormat,
+        Refusal::OtherProduct => Why::OtherProduct,
+        Refusal::Unreadable(_) => Why::Damaged,
+    }
+}
+
+fn describe(error: &FetchError) -> CheckFailure {
+    let why = match error {
+        FetchError::Status(code) => Why::GithubError(*code),
+        FetchError::TooLarge => Why::Damaged,
+        FetchError::Certificate(_) => Why::Certificate,
+        FetchError::UnsupportedScheme | FetchError::Transport(_) => Why::Unreachable,
     };
-    Failure::new(told, error.to_string())
+    CheckFailure::new(why, error.to_string())
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -205,7 +273,6 @@ pub mod testing {
     }
 
     use super::Host;
-    use std::cell::Cell;
     use std::path::PathBuf;
     use std::sync::{Mutex, PoisonError};
 
@@ -215,10 +282,6 @@ pub mod testing {
     /// Process-wide, because a download asks from a thread of its own.
     static STATE_DIRECTORY: Mutex<Option<PathBuf>> = Mutex::new(None);
     static ONE_STATE_DIRECTORY: Mutex<()> = Mutex::new(());
-
-    thread_local! {
-        static SESSION: Cell<Option<&'static str>> = const { Cell::new(None) };
-    }
 
     /// An application that is nobody's: its folder is the one a test puts in force, or
     /// none, and it takes a session name of ASCII letters, digits and spaces.
@@ -233,7 +296,6 @@ pub mod testing {
             },
             installer_limit: 256 * 1024 * 1024,
             session_switch: "--session",
-            current_session: || SESSION.get(),
             session_name: |raw| {
                 (raw.starts_with(|c: char| c.is_ascii_alphabetic())
                     && raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' '))
@@ -255,13 +317,6 @@ pub mod testing {
         set(Some(folder));
         body();
         set(None);
-    }
-
-    /// Run `body` with this thread's stand-in host being the session `name`.
-    pub fn as_session(name: &'static str, body: impl FnOnce()) {
-        SESSION.set(Some(name));
-        body();
-        SESSION.set(None);
     }
 
     use super::manifest::{FORMAT, PRODUCT, SIGNATURE_PREFIX};
@@ -356,9 +411,9 @@ mod tests {
         conclude(Ok(bytes), RUNNING, None, Origin::Published, &[key])
     }
 
-    fn told(finding: Finding) -> String {
+    fn told(finding: Finding) -> Why {
         match finding {
-            Finding::Failed(failure) => failure.told,
+            Finding::Failed(failure) => failure.why,
             other => panic!("expected a failure, got {other:?}"),
         }
     }
@@ -402,7 +457,7 @@ mod tests {
             ("1.5.0", Some("1.10.0")),
         ] {
             let why = told(found(offered, newest));
-            assert!(why.contains("out of date"), "{offered}, {newest:?}: {why}");
+            assert_eq!(why, Why::OutOfDate, "{offered}, {newest:?}");
         }
         for (offered, newest) in [("1.5.0", "1.5.0"), ("1.5.1", "1.5.0"), ("1.5.0", "junk")] {
             let finding = found(offered, Some(newest));
@@ -423,9 +478,14 @@ mod tests {
             conclude(manifest, RUNNING, newest, Origin::FromSource, &keys)
         };
         for newest in [None, Some("1.3.0"), Some("1.3.4")] {
-            assert_eq!(found("1.3.4", newest), Finding::NoneKnown, "{newest:?}");
+            let older = "1.3.4".parse().ok();
+            assert_eq!(
+                found("1.3.4", newest),
+                Finding::NoneKnown(older),
+                "{newest:?}"
+            );
         }
-        assert!(told(found("1.3.4", Some("1.3.5"))).contains("out of date"));
+        assert_eq!(told(found("1.3.4", Some("1.3.5"))), Why::OutOfDate);
         assert_eq!(found(RUNNING, None), Finding::UpToDate);
         assert!(matches!(found("1.5.0", None), Finding::Newer(_)));
     }
@@ -441,14 +501,14 @@ mod tests {
         ] {
             let body = format!("format = 1\n{product}version = \"9.9.9\"\n");
             let why = told(found(ours.sign(&body), &ours.public_key()));
-            assert!(why.contains("not about Scribobulate"), "{body:?}: {why}");
+            assert_eq!(why, Why::OtherProduct, "{body:?}");
         }
     }
 
     /// TDD 21.15. Mutation: keep what is to be logged as it is given.
     #[test]
     fn a_failure_is_logged_in_a_short_excerpt() {
-        let quoted = Failure::new("", "\u{202E}\n".repeat(1_000)).logged;
+        let quoted = Failure::new(NotUpdated::WentWrong, "\u{202E}\n".repeat(1_000)).logged;
         assert!(!quoted.contains(['\n', '\u{202E}']), "{quoted}");
         assert!(quoted.chars().count() < 10_000, "{}", quoted.len());
     }
@@ -468,7 +528,7 @@ mod tests {
             .unwrap()
             .replace("9.9.9", "9.9.8");
         let not_ours = told(found(altered.into_bytes(), &key));
-        assert!(not_ours.contains("not signed by"), "{not_ours}");
+        assert_eq!(not_ours, Why::NotOurs);
         assert_eq!(told(found(theirs.manifest("9.9.9"), &key)), not_ours);
         assert_eq!(
             told(found(genuine[..genuine.len() - 1].to_vec(), &key)),
@@ -483,10 +543,7 @@ mod tests {
             format!("# signature: zz\n{unsigned}"),
             String::new(),
         ] {
-            assert_eq!(
-                told(found(bytes.into_bytes(), &key)),
-                "the update information is not signed"
-            );
+            assert_eq!(told(found(bytes.into_bytes(), &key)), Why::Unsigned);
         }
         assert_eq!(
             told(found(
@@ -526,26 +583,26 @@ mod tests {
     fn a_signed_file_that_is_no_manifest_is_a_failure() {
         let ours = Signer::new();
         let key = ours.public_key();
+        use Why::{Damaged, NewerFormat};
         for (body, expected) in [
-            ("format = 2\nother = true\n", "newer format"),
-            ("format = 1\nproduct = \"Scribobulate\"\n", "damaged"),
-            ("version = \"9.9.9\"\n", "damaged"),
+            ("format = 2\nother = true\n", NewerFormat),
+            ("format = 1\nproduct = \"Scribobulate\"\n", Damaged),
+            ("version = \"9.9.9\"\n", Damaged),
             (
                 "format = 1\nproduct = \"Scribobulate\"\nversion = \"9.9\"\n",
-                "damaged",
+                Damaged,
             ),
             (
                 "format = 1\nproduct = \"Scribobulate\"\nversion = \"9.9.9-rc1\"\n",
-                "damaged",
+                Damaged,
             ),
             (
                 "format = 1\nproduct = \"Scribobulate\"\nversion = \"9.+9.9\"\n",
-                "damaged",
+                Damaged,
             ),
-            ("not toml", "damaged"),
+            ("not toml", Damaged),
         ] {
-            let why = told(found(ours.sign(body), &key));
-            assert!(why.contains(expected), "{body:?}: {why}");
+            assert_eq!(told(found(ours.sign(body), &key)), expected, "{body:?}");
         }
     }
 
@@ -581,7 +638,7 @@ mod tests {
                 Origin::Published,
                 &keys
             ),
-            Finding::NoneKnown
+            Finding::NoneKnown(None)
         );
         let status = told(conclude(
             Err(FetchError::Status(503)),
@@ -590,7 +647,7 @@ mod tests {
             Origin::Published,
             &keys,
         ));
-        assert!(status.contains("503"), "{status}");
+        assert_eq!(status, Why::GithubError(503));
         for error in [
             FetchError::Transport("dns".into()),
             FetchError::UnsupportedScheme,
@@ -602,7 +659,7 @@ mod tests {
                 Origin::Published,
                 &keys,
             ));
-            assert!(why.contains("could not be reached"), "{why}");
+            assert_eq!(why, Why::Unreachable);
         }
         let refused = told(conclude(
             Err(FetchError::Certificate("expired".into())),
@@ -611,7 +668,7 @@ mod tests {
             Origin::Published,
             &keys,
         ));
-        assert!(refused.contains("certificate"), "{refused}");
+        assert_eq!(refused, Why::Certificate);
     }
 
     #[test]

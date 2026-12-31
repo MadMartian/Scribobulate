@@ -1,6 +1,7 @@
 use super::*;
 use crate::platform::update::testing::{Installer, StandIn, ANOTHER_UPDATE, REFUSED_APPROVAL};
-use crate::testing::{as_session, host, with_state_directory, InForce, Signer};
+use crate::platform::update::Failure as InstallerFailure;
+use crate::testing::{host, with_state_directory, InForce, Signer};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -67,6 +68,17 @@ struct Rig {
 
 /// An update to [`NEW`], whose server sends `body`, in a state directory of its own.
 fn rig(body: &[u8], held: bool, installed: Option<&str>, test: impl FnOnce(Rig)) {
+    rig_restarting(None, body, held, installed, test);
+}
+
+/// [`rig`], with an installer that starts the session `restart` again.
+fn rig_restarting(
+    restart: Option<&str>,
+    body: &[u8],
+    held: bool,
+    installed: Option<&str>,
+    test: impl FnOnce(Rig),
+) {
     let dir = tempfile::tempdir().unwrap();
     with_state_directory(dir.path().join("state"), || {
         let (release, hold) = std::sync::mpsc::channel();
@@ -85,6 +97,7 @@ fn rig(body: &[u8], held: bool, installed: Option<&str>, test: impl FnOnce(Rig))
             Source::current().unwrap(),
             stand_in.platform(),
             host(),
+            restart.map(|name| host().session(name).expect("a session name")),
             |work| drop(std::thread::spawn(work)),
         );
         let folder = (host().state_directory)().unwrap().join("updates");
@@ -167,13 +180,13 @@ fn an_installer_that_is_not_the_signed_one_is_never_started() {
     let mut altered = INSTALLER.to_vec();
     altered[0] ^= 1;
     let longer = [INSTALLER, b"x"].concat();
-    for (body, told) in [
-        (&altered[..], NOT_WHAT_WAS_SIGNED),
-        (&longer, NOT_WHAT_WAS_SIGNED),
-        (&INSTALLER[..4], "the download failed: it was cut short"),
+    for (body, why) in [
+        (&altered[..], NotUpdated::NotWhatWasSigned),
+        (&longer, NotUpdated::NotWhatWasSigned),
+        (&INSTALLER[..4], NotUpdated::CutShort),
     ] {
         rig(body, false, None, |mut rig| {
-            assert_eq!(rig.outcome(), Outcome::Failed(told.to_owned()));
+            assert_eq!(rig.outcome(), Outcome::Failed(why));
             assert_eq!(rig.stand_in.installer(), Installer::NotStarted);
             assert_eq!(left_in(&rig.folder), 0, "and nothing of it is kept");
         });
@@ -203,8 +216,7 @@ fn a_download_that_breaks_off_is_said_to_have_failed() {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
-        let told = "the download failed: the connection to GitHub was lost";
-        assert_eq!(outcome, Outcome::Failed(told.to_owned()));
+        assert_eq!(outcome, Outcome::Failed(NotUpdated::ConnectionLost));
         assert_eq!(left_in(&folder), 0);
     });
 }
@@ -298,16 +310,8 @@ fn an_installer_that_is_not_ready_is_cancelled_instead_of_told_to_go_on() {
 #[test]
 fn the_installer_is_told_which_instance_to_start_again() {
     for name in [None, Some("Work")] {
-        rig(INSTALLER, false, None, |mut rig| {
-            let mut starts = || rig.until(|now| *now == Now::Preparing);
-            match name {
-                Some(name) => as_session(name, || {
-                    starts();
-                }),
-                None => {
-                    starts();
-                }
-            };
+        rig_restarting(name, INSTALLER, false, None, |mut rig| {
+            rig.until(|now| *now == Now::Preparing);
             let started = rig.stand_in.started().expect("it was started");
             assert_eq!(started.instance.as_deref(), name);
         });
@@ -331,17 +335,17 @@ fn an_installer_that_does_not_take_the_word_is_a_failure() {
 /// TDD 32.17.
 #[test]
 fn an_installer_that_ends_says_why_once_the_disk_was_asked() {
-    for (code, told) in [
-        (REFUSED_APPROVAL, "approval was not given"),
-        (ANOTHER_UPDATE, "another update is in progress"),
-        (5, "the installer failed"),
+    for (code, why) in [
+        (REFUSED_APPROVAL, InstallerFailure::Approval),
+        (ANOTHER_UPDATE, InstallerFailure::AnotherUpdate),
+        (5, InstallerFailure::Failed),
     ] {
         rig(INSTALLER, false, Some("1.4.0"), |mut rig| {
             rig.until(|now| *now == Now::Preparing);
             rig.stand_in.set(State::Ready);
             assert_eq!(rig.update.poll(), Now::Ready);
             rig.stand_in.set(State::Ended(code));
-            assert_eq!(rig.outcome(), Outcome::Failed(told.to_owned()));
+            assert_eq!(rig.outcome(), Outcome::Failed(NotUpdated::Installer(why)));
             wait_until_empty(&rig.folder);
             assert!(rig.update.proceed().is_err(), "and it cannot go on");
         });
@@ -367,6 +371,7 @@ fn work_that_never_answers_is_a_failure() {
         Source::current().unwrap(),
         StandIn::new().platform(),
         host(),
+        None,
         drop,
     );
     assert!(matches!(update.poll(), Now::Over(Outcome::Failed(_))));
