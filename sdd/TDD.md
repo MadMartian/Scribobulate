@@ -34,7 +34,7 @@
 | 30 | Importing a document | 30.1 – 30.10 |
 | 31 | Spell checking | 31.1 – 31.24 |
 | 32 | Updates, installing and removing | 32.1 – 32.34 |
-| 33 | Sessions | 33.1 – 33.39 |
+| 33 | Sessions | 33.1 – 33.41 |
 
 ---
 
@@ -6318,6 +6318,14 @@ that each release carries to say which version it is.
 - **And** if the user cancels, or the session does not answer, it stays as it was, open and undeleted, and the Manager says so
 - **And** a session in which a separate copy works is neither asked nor closed, and the Manager says why
 
+### 33.11b The Manager closes a session
+- **Given** the Manager's window, and an open session selected in it, the everyday one included
+- **When** the user chooses Close Session
+- **Then** that session quits as its own Quit has it: it asks about unsaved documents, with the question in front, and opens later with the windows it had
+- **And** the other sessions and the Manager's window stay open, and the list shows the session closed
+- **And** if the user cancels, stops waiting, or the session does not answer, it stays open as it was, and the Manager says so
+- **And** Close Session cannot be chosen for a session that is not open, nor while another change is under way
+
 ### 33.12 The menu opens a session directly
 - **Given** at least one session besides the running one
 - **When** the user opens Sessions ▸ Open
@@ -6418,7 +6426,7 @@ that each release carries to say which version it is.
 ### 33.36 A Manager that runs as administrator changes no session
 - **Given** a session manager on Windows that runs as administrator
 - **When** its window is opened
-- **Then** it lists the sessions and brings open ones forward, and says why it starts, adds, renames and deletes none
+- **Then** it lists the sessions, brings open ones forward and closes them, and says why it starts, adds, renames and deletes none
 - **And** a change that a crash cut short is left for a Manager that does not
 
 ### 33.37 A change that is cut short loses nothing
@@ -6440,3 +6448,15 @@ that each release carries to say which version it is.
 - **Then** open sessions and updates go on as without it, and a window that cannot be shown is said in the status bar of the one where it was asked for
 - **And** the Manager stays while its window is open, and ends when that is closed and no session is open
 
+### 33.40 What the user asks to see comes to the front
+- **Given** the Manager's window or a session's windows open anywhere: behind other windows, minimised, or on another desktop
+- **When** the user chooses Sessions ▸ Manage, or opens that session from the Manager or from Sessions ▸ Open
+- **Then** the Manager's window, or the window of that session that last had the focus, is in front, on screen and has the keyboard
+- **And** a session that was not open does the same with the window that was in front when it closed, once it has started
+- **But** where the user has gone on to work in another application meanwhile, nothing takes the keyboard from it
+
+### 33.41 Closing the Manager's window closes no session
+- **Given** the Manager's window with any session selected
+- **When** the user presses Done, Escape or the window's own close button
+- **Then** only that window closes, and every session stays as it was
+- **And** no control in it is called just "Close": the one that ends a session says so, and stands with the others that act on the selected session, apart from Done
