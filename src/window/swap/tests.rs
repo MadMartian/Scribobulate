@@ -809,6 +809,39 @@ fn one_copy_that_fails_at_the_end_of_the_session_does_not_cost_the_others() {
     });
 }
 
+/// TDD 22.21, 32.15: an end that asks nothing goes by what this says. Mutations: yes though a
+/// copy failed; only the last one looked at; the others not written after it; yes the second
+/// time, for the older copy that is there.
+#[gtktest::test]
+fn a_copy_that_failed_is_said_each_time_and_costs_the_others_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapsaid");
+        let windows = [(); 2].map(|()| new_window(&app, "Untitled", "", None));
+        let [short, long] = [0, 1].map(|n: usize| winstate::state(&windows[n]).unwrap());
+        short.editor_buf.set_text("a");
+        assert!(commit_window_swaps(&windows), "the control");
+        let copy = swapfile::swap_path(None, &short.doc_id()).unwrap();
+        std::fs::remove_file(&copy).unwrap();
+        // A folder where the copy belongs: the rename over it is refused on every platform.
+        std::fs::create_dir_all(copy.join("not empty")).unwrap();
+        short.editor_buf.set_text("ab");
+        long.editor_buf.set_text("the longer one, written second");
+        assert!(!commit_window_swaps(&windows));
+        assert!(!commit_window_swaps(&windows), "the same again");
+        std::fs::remove_dir_all(&copy).unwrap();
+        assert_eq!(
+            snapshot_texts(dir.path()),
+            ["the longer one, written second"]
+        );
+        assert!(commit_window_swaps(&windows));
+        for tab in [&short, &long] {
+            discard_tab_swap(tab);
+        }
+    });
+}
+
 /// A write already out when the session ends holds older text. It neither keeps the newer
 /// text from being written nor replaces it later, if the sign-out is called off (TDD 22.21).
 /// Mutation: without the new generation in `commit_now`, the older text comes back.
@@ -995,5 +1028,52 @@ fn a_half_restored_session_is_not_saved_over_the_whole_one() {
         drop(restoring);
         app.emit_by_name::<()>("query-end", &[]);
         assert!(std::fs::read(&session).unwrap() != whole, "saved again");
+    });
+}
+
+/// An end nobody is asked about loses no text to a copy that is only remembered (TDD 22.21).
+/// Mutation: `commit_now` answering from `on_disk` without looking for the file, or the
+/// folder not made again.
+#[gtktest::test]
+fn a_copy_removed_by_something_else_is_written_again_at_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapgone");
+        let win = new_window(&app, "Untitled", "", None);
+        let tab = winstate::state(&win).expect("the window has a tab");
+        tab.editor_buf.set_text("only here");
+        assert!(commit_window_swaps(std::slice::from_ref(&win)));
+        std::fs::remove_dir_all(swapfile::swap_directory().unwrap()).unwrap();
+
+        assert!(commit_window_swaps(std::slice::from_ref(&win)));
+
+        assert_eq!(snapshot_texts(dir.path()), ["only here"]);
+    });
+}
+
+/// A write that cannot begin is reported, so that the older copy does not pass for the
+/// newer text (TDD 22.15). Mutation: the early return of `write_snapshot` only logged.
+#[gtktest::test]
+fn a_write_that_cannot_begin_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::session::with_state_home_for_test(dir.path(), || {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app = super::gtk_integration_tests::test_app("com.extollit.scribobulate.it.swapbegin");
+        let win = new_window(&app, "Untitled", "", None);
+        let tab = winstate::state(&win).expect("the window has a tab");
+        tab.editor_buf.set_text("older");
+        assert!(commit_window_swaps(std::slice::from_ref(&win)));
+        let folder = swapfile::swap_directory().unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(&folder, "").unwrap();
+        // As another tab's failed write leaves it.
+        SWAP_DIR_READY.with(|ready| *ready.borrow_mut() = None);
+        tab.editor_buf.set_text("newer");
+
+        flush_now(&tab);
+
+        assert!(tab.swap_fail_status.get().is_some());
+        assert!(!commit_window_swaps(std::slice::from_ref(&win)));
     });
 }

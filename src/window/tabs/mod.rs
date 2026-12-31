@@ -78,6 +78,6 @@ pub(crate) use lifecycle::{
     resolve_tab_window, window_of_content_box,
 };
 pub(crate) use switch::{
-    drop_background_preview, retarget_format_overlay, start_deferred_prerender_pump,
-    wire_tab_switch_page,
+    drop_background_preview, resync_window_actions, retarget_format_overlay,
+    start_deferred_prerender_pump, wire_tab_switch_page,
 };

@@ -1,5 +1,5 @@
 //! The notice about updates: the first-time question, a newer version, and why a check the
-//! reader asked for failed (TDD §32). What it says is `updater::Notice`'s; when it is
+//! reader asked for failed (TDD §32). What it says is `app::Notice`'s; when it is
 //! shown, and what an answer does, is `app::update`'s.
 //!
 //! It is about the application, not a document, so unlike the other prompts it survives a
@@ -12,8 +12,8 @@
 use super::cornernotice::{CornerNotice, Reply};
 use super::toast::INFO_STATUS_TIME;
 use super::*;
+use crate::app::{Answer, Notice};
 use crate::icons::Icon;
-use updater::{Answer, Notice};
 
 /// The notice and what it is showing. A cloneable handle.
 #[derive(Clone)]
@@ -30,6 +30,11 @@ impl UpdateToast {
             corner: CornerNotice::new(others),
             notice: Rc::default(),
         }
+    }
+
+    /// [`CornerNotice::settle`].
+    pub(super) fn settle(&self) {
+        self.corner.settle();
     }
 
     /// For mounting into the content overlay.
@@ -56,7 +61,9 @@ impl UpdateToast {
             })
             .collect();
         let icon = match notice {
-            Notice::Failed { .. } | Notice::NotUpdated { .. } => Icon::DialogWarning,
+            Notice::Failed { .. } | Notice::Unanswered { .. } | Notice::NotUpdated { .. } => {
+                Icon::DialogWarning
+            }
             Notice::Question
             | Notice::Available { .. }
             | Notice::Updatable { .. }
@@ -70,6 +77,11 @@ impl UpdateToast {
     /// Do `act` once the notice up is on screen ([`CornerNotice::when_seen`]).
     pub(crate) fn when_seen(&self, act: impl FnOnce() + 'static) {
         self.corner.when_seen(act);
+    }
+
+    /// Do `act` once the notice up is taken down, answered or not.
+    pub(crate) fn when_gone(&self, act: impl FnOnce() + 'static) {
+        self.corner.when_gone(act);
     }
 
     /// Take the notice down, if one is up or waiting.
@@ -125,7 +137,8 @@ pub(crate) fn show_update_notice(
 
 /// Bring the notice about the update under way up to date where it stands, with its button
 /// as it is, so that a click on it never lands on a new one. The status bar hears of each
-/// new step, not of every megabyte. `false` when no window has that notice.
+/// new step, not of every megabyte. `false` when no window has that notice with those
+/// buttons.
 pub(crate) fn refresh_update_notice(app: &gtk::Application, notice: &Notice) -> bool {
     let step_of = |notice: &Notice| match notice {
         Notice::Updating { step, .. } => Some(std::mem::discriminant(step)),
@@ -136,7 +149,10 @@ pub(crate) fn refresh_update_notice(app: &gtk::Application, notice: &Notice) -> 
         let before = chrome.update_toast.notice()?;
         step_of(&before).map(|step| (chrome, before, step))
     });
-    let Some((chrome, before, step)) = shown else {
+    // Other buttons make another notice: no Cancel once the sessions close.
+    let Some((chrome, before, step)) =
+        shown.filter(|(_, before, _)| before.answers() == notice.answers())
+    else {
         return false;
     };
     let text = notice.text();

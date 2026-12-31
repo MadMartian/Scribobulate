@@ -1,6 +1,7 @@
 //! macOS: when a version that was just installed tells the update's helper that it has started
 //! (TDD 32.22), and when what that update left behind may go (TDD 32.28). Only the whole
-//! program can show either, since `run()` is where both are said.
+//! program can show either, since `run()` is where both are said. Needs `scrib-manager` built
+//! beside the editor, as `cargo test` of the whole workspace builds it.
 #![cfg(target_os = "macos")]
 
 use std::os::unix::fs::MetadataExt;
@@ -30,6 +31,15 @@ impl Bundle {
         };
         bundle.expect_confirmation();
         bundle
+    }
+
+    /// Give it a session manager, where a program outside a bundle of ours looks for one.
+    fn with_a_manager(self) -> Self {
+        let name = sessions::manager::PROGRAM;
+        let built = Path::new(env!("CARGO_BIN_EXE_scribobulate")).with_file_name(name);
+        std::fs::copy(built, self.program.with_file_name(name))
+            .expect("build it: cargo build -p manager");
+        self
     }
 
     fn expect_confirmation(&self) {
@@ -119,6 +129,44 @@ fn a_version_without_a_window_is_not_confirmed_and_leaves_the_previous_one() {
     assert!(previous.0.exists(), "nothing is left to go back to");
 }
 
+/// Without a session manager every session ends after half a minute, so a version whose own
+/// does not run has not started, whatever windows it shows. The copy that has one says how
+/// long a window takes here.
+/// Mutation: confirm as soon as a window is built.
+#[test]
+fn a_version_whose_manager_does_not_run_is_not_confirmed() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let (whole, broken) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let with = Bundle::new(whole.path()).with_a_manager();
+    let without = Bundle::new(broken.path());
+    let start = |bundle: &Bundle, state: &Path| {
+        let name = format!("--instance=Served{}", std::process::id());
+        Running(bundle.command(state).arg(name).spawn().unwrap())
+    };
+
+    let running = start(&with, whole.path());
+    let since = Instant::now();
+    while !with.is_confirmed() {
+        assert!(
+            since.elapsed() < Duration::from_secs(60),
+            "the control: a window and a manager confirm it"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let took = since.elapsed();
+    drop(running);
+
+    let previous = PreviousVersion::new();
+    let mut running = start(&without, broken.path());
+    std::thread::sleep(took * 3 + Duration::from_secs(3));
+    assert!(
+        running.0.try_wait().unwrap().is_none(),
+        "precondition: it still runs"
+    );
+    assert!(!without.is_confirmed(), "taken for a version that runs");
+    assert!(previous.0.exists(), "nothing is left to go back to");
+}
+
 /// A launch that a running copy took over says nothing for that copy, which may still be
 /// restoring its session and speaks for itself, where both are the same program: the helper
 /// watches every process of the installed program, so it goes on watching that one. A copy of
@@ -129,7 +177,7 @@ fn a_forwarded_launch_speaks_only_for_a_copy_of_another_bundle() {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let previous = PreviousVersion::new();
     let (here, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let bundle = Bundle::new(here.path());
+    let bundle = Bundle::new(here.path()).with_a_manager();
     let other = Bundle::new(elsewhere.path());
     let state = here.path();
     let name = format!("--instance=Forwarded{}", std::process::id());
@@ -139,7 +187,7 @@ fn a_forwarded_launch_speaks_only_for_a_copy_of_another_bundle() {
     while !bundle.is_confirmed() {
         assert!(
             since.elapsed() < Duration::from_secs(60),
-            "precondition: its window confirms it"
+            "precondition: its window and its manager confirm it"
         );
         std::thread::sleep(Duration::from_millis(50));
     }

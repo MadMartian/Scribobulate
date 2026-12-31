@@ -2,23 +2,40 @@
 //! elects one Manager for that folder; the socket is how a launch reaches it, in a folder
 //! only its owner can enter, and each side checks that the other runs as the same user. No
 //! session bus is needed. The lock is not beside the socket: the runtime folder a launch
-//! names may differ, and may be cleaned under a running Manager.
+//! names may differ, and may be cleaned under a running Manager. Where the usual folder
+//! cannot be used, as when another account made it first, the Manager listens in a new
+//! one, and the lock's file says where.
+//!
+//! An editor's connection lasts. Neither side waits to write on it: a line there is no room
+//! for ends the connection. The Manager reads each on a thread of its own, the editor
+//! from its main loop.
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, Read, Write};
+use std::net::Shutdown;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
-use crate::messages::{Request, MAX_MESSAGE_BYTES, TAKEN};
-use crate::platform::answering;
+use crate::messages::{
+    Editor, FromEditor, FromManager, Hearer, Lines, Opening, Request, Say, Tell, Who,
+    MAX_MESSAGE_BYTES, TAKEN,
+};
+use crate::platform::answering::{self, Places};
 
 /// How long one read or write of a connection may take before it is dropped.
 const PATIENCE: Duration = Duration::from_millis(500);
+
+/// How much of a lasting connection is read at once.
+const READ_BYTES: usize = 4096;
+
+/// An editor's thread only reads lines and passes them on.
+const EDITOR_STACK: usize = 128 * 1024;
 
 /// The longest socket path both Linux (108 bytes) and macOS (104) take whole. macOS gives
 /// every user a temporary folder of 49 bytes, and the folder in it names the user by
@@ -32,6 +49,14 @@ fn socket_name(tag: &str) -> String {
 /// The lock's file, in the state folder.
 const LOCK_FILE: &str = "manager.lock";
 
+/// Where a folder is made for a socket that cannot be in the usual one: a short path,
+/// and one every system has.
+const SPARE_PARENT: &str = "/tmp";
+
+/// What such a folder is called, ahead of six characters chosen by the system.
+const SPARE_PREFIX: &str = "scrib-mgr-";
+const SPARE_CHOSEN: usize = 6;
+
 /// How often the Manager looks whether its socket is still there. A newcomer that finds
 /// it gone goes on asking for longer than this.
 const SOCKET_LOOK_MILLIS: libc::c_int = 1000;
@@ -40,7 +65,9 @@ const SOCKET_LOOK_MILLIS: libc::c_int = 1000;
 #[derive(Debug)]
 pub struct Address {
     lock: PathBuf,
-    socket: PathBuf,
+    spots: Spots,
+    /// The user each side requires the other to be: this process's own, but in a test.
+    user: libc::uid_t,
 }
 
 impl Address {
@@ -50,19 +77,20 @@ impl Address {
             .map(PathBuf::from)
             .filter(|base| base.is_absolute())
             .unwrap_or_else(|| PathBuf::from("/tmp"));
-        let dir = support::privatedir::rendezvous_dir(&base);
-        if !support::privatedir::ensure_private_dir(&dir) {
-            return None;
-        }
-        let socket = dir.join(socket_name(tag));
-        if socket.as_os_str().len() >= MAX_SOCKET_PATH {
-            log::warn!("{} is too long for a socket", socket.display());
-            return None;
-        }
-        Some(Self {
+        Some(Self::under(&base, app_state, tag))
+    }
+
+    /// The address whose usual socket is under the runtime folder `base`. Nothing is made
+    /// or looked at: what cannot be used is found by the one elected.
+    fn under(base: &Path, app_state: &Path, tag: &str) -> Self {
+        Self {
             lock: app_state.join(LOCK_FILE),
-            socket,
-        })
+            spots: Spots {
+                usual: support::privatedir::rendezvous_dir(base).join(socket_name(tag)),
+                spare_parent: PathBuf::from(SPARE_PARENT),
+            },
+            user: own_user(),
+        }
     }
 
     pub(crate) fn elect(&self) -> io::Result<Option<Listener>> {
@@ -77,17 +105,21 @@ impl Address {
             Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
             Err(std::fs::TryLockError::Error(e)) => return Err(e),
         }
-        let socket = bind(&self.socket)?;
-        if let Err(e) = record(&lock, &self.socket) {
-            // Left empty, a launch goes by its own address, which is mostly this one.
-            let _ = lock.set_len(0);
-            log::warn!("cannot say where the session manager listens: {e}");
+        // A Manager that was killed leaves the folder it made.
+        self.spots.remove_spare(&self.elected_socket());
+        let (socket, path) = self.spots.bind()?;
+        if let Err(e) = record_first(&lock, &path, &self.spots.usual) {
+            self.spots.remove_spare(&path);
+            return Err(e);
         }
         Ok(Some(Listener {
             socket,
-            path: self.socket.clone(),
+            bound: Arc::new(Mutex::new(Bound { path, ended: false })),
+            spots: self.spots.clone(),
             unkept: false,
-            _lock: lock,
+            user: self.user,
+            lock,
+            lock_path: self.lock.clone(),
         }))
     }
 
@@ -96,29 +128,132 @@ impl Address {
     fn elected_socket(&self) -> PathBuf {
         match std::fs::read(&self.lock) {
             Ok(path) if !path.is_empty() => PathBuf::from(OsString::from_vec(path)),
-            _ => self.socket.clone(),
+            _ => self.spots.usual.clone(),
         }
     }
 
-    pub(crate) fn send(&self, line: &str) -> io::Result<()> {
+    /// A connection to the elected Manager, once it is known to be this user's.
+    fn connect(&self) -> io::Result<UnixStream> {
         let socket = self.elected_socket();
         // What was recorded may name a folder that is no longer ours.
         if let Some(folder) = socket.parent() {
             support::privatedir::check_private_dir(folder)?;
         }
-        let mut stream = connect_without_waiting(&socket)?;
-        same_user(&stream)?;
+        let stream = connect_without_waiting(&socket)?;
+        same_user(&stream, self.user)?;
+        Ok(stream)
+    }
+
+    pub(crate) fn join(
+        &self,
+        line: &str,
+        hear: impl FnMut(FromManager) + Send + 'static,
+    ) -> io::Result<Link> {
+        let stream = Arc::new(self.connect()?);
+        stream.set_nonblocking(true)?;
+        send_now(&stream, line)?;
+        Ok(Link::watch(stream, hear))
+    }
+
+    pub(crate) fn send(&self, line: &str) -> io::Result<()> {
+        let mut stream = self.connect()?;
         limited(stream.set_read_timeout(Some(PATIENCE)))?;
         limited(stream.set_write_timeout(Some(PATIENCE)))?;
         stream.write_all(line.as_bytes())?;
         let mut reply = String::new();
-        stream.take(MAX_MESSAGE_BYTES).read_to_string(&mut reply)?;
+        stream
+            .take(MAX_MESSAGE_BYTES as u64)
+            .read_to_string(&mut reply)?;
         if reply == TAKEN {
             Ok(())
         } else {
             Err(io::ErrorKind::UnexpectedEof.into())
         }
     }
+}
+
+/// Where a Manager may listen.
+#[derive(Debug, Clone)]
+struct Spots {
+    /// In the user's runtime folder. A launch that finds no record goes here.
+    usual: PathBuf,
+    /// Where a folder is made when the usual one cannot be used.
+    spare_parent: PathBuf,
+}
+
+impl Spots {
+    /// Bind the usual socket, or else one in a new folder, and say which.
+    fn bind(&self) -> io::Result<(UnixListener, PathBuf)> {
+        match bind_in(&self.usual) {
+            Ok(socket) => Ok((socket, self.usual.clone())),
+            Err(e) => {
+                log::warn!("cannot listen at {}: {e}", self.usual.display());
+                self.bind_spare()
+            }
+        }
+    }
+
+    fn bind_spare(&self) -> io::Result<(UnixListener, PathBuf)> {
+        let name = self.usual.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let path = make_spare_folder(&self.spare_parent)?.join(name);
+        match bind_in(&path) {
+            Ok(socket) => Ok((socket, path)),
+            Err(e) => {
+                self.remove_spare(&path);
+                Err(e)
+            }
+        }
+    }
+
+    /// Remove `socket` and its folder, if that is a folder one of this address's Managers
+    /// made: the socket's name, directly in the spare parent, named as one, and private
+    /// to this user. Anything else is left alone.
+    fn remove_spare(&self, socket: &Path) {
+        let Some(folder) = socket.parent() else {
+            return;
+        };
+        let made = socket.file_name() == self.usual.file_name()
+            && folder.parent() == Some(&self.spare_parent)
+            && folder.file_name().is_some_and(|name| {
+                let chosen = name.as_bytes().strip_prefix(SPARE_PREFIX.as_bytes());
+                chosen.is_some_and(|chosen| {
+                    chosen.len() == SPARE_CHOSEN && chosen.iter().all(u8::is_ascii_alphanumeric)
+                })
+            })
+            && support::privatedir::check_private_dir(folder).is_ok();
+        if made {
+            let _ = std::fs::remove_file(socket);
+            // Never what else is in it.
+            let _ = std::fs::remove_dir(folder);
+        }
+    }
+}
+
+/// A new folder in `parent` that only this user can enter, under a name nobody can have
+/// taken first.
+fn make_spare_folder(parent: &Path) -> io::Result<PathBuf> {
+    let template = format!("{SPARE_PREFIX}{}", "X".repeat(SPARE_CHOSEN));
+    let mut path = parent.join(template).into_os_string().into_vec();
+    path.push(0);
+    // SAFETY: NUL-terminated and writable; only the `X`s are written over.
+    if unsafe { libc::mkdtemp(path.as_mut_ptr().cast()) }.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    path.pop();
+    Ok(PathBuf::from(OsString::from_vec(path)))
+}
+
+/// Bind the socket at `path`, in a folder private to this user.
+fn bind_in(path: &Path) -> io::Result<UnixListener> {
+    if path.as_os_str().len() >= MAX_SOCKET_PATH {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "too long for a socket",
+        ));
+    }
+    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    support::privatedir::make_private_dir(folder)?;
+    bind(path)
 }
 
 /// Bind the socket at `path`. The caller holds the lock, so no Manager owns the path:
@@ -130,10 +265,26 @@ fn bind(path: &Path) -> io::Result<UnixListener> {
     Ok(socket)
 }
 
-/// Write where the elected Manager listens into its lock's file.
-fn record(mut lock: &File, socket: &Path) -> io::Result<()> {
-    lock.set_len(0)?;
-    lock.write_all(socket.as_os_str().as_bytes())
+/// Write where the Manager listens into its lock's file. Written over what is there, so
+/// that a failure does not first empty it.
+fn record(lock: &File, socket: &Path) -> io::Result<()> {
+    let bytes = socket.as_os_str().as_bytes();
+    lock.write_all_at(bytes, 0)?;
+    lock.set_len(bytes.len() as u64)
+}
+
+/// [`record`] for one just elected, whose lock's file holds what another wrote. A launch
+/// that finds it empty goes to the usual socket, so only for that one may the writing fail.
+fn record_first(lock: &File, socket: &Path, usual: &Path) -> io::Result<()> {
+    let Err(e) = record(lock, socket) else {
+        return Ok(());
+    };
+    let _ = lock.set_len(0);
+    if socket != usual {
+        return Err(e);
+    }
+    log::warn!("cannot say where the session manager listens: {e}");
+    Ok(())
 }
 
 /// [`UnixStream::connect`], which on Linux waits without limit for a listener whose queue
@@ -175,24 +326,76 @@ fn connect_without_waiting(path: &Path) -> io::Result<UnixStream> {
 #[derive(Debug)]
 pub struct Listener {
     socket: UnixListener,
-    path: PathBuf,
+    bound: Arc<Mutex<Bound>>,
+    spots: Spots,
     /// Set while the socket cannot be bound again, which has then been said.
     unkept: bool,
+    user: libc::uid_t,
     /// Held for as long as this is.
-    _lock: File,
+    lock: File,
+    lock_path: PathBuf,
+}
+
+/// Where the socket is, between the thread that keeps it there and the one that ends.
+#[derive(Debug)]
+struct Bound {
+    path: PathBuf,
+    /// The Manager is ending: nothing is to be bound again.
+    ended: bool,
+}
+
+fn held(bound: &Mutex<Bound>) -> MutexGuard<'_, Bound> {
+    bound.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Held while the Manager serves, and dropped as it ends: a folder made for its socket is
+/// removed with it.
+#[must_use = "dropping it says the Manager is ending"]
+#[derive(Debug)]
+pub struct Leaving {
+    bound: Arc<Mutex<Bound>>,
+    spots: Spots,
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        let mut bound = held(&self.bound);
+        bound.ended = true;
+        self.spots.remove_spare(&bound.path);
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        // Closing alone leaves it held while a child being started has a copy of the file.
+        let _ = self.lock.unlock();
+    }
 }
 
 impl Listener {
     /// Answer from here on, on threads of its own, for as long as the process lives.
-    /// `take` says whether a message was taken; it is called from those threads.
+    /// `take` says whether a request was taken. `join` is given each editor that joins,
+    /// and returns what hears it. Both are called from those threads.
     pub fn serve(
         mut self,
         take: impl Fn(Request) -> bool + Send + Sync + 'static,
-    ) -> io::Result<()> {
+        join: impl Fn(Who, Editor) -> Hearer + Send + Sync + 'static,
+    ) -> io::Result<Leaving> {
+        let leaving = Leaving {
+            bound: Arc::clone(&self.bound),
+            spots: self.spots.clone(),
+        };
+        let join = Arc::new(join);
+        let places = Places::default();
+        let user = self.user;
         answering::serve(
             move || self.next_caller(),
-            move |stream| answer(stream, &take),
-        )
+            move |stream| match answer(&stream, user, &take)? {
+                Some((who, lines)) => keep(stream, lines, who, &join, &places),
+                None => Ok(()),
+            },
+        )?;
+        Ok(leaving)
     }
 
     /// A caller, or `None` when there is none for now.
@@ -205,7 +408,7 @@ impl Listener {
         // SAFETY: one valid `pollfd`, and its number.
         if unsafe { libc::poll(&mut waited, 1, SOCKET_LOOK_MILLIS) } == 0 {
             if let Some(why) = self.keep_the_socket() {
-                log::warn!("cannot listen at {} again: {why}", self.path.display());
+                log::warn!("cannot listen for the sessions again: {why}");
             }
             return None;
         }
@@ -217,17 +420,45 @@ impl Listener {
         caller.ok().map(|(stream, _)| stream)
     }
 
-    /// Bind the socket again if it was cleaned away with its folder. The first failure
-    /// is returned, to be said once until it works again.
+    /// Bind the socket again if it was cleaned away with its folder, or somewhere else if
+    /// not there. The first failure is returned, to be said once until it works again.
     fn keep_the_socket(&mut self) -> Option<io::Error> {
-        let folder = self.path.parent()?;
-        // Without the folder's own folder, as after a logout, there is nowhere to bind.
-        if self.path.exists() || !folder.parent().is_some_and(Path::is_dir) {
+        let mut bound = held(&self.bound);
+        let ours = |folder| support::privatedir::check_private_dir(folder).is_ok();
+        if bound.ended {
             return None;
         }
-        match support::privatedir::make_private_dir(folder).and_then(|()| bind(&self.path)) {
-            Ok(socket) => {
+        if bound.path.exists() && bound.path.parent().is_some_and(ours) {
+            // A move that failed, or anybody else, may have left the record naming
+            // another place.
+            let named = std::fs::read(&self.lock_path);
+            if named.is_ok_and(|named| named != bound.path.as_os_str().as_bytes()) {
+                // Tried again at the next look.
+                match record(&self.lock, &bound.path) {
+                    Ok(()) => self.unkept = false,
+                    Err(e) if !std::mem::replace(&mut self.unkept, true) => {
+                        log::warn!("cannot say again where the session manager listens: {e}");
+                    }
+                    Err(_) => {}
+                }
+            }
+            return None;
+        }
+        let again = match bind_in(&bound.path) {
+            Ok(socket) => Ok((socket, bound.path.clone())),
+            Err(_) => self.spots.bind_spare().and_then(|(socket, path)| {
+                record(&self.lock, &path).inspect_err(|_| self.spots.remove_spare(&path))?;
+                Ok((socket, path))
+            }),
+        };
+        match again {
+            Ok((socket, path)) => {
+                if path != bound.path {
+                    log::warn!("listening at {} from here on", path.display());
+                    self.spots.remove_spare(&bound.path);
+                }
                 self.socket = socket;
+                bound.path = path;
                 self.unkept = false;
                 None
             }
@@ -236,16 +467,216 @@ impl Listener {
     }
 }
 
-fn answer(mut stream: UnixStream, take: &dyn Fn(Request) -> bool) -> io::Result<()> {
-    same_user(&stream)?;
+/// Answer a caller's first line. An editor that joins is returned, with what it has said
+/// since.
+fn answer(
+    mut stream: &UnixStream,
+    user: libc::uid_t,
+    take: &dyn Fn(Request) -> bool,
+) -> io::Result<Option<(Who, Lines)>> {
+    same_user(stream, user)?;
     limited(stream.set_read_timeout(Some(PATIENCE)))?;
     limited(stream.set_write_timeout(Some(PATIENCE)))?;
-    let mut line = String::new();
-    BufReader::new((&stream).take(MAX_MESSAGE_BYTES)).read_line(&mut line)?;
-    if Request::parse(&line).is_some_and(take) {
-        stream.write_all(TAKEN.as_bytes())?;
+    // For the whole line, or one that comes a byte at a time keeps its place for good.
+    let deadline = Instant::now() + PATIENCE;
+    let mut lines = Lines::default();
+    let line = loop {
+        if let Some(line) = lines.next() {
+            break line.ok();
+        }
+        if Instant::now() >= deadline || !wait_to_read(stream, Some(deadline)) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let mut read = [0; MAX_MESSAGE_BYTES];
+        match stream.read(&mut read)? {
+            0 => break None,
+            count => lines.push(&read[..count]),
+        }
+    };
+    match line.as_deref().and_then(Opening::parse) {
+        Some(Opening::Request(request)) if take(request) => stream.write_all(TAKEN.as_bytes())?,
+        Some(Opening::Join(who)) => return Ok(Some((who, lines))),
+        _ => {}
     }
-    Ok(())
+    Ok(None)
+}
+
+/// Keep an editor's connection, on a thread of its own.
+fn keep(
+    stream: UnixStream,
+    mut lines: Lines,
+    who: Who,
+    join: &Arc<impl Fn(Who, Editor) -> Hearer + Send + Sync + 'static>,
+    places: &Places,
+) -> io::Result<()> {
+    let Some(place) = places.take() else {
+        log::warn!("too many editors are connected");
+        return Ok(());
+    };
+    stream.set_nonblocking(true)?;
+    let join = Arc::clone(join);
+    std::thread::Builder::new()
+        .name("editor".into())
+        .stack_size(EDITOR_STACK)
+        .spawn(move || {
+            let _place = place;
+            let stream = Arc::new(stream);
+            // Ahead of `join`, so that nothing is told before the editor knows it is in.
+            if let Err(e) = send_now(&stream, TAKEN) {
+                log::debug!("an editor left as it joined: {e}");
+                return;
+            }
+            let mut hear = join(who, Editor(Peer(Arc::clone(&stream))));
+            loop {
+                while let Some(line) = lines.next() {
+                    let said = line.ok().as_deref().and_then(Say::parse);
+                    hear(said.map_or(FromEditor::Refused, FromEditor::Said));
+                }
+                // An editor may be silent for as long as it likes. Waited for here rather
+                // than in the read: macOS can fail to wake a blocked one (GEP-118).
+                wait_to_read(&stream, None);
+                if !read_into(&stream, &mut lines) {
+                    break;
+                }
+            }
+            hear(FromEditor::Gone);
+        })
+        .map(drop)
+}
+
+/// The Manager's end of one editor's connection.
+#[derive(Debug)]
+pub(crate) struct Peer(Arc<UnixStream>);
+
+impl Peer {
+    pub(crate) fn send(&self, line: &str) -> io::Result<()> {
+        send_now(&self.0, line)
+    }
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        // The reading thread holds the socket too; this ends its wait.
+        let _ = self.0.shutdown(Shutdown::Both);
+    }
+}
+
+/// An editor's end: the socket, and the source that reads it.
+#[derive(Debug)]
+pub(crate) struct Link {
+    stream: Arc<UnixStream>,
+    source: glib::Source,
+}
+
+impl Link {
+    fn watch(stream: Arc<UnixStream>, mut hear: impl FnMut(FromManager) + Send + 'static) -> Self {
+        let watched = Arc::clone(&stream);
+        let mut lines = Lines::default();
+        let mut joined = false;
+        let source = glib::unix_fd_source_new(
+            stream.as_raw_fd(),
+            glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR,
+            Some("session-manager"),
+            // Below drawing and input, whatever is sent.
+            glib::Priority::DEFAULT_IDLE,
+            move |_, _| {
+                let open = read_into(&watched, &mut lines);
+                while let Some(line) = lines.next() {
+                    hear(match line.ok() {
+                        Some(line) if !joined && line == TAKEN => {
+                            joined = true;
+                            FromManager::Joined
+                        }
+                        line => line
+                            .as_deref()
+                            .and_then(Tell::parse)
+                            .map_or(FromManager::Refused, FromManager::Told),
+                    });
+                }
+                if open {
+                    return glib::ControlFlow::Continue;
+                }
+                hear(FromManager::Gone);
+                glib::ControlFlow::Break
+            },
+        );
+        source.attach(Some(&glib::MainContext::ref_thread_default()));
+        Self { stream, source }
+    }
+
+    pub(crate) fn send(&self, line: &str) -> io::Result<()> {
+        send_now(&self.stream, line)
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.source.destroy();
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+/// Write `line` whole, or end the connection: a peer that has stopped reading is never
+/// waited for. `stream` is non-blocking: macOS heeds `MSG_DONTWAIT` only when it receives,
+/// and a send waits for room all the same (GEP-121).
+fn send_now(stream: &UnixStream, line: &str) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const FLAGS: libc::c_int = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
+    // Elsewhere a Rust program's ignoring of SIGPIPE, from its start, stands in.
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    const FLAGS: libc::c_int = libc::MSG_DONTWAIT;
+    // SAFETY: the descriptor is the stream's, and the bytes are `line`'s, of that length.
+    let sent = unsafe { libc::send(stream.as_raw_fd(), line.as_ptr().cast(), line.len(), FLAGS) };
+    let why = match usize::try_from(sent) {
+        Ok(sent) if sent == line.len() => return Ok(()),
+        // Part of a line is in: nothing may follow it.
+        Ok(_) => io::ErrorKind::WouldBlock.into(),
+        Err(_) => io::Error::last_os_error(),
+    };
+    let _ = stream.shutdown(Shutdown::Both);
+    Err(why)
+}
+
+/// Return once there is something to read, or the connection is over: true. False when
+/// `deadline` passes first.
+fn wait_to_read(stream: &UnixStream, deadline: Option<Instant>) -> bool {
+    let limit = deadline.map_or(-1, |deadline| {
+        let left = deadline.saturating_duration_since(Instant::now());
+        // Rounded up, or the last part of a millisecond is spent asking.
+        (left + Duration::from_micros(999)).as_millis() as libc::c_int
+    });
+    let mut waited = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one valid `pollfd`, and its number. A failure is found by the read.
+    unsafe { libc::poll(&mut waited, 1, limit) != 0 }
+}
+
+/// Add what is there to `lines`, without waiting. False once the connection is over.
+fn read_into(stream: &UnixStream, lines: &mut Lines) -> bool {
+    let mut read = [0u8; READ_BYTES];
+    // SAFETY: the descriptor is the stream's, and `read` is valid for its length.
+    let count = unsafe {
+        libc::recv(
+            stream.as_raw_fd(),
+            read.as_mut_ptr().cast(),
+            read.len(),
+            libc::MSG_DONTWAIT,
+        )
+    };
+    match usize::try_from(count) {
+        Ok(0) => false,
+        Ok(count) => {
+            lines.push(&read[..count]);
+            true
+        }
+        Err(_) => matches!(
+            io::Error::last_os_error().kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+        ),
+    }
 }
 
 /// What came of limiting how long a read or write may wait. macOS refuses with `EINVAL`
@@ -259,11 +690,14 @@ fn limited(set: io::Result<()>) -> io::Result<()> {
     })
 }
 
-/// Refuse a peer that does not run as this user.
-fn same_user(stream: &UnixStream) -> io::Result<()> {
+fn own_user() -> libc::uid_t {
     // SAFETY: takes nothing and cannot fail.
-    let ours = unsafe { libc::getuid() };
-    if peer_uid(stream)? == ours {
+    unsafe { libc::getuid() }
+}
+
+/// Refuse a peer that does not run as `user`.
+fn same_user(stream: &UnixStream, user: libc::uid_t) -> io::Result<()> {
+    if peer_uid(stream)? == user {
         Ok(())
     } else {
         Err(io::ErrorKind::PermissionDenied.into())
@@ -307,151 +741,9 @@ fn peer_uid(stream: &UnixStream) -> io::Result<libc::uid_t> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "unix_lasting_tests.rs"]
+mod lasting_tests;
 
-    use std::os::unix::fs::DirBuilderExt;
-    use std::sync::mpsc;
-
-    use crate::platform::answering::MAX_CONNECTIONS;
-
-    fn private(folder: &Path) {
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(folder)
-            .unwrap();
-    }
-
-    fn reachable_by_all(folder: &Path, by_all: bool) {
-        let mode = if by_all { 0o755 } else { 0o700 };
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
-    }
-
-    /// An address whose lock and socket are in `folder`.
-    fn address_in(folder: &Path, socket: &str) -> Address {
-        Address {
-            lock: folder.join(LOCK_FILE),
-            socket: folder.join(socket),
-        }
-    }
-
-    /// Mutation: the folder's own folder not looked for.
-    #[test]
-    fn a_socket_whose_runtime_folder_is_gone_is_left_alone() {
-        let root = tempfile::tempdir().unwrap();
-        let (runtime, state) = (root.path().join("run"), root.path().join("state"));
-        private(&runtime);
-        private(&state);
-        private(&runtime.join("ours"));
-        let address = Address {
-            lock: state.join(LOCK_FILE),
-            socket: runtime.join("ours").join("s"),
-        };
-        let mut listener = address.elect().unwrap().unwrap();
-        std::fs::remove_dir_all(&runtime).unwrap();
-        assert!(listener.keep_the_socket().is_none());
-        assert!(!listener.unkept, "nothing was tried");
-        assert!(!runtime.exists());
-    }
-
-    /// Mutations: the socket bound in a folder that is not private; a failure said every
-    /// time, or never again once it has worked.
-    #[test]
-    fn a_socket_is_bound_again_only_in_a_private_folder_and_a_failure_said_once() {
-        let root = tempfile::tempdir().unwrap();
-        let folder = root.path().join("ours");
-        private(&folder);
-        let address = address_in(&folder, "s");
-        let mut listener = address.elect().unwrap().unwrap();
-        for _ in 0..2 {
-            std::fs::remove_file(&address.socket).unwrap();
-            reachable_by_all(&folder, true);
-            assert!(listener.keep_the_socket().is_some());
-            assert!(listener.keep_the_socket().is_none(), "said twice");
-            assert!(!address.socket.exists());
-            reachable_by_all(&folder, false);
-            assert!(listener.keep_the_socket().is_none());
-            assert!(address.socket.exists());
-        }
-    }
-
-    /// Mutation: the record not emptied before it is written.
-    #[test]
-    fn a_shorter_address_after_a_longer_one_is_recorded_whole() {
-        let folder = tempfile::tempdir().unwrap();
-        for socket in ["a-much-longer-socket-name", "s"] {
-            let address = address_in(folder.path(), socket);
-            let _elected = address.elect().unwrap().unwrap();
-            assert_eq!(address.elected_socket(), address.socket);
-        }
-    }
-
-    /// Mutation: the recorded path connected to without a look at its folder.
-    #[test]
-    fn a_recorded_path_in_a_folder_that_is_not_ours_is_not_connected_to() {
-        let root = tempfile::tempdir().unwrap();
-        let folder = root.path().join("theirs");
-        private(&folder);
-        let address = address_in(&folder, "s");
-        let listener = UnixListener::bind(&address.socket).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        reachable_by_all(&folder, true);
-        let error = address.send(Request::Look.line()).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        assert_eq!(
-            listener.accept().unwrap_err().kind(),
-            io::ErrorKind::WouldBlock
-        );
-    }
-
-    /// Mutation: a connect that waits for room in the listener's queue.
-    #[test]
-    fn a_listener_with_a_full_queue_is_not_waited_for() {
-        let folder = tempfile::tempdir().unwrap();
-        reachable_by_all(folder.path(), false);
-        let address = address_in(folder.path(), "s");
-        let listener = UnixListener::bind(&address.socket).unwrap();
-        // SAFETY: shortens the queue of a socket that is listening.
-        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
-        let (done, gave_up) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _queued: Vec<_> = (0..4)
-                .map_while(|_| connect_without_waiting(&address.socket).ok())
-                .collect();
-            done.send(address.send(Request::Look.line()).is_err())
-        });
-        assert_eq!(gave_up.recv_timeout(Duration::from_secs(10)), Ok(true));
-        drop(listener);
-    }
-
-    /// Callers that connect and say nothing hold their places for a moment and not for
-    /// good. Mutation: a connection's read without a limit.
-    #[test]
-    fn callers_that_say_nothing_do_not_keep_the_others_out() {
-        let folder = tempfile::tempdir().unwrap();
-        reachable_by_all(folder.path(), false);
-        let address = address_in(folder.path(), "manager.sock");
-        let listener = address.elect().unwrap().unwrap();
-        listener.serve(|_| true).unwrap();
-        let _held: Vec<UnixStream> = (0..MAX_CONNECTIONS)
-            .map(|_| UnixStream::connect(&address.socket).unwrap())
-            .collect();
-        let started = std::time::Instant::now();
-        while address.send(Request::Look.line()).is_err() {
-            assert!(started.elapsed() < Duration::from_secs(10), "kept out");
-        }
-    }
-
-    /// The longest user number there is, in the folder macOS gives every user. Too long a
-    /// path means no Manager at all, and nothing said about it but a line in the log.
-    #[test]
-    fn the_socket_fits_in_a_macos_folder() {
-        let path = format!(
-            "/var/folders/11/{}/T/scribobulate-{}/{}",
-            "w".repeat(30),
-            u32::MAX,
-            super::socket_name("tagtagta")
-        );
-        assert!(path.len() < MAX_SOCKET_PATH, "{} bytes: {path}", path.len());
-    }
-}
+#[cfg(test)]
+#[path = "unix_tests.rs"]
+mod tests;

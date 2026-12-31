@@ -46,7 +46,7 @@
   <text class="t" x="16" y="24" font-size="14" font-weight="bold">The editor — one process per session, one thread</text>
   <text class="lbl" x="16" y="40" font-size="11">GtkApplication · app-id <tspan class="mono">com.extollit.scribobulate</tspan> · every module runs on the GLib main loop (no worker threads, no channels)</text>
   <rect class="note" x="516" y="10" width="470" height="19" rx="4" stroke-width="1"/>
-  <text class="lbl" x="523" y="23" font-size="9.5"><tspan class="mono" font-weight="bold">scrib-manager</tspan> — one per user, no GTK; started by an editor, watches the session locks</text>
+  <text class="lbl" x="523" y="23" font-size="9.5"><tspan class="mono" font-weight="bold">scrib-manager</tspan> — one per user, no GTK; watches the session locks, checks for and installs updates</text>
 
   <rect class="group" x="14" y="50" width="972" height="470" rx="6" stroke-width="1.5"/>
 
@@ -230,7 +230,7 @@
   <text class="t" x="36" y="917" font-size="10.5" font-weight="bold">Network — the fetch crate (under updater, over support; no GTK) · the ONLY outbound connection, and only with the reader's say-so</text>
   <text class="lbl" x="36" y="932" font-size="9.5">An in-process HTTPS GET (system trust store, system proxy), <tspan font-style="italic">not</tspan> a URI handed to GIO: GIO resolves http/https only where a backend claims the scheme — a</text>
   <text class="lbl" x="36" y="945" font-size="9.5">daemon on Linux, an in-DLL VFS on Windows, nothing on macOS. Bounded by timeouts and a byte cap, and always off the main thread. Carries an import, the signed</text>
-  <text class="lbl" x="36" y="958" font-size="9.5">update manifest, its installer and, with "Show Unsafe Images" on, remote images one at a time, through <tspan class="mono">imagecache</tspan> — a byte-budgeted store that asks for a URL once.</text>
+  <text class="lbl" x="36" y="958" font-size="9.5">update manifest (fetched by scrib-manager), its installer and, with "Show Unsafe Images" on, remote images one at a time, through <tspan class="mono">imagecache</tspan> — which asks for a URL once.</text>
 
   <!-- ── image decode + animation ───────────────────────────────────────── -->
   <rect class="note" x="26" y="981" width="948" height="65" rx="4" stroke-width="1"/>

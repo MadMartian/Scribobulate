@@ -64,4 +64,45 @@ fn main() {
     drop(running);
     wait_for(&log, "ending: no session is open");
     println!("test the_built_editor_starts_a_manager ... ok");
+
+    // TDD 33.18: no editor outlives its Manager. Mutation: everything kept and the process
+    // left to run, which no test inside one can see.
+    let mut left = Editor(
+        Command::new(editor)
+            .args(["--instance", "endcheck"])
+            .env("XDG_STATE_HOME", home.path().join("state"))
+            .env("XDG_CONFIG_HOME", home.path().join("config"))
+            .env("XDG_RUNTIME_DIR", home.path().join("run"))
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for(&log, "session endcheck: open");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut killed = String::new();
+    let ended = loop {
+        if let Some(ended) = left.0.try_wait().unwrap() {
+            break ended;
+        }
+        assert!(Instant::now() < deadline, "it outlived its session manager");
+        // The last there is: one killed before the editor had joined it is followed by another.
+        let said = std::fs::read_to_string(&log).unwrap();
+        let managers = said
+            .lines()
+            .filter(|line| line.starts_with("scribobulate session manager "));
+        let last = managers
+            .filter_map(|line| line.split("pid ").nth(1))
+            .next_back()
+            .unwrap();
+        if killed != last {
+            // Time for the editor to have joined it.
+            std::thread::sleep(Duration::from_secs(1));
+            let status = Command::new("kill").args(["-KILL", last]).status();
+            assert!(status.unwrap().success());
+            killed = last.to_owned();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(ended.success(), "as a quit ends: {ended}");
+    println!("test the_built_editor_ends_with_its_manager ... ok");
 }

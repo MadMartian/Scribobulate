@@ -244,10 +244,14 @@ pub fn run() -> glib::ExitCode {
         println!("{}", app::STARTUP_PROBE_MARKER);
         return glib::ExitCode::SUCCESS;
     }
-    // The process that replaces the bundle while the application is not running: this same
-    // binary, answered before it touches a setting, a log or GTK.
+    // The process that replaces the bundle while the application is not running, answered
+    // before a setting, a log or GTK is touched. The session manager starts its own program
+    // for it; an editor of a version before the manager, still running after its bundle was
+    // replaced, starts this one, and asks nothing of the other sessions, as it never did.
     #[cfg(target_os = "macos")]
-    if let Some(code) = updater::platform::mac::update::run_if_asked(&argv, handin::updater()) {
+    if let Some(code) =
+        updater::platform::mac::update::run_if_asked(&argv, handin::updater(), || false)
+    {
         return code;
     }
     // Windows only: GLib counts what `run_with_args` is given and nothing more (below).
@@ -378,6 +382,7 @@ pub fn run() -> glib::ExitCode {
     // `take_native_frame` for why, and why it MUST stay `cfg(windows)`.
     #[cfg(windows)]
     platform::win32::take_native_frame();
+    platform::stay_behind_if_told();
     // No-op on non-unix targets: the GTK 4.6 compose-table crash this guards against
     // is reached through the X11 input-method path, and the workaround's mechanism
     // (redirecting `XDG_CONFIG_HOME` at a tree of symlinks) has no Windows analogue.
@@ -413,6 +418,7 @@ pub fn run() -> glib::ExitCode {
     let mut flags = ApplicationFlags::HANDLES_OPEN;
     if force_new {
         flags |= ApplicationFlags::NON_UNIQUE;
+        app::this_is_a_separate_copy();
     }
 
     // A named instance's program name, `<program-name>-<instance-name>`, is the X11
@@ -434,11 +440,7 @@ pub fn run() -> glib::ExitCode {
     app::setup_app(&app);
     // After the lock `setup_app` takes at startup, and here rather than there: the
     // integration suite calls `setup_app` too, and must start no program.
-    sessions::manager::on_every_launch(
-        app.upcast_ref(),
-        &[app::UPDATE_FAILED_ACTION],
-        session::tell_the_manager,
-    );
+    sessions::manager::on_start(app.upcast_ref(), session::tell_the_manager);
     // GTK 4.6 emits `query-end`, at which the unsaved work is written, only to an
     // application that registers with the session (TDD 22.21).
     #[cfg(target_os = "linux")]
@@ -496,24 +498,24 @@ pub fn run() -> glib::ExitCode {
 
     #[cfg(target_os = "macos")]
     platform::mac::update::once_a_window_is_built(&app, || {
-        updater::platform::mac::update::confirm_started();
-        updater::platform::mac::update::clear_leftovers();
+        // Without a Manager no session stays open, so a version whose Manager does not run
+        // gives way to the previous one, which is kept until then (TDD 32.22).
+        app::once_a_manager_serves(|| {
+            updater::platform::mac::update::confirm_started();
+            updater::platform::mac::update::clear_leftovers();
+        });
     });
     #[cfg(target_os = "macos")]
     glib::idle_add_local_once(platform::mac::bundle::load_schemas);
 
     let code = app.run_with_args(&args);
 
-    // An installer waiting for this process hears "go on" only here, with everything the
-    // application held already let go, so that the next one starts as if this had never
-    // run. Nothing may follow it but the return: no `process::exit` before it, because
-    // macOS finishes in an exit handler, and no work after it, because the installer may
-    // already be replacing the files.
+    // What was answered for an update is answered: nothing takes it back from here.
+    app::departed_for_update(code != glib::ExitCode::SUCCESS);
     drop(app);
     sessions::lock::release();
     drop(separate_copy);
     #[cfg(target_os = "macos")]
     drop(single_instance);
-    app::proceed_if_left(code);
     code
 }

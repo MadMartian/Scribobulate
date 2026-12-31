@@ -42,6 +42,7 @@ mod find;
 mod foldcarry;
 mod foldreveal;
 mod foldsplice;
+mod freeze;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod frontmost_tests;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
@@ -124,11 +125,12 @@ use annotate::{register_annotate_action, register_annotation_step_actions};
 pub(crate) use annotations_nav::{reconcile_sidebar_visibility, refresh_annotations};
 pub(crate) use chrome::render_and_wire_preview;
 pub(crate) use contextmenu::attach_context_menu;
+pub(crate) use freeze::Freeze;
 pub(crate) use rename::update_rename_action_state;
 // The two find types `TabState` stores. The module itself stays private — the engine is
 // window-internal; only the shapes the per-tab state has to *hold* are named crate-wide.
 pub(crate) use backingloss::{clear_backing_loss, mark_backing_lost};
-pub(crate) use departure::Departure;
+pub(crate) use departure::{Departed, Departure};
 pub(crate) use exporttoast::ExportToast;
 pub(crate) use find::{
     row_label, EditorHit, FindCursor, FindHistory, FindOptions, FindScope, PreviewFindCache,
@@ -142,7 +144,8 @@ pub(crate) use import::{ADDRESS as IMPORT_ADDRESS, HTML as IMPORT_HTML};
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use lifecycle::persist_all_windows_session as persist_for_test;
 pub(crate) use lifecycle::{
-    close_for_the_system, is_on_its_way_out, quit_all_windows, wire_system_close,
+    close_for_the_system, close_without_a_manager, commit_unsaved_work, end_without_a_manager,
+    is_on_its_way_out, quit_all_windows, quit_now, wire_system_close,
 };
 pub(crate) use outline_nav::apply_scroll_spy;
 pub(crate) use outline_nav::refresh_outline;

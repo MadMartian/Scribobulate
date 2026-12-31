@@ -4,10 +4,9 @@
 
 pub(crate) mod appearance;
 pub(crate) mod automount;
+pub(crate) mod behind;
 pub(crate) mod bundle;
 pub(crate) mod filepanel;
-/// Which process is frontmost. Test-only: no product path asks.
-#[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) mod frontmost;
 pub(crate) mod fullscreen;
 pub(crate) mod fullscreenmenu;

@@ -1,0 +1,274 @@
+//! The editors that are connected, and which of them had a window last in front. A
+//! connection says nothing about whether a session is open: the locks do
+//! (`resident.rs`).
+
+use std::collections::BTreeMap;
+use std::io;
+
+use sessions::messages::{Editor, FromEditor, Say, Tell, Who};
+
+use crate::resident::{EVERYDAY, LOG_TARGET};
+
+/// What can be told something: an editor's connection.
+pub(crate) trait Told {
+    /// Without ever waiting. An error means the connection is of no more use.
+    fn tell(&self, tell: &Tell) -> io::Result<()>;
+}
+
+impl Told for Editor {
+    fn tell(&self, tell: &Tell) -> io::Result<()> {
+        Editor::tell(self, tell)
+    }
+}
+
+pub(crate) struct Editors<C> {
+    joined: BTreeMap<u64, Joined<C>>,
+    /// Those whose window came to the front, the last one last.
+    front: Vec<u64>,
+}
+
+struct Joined<C> {
+    who: Who,
+    connection: C,
+    /// A line of its own was not understood, and the log has said so.
+    refused: bool,
+    quitting: bool,
+}
+
+/// How the log names an editor.
+fn named(who: &Who) -> String {
+    match who {
+        Who::Everyday => format!("session {EVERYDAY}"),
+        Who::Named(name) => format!("session {}", name.key()),
+        Who::Separate => "a separate copy".to_owned(),
+    }
+}
+
+impl<C: Told> Editors<C> {
+    pub(crate) fn new() -> Self {
+        Self {
+            joined: BTreeMap::new(),
+            front: Vec::new(),
+        }
+    }
+
+    /// `id` is new with every connection.
+    pub(crate) fn join(&mut self, id: u64, who: Who, connection: C) {
+        log::info!(target: LOG_TARGET, "{}: editor joined", named(&who));
+        let joined = Joined {
+            who,
+            connection,
+            refused: false,
+            quitting: false,
+        };
+        self.joined.insert(id, joined);
+    }
+
+    /// What `id` asked for, if anything: that its window is in front is noted here.
+    pub(crate) fn hear(&mut self, id: u64, heard: FromEditor) -> Option<Say> {
+        // One let go may still be heard from.
+        let editor = self.joined.get_mut(&id)?;
+        match heard {
+            FromEditor::Said(Say::Front) => {
+                self.front.retain(|other| *other != id);
+                self.front.push(id);
+            }
+            FromEditor::Said(said) => {
+                editor.quitting |= said == Say::Quitting;
+                log::debug!(target: LOG_TARGET, "{}: said {said:?}", named(&editor.who));
+                return Some(said);
+            }
+            FromEditor::Refused => {
+                if !std::mem::replace(&mut editor.refused, true) {
+                    log::warn!(
+                        target: LOG_TARGET,
+                        "{}: a line that is not understood was dropped",
+                        named(&editor.who)
+                    );
+                }
+            }
+            FromEditor::Gone => self.forget(id),
+        }
+        None
+    }
+
+    /// Whether `id` has said that it ends of its own accord.
+    pub(crate) fn is_quitting(&self, id: u64) -> bool {
+        self.joined.get(&id).is_some_and(|editor| editor.quitting)
+    }
+
+    pub(crate) fn is_connected(&self, id: u64) -> bool {
+        self.joined.contains_key(&id)
+    }
+
+    /// Whether `id` is connected and holds a session.
+    pub(crate) fn is_session(&self, id: u64) -> bool {
+        self.joined
+            .get(&id)
+            .is_some_and(|editor| editor.who != Who::Separate)
+    }
+
+    /// Whether any editor with a session is connected.
+    pub(crate) fn has_session(&self) -> bool {
+        self.joined
+            .values()
+            .any(|editor| editor.who != Who::Separate)
+    }
+
+    /// Who `id` is, while connected.
+    pub(crate) fn who(&self, id: u64) -> Option<&Who> {
+        self.joined.get(&id).map(|editor| &editor.who)
+    }
+
+    pub(crate) fn ids(&self) -> Vec<u64> {
+        self.joined.keys().copied().collect()
+    }
+
+    fn forget(&mut self, id: u64) {
+        if let Some(editor) = self.joined.remove(&id) {
+            log::info!(target: LOG_TARGET, "{}: editor gone", named(&editor.who));
+        }
+        self.front.retain(|other| *other != id);
+    }
+
+    /// The editor to give news to: the one whose window was last in front, or else any
+    /// that is connected. Never a separate copy, which is asked nothing.
+    pub(crate) fn recipient(&self) -> Option<u64> {
+        let takes = |id: &u64| self.is_session(*id);
+        let mut front = self.front.iter().rev().copied();
+        front
+            .find(takes)
+            .or_else(|| self.joined.keys().copied().find(takes))
+    }
+
+    /// Tell one editor, letting it go if it cannot be told.
+    pub(crate) fn tell(&mut self, id: u64, tell: &Tell) {
+        let Some(editor) = self.joined.get(&id) else {
+            return;
+        };
+        if let Err(e) = editor.connection.tell(tell) {
+            log::warn!(target: LOG_TARGET, "{}: cannot be told: {e}", named(&editor.who));
+            self.forget(id);
+        }
+    }
+
+    pub(crate) fn tell_all(&mut self, tell: &Tell) {
+        for id in self.ids() {
+            self.tell(id, tell);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct Fake {
+        told: Rc<RefCell<Vec<Tell>>>,
+        deaf: bool,
+    }
+
+    impl Told for Fake {
+        fn tell(&self, tell: &Tell) -> io::Result<()> {
+            if self.deaf {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            self.told.borrow_mut().push(*tell);
+            Ok(())
+        }
+    }
+
+    fn joined(ids: &[u64]) -> (Editors<Fake>, Vec<Fake>) {
+        let mut editors = Editors::new();
+        let fakes: Vec<Fake> = ids
+            .iter()
+            .map(|id| {
+                let fake = Fake::default();
+                editors.join(*id, Who::Everyday, fake.clone());
+                fake
+            })
+            .collect();
+        (editors, fakes)
+    }
+
+    fn last(editors: &Editors<Fake>) -> Option<u64> {
+        editors.front.last().copied()
+    }
+
+    fn front(editors: &mut Editors<Fake>, id: u64) {
+        editors.hear(id, FromEditor::Said(Say::Front));
+    }
+
+    /// TDD 33.18: the Manager ends under no editor of a session. Mutations: a separate
+    /// copy counted; one that has gone still counted.
+    #[test]
+    fn a_session_is_there_while_its_editor_is_connected() {
+        let (mut editors, _fakes) = joined(&[1]);
+        editors.join(2, Who::Separate, Fake::default());
+        assert!(editors.has_session());
+        editors.hear(1, FromEditor::Gone);
+        assert!(!editors.has_session());
+    }
+
+    /// Mutations: the first to say so kept as the front one; one that has gone, or never
+    /// joined, left there; the one before it forgotten.
+    #[test]
+    fn the_front_editor_is_the_last_to_say_so_of_those_connected() {
+        let (mut editors, _fakes) = joined(&[1, 2, 3]);
+        assert_eq!(last(&editors), None);
+        front(&mut editors, 2);
+        front(&mut editors, 1);
+        assert_eq!(last(&editors), Some(1));
+        front(&mut editors, 2);
+        front(&mut editors, 9);
+        assert_eq!(last(&editors), Some(2));
+        editors.hear(2, FromEditor::Gone);
+        assert_eq!(last(&editors), Some(1));
+        front(&mut editors, 2);
+        assert_eq!(
+            last(&editors),
+            Some(1),
+            "one that has gone says nothing more"
+        );
+    }
+
+    /// Mutations: one told in place of all, or all in place of one; one that cannot be
+    /// told kept.
+    #[test]
+    fn one_or_all_are_told_and_one_that_cannot_be_is_let_go() {
+        let (mut editors, fakes) = joined(&[1, 2]);
+        editors.tell(2, &Tell::Close);
+        assert_eq!(*fakes[0].told.borrow(), []);
+        assert_eq!(*fakes[1].told.borrow(), [Tell::Close]);
+        let deaf = Fake {
+            deaf: true,
+            ..Fake::default()
+        };
+        editors.join(3, Who::Separate, deaf);
+        front(&mut editors, 3);
+        editors.tell_all(&Tell::GoOn);
+        assert_eq!(*fakes[0].told.borrow(), [Tell::GoOn]);
+        assert_eq!(*fakes[1].told.borrow(), [Tell::Close, Tell::GoOn]);
+        assert_eq!(editors.joined.keys().copied().collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(last(&editors), None);
+    }
+
+    /// Mutations: none but the one in front; a separate copy given the news.
+    #[test]
+    fn news_goes_to_the_one_in_front_or_else_to_any_but_a_separate_copy() {
+        let (mut editors, _fakes) = joined(&[2]);
+        editors.join(1, Who::Separate, Fake::default());
+        front(&mut editors, 1);
+        assert_eq!(editors.recipient(), Some(2));
+        editors.join(3, Who::Everyday, Fake::default());
+        front(&mut editors, 3);
+        assert_eq!(editors.recipient(), Some(3));
+        editors.hear(3, FromEditor::Gone);
+        editors.hear(2, FromEditor::Gone);
+        assert_eq!(editors.recipient(), None);
+    }
+}

@@ -22,6 +22,36 @@ use std::rc::Rc;
 /// process's life (the very leak this type exists to make unrepresentable).
 pub(crate) struct NativeDialogHolder;
 
+thread_local! {
+    /// Those shown and not yet answered: no other list names them, a native dialog being
+    /// no GTK window.
+    static UNANSWERED: RefCell<Vec<gtk::glib::WeakRef<gtk::NativeDialog>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Take down every dialog still unanswered, each answered as cancelled. Returns the windows
+/// they were over.
+pub(crate) fn take_down_all() -> Vec<gtk::Window> {
+    // Taken first: an answer may show another.
+    let up = UNANSWERED.take();
+    up.iter()
+        .filter_map(gtk::glib::WeakRef::upgrade)
+        .filter_map(|dialog| {
+            let over = dialog.transient_for();
+            // Hiding answers nothing by itself.
+            dialog.hide();
+            answer_cancelled(&dialog);
+            over
+        })
+        .collect()
+}
+
+fn answer_cancelled(dialog: &gtk::NativeDialog) {
+    use gtk::glib::translate::IntoGlib;
+    let cancelled = gtk::ResponseType::Cancel.into_glib();
+    dialog.emit_by_name::<()>("response", &[&cancelled]);
+}
+
 impl NativeDialogHolder {
     /// Show `dialog`, holding an external strong ref until its `response` fires,
     /// then invoke `on_response(&dialog, response_type)` and drop the ref once.
@@ -41,8 +71,13 @@ impl NativeDialogHolder {
             "native dialog shown: {}",
             dialog.title().unwrap_or_default()
         );
+        UNANSWERED.with_borrow_mut(|up| up.push(dialog.upcast_ref().downgrade()));
         dialog.connect_response(move |d, resp| {
             log::info!("native dialog responded: {resp:?}");
+            let this: &gtk::NativeDialog = d.upcast_ref();
+            UNANSWERED.with_borrow_mut(|up| {
+                up.retain(|one| one.upgrade().is_some_and(|one| one != *this));
+            });
             on_response(d, resp);
             holder.borrow_mut().take();
         });
@@ -68,7 +103,6 @@ impl NativeDialogHolder {
 /// with the panel up or not at all (`platform::mac::filepanel`).
 #[cfg(target_os = "macos")]
 fn cancel_if_missing(dialog: &gtk::NativeDialog) {
-    use gtk::glib::translate::IntoGlib;
     // GTK shows a chooser of its own for what it cannot express in a panel.
     let is_gtk_chooser_up = gtk::Window::list_toplevels()
         .iter()
@@ -81,8 +115,7 @@ fn cancel_if_missing(dialog: &gtk::NativeDialog) {
     let dialog = dialog.clone();
     gtk::glib::idle_add_local_once(move || {
         let parent = dialog.transient_for();
-        let cancelled = gtk::ResponseType::Cancel.into_glib();
-        dialog.emit_by_name::<()>("response", &[&cancelled]);
+        answer_cancelled(&dialog);
         if let Some(window) = parent.and_downcast::<gtk::ApplicationWindow>() {
             crate::window::say_no_file_dialog(&window);
         }

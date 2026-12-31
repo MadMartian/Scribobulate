@@ -46,10 +46,10 @@ fn gtk_runtime() -> String {
 pub(crate) fn updater() -> updater::Host {
     updater::Host {
         app_id: crate::APP_ID,
-        state_directory: crate::session::state_directory,
-        installer_limit: crate::limits::MAX_INSTALLER_BYTES,
+        // Everyday's, whichever session this is: the Manager downloads there.
+        state_directory: sessions::statehome::app_state_directory,
+        installer_limit: updater::MAX_INSTALLER_BYTES,
         session_switch: instance::SWITCH,
-        current_session: || sessions::current().map(SessionName::shown),
         session_name: |raw| {
             SessionName::parse(raw)
                 .ok()
@@ -94,14 +94,6 @@ mod tests {
             runtime.starts_with('4'),
             "unexpected GTK runtime {runtime:?}"
         );
-    }
-
-    /// TDD 32.15: the installer starts again the session this process is.
-    #[test]
-    fn the_updater_is_told_which_session_this_is() {
-        let current = || (updater().current_session)();
-        assert_eq!(current(), None);
-        sessions::current::testing::as_session("Work", || assert_eq!(current(), Some("Work")));
     }
 
     /// The updater puts a name it takes back on a command line, so it takes the

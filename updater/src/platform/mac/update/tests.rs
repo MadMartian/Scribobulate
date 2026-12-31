@@ -1,5 +1,6 @@
 use super::*;
 use crate::testing::{host, APP_ID};
+use std::path::PathBuf;
 use std::time::Instant;
 
 fn read_all(mut installer: LockedInstaller) -> Vec<u8> {
@@ -256,4 +257,39 @@ fn an_installer_over_the_limit_is_refused() {
         "the control"
     );
     assert!(lock_installer(&at("five", b"12345"), &limited).is_err());
+}
+
+/// Mutations: nothing handed over, so that a redirected state folder's sessions come back
+/// in another; all of it.
+#[test]
+fn a_helper_is_told_where_the_sessions_are_and_nothing_else_of_the_environment() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.dmg");
+    std::fs::write(&path, b"x").unwrap();
+    let script = dir.path().join("helper");
+    std::fs::write(&script, "#!/bin/sh\n/usr/bin/env >\"$0.env\"\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let locked = lock_installer(&path, &host()).unwrap();
+    let (mut child, _socket) = locked.spawn(&script, None, 1).unwrap();
+    assert!(child.wait().unwrap().success());
+    let given = std::fs::read_to_string(dir.path().join("helper.env")).unwrap();
+    // The shell adds the last three itself.
+    let own = ["PWD", "SHLVL", "_"];
+    let mut names: Vec<&str> = given
+        .lines()
+        .filter_map(|line| line.split_once('=').map(|(name, _)| name))
+        .filter(|name| !own.contains(name))
+        .collect();
+    names.sort_unstable();
+    let mut expected: Vec<&str> = KEPT_VARIABLES
+        .into_iter()
+        .filter(|name| std::env::var_os(name).is_some())
+        .collect();
+    expected.sort_unstable();
+    assert!(
+        expected.contains(&STATE_HOME),
+        "Cargo sets it for the tests"
+    );
+    assert_eq!(names, expected);
 }

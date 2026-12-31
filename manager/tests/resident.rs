@@ -2,14 +2,20 @@
 //! stand-in is this test program, installed beside a link to `scrib-manager`: it takes a
 //! session's lock, asks for the Manager, and holds on until its input ends.
 
+#[path = "resident/carriedout.rs"]
+mod carriedout;
 #[cfg(unix)]
 #[path = "resident/unix.rs"]
 mod host;
 #[cfg(windows)]
 #[path = "resident/win32.rs"]
 mod host;
+#[path = "resident/updates.rs"]
+mod updates;
 
-use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::io::Write;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 #[cfg(windows)]
@@ -32,10 +38,18 @@ fn stand_in_editor() {
     let Ok(key) = std::env::var(STAND_IN) else {
         return;
     };
-    // As an update does.
-    if key == "leave" {
-        sessions::manager::ask_to_leave();
+    // An editor that joins, says it has, and after a moment answers about checks.
+    if key == "join" {
+        let state = sessions::statehome::app_state_directory().unwrap();
+        let link = sessions::messages::Address::of(&state)
+            .unwrap()
+            .join(sessions::messages::Who::Separate, |_| {})
+            .unwrap();
         println!("{READY}");
+        std::thread::sleep(Duration::from_millis(100));
+        link.say(&sessions::messages::Say::Automatic(false))
+            .unwrap();
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
         return;
     }
     let state = sessions::statehome::app_state_directory().expect("a state folder");
@@ -57,25 +71,13 @@ fn stand_in_editor() {
         return;
     }
     let lock = SessionLock::claim(&folder).unwrap();
-    // Kept running as the editor is, and handed what a later launch would hand it.
-    let app = gio::Application::new(
-        None,
-        gio::ApplicationFlags::HANDLES_OPEN | gio::ApplicationFlags::NON_UNIQUE,
-    );
-    app.add_action(&gio::SimpleAction::new("told", None));
-    sessions::manager::on_every_launch(&app, &["told"], sessions::manager::start_when_idle);
+    // Asked as the editor asks, once it has started.
+    let app = gio::Application::new(None, gio::ApplicationFlags::NON_UNIQUE);
+    sessions::manager::on_start(&app, sessions::manager::start_when_idle);
     app.register(gio::Cancellable::NONE).unwrap();
     run_the_loop();
     println!("{READY}");
-    for line in std::io::stdin().lines() {
-        match line.unwrap().as_str() {
-            "activate" => app.activate(),
-            "open" => app.open(&[gio::File::for_path("a.md")], ""),
-            "action" => app.activate_action("told", None),
-            other => panic!("no hand-over {other}"),
-        }
-        run_the_loop();
-    }
+    let _ = std::io::stdin().read_to_end(&mut Vec::new());
     drop(lock);
 }
 
@@ -127,11 +129,6 @@ struct Editor {
 }
 
 impl Editor {
-    /// Hand it what a later launch would.
-    fn hand(&mut self, over: &str) {
-        writeln!(self.input.as_mut().unwrap(), "{over}").unwrap();
-    }
-
     fn pid(&self) -> u32 {
         self.child.id()
     }
@@ -279,6 +276,8 @@ impl Drop for Rig {
                 kill(pid);
             }
         }
+        #[cfg(unix)]
+        host::wait_for_the_late(self.install.path());
     }
 }
 
@@ -330,25 +329,6 @@ fn a_new_manager_finds_the_sessions_a_killed_one_watched() {
     stays(second);
     work.quit();
     wait_for("the Manager to end", || rig.endings() == 1);
-}
-
-/// TDD 33.18: a launch handed to a running copy starts no process of its own, so the copy
-/// replaces the Manager. Mutations, one for each kind: that signal not connected.
-#[test]
-fn a_launch_handed_to_a_running_copy_replaces_a_killed_manager() {
-    let rig = Rig::new();
-    let mut work = rig.open("work");
-    let mut manager = rig.manager_of(&["work"]);
-    for (nth, over) in ["activate", "open", "action"].into_iter().enumerate() {
-        kill(manager);
-        wait_for("it to die", || !alive(manager));
-        work.hand(over);
-        wait_for("another Manager to see it", || {
-            rig.said("session work: open") == nth + 2
-        });
-        manager = *rig.managers().last().unwrap();
-        assert_eq!(rig.managers().len(), nth + 2, "{over}");
-    }
 }
 
 /// TDD 33.18.
@@ -448,25 +428,6 @@ fn started_by_hand_with_nothing_open_it_ends() {
     assert_eq!(rig.endings(), 3);
 }
 
-/// TDD 33.18.
-#[test]
-fn asked_to_leave_by_an_update_it_goes_and_the_next_editor_starts_another() {
-    let rig = Rig::new();
-    let work = rig.open("work");
-    let old = rig.manager_of(&["work"]);
-    rig.open("leave").quit();
-    wait_for("it to go", || !alive(old));
-    assert_eq!(rig.said("ending: asked to by an update"), 1);
-
-    let everyday = rig.open("-");
-    wait_for("another to see both", || {
-        rig.said("session work: open") == 2 && rig.said("session (everyday): open") == 1
-    });
-    work.quit();
-    everyday.quit();
-    wait_for("the Manager to end", || rig.endings() == 1);
-}
-
 /// TDD 33.17.
 #[test]
 fn a_state_home_it_is_told_of_is_the_one_it_keeps() {
@@ -525,29 +486,6 @@ fn it_goes_on_answering_however_many_have_asked() {
     wait_for("the Manager to end", || rig.endings() == 1);
 }
 
-/// An update runs this on the main thread as the application ends. TDD 33.18. Mutation:
-/// asking without a limit of time.
-#[test]
-fn a_frozen_manager_does_not_hold_up_an_update() {
-    let rig = Rig::new();
-    let work = rig.open("work");
-    let manager = rig.manager_of(&["work"]);
-    freeze(manager);
-    let asked = Instant::now();
-    // Windows: the first takes the one free place to connect at, and the second finds none.
-    let mut leaving: Vec<Child> = (0..2)
-        .map(|_| rig.stand_in("leave").spawn().unwrap())
-        .collect();
-    for child in &mut leaving {
-        wait_for("it to give up", || child.try_wait().unwrap().is_some());
-    }
-    let took = asked.elapsed();
-    thaw(manager);
-    assert!(took < Duration::from_secs(4), "{took:?}");
-    work.quit();
-    wait_for("the Manager to end", || !alive(manager));
-}
-
 /// TDD 33.19. One Manager for each state folder, though they meet in one runtime folder.
 /// Mutation: an address that does not tell the state folders apart.
 #[test]
@@ -565,4 +503,154 @@ fn two_state_folders_under_one_runtime_folder_have_a_manager_each() {
     assert_eq!(second.managers().len(), 1, "{}", second.log());
     assert_eq!(second.said("session work"), 0, "{}", second.log());
     [one, two, work].into_iter().for_each(Editor::quit);
+}
+
+/// Mutations: an editor's join, or what it says, never reaching the list; two editors
+/// under one number.
+#[test]
+fn an_editor_that_joins_is_listed_until_it_goes() {
+    let rig = Rig::new();
+    let work = rig.open("work");
+    let _manager = rig.manager_of(&["work"]);
+    let (one, two) = (rig.open("join"), rig.open("join"));
+    wait_for("both to join", || rig.said("editor joined") == 2);
+    wait_for("what it says to be heard", || {
+        rig.said("updates: automatic checks off") == 2
+    });
+    assert_eq!(rig.said("editor gone"), 0);
+    // A silent editor is waited for, not asked after without end.
+    #[cfg(target_os = "linux")]
+    {
+        let before = host::processor_time(_manager);
+        std::thread::sleep(Duration::from_millis(1000));
+        let used = host::processor_time(_manager) - before;
+        assert!(used < Duration::from_millis(200), "{used:?}");
+    }
+    one.quit();
+    wait_for("one to go", || rig.said("editor gone") == 1);
+    two.quit();
+    wait_for("the other to go", || rig.said("editor gone") == 2);
+    work.quit();
+}
+
+/// What an editor wrote just before the last session closed is still taken. Mutation: end
+/// without dealing with what editors have written.
+#[cfg(unix)]
+#[test]
+fn a_manager_first_takes_what_editors_have_written_as_the_last_session_closes() {
+    let rig = Rig::new();
+    let work = rig.open("work");
+    let manager = rig.manager_of(&["work"]);
+    let socket = std::fs::read_to_string(rig.state().join("manager.lock")).unwrap();
+    let mut editor = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    // So many lines ahead of the answer that it is still unread when the session closes.
+    let lines = format!(
+        "scrib 1 join separate\n{}scrib 1 automatic off\n",
+        "junk\n".repeat(700)
+    );
+    editor.write_all(lines.as_bytes()).unwrap();
+    work.quit();
+    wait_for("it to end", || !alive(manager));
+    let record = std::fs::read_to_string(rig.state().join("updates.toml")).unwrap();
+    assert!(record.contains("asked = true"), "{record}");
+}
+
+/// The usual end: an editor writes its last lines, and launches ask for a look meanwhile.
+/// Mutation: the last lines given up at the first event that is no editor's.
+#[cfg(unix)]
+#[test]
+fn a_launch_that_asks_as_a_manager_ends_costs_no_editor_its_last_words() {
+    use std::os::unix::net::UnixStream;
+    let rig = Rig::new();
+    let work = rig.open("work");
+    let manager = rig.manager_of(&["work"]);
+    let socket = std::fs::read_to_string(rig.state().join("manager.lock")).unwrap();
+    let mut editor = UnixStream::connect(&socket).unwrap();
+    let lines = format!(
+        "scrib 1 join separate\n{}scrib 1 automatic off\n",
+        "junk\n".repeat(20_000)
+    );
+    let writing = std::thread::spawn(move || {
+        let _ = editor.write_all(lines.as_bytes());
+        editor
+    });
+    let asking = std::thread::spawn(move || {
+        while let Ok(mut launch) = UnixStream::connect(&socket) {
+            let _ = launch.write_all(b"scrib 1 look\n");
+            let _ = launch.read_to_end(&mut Vec::new());
+        }
+    });
+    work.quit();
+    wait_for("it to end", || !alive(manager));
+    asking.join().unwrap();
+    drop(writing.join().unwrap());
+    let record = std::fs::read_to_string(rig.state().join("updates.toml")).unwrap();
+    assert!(record.contains("asked = true"), "{record}");
+}
+
+/// TDD 33.18. An editor that joins a Manager on its way out is told nothing, or it would
+/// take it for its own and end with it. Mutation: its join dealt with as an editor's last
+/// lines are.
+#[cfg(unix)]
+#[test]
+fn an_editor_that_joins_as_a_manager_ends_is_told_nothing() {
+    use std::os::unix::net::UnixStream;
+    // Until a join has been answered while the last lines are still coming in.
+    for _ in 0..20 {
+        let rig = Rig::new();
+        let work = rig.open("work");
+        rig.manager_of(&["work"]);
+        let socket = std::fs::read_to_string(rig.state().join("manager.lock")).unwrap();
+        let mut talker = UnixStream::connect(&socket).unwrap();
+        let lines = format!("scrib 1 join separate\n{}", "junk\n".repeat(100_000));
+        let talking = std::thread::spawn(move || {
+            let _ = talker.write_all(lines.as_bytes());
+        });
+        work.quit();
+        wait_for("it to be ending", || rig.endings() == 1);
+        let mut heard = String::new();
+        if let Ok(mut editor) = UnixStream::connect(&socket) {
+            let _ = editor.write_all(b"scrib 1 join everyday\n");
+            let _ = editor.read_to_string(&mut heard);
+        }
+        talking.join().unwrap();
+        let mut heard = heard.lines();
+        if heard.next().is_some() {
+            assert_eq!(heard.next(), None, "beyond that it was reached");
+            return;
+        }
+    }
+    panic!("no editor ever joined it in time");
+}
+
+/// What the packaging checks start it for. Mutation: the switch not looked for, which
+/// starts a Manager and says nothing.
+#[test]
+fn asked_by_a_packaging_check_it_says_that_it_runs_and_touches_nothing() {
+    let rig = Rig::new();
+    let mut command = Command::new(rig.install.path().join(PROGRAM));
+    rig.in_this_home(&mut command);
+    let ran = command.arg(updater::STARTUP_PROBE_SWITCH).output().unwrap();
+    assert!(ran.status.success());
+    let said = String::from_utf8(ran.stdout).unwrap();
+    assert_eq!(said.trim_end(), updater::STARTUP_PROBE_MARKER);
+    assert!(!rig.state().exists());
+}
+
+/// TDD 32.33: the helper is the Manager's own program. Mutation: the mode not looked for,
+/// so that every update on macOS starts a second Manager in place of its helper.
+#[cfg(target_os = "macos")]
+#[test]
+fn it_is_the_updates_helper_when_started_as_one() {
+    let rig = Rig::new();
+    let mut command = Command::new(rig.install.path().join(PROGRAM));
+    rig.in_this_home(&mut command);
+    // With no socket for its input it is no update's, and says so by its end.
+    let ran = command
+        .args(["--update-helper", "1", "60"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(ran.status.code(), Some(10));
+    assert!(!rig.state().exists(), "it was a Manager");
 }

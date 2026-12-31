@@ -75,7 +75,8 @@ impl Drop for Staging {
 fn remove(folder: &Path) -> bool {
     match std::fs::remove_dir_all(folder) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            log::info!("updates: a download cannot be removed yet: {e}");
+            // Tried again by the caller, which says when it gives up.
+            log::debug!("updates: a download cannot be removed yet: {e}");
             false
         }
         _ => true,

@@ -149,13 +149,14 @@ Two things to expect:
 
 ### The installer's update mode
 
-**Update and Restart** starts the downloaded installer from the running copy. The
-installer waits for that copy to quit, installs with only a progress window, and
-starts Scribobulate again under the same instance name. `update.iss` holds this
-half and `updater/src/platform/win32/update.rs` the application's; the header of each
+**Update and Restart** has the session manager (`scrib-manager.exe`) start the
+downloaded installer. The installer waits for the manager to end, installs with only a
+progress window, and starts one session again, the one the update was chosen in; the next
+manager starts the others. `update.iss` holds this half and
+`updater/src/platform/win32/update.rs` the application's; the header of each
 says what they agree on. It is off unless `/SCRIBUPDATE` is given, so a normal
-install is unaffected, and the installer refuses the switch unless the copy named
-is really the installed one. For all users it also refuses unless an ordinary, not
+install is unaffected, and the installer refuses the switch unless the process
+named is really the installed one's. For all users it also refuses unless an ordinary, not
 elevated, copy started it, because that is who the new copy is started as.
 
 An update of a copy installed for you writes a log, `Setup Log <date> #<n>.txt`, in `%TEMP%`. Its `Update:`

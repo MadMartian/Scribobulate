@@ -146,7 +146,7 @@ impl From<LegacySession> for Session {
             show_toolbar: l.show_toolbar,
             last_dialog_dir: None,
             toolbar_sections: ToolbarSections::default(),
-            updates: super::schema::UpdateSession::default(),
+            updates: None,
             windows: vec![WindowSession {
                 place: winplace::Place {
                     width: l.width,

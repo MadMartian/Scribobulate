@@ -25,19 +25,24 @@ extern "system" {
     fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
 }
 
-/// Call `asked`, on a thread of its own, when the event is set.
-pub(super) fn watch(asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
+/// Call `asked`, on a thread of its own, each time the event is set.
+pub(super) fn watch(asked: impl FnMut() + Send + 'static) -> io::Result<()> {
     watch_for(sessions::manager::LEAVE_EVENT, asked)
 }
 
-fn watch_for(name: &str, asked: impl FnOnce() + Send + 'static) -> io::Result<()> {
+fn watch_for(name: &str, mut asked: impl FnMut() + Send + 'static) -> io::Result<()> {
     let event = unset_event(name)?;
     std::thread::Builder::new()
         .name("leave".into())
         .spawn(move || {
-            // SAFETY: the handle is owned by this thread for the whole wait.
-            if unsafe { WaitForSingleObject(event.as_raw_handle(), INFINITE) } == WAIT_OBJECT_0 {
+            // SAFETY: the handle is owned by this thread for the whole wait, and the reset.
+            while unsafe { WaitForSingleObject(event.as_raw_handle(), INFINITE) } == WAIT_OBJECT_0 {
+                // Reset for the next: all who waited for this one have been woken.
+                let reset = unsafe { ResetEvent(event.as_raw_handle()) };
                 asked();
+                if reset == 0 {
+                    break;
+                }
             }
         })?;
     Ok(())

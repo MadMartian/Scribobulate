@@ -19,6 +19,8 @@ pub(super) fn lock_installer(_path: &Path, _host: &Host) -> io::Result<LockedIns
     Err(io::ErrorKind::Unsupported.into())
 }
 
+pub(super) fn pass_front() {}
+
 pub(super) fn explain(_code: i32) -> Failure {
     Failure::Failed
 }

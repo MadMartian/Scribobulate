@@ -1,51 +1,13 @@
-//! What the update notice says and which answers it takes. Building and showing it is
-//! `window::updatetoast`'s.
+//! What the update notice says and which answers it takes (TDD §32). Every sentence is
+//! written here, from the closed vocabulary the session manager speaks
+//! (`sessions::messages`). Building and showing the notice is `window::updatetoast`'s.
 
-use super::{mark, Now, Offer, Source, Version};
-
-/// Where this copy came from, which decides how its reader updates it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Origin {
-    /// Built by the packaging workflow and published on a release.
-    Published,
-    /// Built from source, by anybody, or packaged by a fork.
-    FromSource,
-}
-
-impl Origin {
-    /// This copy. `published_build` is set by `build.rs` when the packaging workflow says
-    /// so; every other build is a source build.
-    pub const THIS: Self = if cfg!(published_build) {
-        Origin::Published
-    } else {
-        Origin::FromSource
-    };
-
-    /// What this copy updates as: [`THIS`](Self::THIS), except that a build driven against a
-    /// manifest on this machine shows what a published copy would.
-    pub fn current() -> Self {
-        if Source::current().is_some_and(|source| source.is_a_rehearsal()) {
-            Origin::Published
-        } else {
-            Self::THIS
-        }
-    }
-
-    /// What this copy's executable holds to say so. A constant, so that it holds this one
-    /// and not the other; it stays in the executable because the log is given it.
-    pub const MARK: &str = if cfg!(rehearsal_build) {
-        mark::REHEARSAL
-    } else {
-        match Self::THIS {
-            Origin::Published => mark::PUBLISHED,
-            Origin::FromSource => mark::FROM_SOURCE,
-        }
-    };
-}
+use sessions::messages::Reason;
+use updater::{Origin, Version};
 
 /// Where an update under way is, as its notice tells it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
+pub(crate) enum Step {
     /// This many bytes have arrived.
     Downloading {
         received: u64,
@@ -54,36 +16,27 @@ pub enum Step {
     /// The installer is getting ready. It may be waiting for the reader's approval, for as
     /// long as the reader likes.
     Preparing,
-    /// The reader is asked about unsaved work, and the application ends.
+    /// The open sessions are asked about unsaved work, for as long as their readers take.
+    Asking,
+    /// Every session is closing.
     Leaving,
-}
-
-impl Step {
-    /// The step an update that is `now` there shows, or `None` when it is over.
-    pub fn of(now: &Now) -> Option<Self> {
-        match now {
-            Now::Downloading(received) => Some(Step::Downloading {
-                received: *received,
-            }),
-            Now::Checking => Some(Step::Checking),
-            Now::Preparing => Some(Step::Preparing),
-            Now::Ready => Some(Step::Leaving),
-            Now::Over(_) => None,
-        }
-    }
 }
 
 /// A notice about updates.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Notice {
+pub(crate) enum Notice {
     /// May this application check by itself?
     Question,
     /// A newer version is out.
     Available { version: Version, origin: Origin },
-    /// One is out that this copy can install.
-    Updatable { offer: Offer },
-    /// It is being installed.
-    Updating { offer: Offer, step: Step },
+    /// One is out that can be installed from here.
+    Updatable { version: Version },
+    /// It is being installed. `size` is its installer's, in bytes.
+    Updating {
+        version: Version,
+        size: u64,
+        step: Step,
+    },
     /// It was installed meanwhile, by another copy or by hand.
     AlreadyInstalled { version: Version },
     /// It was not installed. The version is unknown where an installer says so afterwards.
@@ -93,17 +46,19 @@ pub enum Notice {
     },
     /// A check the reader asked for failed.
     Failed { why: String },
+    /// A check the session manager never answered, which leaves the release page.
+    Unanswered { why: &'static str },
 }
 
 /// What the reader can answer a notice with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answer {
+pub(crate) enum Answer {
     CheckAutomatically,
     NoAutomaticChecks,
     /// Open the release's page, which holds its notes and its downloads.
     ReadNotes(Version),
     Skip(Version),
-    UpdateAndRestart(Offer),
+    UpdateAndRestart(Version),
     /// Stop the update under way.
     Cancel,
     /// Open the release's page, or the latest one's, to update by hand.
@@ -112,7 +67,7 @@ pub enum Answer {
 }
 
 impl Answer {
-    pub fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Answer::CheckAutomatically => "Check Automatically",
             Answer::NoAutomaticChecks => "No Thanks",
@@ -127,7 +82,7 @@ impl Answer {
 
     /// Whether the notice goes away with this answer. A page is read beside it, so it stays
     /// for what the reader decides afterwards.
-    pub fn ends_the_notice(self) -> bool {
+    pub(crate) fn ends_the_notice(self) -> bool {
         !matches!(self, Answer::ReadNotes(_) | Answer::OpenReleasePage(_))
     }
 }
@@ -142,13 +97,54 @@ fn rebuilding(on_windows: bool) -> &'static str {
     }
 }
 
+/// What a reason from the session manager is called to the reader, after "Could not check
+/// for updates:" or "Scribobulate was not updated:".
+pub(crate) fn reason_text(why: Reason) -> String {
+    let words = match why {
+        Reason::GithubError(code) => return format!("GitHub answered with error {code}"),
+        Reason::DownloadError(code) => {
+            return format!("the download failed: GitHub answered with error {code}")
+        }
+        Reason::WentWrong => "something went wrong",
+        Reason::NoKey => "this copy was built without the project's key",
+        Reason::Unreachable => "GitHub could not be reached",
+        Reason::Certificate => "GitHub's security certificate was not accepted",
+        Reason::Damaged => "the update information is damaged",
+        Reason::OutOfDate => "the update information is out of date",
+        Reason::Unsigned => "the update information is not signed",
+        Reason::NotOurs => "the update information is not signed by the Scribobulate project",
+        Reason::NewerFormat => "the update information is in a newer format",
+        Reason::OtherProduct => "the update information is not about Scribobulate",
+        Reason::NoInstaller => "its release has no installer for this system",
+        Reason::NotSaved => "the download could not be saved",
+        Reason::NotRead => "the download could not be read",
+        Reason::NotWhatWasSigned => "the download is not the file the project signed",
+        Reason::DownloadUnreachable => "the download failed: GitHub could not be reached",
+        Reason::DownloadCertificate => {
+            "the download failed: GitHub's security certificate was not accepted"
+        }
+        Reason::ConnectionLost => "the download failed: the connection to GitHub was lost",
+        Reason::CutShort => "the download failed: it was cut short",
+        Reason::Cancelled => "it was cancelled",
+        Reason::AnotherUpdate => "another update is in progress",
+        Reason::InUse => "some of its files were in use",
+        Reason::Approval => "approval was not given",
+        Reason::Runtime => "a component the new version needs could not be installed",
+        Reason::InstallerFailed => "the installer failed",
+        Reason::Refused => "a session was not closed",
+        Reason::NoAnswer => "a session did not answer",
+        Reason::NotConnected => "an open session could not be asked",
+        Reason::DidNotClose => "a session did not close in time",
+    };
+    words.to_owned()
+}
+
 /// One megabyte, as downloads are counted.
 const MEGABYTE: u64 = 1_000_000;
 
-fn progress(Offer { version, download }: &Offer, step: Step) -> String {
+fn progress(version: Version, size: u64, step: Step) -> String {
     match step {
         Step::Downloading { received } => {
-            let size = download.map_or(0, |download| download.size);
             format!(
                 "Downloading Scribobulate {version}: {} of {} MB.",
                 received / MEGABYTE,
@@ -160,29 +156,16 @@ fn progress(Offer { version, download }: &Offer, step: Step) -> String {
             "Preparing Scribobulate {version}. This can take a while, and your computer may ask \
              for your approval. Nothing closes until it is ready."
         ),
-        Step::Leaving => format!(
-            "Scribobulate {version} is ready. It restarts once your unsaved documents are \
-             taken care of."
+        Step::Asking => format!(
+            "Scribobulate {version} is ready. Waiting for answers about unsaved documents in \
+             the open sessions."
         ),
+        Step::Leaving => format!("Scribobulate {version} is ready. Every session restarts."),
     }
 }
 
 impl Notice {
-    /// What a copy from `origin` says of `offer`. The update is offered to a published copy
-    /// that can do it, with the download that says so, and whose windows the next start
-    /// brings back: those of a guest of the copy that holds the session would be lost.
-    pub fn about(offer: Offer, origin: Origin, is_guest: bool) -> Self {
-        if origin == Origin::Published && offer.download.is_some() && !is_guest {
-            Notice::Updatable { offer }
-        } else {
-            Notice::Available {
-                version: offer.version,
-                origin,
-            }
-        }
-    }
-
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         match self {
             Notice::Question => "Check for new versions automatically? Scribobulate would ask \
                                  GitHub once a day, and again within the hour whenever a check \
@@ -199,21 +182,24 @@ impl Notice {
                 "Scribobulate {version} is available. This copy was built from source: {}.",
                 rebuilding(cfg!(windows))
             ),
-            Notice::Updatable { offer } => {
-                format!("Scribobulate {} is available.", offer.version)
-            }
-            Notice::Updating { offer, step } => progress(offer, *step),
+            Notice::Updatable { version } => format!("Scribobulate {version} is available."),
+            Notice::Updating {
+                version,
+                size,
+                step,
+            } => progress(*version, *size, *step),
             Notice::AlreadyInstalled { version } => format!(
                 "Scribobulate {version} is installed already. This copy uses it the next time \
                  it starts."
             ),
             Notice::NotUpdated { why, .. } => format!("Scribobulate was not updated: {why}."),
             Notice::Failed { why } => format!("Could not check for updates: {why}."),
+            Notice::Unanswered { why } => format!("Could not check for updates: {why}."),
         }
     }
 
     /// The answers offered, the suggested one first.
-    pub fn answers(&self) -> Vec<Answer> {
+    pub(crate) fn answers(&self) -> Vec<Answer> {
         match self {
             Notice::Question => vec![Answer::CheckAutomatically, Answer::NoAutomaticChecks],
             Notice::Available { version, .. } => vec![
@@ -221,16 +207,22 @@ impl Notice {
                 Answer::Skip(*version),
                 Answer::Dismiss,
             ],
-            Notice::Updatable { offer } => vec![
-                Answer::UpdateAndRestart(*offer),
-                Answer::ReadNotes(offer.version),
-                Answer::Skip(offer.version),
+            Notice::Updatable { version } => vec![
+                Answer::UpdateAndRestart(*version),
+                Answer::ReadNotes(*version),
+                Answer::Skip(*version),
                 Answer::Dismiss,
             ],
+            // Once the sessions close, nothing can be called off cleanly.
+            Notice::Updating {
+                step: Step::Leaving,
+                ..
+            } => Vec::new(),
             Notice::Updating { .. } => vec![Answer::Cancel],
             Notice::NotUpdated { version, .. } => {
                 vec![Answer::OpenReleasePage(*version), Answer::Dismiss]
             }
+            Notice::Unanswered { .. } => vec![Answer::OpenReleasePage(None), Answer::Dismiss],
             Notice::AlreadyInstalled { .. } | Notice::Failed { .. } => vec![Answer::Dismiss],
         }
     }
@@ -267,35 +259,16 @@ mod tests {
         assert!(!rebuilding(true).contains("install.sh"));
         // The guide it names is in the source the reader is to update.
         let guide = rebuilding(true).rsplit(' ').next().unwrap();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         assert!(root.join(guide).is_file(), "{guide}");
     }
 
-    fn offer() -> Offer {
-        crate::testing::Signer::new().offer("1.5.0", &[0; 2_500_000])
-    }
-
-    /// TDD 32.19. Mutation: any of the three conditions left out.
+    /// TDD 32.19.
     #[test]
-    fn only_a_copy_that_can_be_replaced_is_offered_the_update() {
-        let offer = offer();
-        let about = Notice::about(offer, Origin::Published, false);
-        assert_eq!(about, Notice::Updatable { offer });
-        assert_eq!(about.answers()[0], Answer::UpdateAndRestart(offer));
-        let without = Offer {
-            download: None,
-            ..offer
-        };
-        for notice in [
-            Notice::about(without, Origin::Published, false),
-            Notice::about(offer, Origin::Published, true),
-        ] {
-            assert_eq!(notice, available(Origin::Published));
-        }
-        assert_eq!(
-            Notice::about(offer, Origin::FromSource, false),
-            available(Origin::FromSource)
-        );
+    fn the_update_is_the_first_answer_where_it_is_offered() {
+        let version = "1.5.0".parse().unwrap();
+        let notice = Notice::Updatable { version };
+        assert_eq!(notice.answers()[0], Answer::UpdateAndRestart(version));
     }
 
     /// TDD 32.14.
@@ -305,21 +278,24 @@ mod tests {
             received: 1_999_999,
         };
         let notice = Notice::Updating {
-            offer: offer(),
+            version: "1.5.0".parse().unwrap(),
+            size: 2_500_000,
             step,
         };
         assert_eq!(notice.text(), "Downloading Scribobulate 1.5.0: 1 of 3 MB.");
         assert_eq!(notice.answers(), [Answer::Cancel]);
     }
 
+    /// TDD 32.33. Mutation: Cancel offered once the sessions close, where it does nothing.
     #[test]
-    fn a_copy_with_no_source_of_its_own_is_what_it_was_built_as() {
-        assert_eq!(Origin::current(), Origin::THIS);
-    }
-
-    #[test]
-    fn a_build_nobody_marked_is_a_source_build() {
-        assert_eq!(Origin::THIS == Origin::Published, cfg!(published_build));
+    fn cancel_is_offered_until_the_sessions_close() {
+        let at = |step| Notice::Updating {
+            version: "1.5.0".parse().unwrap(),
+            size: 0,
+            step,
+        };
+        assert_eq!(at(Step::Asking).answers(), [Answer::Cancel]);
+        assert!(at(Step::Leaving).answers().is_empty());
     }
 
     #[test]
@@ -338,5 +314,46 @@ mod tests {
             );
         }
         assert_eq!(staying, [Answer::ReadNotes("1.5.0".parse().unwrap())]);
+    }
+
+    /// TDD 32.7, 32.9, 32.10: what the reader is told of each way a check fails.
+    #[test]
+    fn each_reason_a_check_fails_for_has_its_sentence() {
+        for (why, said) in [
+            (Reason::GithubError(503), "GitHub answered with error 503"),
+            (Reason::Unreachable, "GitHub could not be reached"),
+            (Reason::OutOfDate, "the update information is out of date"),
+            (
+                Reason::NotOurs,
+                "the update information is not signed by the Scribobulate project",
+            ),
+            (
+                Reason::NoKey,
+                "this copy was built without the project's key",
+            ),
+            (Reason::WentWrong, "something went wrong"),
+            (
+                Reason::Certificate,
+                "GitHub's security certificate was not accepted",
+            ),
+            (Reason::Damaged, "the update information is damaged"),
+            (Reason::Unsigned, "the update information is not signed"),
+            (
+                Reason::NewerFormat,
+                "the update information is in a newer format",
+            ),
+            (
+                Reason::OtherProduct,
+                "the update information is not about Scribobulate",
+            ),
+        ] {
+            assert_eq!(reason_text(why), said);
+        }
+        let unanswered = Notice::Unanswered { why: "x" };
+        assert_eq!(unanswered.text(), "Could not check for updates: x.");
+        assert_eq!(
+            unanswered.answers(),
+            [Answer::OpenReleasePage(None), Answer::Dismiss]
+        );
     }
 }

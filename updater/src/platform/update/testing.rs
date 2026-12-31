@@ -37,9 +37,8 @@ struct Shared {
     can_update: bool,
     installer: Installer,
     started: Option<Started>,
-    /// The arguments this copy was started again with.
-    started_again: Option<Vec<String>>,
-    when_started_again: Option<Box<dyn FnOnce() + Send>>,
+    /// How often the right to come to the front was passed on.
+    fronted: usize,
     /// Its installer is ready, and does not answer when it is told to go on.
     is_deaf: bool,
 }
@@ -90,8 +89,7 @@ impl StandIn {
             can_update: true,
             installer: Installer::NotStarted,
             started: None,
-            started_again: None,
-            when_started_again: None,
+            fronted: 0,
             is_deaf: false,
         })))
     }
@@ -128,12 +126,6 @@ impl StandIn {
         self.0.lock().unwrap().installer
     }
 
-    /// Run `look` at the moment this copy is started again.
-    #[cfg(all(feature = "test-support", any(windows, target_os = "linux")))]
-    pub fn when_started_again(&self, look: impl FnOnce() + Send + 'static) {
-        self.0.lock().unwrap().when_started_again = Some(Box::new(look));
-    }
-
     /// Have the installer be ready and yet fail to go on.
     pub fn be_deaf(&self) {
         self.0.lock().unwrap().is_deaf = true;
@@ -141,8 +133,8 @@ impl StandIn {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn started_again(&self) -> Option<Vec<String>> {
-        self.0.lock().unwrap().started_again.clone()
+    pub fn fronted(&self) -> usize {
+        self.0.lock().unwrap().fronted
     }
 
     pub fn started(&self) -> Option<Started> {
@@ -174,16 +166,8 @@ impl Supplies for StandIn {
         }
     }
 
-    fn start_again(&self, args: &[String]) -> io::Result<()> {
-        let look = {
-            let mut shared = self.0.lock().unwrap();
-            shared.started_again = Some(args.to_vec());
-            shared.when_started_again.take()
-        };
-        if let Some(look) = look {
-            look();
-        }
-        Ok(())
+    fn pass_front(&self) {
+        self.0.lock().unwrap().fronted += 1;
     }
 }
 

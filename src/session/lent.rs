@@ -75,7 +75,7 @@ fn take_lock() -> Option<Locked> {
 }
 
 /// Whether this process is the separate copy that borrowed the session.
-pub(super) fn is_ours() -> bool {
+pub(crate) fn is_ours() -> bool {
     LENT_TO_US.with(|l| l.borrow().is_some())
 }
 

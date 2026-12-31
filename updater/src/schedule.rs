@@ -7,7 +7,7 @@ use std::time::Duration;
 /// How long after one automatic check the next is due.
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// How often a running copy looks whether a check is due, which is also how soon a check
+/// How often the session manager looks whether a check is due, which is also how soon a check
 /// that failed is tried again.
 pub const RECHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 

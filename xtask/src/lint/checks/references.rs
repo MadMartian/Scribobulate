@@ -247,7 +247,9 @@ pub fn citation_targets(line: &str) -> Vec<String> {
 /// The files that OPERATIONALLY declare the application ID. Deliberately not every file
 /// that mentions it: `README.md`, the SVG, the manual-test plan and the port READMEs all
 /// name it in prose, where a mention is not a declaration.
-const APP_ID_FILES: [&str; 5] = [
+const APP_ID_FILES: [&str; 6] = [
+    // The session manager's copy, which an installer's bundle is held to.
+    "manager/src/updating.rs",
     // The Linux PAYLOAD and the uninstaller, which is where the ID is declared. NOT
     // `packaging/linux/install.sh`: it holds no layout of its own, and the ID with it,
     // since all three Linux routes (this install, the .deb and the .rpm) read

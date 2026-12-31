@@ -1,8 +1,7 @@
-//! What an update check remembers between runs. The application keeps it.
+//! What an update check remembers between runs. The session manager keeps it.
 
 /// What is remembered about updates (TDD §32), app-wide: one application, one answer.
-/// Every field is written the moment it changes (`app::update`), through
-/// the application's session.
+/// Every field is written the moment it changes (`manager/src/record.rs`).
 #[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq, Clone, Debug, Default)]
 #[serde(default)]
 pub struct UpdateSession {

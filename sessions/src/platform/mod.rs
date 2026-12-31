@@ -5,7 +5,7 @@
 //! | [`bus`] | every platform | questions to the session bus, and claiming an ID on it |
 //! | `mac` | macOS | the lock and socket that stand in for the bus: the launch side and the running copy's |
 //! | `win32` | Windows | publishing which process to give the right to come to the front |
-//! | `rendezvous` | Unix and Windows, one each | the private channel to the Manager |
+//! | `rendezvous` | Unix and Windows, one each | the private channel to the Manager, both ends |
 //! | `answering` | Unix and Windows | answering the callers of that channel, a few at a time |
 //! | `manager` | macOS, and the others | how an editor starts the Manager |
 
@@ -38,5 +38,5 @@ pub(crate) fn rendezvous_of(app_state: &std::path::Path) -> Option<rendezvous::A
 /// Where the Manager that looks after `app_state` is found.
 #[cfg(windows)]
 pub(crate) fn rendezvous_of(app_state: &std::path::Path) -> Option<rendezvous::Address> {
-    rendezvous::Address::new(&crate::messages::tag_of(app_state))
+    rendezvous::Address::new(app_state, &crate::messages::tag_of(app_state))
 }

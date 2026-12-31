@@ -125,6 +125,16 @@ fn clear_busy_cursor(window: &ApplicationWindow) {
     window.set_cursor(None);
 }
 
+/// Ask again for the state of every command of `window` that has one of its own, after all
+/// were turned off and on again (`window::freeze`).
+pub(crate) fn resync_window_actions(window: &ApplicationWindow) {
+    let Some(st) = state(window) else { return };
+    resync_tab_action_state(window, &st);
+    refresh_annotations(window);
+    refresh_outline(window);
+    update_window_title(window);
+}
+
 /// Phase 1 — re-sync every window-level GAction's state/enabled flag to THIS
 /// tab's own stored values, then apply the editor-only action gating for its
 /// mode. All via `set_state` (never `change_state`), so no content rebuild is

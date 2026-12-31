@@ -295,9 +295,9 @@ const
 
 { GLib starts the session bus, gdbus.exe, from our own folder, and it ends by itself about
   three seconds after the last program using it. The session manager ends with the last
-  open session, or when asked: it may be watching sessions of a copy that runs from
-  elsewhere, which go on without it. Until then their files can be neither deleted nor
-  replaced. While the app is open both stay, so there is nothing to wait for. }
+  open session, or when asked while none is open: one watching sessions of a copy that
+  runs from elsewhere stays, and its files with it. While the app is open both stay, so
+  there is nothing to wait for. }
 procedure WaitForPrograms;
 var
   ForApp, ForBus: Integer;

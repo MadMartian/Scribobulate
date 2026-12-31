@@ -212,6 +212,9 @@ terminal, the equivalent is:
 xattr -dr com.apple.quarantine /Applications/Scribobulate.app
 ```
 
+The `-r` matters: the session manager is an application of its own inside this one, and macOS does not start
+it while only the outer one has lost the mark. Scribobulate then closes itself after 30 seconds.
+
 Right-click ▸ **Open** no longer bypasses the refusal on current macOS; it shows the same
 dialog.
 

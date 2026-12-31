@@ -99,6 +99,16 @@ pub(super) fn this_machines_kind() -> Option<Kind> {
     if crate::selection::is_selected() {
         return Kind::that_updates("windows", "x86_64");
     }
+    // Driving an update with real programs, on a system that has no installer of its own.
+    #[cfg(all(
+        debug_assertions,
+        not(published_build),
+        not(rehearsal_build),
+        target_os = "linux"
+    ))]
+    if crate::platform::update::driven::is_asked_for() {
+        return Kind::that_updates("windows", "x86_64");
+    }
     Kind::that_updates(std::env::consts::OS, std::env::consts::ARCH)
 }
 

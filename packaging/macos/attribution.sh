@@ -16,18 +16,39 @@
 ATTRIBUTION_RECORD="Contents/Resources/licenses/FORMULAE.tsv"
 ATTRIBUTION_HEADER="$(printf 'file\tformula')"
 
+# The programs that are ours, relative to Contents/. Any other program must be recorded, so
+# a new one of ours is added here on purpose and nobody else's ships unnoticed.
+OUR_PROGRAMS="MacOS/scribobulate
+Helpers/ScribManager.app/Contents/MacOS/scrib-manager"
+
+# Every Mach-O in Contents folder $1 that is neither in Frameworks/ nor one of ours. The
+# icons are left out because attributable_files lists them all, whatever they are.
+other_programs() {
+    local contents="$1" list f rc
+    list="$(find "$contents" \( -path "$contents/Frameworks" -o -path "$contents/Resources/share/icons" \) \
+        -prune -o -type f -print)" \
+        || { echo "attribution.sh: find failed under $contents" >&2; return 2; }
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        ! grep -qxF "${f#"$contents"/}" <<< "$OUR_PROGRAMS" || continue
+        rc=0; is_macho "$f" || rc=$?
+        case "$rc" in 0) printf '%s\n' "$f" ;; 1) ;; *) return 2 ;; esac
+    done <<< "$list"
+}
+
 # Every file in bundle $1 that must be attributed, one per line, relative to Contents/:
-# the Mach-O files in Frameworks/, and the icons, which are artwork under their own
-# licences. icon-theme.cache is an index generated on the build machine, not anyone's
+# the Mach-O files in Frameworks/, any program that is not ours, and the icons, which are
+# artwork under their own licences. icon-theme.cache is an index generated on the build machine, not anyone's
 # artwork. Fails when either listing does; a bundle with no icons lists none.
 attributable_files() {
-    local contents="$1/Contents" objs icons="" list f
+    local contents="$1/Contents" objs programs icons="" list f
     objs="$(bundle_machos "$contents/Frameworks")" || return 2
+    programs="$(other_programs "$contents")" || return 2
     if [ -d "$contents/Resources/share/icons" ]; then
         icons="$(find "$contents/Resources/share/icons" -type f ! -name icon-theme.cache)" \
             || { echo "attribution.sh: find failed under $contents/Resources/share/icons" >&2; return 2; }
     fi
-    list="$objs"$'\n'"$icons"
+    list="$objs"$'\n'"$programs"$'\n'"$icons"
     while IFS= read -r f; do
         [ -z "$f" ] || printf '%s\n' "${f#"$contents"/}"
     done <<< "$list"

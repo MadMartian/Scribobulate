@@ -41,15 +41,17 @@ fn orders_are_taken_whole_or_not_at_all() {
 /// The switch is a mode and not an option: a document may be called anything.
 #[test]
 fn only_the_first_argument_makes_a_helper() {
-    assert!(run_if_asked(&args(&["scribobulate"]), crate::testing::host()).is_none());
+    assert!(run_if_asked(&args(&["scribobulate"]), crate::testing::host(), || false).is_none());
     assert!(run_if_asked(
         &args(&["scribobulate", "a.md", HELPER_SWITCH]),
-        crate::testing::host()
+        crate::testing::host(),
+        || false
     )
     .is_none());
     assert!(run_if_asked(
         &args(&["scribobulate", "--", HELPER_SWITCH]),
-        crate::testing::host()
+        crate::testing::host(),
+        || false
     )
     .is_none());
 }
@@ -182,4 +184,31 @@ fn a_running_program_is_found_by_its_path() {
     other.kill().unwrap();
     other.wait().unwrap();
     assert!(!is_running(Path::new("/none/such")));
+}
+
+/// TDD 32.33. Mutations: no wait at all; one without an end, which a separate copy would
+/// make of it; the bundle replaced under a session that is still open.
+#[test]
+fn the_editors_are_waited_for_and_one_with_a_session_ends_the_update() {
+    let mut looks = 0;
+    let gone = editors_gone(
+        || {
+            looks += 1;
+            looks < 4
+        },
+        || false,
+        Duration::from_secs(3600),
+    );
+    assert_eq!((gone, looks), (Ok(()), 4));
+
+    for (open, expected) in [(false, Ok(())), (true, Err(Ending::Expired))] {
+        let since = Instant::now();
+        assert_eq!(
+            editors_gone(|| true, || open, Duration::from_millis(120)),
+            expected
+        );
+        let waited = since.elapsed();
+        assert!(waited >= Duration::from_millis(120), "{waited:?}");
+        assert!(waited < Duration::from_secs(20), "{waited:?}");
+    }
 }

@@ -16,7 +16,10 @@ path = "src/main.rs"
 [dependencies]
 sessions = { path = "../sessions" }
 support = { path = "../support" }
+# Is there a newer version. No GTK.
+updater = { path = "../updater" }
 log = { workspace = true }
+toml = { workspace = true }
 
 # Host-gated: it drives the Windows SDK's `rc.exe`.
 [target.'cfg(windows)'.build-dependencies]
@@ -25,6 +28,7 @@ winresource = "0.1"
 [dev-dependencies]
 sessions = { path = "../sessions", features = ["test-support"] }
 support = { path = "../support", features = ["test-support"] }
+updater = { path = "../updater", features = ["test-support"] }
 tempfile = { workspace = true }
 # What a stand-in editor is handed a launch through.
 gio = { workspace = true }

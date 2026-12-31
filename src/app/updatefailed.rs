@@ -6,11 +6,12 @@
 //! action. Anybody can pass it, so nothing of what it holds is ever shown: a word chooses
 //! one of four sentences.
 
+use super::updatenotice::{reason_text, Notice};
 use gtk::gio::{self, prelude::*, SimpleAction};
 use gtk::{glib, Application};
+use sessions::messages::Reason;
 use std::cell::Cell;
 use updater::platform::update::Failure;
-use updater::{failure_told, Notice};
 
 /// The application action a joining launch asks for, with the word as its parameter.
 pub(crate) const ACTION: &str = "update-failed";
@@ -101,8 +102,19 @@ pub(super) fn tell(app: &Application) -> bool {
 
 fn say(app: &Application, failure: Failure) {
     log::warn!("updates: an installer reports: {failure:?}");
-    let why = failure_told(failure).to_owned();
+    let why = reason_text(reason(failure));
     super::update::say(app, Notice::NotUpdated { version: None, why });
+}
+
+/// What an installer's word is, among the reasons a sentence is written for.
+pub(super) fn reason(failure: Failure) -> Reason {
+    match failure {
+        Failure::AnotherUpdate => Reason::AnotherUpdate,
+        Failure::InUse => Reason::InUse,
+        Failure::Approval => Reason::Approval,
+        Failure::Runtime => Reason::Runtime,
+        Failure::Failed => Reason::InstallerFailed,
+    }
 }
 
 #[cfg(test)]

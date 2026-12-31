@@ -24,7 +24,6 @@
 use crate::config::config;
 use crate::winstate::ViewMode;
 use std::path::PathBuf;
-pub(crate) use updater::UpdateSession;
 
 /// One persisted tab: everything `TabState` needs to reconstruct it, minus the
 /// document's actual text (never persisted — see the module doc).
@@ -406,7 +405,7 @@ pub(crate) fn sidebar_split_fraction(position: i32, height: i32) -> Option<f64> 
 
 /// FIELD ORDER IS LOAD-BEARING for TOML — see [`WindowSession`]'s note. Every
 /// scalar must stay above the `windows` array-of-tables.
-#[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub(crate) struct Session {
     /// The selected preview reading theme's id (`src/theme/`). Genuinely
@@ -458,10 +457,14 @@ pub(crate) struct Session {
     /// A SUB-TABLE, so it must stay below every scalar above and above `windows`
     /// below — see [`WindowSession`]'s field-order note for what a misplacement costs.
     pub toolbar_sections: ToolbarSections,
-    /// What is remembered about updates. Additive, so no version bump. A SUB-TABLE, like
-    /// the one above.
-    #[serde(deserialize_with = "lenient_updates")]
-    pub updates: UpdateSession,
+    /// What copies before the session manager remembered about updates, used by nothing
+    /// here: the Manager takes it over, and it is kept until the Manager's record is on
+    /// disk (SCHEMA § The update record). A SUB-TABLE, like the one above.
+    #[serde(
+        deserialize_with = "lenient_updates",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub updates: Option<toml::Table>,
     /// One entry per window open when the session was last saved. Empty means
     /// "no saved session yet" (fresh install) — `window::restore::restore_session`
     /// treats that as "fall back to the default single blank window".
@@ -480,21 +483,22 @@ impl Default for Session {
             spell_language: None,
             last_dialog_dir: None,
             toolbar_sections: ToolbarSections::default(),
-            updates: UpdateSession::default(),
+            updates: None,
             windows: Vec::new(),
         }
     }
 }
 
-/// Reads the `updates` table leniently: one that does not read costs what it remembers,
-/// and with it any consent, but not the session every window and tab.
-fn lenient_updates<'de, D: serde::Deserializer<'de>>(d: D) -> Result<UpdateSession, D::Error> {
+/// Reads the `updates` table leniently: one that is no table costs what it held, but not
+/// the session every window and tab.
+fn lenient_updates<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<toml::Table>, D::Error> {
     use serde::Deserialize;
-    let value = toml::Value::deserialize(d)?;
-    Ok(UpdateSession::deserialize(value).unwrap_or_else(|e| {
-        log::warn!("session: the update settings could not be read ({e}); they start again");
-        UpdateSession::default()
-    }))
+    Ok(match toml::Value::deserialize(d)? {
+        toml::Value::Table(table) => Some(table),
+        _ => None,
+    })
 }
 
 /// A session with two windows whose chrome DIFFERS on every field — the shape a
@@ -524,14 +528,13 @@ pub(super) fn sample_session() -> Session {
             split: false,
             zoom: true,
         },
-        updates: UpdateSession {
-            automatic: true,
-            asked: true,
-            launched: true,
-            last_check: Some(1_800_000_000),
-            skipped: Some("1.5.0".to_string()),
-            newest: Some("1.6.0".to_string()),
-        },
+        updates: Some(toml::Table::from_iter([
+            ("automatic".to_owned(), toml::Value::Boolean(true)),
+            (
+                "skipped".to_owned(),
+                toml::Value::String("2.0.0".to_owned()),
+            ),
+        ])),
         windows: vec![
             WindowSession {
                 zoom_level: 1.5,
