@@ -1,9 +1,9 @@
 # Plan: Sessions
-> **Status**: In progress. Stages 1 and 2, the foundation and the split into a Manager and editors, are on `master`. Stage 3, updates in the Manager, is built, reviewed and driven on all three platforms on `feature/sessions-updates`; it is merged once its pipeline run is green. Next: [updating a copy that runs as administrator](#after-stage-3-updating-a-copy-that-runs-as-administrator-on-windows), then stage 4, the Sessions menu, and stage 5, the Manager's window; the first is being built on `feature/sessions-elevated`, the other two are not begun. It is blocked on nothing. Before the next release two things of stage 3 need a person: a real download on macOS (MANUAL-TEST 26.8) and an update for all users on Windows (MANUAL-TEST 32.15). Read [How stage 3 works](#-how-stage-3-works), [the security rules](#security-judged-again-for-stage-3), then [Architecture](#architecture).
+> **Status**: In progress. Stages 1 and 2, the foundation and the split into a Manager and editors, are on `master`. Stage 3, updates in the Manager, is built, reviewed and driven on all three platforms on `feature/sessions-updates`; it is merged once its pipeline run is green. Next: [updating a copy that runs as administrator](#after-stage-3-updating-a-copy-that-runs-as-administrator-on-windows), and stage 4, the Sessions menu, both being built; then stage 5, the Manager's window, not begun. It is blocked on nothing. Before the next release two things of stage 3 need a person: a real download on macOS (MANUAL-TEST 26.8) and an update for all users on Windows (MANUAL-TEST 32.15). Read [How stage 3 works](#-how-stage-3-works), [the security rules](#security-judged-again-for-stage-3), then [Architecture](#architecture).
 >
-> **Branches**: stage 3 is `feature/sessions-updates` on GitHub and `feature/sessions-updates-2` in the local worktree `Scrib-Sessions`, the same commits. `backup-sessions-updates-prefold` (local) is stage 3 before its commits were folded; it is not to be merged, and is deleted once stage 3 is on `master`. `bug/issue-batch-12` (local, worktree `Scrib-Master`) is separate work that also starts from `master`.
+> **Branches**: stage 3 is `feature/sessions-updates` on GitHub and `feature/sessions-updates-2` in the local worktree `Scrib-Sessions`, the same commits. `backup-sessions-updates-prefold` (local) is stage 3 before its commits were folded; it is not to be merged, and is deleted once stage 3 is on `master`. On top of stage 3, all local: `feature/sessions-elevated` (worktree `Scrib-Elevated`; the Windows seat's half comes as `windows/sessions-elevated`), and stage 4 in two halves, `feature/sessions-menu` (`Scrib-SessMenu`) and `feature/sessions-saveas` (`Scrib-SaveAs`). `bug/issue-batch-12` (local, worktree `Scrib-Master`) is separate work that also starts from `master`.
 >
-> **Date/Time**: 2026-12-30 23:13
+> **Date/Time**: 2026-12-30 23:53
 
 ## Problem
 
@@ -458,7 +458,8 @@ An ordinary editor may not start an update that an elevated Manager would instal
 prompt, so an ordinary program could set off an installation with administrator rights unasked. The
 Manager refuses the request, and that editor offers the release page.
 
-**Design** (being built on `feature/sessions-elevated`)
+**Design** (on `feature/sessions-elevated`: the shared half is built, TDD 33.22 to 33.24; the Windows half and the
+security review are not done)
 
 - **Windows says which editor is elevated, not the editor.** An ordinary program can pose as an editor, so
   no message carries it. Editors open the pipe at identification level, by which the Manager may learn who
@@ -477,7 +478,9 @@ Manager refuses the request, and that editor offers the release page.
   accepted without an ordinary one before it, starts nothing whatever comes of the update, and says how it ended in a message. Without it
   every rule stands as it is, and an ordinary Setup given it refuses. No log is written.
 - **The list of sessions stays** when Setup is done, and holds every session, the one where the update was
-  chosen too.
+  chosen too. It does not say which were elevated: whoever opens Scribobulate within the hour gets them all
+  with the rights of that start. Accepted: that also holds where an elevated Manager was lost while sessions
+  closed, since the start that brings them back is again the reader's own.
 - **Called off after some have closed**, an elevated Manager starts again only those whose editor was
   elevated. An ordinary one stays closed, since it would come back with administrator rights, and the notice
   says that sessions have to be opened again.

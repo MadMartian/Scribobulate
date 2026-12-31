@@ -41,7 +41,8 @@ fn every_reason() -> Vec<Reason> {
             R::Refused => R::NoAnswer,
             R::NoAnswer => R::NotConnected,
             R::NotConnected => R::DidNotClose,
-            R::DidNotClose => return None,
+            R::DidNotClose => R::Reopen,
+            R::Reopen => return None,
         })
     })
     .collect()
@@ -86,6 +87,14 @@ fn every_message_of_the_manager_has_one_spelling() {
             },
             "updatable 1.20.0 7",
         ),
+        (
+            Notice::UpdatableToClose {
+                version: V,
+                size: 7,
+            },
+            "updatable-to-close 1.20.0 7",
+        ),
+        (Notice::LeavingToClose(V), "leaving-to-close 1.20.0"),
         (
             Notice::Downloading {
                 version: V,

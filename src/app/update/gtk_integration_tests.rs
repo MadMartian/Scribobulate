@@ -1093,19 +1093,27 @@ fn an_editor_with_no_session_bus_still_keeps_its_connection() {
 fn the_update_is_offered_only_to_a_copy_the_next_start_brings_back() {
     let version: Version = "98.0.0".parse().unwrap();
     rig("update.offered", |_| {
-        let offered = news(version, true, Origin::Published);
+        let offered = news(version, Install::AndRestart, Origin::Published);
         assert_eq!(offered, Notice::Updatable { version });
-        for (installable, origin) in [(false, Origin::Published), (true, Origin::FromSource)] {
+        let closing = news(version, Install::AndClose, Origin::Published);
+        assert_eq!(closing, Notice::UpdatableToClose { version });
+        for (install, origin) in [
+            (Install::No, Origin::Published),
+            (Install::AndRestart, Origin::FromSource),
+            (Install::AndClose, Origin::FromSource),
+        ] {
             assert_eq!(
-                news(version, installable, origin),
+                news(version, install, origin),
                 Notice::Available { version, origin }
             );
         }
         managerlink::this_is_a_separate_copy();
-        assert!(matches!(
-            news(version, true, Origin::Published),
-            Notice::Available { .. }
-        ));
+        for install in [Install::AndRestart, Install::AndClose] {
+            assert!(matches!(
+                news(version, install, Origin::Published),
+                Notice::Available { .. }
+            ));
+        }
     });
 }
 
@@ -1121,7 +1129,7 @@ fn a_check_whose_manager_goes_during_the_look_at_the_disk_has_failed() {
         // Lost, and not yet acted on: that is queued behind this.
         until(Clock::Worker, "the loss", managerlink::is_over);
         assert!(is_waiting() && rig.is_on(CHECK), "the control");
-        found(&rig.app, NEW, true);
+        found(&rig.app, NEW, Install::AndRestart);
         let why = "the session manager is not running";
         rig.shows("that it failed", |notice| {
             notice == Some(Notice::Unanswered { why })

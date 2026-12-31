@@ -25,12 +25,16 @@ const SPACED: u64 = 4;
 const UNIX_NOW: i64 = 1_000_000;
 
 #[derive(Clone, Default)]
-struct Fake(Rc<RefCell<Vec<Tell>>>);
+struct Fake(Rc<RefCell<Vec<Tell>>>, bool);
 
 impl Told for Fake {
     fn tell(&self, tell: &Tell) -> io::Result<()> {
         self.0.borrow_mut().push(*tell);
         Ok(())
+    }
+
+    fn is_elevated(&self) -> bool {
+        self.1
     }
 }
 
@@ -1156,6 +1160,7 @@ fn setup_takes_this_program_for_one_of_its_own() {
     assert!(setup.contains(&format!("#define ManagerExeName \"{name}.exe\"")));
 }
 
+mod elevated_tests;
 mod late_tests;
 
 /// TDD 32.15. Mutation: a `ready` kept once its reader's quit asks again, so that the others

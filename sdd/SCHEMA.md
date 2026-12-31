@@ -570,8 +570,8 @@ but `ok 1` begins `scrib 1 `.
 | `withdraw <version>` | Take this version's news down: it was skipped, or now shows in another session. The editor that skipped is told too, and by that a separate copy knows it was heard |
 
 A `<notice>` is `question`, `available <version>`, `updatable <version> <size>`,
-`downloading <version> <received> <size>`, `checking <version>`, `preparing <version>`,
-`asking-all <version>`, `leaving <version>`, `installed <version>`, `not-updated <version or unknown> <reason>`,
+`updatable-to-close <version> <size>`, `downloading <version> <received> <size>`, `checking <version>`, `preparing <version>`,
+`asking-all <version>`, `leaving <version>`, `leaving-to-close <version>`, `installed <version>`, `not-updated <version or unknown> <reason>`,
 `check-failed <reason>`, `up-to-date <version>` or `none-known <version or unknown>`; sizes
 are in bytes. The version of the last two is the newest release's: the Manager may be another
 version than the editor, which compares it with its own, as it does `available`. A `<reason>` is
@@ -580,7 +580,7 @@ version than the editor, which compares it with its own, as it does `available`.
 `not-saved`, `not-read`, `not-what-was-signed`, `download-error <code>`,
 `download-unreachable`, `download-certificate`, `connection-lost`, `cut-short`, `cancelled`,
 `another-update`, `in-use`, `approval`, `runtime`, `installer-failed`, `refused`,
-`no-answer`, `not-connected` or `did-not-close`. The Manager's log has the details.
+`no-answer`, `not-connected`, `did-not-close` or `reopen`. The Manager's log has the details.
 
 **One update**, one at a time. `updatable` stands for `available` where the Manager can
 replace this installation. After `update` the Manager tells that editor alone `downloading`,
@@ -603,6 +603,14 @@ in time; a list that cannot be written; the installer ending. Every session that
 or closes afterwards for this update, is then started again, one its reader quit excepted.
 A Manager that dies while sessions close leaves the list for the next one. An `update` for a version this Manager has not found is answered
 as a `check`. A separate copy is asked nothing.
+
+**A Manager that runs as administrator** (Windows alone, TDD 33.22–33.24). Which editor is
+elevated is read from its connection; no line says it. `updatable-to-close` stands for
+`updatable` to an elevated editor, `available` to any other, whose `update` is answered
+`available` and begins nothing; `leaving-to-close` stands for `leaving`. The installer starts
+nothing, and `restart.toml` stays for a later start. Calling the update off starts again only the
+sessions whose editors were all elevated, and where another is closed or may still close,
+`not-updated <version> reopen` stands for the cause.
 
 The Manager says `automatic …` to every editor when it joins and when the
 answer changes. A check is answered to each editor that asked, with `available`, `up-to-date`,

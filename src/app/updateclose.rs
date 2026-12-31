@@ -98,7 +98,7 @@ fn end_refusal() {
     }
 }
 
-/// The reader answered "Update and Restart".
+/// The reader answered "Update and Restart", or "Update and Close".
 pub(super) fn start(app: &Application, version: Version) {
     let Some(told_of) = super::update::said_version(version) else {
         return;

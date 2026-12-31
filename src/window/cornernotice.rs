@@ -624,6 +624,7 @@ mod gtk_integration_tests {
                 LONG,
             ),
             (update(Notice::Updatable { version }), SHORT),
+            (update(Notice::UpdatableToClose { version }), None),
             (
                 update(Notice::Updating {
                     version,
@@ -878,6 +879,7 @@ mod gtk_integration_tests {
                 why: "GitHub could not be reached".to_owned(),
             },
             Notice::Updatable { version },
+            Notice::UpdatableToClose { version },
             Notice::Updating {
                 version,
                 size: 1,

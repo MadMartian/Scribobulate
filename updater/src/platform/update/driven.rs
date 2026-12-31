@@ -30,6 +30,10 @@ impl Supplies for Driven {
         true
     }
 
+    fn is_elevated(&self) -> bool {
+        false
+    }
+
     fn lock_installer(&self, path: &Path) -> io::Result<Box<dyn Startable>> {
         Ok(Box::new(Script {
             file: File::open(path)?,

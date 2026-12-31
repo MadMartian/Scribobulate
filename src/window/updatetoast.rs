@@ -68,6 +68,7 @@ impl UpdateToast {
             Notice::Question
             | Notice::Available { .. }
             | Notice::Updatable { .. }
+            | Notice::UpdatableToClose { .. }
             | Notice::Updating { .. }
             | Notice::AlreadyInstalled { .. } => Icon::ViewRefresh,
         };

@@ -9,6 +9,7 @@
 //! |---|---|
 //! | `installed_version() -> Option<String>` | The version on disk now, not the running one. |
 //! | `can_update_itself(&Host) -> bool` | Whether this copy is where the project's installer puts it, for this user alone, and can be written to. |
+//! | `is_elevated() -> bool` | Whether this process runs as administrator, which only Windows has. Asked on the main thread, so it must not block. |
 //! | `lock_installer(&Path, &Host) -> io::Result<LockedInstaller>` | Open the file so that nobody can write, replace or delete it while the handle lives. |
 //! | `LockedInstaller: Read + Send` | Read the file from its start, through that handle. |
 //! | `LockedInstaller::start(self, Option<&SessionName>, u32) -> Pending` | Start the installer and return at once. The seconds are how long it waits for this process to end, counted from [`State::Ready`]. |
@@ -145,6 +146,7 @@ pub enum Refusal {
 trait Supplies: Send + Sync {
     fn installed_version(&self) -> Option<String>;
     fn can_update_itself(&self) -> bool;
+    fn is_elevated(&self) -> bool;
     fn lock_installer(&self, path: &Path) -> io::Result<Box<dyn Startable>>;
     fn explain(&self, code: i32) -> Failure;
     fn pass_front(&self);
@@ -169,6 +171,10 @@ impl Supplies for Native {
 
     fn can_update_itself(&self) -> bool {
         native::can_update_itself(&self.0)
+    }
+
+    fn is_elevated(&self) -> bool {
+        native::is_elevated()
     }
 
     fn lock_installer(&self, path: &Path) -> io::Result<Box<dyn Startable>> {
@@ -240,6 +246,12 @@ impl Platform {
     /// main thread.
     pub fn can_update_itself(&self) -> bool {
         self.0.can_update_itself()
+    }
+
+    /// Whether this process runs as administrator on Windows. An update it installs starts
+    /// nothing afterwards.
+    pub fn is_elevated(&self) -> bool {
+        self.0.is_elevated()
     }
 
     /// Open the downloaded installer against every change. **May block**; not for the main
@@ -399,6 +411,15 @@ mod tests {
         assert!(locked.verify(GOOD.len() as u64, &sha256(GOOD)).is_err());
     }
 
+    /// TDD 33.23. Mutation: the seam answers for itself instead of asking the platform.
+    #[test]
+    fn the_platform_says_whether_this_process_is_elevated() {
+        let stand_in = StandIn::new();
+        assert!(!stand_in.platform().is_elevated());
+        stand_in.be_elevated();
+        assert!(stand_in.platform().is_elevated());
+    }
+
     #[test]
     fn the_installer_is_told_the_instance_and_how_long_to_wait() {
         let stand_in = StandIn::new();
@@ -426,6 +447,7 @@ mod tests {
     fn a_platform_without_a_half_updates_nothing() {
         assert_eq!(absent::installed_version(), None);
         assert!(!absent::can_update_itself(&crate::testing::host()));
+        assert!(!absent::is_elevated());
         assert!(absent::lock_installer(Path::new("anything"), &crate::testing::host()).is_err());
         assert_eq!(absent::explain(2), Failure::Failed);
         assert!(

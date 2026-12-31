@@ -20,6 +20,10 @@ impl Told for Fake {
         self.0.borrow_mut().push(*tell);
         Ok(())
     }
+
+    fn is_elevated(&self) -> bool {
+        false
+    }
 }
 
 impl Fake {

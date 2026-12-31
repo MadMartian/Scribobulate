@@ -63,14 +63,23 @@ thread_local! {
     static TEST_LIMIT: Cell<Option<Duration>> = const { Cell::new(None) };
 }
 
+/// How a newer version can be installed from here, by the Manager's word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Install {
+    No,
+    AndRestart,
+    /// Nothing is started afterwards.
+    AndClose,
+}
+
 /// State, not the messages that brought it: what has been shown or answered meanwhile is
 /// struck off.
 #[derive(Default)]
 struct Behind {
     /// The first-time question.
     question: bool,
-    /// The version there is news of, and whether it can be installed from here.
-    news: Option<(messages::Version, bool)>,
+    /// The version there is news of, and how it can be installed from here.
+    news: Option<(messages::Version, Install)>,
     /// Why a check nobody asked for failed.
     quiet: Option<messages::Reason>,
 }
@@ -213,6 +222,7 @@ fn without_a_manager(app: &Application, had_one: bool) {
             Notice::Question
                 | Notice::Available { .. }
                 | Notice::Updatable { .. }
+                | Notice::UpdatableToClose { .. }
                 | Notice::Updating { .. }
         )
     });
@@ -285,12 +295,16 @@ fn told(app: &Application, tell: Tell) {
         Tell::Notice(Told::Question) => ask(app),
         Tell::Notice(Told::Available(version)) => {
             updateclose::answered();
-            found(app, version, false);
+            found(app, version, Install::No);
         }
         Tell::Notice(Told::Updatable { version, .. }) => {
             // News, or an offer put back after `go-on`.
             updateclose::answered();
-            found(app, version, true);
+            found(app, version, Install::AndRestart);
+        }
+        Tell::Notice(Told::UpdatableToClose { version, .. }) => {
+            updateclose::answered();
+            found(app, version, Install::AndClose);
         }
         Tell::Notice(Told::Downloading {
             version,
@@ -309,6 +323,9 @@ fn told(app: &Application, tell: Tell) {
         Tell::Notice(Told::Leaving(version)) => {
             updateclose::step(app, version, 0, Step::Leaving);
         }
+        Tell::Notice(Told::LeavingToClose(version)) => {
+            updateclose::step(app, version, 0, Step::LeavingToClose);
+        }
         Tell::AskUnsaved => updateclose::ask(app),
         Tell::Close => updateclose::close(),
         Tell::GoOn => {
@@ -324,10 +341,10 @@ fn told(app: &Application, tell: Tell) {
         }
         // The Manager's own version may be other than this copy's.
         Tell::Notice(Told::UpToDate(version)) if is_waiting() && is_newer(version) => {
-            found(app, version, false);
+            found(app, version, Install::No);
         }
         Tell::Notice(Told::NoneKnown(Some(version))) if is_waiting() && is_newer(version) => {
-            found(app, version, false);
+            found(app, version, Install::No);
         }
         Tell::Notice(Told::UpToDate(version)) => {
             if is_owed_an_answer() {
@@ -408,10 +425,9 @@ fn release_later(app: &Application) {
         }
         if BEHIND.with_borrow_mut(|behind| std::mem::take(&mut behind.question)) {
             ask(&app);
-        } else if let Some((version, installable)) =
-            BEHIND.with_borrow_mut(|behind| behind.news.take())
+        } else if let Some((version, install)) = BEHIND.with_borrow_mut(|behind| behind.news.take())
         {
-            found(&app, version, installable);
+            found(&app, version, install);
         }
     });
 }
@@ -431,7 +447,7 @@ pub(super) fn theirs(version: messages::Version) -> Option<Version> {
 fn news_of(notice: &Notice) -> Option<Version> {
     match notice {
         Notice::Available { version, .. } | Notice::AlreadyInstalled { version } => Some(*version),
-        Notice::Updatable { version } => Some(*version),
+        Notice::Updatable { version } | Notice::UpdatableToClose { version } => Some(*version),
         _ => None,
     }
 }
@@ -480,9 +496,9 @@ fn ask(app: &Application) {
 }
 
 /// A newer version is out: say so, unless it is on disk already, which the platform knows,
-/// off the main thread because it looks there. `installable` is the Manager's word that
+/// off the main thread because it looks there. `install` is the Manager's word on whether
 /// this installation can be replaced by it.
-fn found(app: &Application, told_of: messages::Version, installable: bool) {
+fn found(app: &Application, told_of: messages::Version, install: Install) {
     let was_asked = end_waiting();
     let Some(version) = theirs(told_of) else {
         return;
@@ -512,7 +528,7 @@ fn found(app: &Application, told_of: messages::Version, installable: bool) {
             return;
         }
         if !was_asked && is_telling_of_failure(&app) {
-            BEHIND.with_borrow_mut(|behind| behind.news = Some((told_of, installable)));
+            BEHIND.with_borrow_mut(|behind| behind.news = Some((told_of, install)));
             return;
         }
         match installed {
@@ -523,7 +539,7 @@ fn found(app: &Application, told_of: messages::Version, installable: bool) {
                     unanswered(&app, "the session manager is not running");
                 }
             }
-            None => say(&app, news(version, installable, Origin::current())),
+            None => say(&app, news(version, install, Origin::current())),
         }
     });
 }
@@ -531,11 +547,12 @@ fn found(app: &Application, told_of: messages::Version, installable: bool) {
 /// The notice of `version`. The update is offered to a published copy that can be
 /// replaced, and whose windows the next start brings back: those of a guest of the copy
 /// that holds the session, and of a separate copy, would be lost (TDD 32.19).
-fn news(version: Version, installable: bool, origin: Origin) -> Notice {
-    if installable && origin == Origin::Published && managerlink::keeps_one() {
-        Notice::Updatable { version }
-    } else {
-        Notice::Available { version, origin }
+fn news(version: Version, install: Install, origin: Origin) -> Notice {
+    let is_replaceable = origin == Origin::Published && managerlink::keeps_one();
+    match install {
+        Install::AndRestart if is_replaceable => Notice::Updatable { version },
+        Install::AndClose if is_replaceable => Notice::UpdatableToClose { version },
+        _ => Notice::Available { version, origin },
     }
 }
 
@@ -695,7 +712,7 @@ fn show(app: &Application, window: &gtk::ApplicationWindow, notice: Notice) {
     // Held news of it, or of an older one, has nothing left to say.
     if let Some(shown) = news {
         BEHIND.with_borrow_mut(|behind| {
-            let is_past = |(held, _): (messages::Version, bool)| theirs(held) <= Some(shown);
+            let is_past = |(held, _): (messages::Version, Install)| theirs(held) <= Some(shown);
             if behind.news.is_some_and(is_past) {
                 behind.news = None;
             }
@@ -747,7 +764,9 @@ fn heed(app: &Application, answer: Answer) {
             let page = version.map_or_else(updater::latest_release_page, updater::release_page);
             crate::links::open_url(&page);
         }
-        Answer::UpdateAndRestart(version) => updateclose::start(app, version),
+        Answer::UpdateAndRestart(version) | Answer::UpdateAndClose(version) => {
+            updateclose::start(app, version);
+        }
         Answer::Cancel => updateclose::cancel(),
         Answer::Skip(version) => {
             log::info!("updates: {version} skipped");

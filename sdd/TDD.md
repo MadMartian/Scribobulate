@@ -34,7 +34,7 @@
 | 30 | Importing a document | 30.1 – 30.10 |
 | 31 | Spell checking | 31.1 – 31.24 |
 | 32 | Updates, installing and removing | 32.1 – 32.34 |
-| 33 | Sessions | 33.1 – 33.19a |
+| 33 | Sessions | 33.1 – 33.24 |
 
 ---
 
@@ -6214,6 +6214,7 @@ that each release carries to say which version it is.
 - **But** one quit in the very moment the sessions close comes back all the same, and so does one that was quit later, where the Manager was lost while they closed and another starts within the hour
 - **And** the one where the update was chosen is in front with the keyboard, and the others open behind it, unless the reader has gone on to another program
 - **And** a list of them that is more than an hour old starts nothing
+- **But** an update by a copy that runs as administrator starts nothing when it is installed, and starts no ordinary session again when it is called off (33.22, 33.24)
 - **But** where the new version's Manager cannot run, only the one where the update was chosen returns by itself; the others open when their reader opens them, or with the next Manager within the hour
 
 ---
@@ -6270,3 +6271,23 @@ that each release carries to say which version it is.
 - **And** where the system is told to end everything a launch started, as stopping a systemd scope does, a Manager started by an editor of that launch ends with it, and the next launch starts another
 - **And** on Windows, where the sessions share a session bus that the first of them started, they go on when that ends too, with it or by itself: each can be edited, saved and quit as before
 - **And** such a session is never opened a second time meanwhile: a launch for it, which cannot reach it, opens its file in a copy of its own that neither restores nor saves the session, and a session that was not open starts as usual
+
+### 33.22 A copy run as administrator installs an update and starts nothing
+- **Given** a copy on Windows whose editor and session manager both run as administrator, with a newer version found
+- **When** the reader chooses Update and Close, which the notice offers with word that the application closes and has to be opened again once the installer says that it is done
+- **Then** every session asks and agrees as for any update, the last step says that every session closes, the new version is installed, and nothing is started
+- **And** the installer says in a message how it ended, its failure too
+- **And** opened within the hour, every session that was open comes back with the rights of that start, the one where the update was chosen included
+
+### 33.23 An ordinary program cannot start an update that would install as administrator
+- **Given** a session manager that runs as administrator
+- **When** an editor that does not, or a program posing as one, asks for the update
+- **Then** nothing is downloaded or installed
+- **And** an ordinary editor's notice of a newer version leads to its release page
+- **But** a session manager that does not run as administrator treats every editor alike
+
+### 33.24 Calling such an update off brings nothing back as administrator
+- **Given** an update by a session manager that runs as administrator
+- **When** it is called off, or its installer does not go on, after sessions have closed
+- **Then** only the sessions that ran as administrator are started again
+- **And** where one stays closed, the reader is told that the sessions that closed have to be opened again

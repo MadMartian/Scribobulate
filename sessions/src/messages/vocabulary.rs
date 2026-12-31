@@ -121,6 +121,8 @@ pub enum Reason {
     NotConnected,
     /// A session did not end when it was told to.
     DidNotClose,
+    /// Called off, and a session that closed for it is not started again.
+    Reopen,
 }
 
 /// The reasons that are one word each, and their words. The two that carry a number are
@@ -154,6 +156,7 @@ const REASONS: &[(Reason, &str)] = &[
     (Reason::NoAnswer, "no-answer"),
     (Reason::NotConnected, "not-connected"),
     (Reason::DidNotClose, "did-not-close"),
+    (Reason::Reopen, "reopen"),
 ];
 
 const GITHUB_ERROR: &str = "github-error";
@@ -195,6 +198,11 @@ pub enum Notice {
         version: Version,
         size: u64,
     },
+    /// The same, after which nothing is started again: the reader opens what closed.
+    UpdatableToClose {
+        version: Version,
+        size: u64,
+    },
     Downloading {
         version: Version,
         received: u64,
@@ -205,6 +213,8 @@ pub enum Notice {
     /// The open sessions are asked about unsaved documents.
     AskingAll(Version),
     Leaving(Version),
+    /// The same, for an update after which nothing is started again.
+    LeavingToClose(Version),
     /// It was installed already.
     Installed(Version),
     /// The version is unknown where an installer says so afterwards.
@@ -244,6 +254,9 @@ impl Notice {
             Self::Question => "question".to_owned(),
             Self::Available(v) => format!("available {v}"),
             Self::Updatable { version, size } => format!("updatable {version} {size}"),
+            Self::UpdatableToClose { version, size } => {
+                format!("updatable-to-close {version} {size}")
+            }
             Self::Downloading {
                 version,
                 received,
@@ -253,6 +266,7 @@ impl Notice {
             Self::Preparing(v) => format!("preparing {v}"),
             Self::AskingAll(v) => format!("asking-all {v}"),
             Self::Leaving(v) => format!("leaving {v}"),
+            Self::LeavingToClose(v) => format!("leaving-to-close {v}"),
             Self::Installed(v) => format!("installed {v}"),
             Self::NotUpdated { version, why } => {
                 format!("not-updated {} {}", or_unknown(version), why.words())
@@ -272,6 +286,10 @@ impl Notice {
                 version: version(v)?,
                 size: size.parse().ok()?,
             },
+            ["updatable-to-close", v, size] => Self::UpdatableToClose {
+                version: version(v)?,
+                size: size.parse().ok()?,
+            },
             ["downloading", v, received, size] => Self::Downloading {
                 version: version(v)?,
                 received: received.parse().ok()?,
@@ -281,6 +299,7 @@ impl Notice {
             ["preparing", v] => Self::Preparing(version(v)?),
             ["asking-all", v] => Self::AskingAll(version(v)?),
             ["leaving", v] => Self::Leaving(version(v)?),
+            ["leaving-to-close", v] => Self::LeavingToClose(version(v)?),
             ["installed", v] => Self::Installed(version(v)?),
             ["not-updated", v, why @ ..] => Self::NotUpdated {
                 version: Version::parse_or_unknown(v)?,

@@ -106,6 +106,12 @@ impl Editor {
     pub fn tell(&self, tell: &Tell) -> io::Result<()> {
         self.0.send(&tell.line())
     }
+
+    /// Whether this editor runs as administrator, as the system says of the connection and
+    /// never as the editor does. Only Windows has such an editor.
+    pub fn is_elevated(&self) -> bool {
+        self.0.is_elevated()
+    }
 }
 
 /// An editor's end of its connection. Dropping it ends the connection.

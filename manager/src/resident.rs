@@ -206,7 +206,7 @@ fn serve(app_state: &Path, listener: Listener) -> io::Result<()> {
         events,
         watched: BTreeMap::new(),
         open: BTreeSet::new(),
-        editors: Editors::new(),
+        editors: Editors::under(&Platform::current(updating::host())),
     }
     .run(Inbox::new(arriving));
     Ok(())

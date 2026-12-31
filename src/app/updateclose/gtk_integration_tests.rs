@@ -270,6 +270,30 @@ fn cancel_is_gone_once_the_sessions_close() {
     });
 }
 
+/// TDD 33.22: offered and told as closing, to the same end. Mutations: the Manager's word
+/// taken for the restarting kind, at the offer or the last step; the answer not passed on.
+#[gtktest::test]
+fn an_update_that_starts_nothing_is_offered_and_told_as_that() {
+    updating("updating.toclose", |updating| {
+        updating.manager.tells(Tell::Notice(Told::UpdatableToClose {
+            version: NEW,
+            size: 1,
+        }));
+        updating.rig.shows("the offer", |notice| {
+            matches!(notice, Some(Notice::UpdatableToClose { .. }))
+        });
+        updating.rig.click_anywhere("Update and Close");
+        updating.manager.hears(Say::Update(NEW), 1);
+        updating.manager.tells(Tell::Notice(Told::Preparing(NEW)));
+        updating
+            .manager
+            .tells(Tell::Notice(Told::LeavingToClose(NEW)));
+        until(Clock::Worker, "the step", || {
+            updating.shows_step(Step::LeavingToClose)
+        });
+    });
+}
+
 /// TDD 32.33: called off by another session while this one's reader is asked. Mutation:
 /// leave the question up, whose answer would then count.
 #[gtktest::test]
