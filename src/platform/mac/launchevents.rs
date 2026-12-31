@@ -15,6 +15,11 @@
 //! consumed here, and AppKit announces the launch as finished without it
 //! (`tests/MANUAL-TEST.md` 33.j).
 //!
+//! macOS itself can lose the document: `open` of an application just copied to the disk
+//! sometimes sends the event of a start without any (`oapp`), and nothing afterwards
+//! (macOS 27.3.1, about 1 start in 20, and also of a program with none of our code).
+//! Such a start cannot be told from a plain one, so the log names the event.
+//!
 //! ## The documents it is handed while running
 //!
 //! macOS gives a document opened from Finder to whichever copy of the application has run
@@ -160,8 +165,14 @@ const TURN_SECS: c_double = 0.004;
 /// kind never got it). Any other kind is for a window, and there is none yet.
 const APPKIT_DEFINED: c_ulong = 13;
 
-/// What the first event brought, from the handler to the one waiting for it.
-static ARRIVED: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+/// What the first event brought.
+struct Arrived {
+    id: Option<FourCharCode>,
+    documents: Vec<PathBuf>,
+}
+
+/// It, from the handler to the one waiting for it.
+static ARRIVED: Mutex<Option<Arrived>> = Mutex::new(None);
 
 /// Whether this process's start event is still to come, not having come in time.
 static START: StartEvent = StartEvent::new();
@@ -220,10 +231,11 @@ pub(crate) fn documents_of_this_start() -> Vec<PathBuf> {
         install(id, handler, refcon);
     }
     match arrived {
-        Some(documents) => {
+        Some(Arrived { id, documents }) => {
             log::info!(
-                "macOS started this copy with {} document(s), known after {} ms",
+                "macOS started this copy with {} document(s) (event {}), known after {} ms",
                 documents.len(),
+                name_of(id),
                 since.elapsed().as_millis()
             );
             documents
@@ -236,8 +248,16 @@ pub(crate) fn documents_of_this_start() -> Vec<PathBuf> {
     }
 }
 
-fn arrived_so_far() -> Option<Vec<PathBuf>> {
+fn arrived_so_far() -> Option<Arrived> {
     ARRIVED.lock().ok().and_then(|mut arrived| arrived.take())
+}
+
+/// An event's id as Apple writes it, such as `odoc`.
+fn name_of(id: Option<FourCharCode>) -> String {
+    id.map_or_else(
+        || "unknown".to_owned(),
+        |id| id.to_be_bytes().escape_ascii().to_string(),
+    )
 }
 
 /// Whether what the application is being asked to open just now came to a named session
@@ -303,9 +323,13 @@ fn install(
 
 extern "C" fn first_event(event: *const AeDesc, _: *mut AeDesc, _: *mut c_void) -> OsErr {
     // SAFETY: the Apple Event Manager gives a valid event for the length of the call.
-    let documents = unsafe { documents(event) };
+    let (id, documents) = unsafe { (event_id(event), documents(event)) };
     if let Ok(mut arrived) = ARRIVED.lock() {
-        arrived.get_or_insert_with(Vec::new).extend(documents);
+        let empty = Arrived {
+            id,
+            documents: Vec::new(),
+        };
+        arrived.get_or_insert(empty).documents.extend(documents);
     }
     0
 }
@@ -598,6 +622,29 @@ mod tests {
 
         assert!(Event::new(OPEN_DOCUMENTS, Some(&[])).documents().is_empty());
         assert!(Event::new(OPEN_APPLICATION, None).documents().is_empty());
+    }
+
+    /// The log tells a start macOS sent no document with from one whose document could not be
+    /// read. Mutation: the id not asked of the event.
+    #[test]
+    fn the_first_event_is_known_by_its_id_whatever_it_names() {
+        for (id, named, name, count) in [
+            (OPEN_APPLICATION, None, "oapp", 0),
+            (OPEN_DOCUMENTS, None, "odoc", 0),
+            (
+                OPEN_DOCUMENTS,
+                Some(&[(FILE_URL, &b"file:///tmp/a.md"[..])][..]),
+                "odoc",
+                1,
+            ),
+        ] {
+            let event = Event::new(id, named);
+            first_event(&event.0, &mut AeDesc::empty(), std::ptr::null_mut());
+            let arrived = arrived_so_far().unwrap();
+            assert_eq!(name_of(arrived.id), name);
+            assert_eq!(arrived.documents.len(), count);
+        }
+        assert_eq!(name_of(None), "unknown");
     }
 
     #[test]

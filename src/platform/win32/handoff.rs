@@ -689,10 +689,9 @@ mod tests {
         let id = "com.extollit.scribobulate.test.ending";
         let mut copy = copy_of(id);
         let held = now_ending(&copy, id);
-        let next = std::thread::spawn(|| {
-            let started = Instant::now();
-            (copy_of(id), started.elapsed())
-        });
+        // Before the thread: one that starts late would measure less than the sleep below.
+        let started = Instant::now();
+        let next = std::thread::spawn(move || (copy_of(id), started.elapsed()));
         let ending = UNKNOWN_PATIENCE + Duration::from_millis(500);
         std::thread::sleep(ending);
         copy.end();

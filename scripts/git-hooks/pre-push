@@ -22,8 +22,12 @@
 #
 # When the commit is HEAD and the tree holds nothing uncommitted (untracked files
 # included), the tree IS that commit and is checked in place. Every other commit is checked
-# out, in turn, into ONE temporary detached worktree that shares this clone's target
-# directory, so dependencies are not rebuilt and successive commits build incrementally.
+# out, in turn, into ONE temporary detached worktree. Those share a target directory of
+# their own, kept between pushes in `pre-push` under this clone's, so that successive
+# commits build incrementally. Not this clone's itself: Cargo names what it builds the same
+# in both checkouts and compares only file times, so what an older commit left there passes
+# for the untouched files in place. HEAD was then checked against the older commit's crates,
+# and a broken HEAD was let through (measured).
 # A commit older than scripts/pipeline.steps has no contract to read; it is reported as
 # UNCHECKED rather than refused, so pushing history to a fresh remote is possible at all.
 # "Older" means no ancestor ever had the file: a commit that DELETES or renames the contract
@@ -70,7 +74,7 @@ if [ "${1-}" = "--self-test" ]; then
     (
         set -e
         export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-        unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+        unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE CARGO_TARGET_DIR
         git init -q --bare "$st/remote.git"
         git init -q -b main "$st/work"
         cd "$st/work"
@@ -80,7 +84,7 @@ if [ "${1-}" = "--self-test" ]; then
         mkdir scripts
         cp "$lib" scripts/pipeline-lib.sh
         for p in linux macos windows; do
-            printf 'cmd.%s fmt test ! -e BAD\ncmd.%s clippy true\n' "$p" "$p"
+            printf 'cmd.%s fmt test ! -e BAD\ncmd.%s clippy echo "target=[${CARGO_TARGET_DIR-}]"\n' "$p" "$p"
         done >scripts/pipeline.steps
         git add -A && git commit -qm base
         git remote add origin "$st/remote.git"
@@ -116,6 +120,15 @@ if [ "${1-}" = "--self-test" ]; then
             tail -3 "$st/pos.log" >&2
             exit 1
         }
+        # "good 1" was checked beside the tree and "good 2" in place: in two target
+        # directories, or the second is checked against what the first one built.
+        if [ "$(grep -c '^target=\[.*/target/pre-push\]$' "$st/pos.log")" != 1 ] ||
+            [ "$(grep -c '^target=\[\]$' "$st/pos.log")" != 1 ]; then
+            echo "pre-push self-test: FAILED — an older commit and HEAD did not build in" \
+                "target directories of their own:" >&2
+            grep "^target=" "$st/pos.log" >&2
+            exit 1
+        fi
         # Merging a branch the remote already holds checks the merge commit and no other.
         git checkout -q -b topic
         echo t1 >TOPIC && git add TOPIC && git commit -qm "topic 1"
@@ -244,7 +257,7 @@ if [ "${1-}" = "--self-test" ]; then
             exit 1
         }
     ) || exit 1
-    echo "pre-push self-test: ok (buried failing commit refused on an existing and a new ref; clean history accepted; merge of a pushed branch checks the merge alone; contract deletion refused; master takes only content a run has passed, lint skipped or not; unlisted new source refused, listed or excluded accepted; pre-contract history accepted UNCHECKED)"
+    echo "pre-push self-test: ok (buried failing commit refused on an existing and a new ref; clean history accepted, its older commit built apart from HEAD; merge of a pushed branch checks the merge alone; contract deletion refused; master takes only content a run has passed, lint skipped or not; unlisted new source refused, listed or excluded accepted; pre-contract history accepted UNCHECKED)"
     exit 0
 fi
 
@@ -520,7 +533,7 @@ for oid in "${oids[@]}"; do
     (
         cd "$tmp" || exit 1
         unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-        export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$TOP/target}"
+        export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$TOP/target}/pre-push"
         check_tree
     ) || exit 1
 done

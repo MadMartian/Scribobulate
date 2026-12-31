@@ -102,6 +102,7 @@ reused, and run in a series of their own apart from the IDs above.
 | [CLSD-13](#clsd-13-gtksourceview-puts-in-the-wrong-text-when-regular-expression-matches-touch) | Any | Upstream | GtkSourceView's own Replace and Replace All go wrong when regular-expression matches touch; the app makes every replacement itself |
 | [CLSD-14](#clsd-14-enter-is-slow-in-a-crafted-list-above-thousands-of-unindented-lines) | Any | Upstream | With thousands of list markers on one line above thousands of unindented lines, every parse, so every Enter, takes about 2 s: `pulldown-cmark` walks every open list for each of those lines |
 | [CLSD-15](#clsd-15-a-list-indented-with-tabs-can-very-rarely-stay-unnumbered) | Any | Production | In a deeply nested list indented with tabs that holds code blocks, about 1 random edit in 10 million leaves the numbers as they were |
+| [CLSD-16](#clsd-16-on-macos-a-freshly-copied-app-can-start-without-the-file-it-was-given) | Mac | Upstream | Opening a file with an application bundle just copied to disk now and then shows the welcome page instead: macOS starts the app and never tells it about the file |
 
 ## CLSD-01. Tables are selection islands
 
@@ -531,6 +532,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 52627328051 (`bug/issue-batch-9b`): pass (all three platforms green)
 - run 52647330269 (`bug/issue-batch-9c`): pass (Linux and Windows green; macOS red before the tests)
 - run 52659423532 (`bug/issue-batch-9c`): pass (all three platforms green)
+- run 52774746866 (`bug/issue-batch-10`, packaging, macOS attempt 2): pass (all three platforms green)
 
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
@@ -723,6 +725,7 @@ run since 50603901797):
 - run 52627328051 (`bug/issue-batch-9b`): pass (all three platforms green)
 - run 52647330269 (`bug/issue-batch-9c`): pass (Linux and Windows green; macOS red before the tests)
 - run 52659423532 (`bug/issue-batch-9c`): pass (all three platforms green)
+- run 52774746866 (`bug/issue-batch-10`, packaging, macOS attempt 2): pass (all three platforms green)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -1215,3 +1218,44 @@ code blocks under items indented with tabs. No edit changed a number that was ri
 ways to do that beside tabs. In these three each would change what the preview shows, so the list is left alone, as
 TDD 10.29 asks. Why all four fail there is not established. A fifth way for three edits in 30 million is not worth
 its risk to ordinary lists. **Reopen** if one is met in a real document.
+
+## CLSD-16. On macOS a freshly copied app can start without the file it was given
+
+**Status**: Closed (macOS loses the document; the app is never told of it).
+
+**Platform**: Mac. **Scope**: Upstream. Measured on macOS 27.3.1, Apple M4 Pro.
+
+`open -n -a Scribobulate.app FILE --args --instance NAME`, with a bundle copied to disk just before,
+sometimes opens the welcome page and not the file. The file itself is untouched, and opening it again
+works.
+
+**What happens**: macOS announces a start by one Apple event, "open documents" (`odoc`) or "open
+application" (`oapp`). In all 8 losses caught with logging the first event was `oapp` without a
+document, 64 to 76 ms after the start, and no `odoc` followed, in the new copy or in the everyday one.
+
+| Program | Bundle | Lost |
+|---|---|---|
+| Scribobulate, with the logging | copied anew each round | 8 of 110 |
+| Scribobulate, with the logging, an earlier run | copied anew each round | 0 of about 138 |
+| Scribobulate, without it | copied anew each round | 7 of 110 |
+| Scribobulate, with the logging | one copy, started repeatedly | 0 of 480 |
+| A bare AppKit program | copied anew each round, started twice | 4 of 100 first starts, 4 of 100 second ones |
+| The same, `open -a`, in a later run | started just after the copying | 1 of 100 |
+| The same | started about 1 minute after it | 2 of 100 |
+| The same | started about 10 minutes after it | 0 of 100 |
+| The same, opened from Finder with Cmd+O | copied by Finder within the second before | 2 of 50 |
+
+So it happens from Finder too, and still a minute after the copying. Whether it ends is not known: at
+1 to 2 losses in 100, a run of 100 often shows none. Nor is it known why the rate differs between runs.
+
+**Evidence that it is macOS's**: the bare AppKit program has none of our code and no GTK, declares the
+same document types, and loses the document the same way: `oapp`, and no document in the 1.5 s it
+watched. Its source and log are on the `mac` seat's machine, in `~/ScribobulateLostStart`.
+
+**Upstream ticket**: none found. Nine web searches on 2026-12-30 (Apple Developer Forums, OpenRadar, Stack
+Overflow, GitHub, Michael Tsai's blog), read by their summaries. None filed with Apple yet: a report
+goes out only after the operator's review.
+
+**Why not fixed**: the event is the same one a start without any file gets, so the app cannot tell the
+two apart, and waiting longer gains nothing because no second event comes. Reopen if macOS offers
+another way to learn what a start was for.
