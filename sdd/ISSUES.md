@@ -726,6 +726,7 @@ run since 50603901797):
 - run 52647330269 (`bug/issue-batch-9c`): pass (Linux and Windows green; macOS red before the tests)
 - run 52659423532 (`bug/issue-batch-9c`): pass (all three platforms green)
 - run 52774746866 (`bug/issue-batch-10`, packaging, macOS attempt 2): pass (all three platforms green)
+- run 52677769606 (`feature/sessions-split`): pass (Linux and macOS green; Windows red before the GTK suite)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -836,7 +837,7 @@ turn and the menu's release, and its failure says "never up", "up without the ke
 
 **Falsified when**: it fails with the fix in place. "Up and gone" means that a reader can meet it: fix the application.
 
-**Tally**: 6 clean whole runs.
+**Tally**: 7 clean whole runs.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
