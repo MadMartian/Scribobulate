@@ -426,14 +426,15 @@ fn refusing_or_cancelling_where_it_was_asked_for_offers_the_version_again() {
 
 /// TDD 32.33, 33.18: a session held by an editor with no Manager, as after the last one
 /// was lost, stops an update before anything is downloaded. Mutations: an unconnected open
-/// session passed over before the download; called off at once; waited for without end.
+/// session passed over before the download; called off at once; waited for without end; the wait
+/// told as one for answers.
 #[test]
 fn an_open_session_that_never_joins_stops_it_before_the_download() {
     rig(|mut rig| {
         let every = rig.open(EVERY);
         rig.hold(WORK);
         rig.begin(EVERY);
-        assert_eq!(every.heard(), [Tell::Notice(Notice::AskingAll(NEW))]);
+        assert_eq!(every.heard(), [Tell::Notice(Notice::Awaiting(NEW))]);
         rig.later(JOIN_WAIT - Duration::from_secs(1));
         assert!(rig.updating.is_busy() && every.heard().is_empty());
         rig.later(Duration::from_secs(2));

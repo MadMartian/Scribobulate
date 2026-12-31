@@ -6221,6 +6221,7 @@ that each release carries to say which version it is.
 - **And** none closes until all have agreed, however long a reader takes over a question, within the time the installer waits for an answer
 - **And** after one refuses, those not yet asked are asked nothing
 - **And** meanwhile the session where the update was chosen says that answers are awaited in the open sessions, and offers to cancel
+- **And** while an open session has yet to be heard from, before anything is downloaded, that notice says instead that it waits for another session, not for an answer, and offers to cancel
 - **And** a session that has agreed takes no input in any of its windows, each of which says why, until the update goes ahead or is called off: the title bar's close does nothing, and a dialog still open is closed, a file dialog too, with word that nothing was saved or opened; where the update was chosen, cancelling stays usable by pointer and keyboard, also in a window opened over the others meanwhile
 - **And** a window already answered with Discard does not close by its title bar while the update can still give its text back
 - **And** a quit in a session that is being asked or has agreed first makes unsaved again what was given up for the update, then asks as any quit does, and no session closes while it asks; where that is cancelled, or leaves the session open, the update is called off; where the update was chosen, quitting calls it off

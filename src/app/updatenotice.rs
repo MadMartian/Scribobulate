@@ -16,6 +16,8 @@ pub(crate) enum Step {
     /// The installer is getting ready. It may be waiting for the reader's approval, for as
     /// long as the reader likes.
     Preparing,
+    /// Another open session has yet to be heard from. Nothing is downloaded before that.
+    Awaiting,
     /// The open sessions are asked about unsaved work, for as long as their readers take.
     Asking,
     /// Every session is closing, to be started again.
@@ -172,6 +174,10 @@ fn progress(version: Version, size: u64, step: Step) -> String {
         Step::Preparing => format!(
             "Preparing Scribobulate {version}. This can take a while, and your computer may ask \
              for your approval. Nothing closes until it is ready."
+        ),
+        Step::Awaiting => format!(
+            "Scribobulate {version} will be downloaded once every open session has responded. \
+             Waiting for another session."
         ),
         Step::Asking => format!(
             "Scribobulate {version} is ready. Waiting for answers about unsaved documents in \
@@ -350,8 +356,28 @@ mod tests {
             size: 0,
             step,
         };
+        assert_eq!(at(Step::Awaiting).answers(), [Answer::Cancel]);
         assert_eq!(at(Step::Asking).answers(), [Answer::Cancel]);
         assert!(at(Step::Leaving).answers().is_empty());
+    }
+
+    /// TDD 32.33. Mutation: one text for both, which promised a question nobody was put.
+    #[test]
+    fn waiting_for_a_session_is_not_told_as_waiting_for_an_answer() {
+        let told = |step| {
+            let version = "1.5.0".parse().unwrap();
+            let size = 0;
+            Notice::Updating {
+                version,
+                size,
+                step,
+            }
+            .text()
+        };
+        let awaiting = told(Step::Awaiting);
+        assert!(awaiting.contains("another session"), "{awaiting}");
+        assert!(!awaiting.contains("answers") && !awaiting.contains("ready"));
+        assert!(told(Step::Asking).contains("answers about unsaved documents"));
     }
 
     #[test]

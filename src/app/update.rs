@@ -317,6 +317,9 @@ fn told(app: &Application, tell: Tell) {
         Tell::Notice(Told::Preparing(version)) => {
             updateclose::step(app, version, 0, Step::Preparing);
         }
+        Tell::Notice(Told::Awaiting(version)) => {
+            updateclose::step(app, version, 0, Step::Awaiting);
+        }
         Tell::Notice(Told::AskingAll(version)) => {
             updateclose::step(app, version, 0, Step::Asking);
         }
