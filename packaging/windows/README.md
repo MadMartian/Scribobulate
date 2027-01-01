@@ -1,7 +1,8 @@
 # Building and installing Scribobulate on Windows
 
-There is no prebuilt download yet — you build it from this clone. The whole
-sequence is below. Budget about twenty minutes the first time, nearly all of it
+This is for building from this clone. To just use the application, take the installer
+from the [releases page](https://github.com/MadMartian/Scribobulate/releases/latest).
+The whole sequence is below. Budget about twenty minutes the first time, nearly all of it
 GTK compiling once; after that a build is a couple of minutes.
 
 ## 1. One-time toolchain setup

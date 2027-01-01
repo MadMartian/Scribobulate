@@ -4,7 +4,7 @@
 |---|-----------------|---------|
 | 1 | Opening & displaying documents | 1.1 – 1.12 |
 | 2 | Rendering fidelity | 2.1 – 2.27 |
-| 3 | Live reload (external edits) | 3.1 – 3.6 |
+| 3 | Live reload (external edits) | 3.1 – 3.7 |
 | 4 | Editing & saving | 4.1 – 4.15 |
 | 5 | Reconciliation (conflict handling) | 5.1 – 5.8 |
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
@@ -15,20 +15,20 @@
 | 11 | Find & replace | 11.1 – 11.28 |
 | 12 | Document outline | 12.1 – 12.30 |
 | 13 | Preview zoom | 13.1 – 13.12 |
-| 14 | Show Unsafe Images | 14.1 – 14.12 |
-| 15 | Tabbed documents | 15.1 – 15.23 |
+| 14 | Show Unsafe Images | 14.1 – 14.15 |
+| 15 | Tabbed documents | 15.1 – 15.24 |
 | 16 | Keyboard-shortcuts help & status surfaces | 16.1 – 16.19 |
 | 17 | Annotation & review (CriticMarkup) | 17.1 – 17.83 |
-| 18 | Preview reading themes | 18.1 – 18.65 |
+| 18 | Preview reading themes | 18.1 – 18.66 |
 | 19 | Local document-link navigation | 19.1 – 19.13 |
 | 20 | Annotations viewer | 20.1 – 20.25 |
-| 21 | Crash forensics | 21.1 – 21.15 |
+| 21 | Crash forensics | 21.1 – 21.16 |
 | 22 | Crash recovery (swap files) | 22.1 – 22.21 |
 | 23 | Back / Forward navigation history | 23.1 – 23.16 |
 | 24 | Renaming an open document | 24.1 – 24.14 |
 | 25 | Exporting a document | 25.1 – 25.36 |
-| 26 | Self-contained macOS bundle | 26.1 – 26.11 |
-| 27 | Animated images | 27.1 – 27.9 |
+| 26 | Self-contained macOS bundle | 26.1 – 26.12 |
+| 27 | Animated images | 27.1 – 27.10 |
 | 28 | Keymaps | 28.1 – 28.6 |
 | 29 | Formatted content on the clipboard | 29.1 – 29.12 |
 | 30 | Importing a document | 30.1 – 30.10 |

@@ -40,20 +40,21 @@ below.
 .PP
 Supported throughout: live reload of externally edited files, split editing, a
 document outline, preview reading themes, find and replace, CriticMarkup
-annotation review, export to HTML and PDF, and crash recovery from an
-unsaved-work snapshot.
+annotation review, export to HTML and PDF, named sessions, and crash recovery from
+an unsaved-work snapshot.
 .SH OPTIONS
 .TP
 .BR \-n ", " \-\-new\-instance
 Force a separate process instead of reusing the running one \(em useful for
 running a development build alongside an installed one. The remaining arguments
-are still treated as files to open.
+are still treated as files to open. Its Sessions menu is unavailable.
 .TP
 .BI \-\-instance " NAME\fR, " \-\-instance= NAME
-Run as the named instance
-.IR NAME :
-a separate, reusable copy of the application with its own windows, session,
-crash recovery and log. Launches with the same name reuse each other; launches
+Open the session called
+.IR NAME ,
+creating it if there is none: a separate, reusable copy of the application with its
+own windows, documents, crash recovery and log (see
+.BR SESSIONS ). Launches with the same name reuse each other; launches
 with a different name, or none, never reach it. Its state lives in
 .IR instances/name/
 under the default state directory, and its window titles end with
@@ -163,8 +164,19 @@ from starting.
 .SS State
 .TP
 .I ~/.local/state/scribobulate/session.toml
-Open documents, window geometry and the selected theme, restored at startup,
-and your answer about automatic update checks.
+Open documents, window geometry and the selected theme, restored at startup.
+.TP
+.I ~/.local/state/scribobulate/instances/
+The named sessions, a folder for each, with a
+.IR session.toml ,
+log, crash reports and snapshots of its own.
+.TP
+.I ~/.local/state/scribobulate/updates.toml
+Your answer about automatic update checks and the version you chose to skip, for
+every session.
+.TP
+.I ~/.local/state/scribobulate/session\-manager.log
+The session manager's log.
 .TP
 .I ~/.local/state/scribobulate/scribobulate.log
 Persistent log. Every record at
@@ -193,7 +205,7 @@ The first launch registers the application ID
 .B com.extollit.scribobulate
 on the D\-Bus session bus. A later launch finds that registration, hands its file
 arguments to the running process and exits, so one process holds every window and
-every document. Passing
+every document of that session. Passing
 .B \-\-new\-instance
 opts out of the negotiation for that launch only.
 .PP
@@ -206,6 +218,25 @@ instead, with the name spelled as under
 .BR \-\-instance ,
 so it negotiates only with launches of the same name. On X11 its window class is
 .BI scribobulate\- name\fR.
+.SH SESSIONS
+A session is a set of windows and documents kept apart from the others. The everyday
+session has no name; the others have one, and several can be open at once. In the
+.B Sessions
+menu,
+.B New
+clears the everyday session, or brings it forward from a named one;
+.B Open
+starts another session or brings it forward;
+.B Save As
+turns the running copy into a session with a name; and
+.B Manage
+lists the sessions, to open, add, rename, close or delete them. Deleting a session
+never touches the documents themselves.
+.PP
+A second program,
+.BR scrib\-manager ,
+serves that window and the updates. The application starts it, and it ends once no
+session is open and its window is closed. It is not meant to be run by hand.
 .SH EXIT STATUS
 Returns 0 on a clean shutdown and a non-zero status if GTK could not be
 initialised \(em most commonly because no display is available \(em or if
@@ -215,10 +246,17 @@ was given an invalid name.
 .B Help > Check for Updates
 asks GitHub whether a newer version has been released.
 .B Help > Check for Updates Automatically
-does so once a day; it is off until you turn it on, and the application asks about
-it once, on its second launch. The request carries the version you run, as every
-download does, and nothing about you or your documents. A newer version is only
-announced: nothing is downloaded or installed.
+does so once a day, and again within the hour after a check that failed; it is off
+until you turn it on, and the application asks about it once, on its second launch.
+The request names the application, and neither its version nor anything about you or
+your documents.
+.PP
+A newer version is announced in a notice. Nothing is downloaded or installed unless you
+choose
+.BR "Update and Restart" ,
+which is offered on macOS and Windows by a copy from the project's own disk image or
+installer, in the place that puts it. A Linux package is sent to the release page
+instead, and a copy built from source is told to update the source and install again.
 .SH NOTES
 On GTK versions before 4.12 the application redirects its own
 .B XDG_CONFIG_HOME
