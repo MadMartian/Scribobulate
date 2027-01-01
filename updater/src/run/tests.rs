@@ -1,9 +1,8 @@
 use super::*;
 use crate::platform::update::testing::{Installer, StandIn, ANOTHER_UPDATE, REFUSED_APPROVAL};
 use crate::platform::update::Failure as InstallerFailure;
-use crate::testing::{host, with_state_directory, InForce, Signer};
+use crate::testing::{downloads, host, with_state_directory, InForce, Signer};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -63,7 +62,6 @@ struct Rig {
     server: Server,
     /// Lets a held download finish.
     release: Sender<()>,
-    folder: PathBuf,
 }
 
 /// An update to [`NEW`], whose server sends `body`, in a state directory of its own.
@@ -100,13 +98,11 @@ fn rig_restarting(
             restart.map(|name| host().session(name).expect("a session name")),
             |work| drop(std::thread::spawn(work)),
         );
-        let folder = (host().state_directory)().unwrap().join("updates");
         test(Rig {
             update,
             stand_in,
             server,
             release,
-            folder,
         });
     });
 }
@@ -137,13 +133,17 @@ impl Rig {
     }
 }
 
-fn left_in(folder: &Path) -> usize {
-    std::fs::read_dir(folder).map_or(0, Iterator::count)
+/// How many downloads are still on disk, wherever this process keeps them. There was one:
+/// without it, nothing left would say nothing.
+fn left() -> usize {
+    let made = downloads();
+    assert!(!made.is_empty(), "nothing was downloaded");
+    made.iter().filter(|folder| folder.exists()).count()
 }
 
-fn wait_until_empty(folder: &Path) {
+fn wait_until_none_is_left() {
     let started = Instant::now();
-    while left_in(folder) > 0 {
+    while left() > 0 {
         assert!(started.elapsed() < Duration::from_secs(20), "left behind");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -170,7 +170,11 @@ fn a_checked_installer_is_started_and_goes_on_only_when_told() {
 
         rig.update.proceed().expect("ready");
         assert_eq!(rig.stand_in.installer(), Installer::Proceeded);
-        assert_eq!(left_in(&rig.folder), 1, "the installer still needs it");
+        assert_eq!(left(), 1, "the installer still needs it");
+        // TDD 32.13: among the user's own files only where their programs have its rights.
+        let state = (host().state_directory)().unwrap();
+        let is_the_users = downloads()[0].starts_with(state);
+        assert_eq!(is_the_users, !support::privatedir::outranks_the_user());
     });
 }
 
@@ -188,7 +192,7 @@ fn an_installer_that_is_not_the_signed_one_is_never_started() {
         rig(body, false, None, |mut rig| {
             assert_eq!(rig.outcome(), Outcome::Failed(why));
             assert_eq!(rig.stand_in.installer(), Installer::NotStarted);
-            assert_eq!(left_in(&rig.folder), 0, "and nothing of it is kept");
+            assert_eq!(left(), 0, "and nothing of it is kept");
         });
     }
 }
@@ -201,7 +205,6 @@ fn a_download_that_breaks_off_is_said_to_have_failed() {
         let Rig {
             mut update,
             release,
-            folder,
             server: _server,
             ..
         } = rig;
@@ -217,7 +220,7 @@ fn a_download_that_breaks_off_is_said_to_have_failed() {
             std::thread::sleep(Duration::from_millis(5));
         };
         assert_eq!(outcome, Outcome::Failed(NotUpdated::ConnectionLost));
-        assert_eq!(left_in(&folder), 0);
+        assert_eq!(left(), 0);
     });
 }
 
@@ -246,7 +249,7 @@ fn a_version_installed_during_the_download_is_not_installed_again() {
             Outcome::AlreadyInstalled(NEW.parse().unwrap())
         );
         assert_eq!(rig.stand_in.installer(), Installer::NotStarted);
-        wait_until_empty(&rig.folder);
+        wait_until_none_is_left();
     });
 }
 
@@ -264,15 +267,12 @@ fn an_unreadable_installed_version_does_not_stop_an_update() {
 fn an_update_cancelled_while_downloading_leaves_nothing() {
     rig(INSTALLER, true, None, |mut rig| {
         rig.until(|now| matches!(now, Now::Downloading(n) if *n > 0));
-        assert_eq!(left_in(&rig.folder), 1, "the control");
+        assert_eq!(left(), 1, "the control");
         let Rig {
-            update,
-            stand_in,
-            folder,
-            ..
+            update, stand_in, ..
         } = rig;
         drop(update);
-        wait_until_empty(&folder);
+        wait_until_none_is_left();
         assert_eq!(stand_in.installer(), Installer::NotStarted);
     });
 }
@@ -286,7 +286,7 @@ fn an_update_dropped_after_the_start_cancels_the_installer() {
             rig.stand_in.set(state);
             drop(rig.update);
             assert_eq!(rig.stand_in.installer(), Installer::Cancelled);
-            assert_eq!(left_in(&rig.folder), 0);
+            assert_eq!(left(), 0);
         });
     }
 }
@@ -328,7 +328,7 @@ fn an_installer_that_does_not_take_the_word_is_a_failure() {
         rig.until(|now| *now == Now::Ready);
         assert_eq!(rig.update.proceed(), Err(State::Ended(1)));
         assert_eq!(rig.stand_in.installer(), Installer::Cancelled);
-        assert_eq!(left_in(&rig.folder), 0, "it will never run");
+        assert_eq!(left(), 0, "it will never run");
     });
 }
 
@@ -346,7 +346,7 @@ fn an_installer_that_ends_says_why_once_the_disk_was_asked() {
             assert_eq!(rig.update.poll(), Now::Ready);
             rig.stand_in.set(State::Ended(code));
             assert_eq!(rig.outcome(), Outcome::Failed(NotUpdated::Installer(why)));
-            wait_until_empty(&rig.folder);
+            wait_until_none_is_left();
             assert!(rig.update.proceed().is_err(), "and it cannot go on");
         });
     }

@@ -8,7 +8,7 @@ use sessions::messages::FromEditor;
 use tempfile::TempDir;
 use updater::platform::update::testing::{Installer, StandIn};
 use updater::platform::update::State;
-use updater::testing::{host, with_state_directory, InForce, Signer};
+use updater::testing::{downloads, host, with_state_directory, InForce, Signer};
 
 use super::*;
 
@@ -751,25 +751,26 @@ fn cancelling_while_the_installer_gets_ready_offers_it_again_and_removes_the_dow
         let every = rig.open(EVERY);
         rig.begin(EVERY);
         rig.until("started", |rig| rig.stand_in.started().is_some());
-        let root = rig.dir.path().join("downloads").join("updates");
-        let entries = || std::fs::read_dir(&root).unwrap().flatten().count();
-        let folder = std::fs::read_dir(&root).unwrap().flatten().next().unwrap();
-        let usual = std::fs::metadata(folder.path()).unwrap().permissions();
+        // Where it was really put: an administrator's is not under this state folder.
+        let [folder] = &downloads()[..] else {
+            panic!("one download: {:?}", downloads());
+        };
+        let usual = std::fs::metadata(folder).unwrap().permissions();
         let mut fixed = usual.clone();
         fixed.set_readonly(true);
-        std::fs::set_permissions(folder.path(), fixed).unwrap();
+        std::fs::set_permissions(folder, fixed).unwrap();
         rig.say(EVERY, Say::Cancel);
         assert!(rig.is_over());
         // Until the first try to remove it has failed: one that comes later is no retry.
         std::thread::sleep(Duration::from_millis(500));
         assert_eq!(every.heard(), [Tell::GoOn, offered_again()]);
         assert_eq!(rig.stand_in.installer(), Installer::Cancelled);
-        if !folder.path().exists() {
+        if !folder.exists() {
             println!("SKIPPED [32.14 removal]: this system empties a read-only folder");
             return;
         }
-        std::fs::set_permissions(folder.path(), usual).unwrap();
-        rig.until("removed", |_| entries() == 0);
+        std::fs::set_permissions(folder, usual).unwrap();
+        rig.until("removed", |_| !folder.exists());
     });
 }
 

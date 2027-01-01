@@ -32,7 +32,12 @@ pub(super) struct Staging {
 
 impl Staging {
     pub(super) fn new(host: Host) -> io::Result<Self> {
-        Self::new_as(host, support::privatedir::outranks_the_user())
+        let staging = Self::new_as(host, support::privatedir::outranks_the_user());
+        #[cfg(any(test, feature = "test-support"))]
+        if let Ok(staging) = &staging {
+            crate::testing::note_download(&staging.folder);
+        }
+        staging
     }
 
     fn new_as(host: Host, outranks_the_user: bool) -> io::Result<Self> {
