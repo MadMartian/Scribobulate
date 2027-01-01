@@ -730,6 +730,29 @@ mod owner_is_live_tests {
         assert!(!ended && !owner_is_live(copy.id()));
     }
 
+    /// TDD 8.7a: a copy that ended owns nothing any more, though whoever started it has not
+    /// asked about it yet and the system still has its name. Mutation: the name alone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copy_that_is_ending_is_not_live() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join(env!("CARGO_PKG_NAME"));
+        std::os::unix::fs::symlink("/bin/cat", &program).unwrap();
+        let mut copy = std::process::Command::new(&program)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let ran = owner_is_live(copy.id());
+        copy.kill().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while owner_is_live(copy.id()) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let ended = !owner_is_live(copy.id());
+        copy.wait().unwrap();
+        assert!(ran && ended, "{ran} {ended}");
+    }
+
     /// Spawn a process that outlives the check by `secs`, or `None` where this platform
     /// has no stock short-lived process to spawn.
     #[cfg(unix)]

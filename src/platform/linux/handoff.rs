@@ -5,12 +5,23 @@
 //! Its file was never opened, not even once the first instance ran again. So the launch
 //! registers here first; `app::handoff` has the decision and what is common to Windows.
 //!
+//! **A copy that crashed owns its name until the system has written its core** (MEASURED,
+//! Ubuntu's crash reporter: about 30 seconds). A launch made meanwhile waited its 25 seconds
+//! for an answer, and restored nothing. So [`wait_for_release`] lets such a copy end first.
+//!
 //! A machine with no session bus is not a failure here: GLib then registers the launch as
 //! an instance nobody else can reach, and this leaves that as it is.
 
-use gtk::gio::{self, prelude::*, ApplicationFlags, Cancellable};
+use std::time::{Duration, Instant};
 
-use crate::app::handoff;
+use gtk::gio::{self, prelude::*, ApplicationFlags, Cancellable};
+use gtk::glib;
+use sessions::platform::bus;
+use support::platform::linux::process::is_ending;
+
+use crate::app::handoff::{self, ENDING_PATIENCE};
+
+const RELEASE_PAUSE: Duration = Duration::from_millis(20);
 
 /// Register `app` ahead of GLib's own attempt. A service (`--gapplication-service`) has no
 /// file to lose, and is left to GLib.
@@ -18,7 +29,81 @@ pub(crate) fn register(app: &gio::Application) {
     if app.flags().contains(ApplicationFlags::IS_SERVICE) {
         return;
     }
-    handoff::register(app, |app| app.register(Cancellable::NONE), || {});
+    let deadline = Instant::now() + ENDING_PATIENCE;
+    handoff::register(app, |app| attempt(app, deadline, is_ending), || {});
+}
+
+/// Register `app`, once a copy that is ending has let go of its ID. One may also begin to end
+/// while it is being asked, which looks like no answer: then again, once it has.
+fn attempt(
+    app: &gio::Application,
+    deadline: Instant,
+    is_ending: fn(u32) -> bool,
+) -> Result<(), glib::Error> {
+    let wait = || {
+        let Some(id) = app.application_id() else {
+            return false;
+        };
+        gio::bus_get_sync(gio::BusType::Session, Cancellable::NONE)
+            .is_ok_and(|bus| wait_for_release(&bus, &id, deadline, is_ending))
+    };
+    wait();
+    let outcome = app.register(Cancellable::NONE);
+    let unanswered = |error: &glib::Error| error.matches(gio::IOErrorEnum::TimedOut);
+    if outcome.as_ref().is_err_and(unanswered) && wait() {
+        return app.register(Cancellable::NONE);
+    }
+    outcome
+}
+
+/// The process that owns `id` on the bus.
+fn owner_pid(bus: &gio::DBusConnection, id: &str) -> Option<u32> {
+    let of_id = (id,).to_variant();
+    // First, since the bus calls it an error to ask about a name nobody owns.
+    bus::ask::<bool>(bus, "NameHasOwner", &of_id)
+        .filter(|is_owned| *is_owned)
+        .and_then(|_| bus::ask::<u32>(bus, "GetConnectionUnixProcessID", &of_id))
+}
+
+/// Wait until the bus has let go of `id`, if the copy that owns it is ending, and not past
+/// `deadline`; whether one did let go. It takes nothing over: a name still owned afterwards
+/// is registered for as any other. One that runs, frozen or not, is never waited for.
+fn wait_for_release(
+    bus: &gio::DBusConnection,
+    id: &str,
+    deadline: Instant,
+    is_ending: impl Fn(u32) -> bool,
+) -> bool {
+    let started = Instant::now();
+    let mut ending = None;
+    while let Some(owner) = owner_pid(bus, id) {
+        // Its core written, it no longer says so for the moment until it is gone.
+        if ending != Some(owner) && !is_ending(owner) {
+            break;
+        }
+        ending = Some(owner);
+        if Instant::now() >= deadline {
+            log::warn!("the copy that owns {id} (pid {owner}) is ending and has not ended");
+            return false;
+        }
+        std::thread::sleep(RELEASE_PAUSE);
+    }
+    if let Some(pid) = ending {
+        let waited = started.elapsed();
+        log::info!("waited {waited:?} for the copy that owned {id} (pid {pid}) to end");
+    }
+    ending.is_some()
+}
+
+/// Wait until no copy that owns one of `names` is ending. A separate copy that starts right
+/// after one crashed would leave the session to it, and nobody would have it.
+pub(crate) fn wait_for_ending_copies(names: &[&str]) {
+    let deadline = Instant::now() + ENDING_PATIENCE;
+    if let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, Cancellable::NONE) {
+        for name in names {
+            wait_for_release(&bus, name, deadline, is_ending);
+        }
+    }
 }
 
 /// Windows alone has copies that the bus does not know to ask for, and to be known to.
@@ -27,13 +112,11 @@ pub(crate) fn claim_or_leave(_: &[&str], _: &str, _: bool) {}
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
     use super::*;
-    use gtk::glib;
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::sync::mpsc;
 
     const ID: &str = "com.extollit.scribobulate.test.unanswered";
-    const PATH: &str = "/com/extollit/scribobulate/test/unanswered";
     const ACTIONS: &str = "<node><interface name='org.gtk.Actions'><method name='DescribeAll'>\
         <arg type='a{s(bgav)}' direction='out'/></method></interface></node>";
 
@@ -104,8 +187,10 @@ mod gtk_integration_tests {
         .unwrap();
         connection.set_exit_on_close(false);
         let node = gio::DBusNodeInfo::for_xml(ACTIONS).unwrap();
+        // Where GLib looks for the application that owns `name`.
+        let path = format!("/{}", name.replace('.', "/").replace('-', "_"));
         connection
-            .register_object(PATH, &node.lookup_interface("org.gtk.Actions").unwrap())
+            .register_object(&path, &node.lookup_interface("org.gtk.Actions").unwrap())
             .method_call(|_, _, _, _, _, _, invocation| {
                 invocation.return_gerror(glib::Error::new(
                     gio::IOErrorEnum::TimedOut,
@@ -152,6 +237,63 @@ mod gtk_integration_tests {
         assert!(beside(Some(id), id));
         let id = "com.extollit.scribobulate.test.separate";
         assert!(beside(Some(&format!("{id}.separate-copy")), id));
+    }
+
+    /// Register a launch for `id`, whose owner answers nobody and ends after `lasts`; whether
+    /// the launch took its place.
+    fn takes_the_place(
+        id: &str,
+        lasts: Duration,
+        patience: Duration,
+        is_ending: fn(u32) -> bool,
+    ) -> bool {
+        let _held = crate::session::HeldElsewhereGuard;
+        let peer = Unanswering::start(id);
+        let app = gio::Application::new(Some(id), ApplicationFlags::HANDLES_OPEN);
+        let deadline = Instant::now() + patience;
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(lasts);
+                drop(peer);
+            });
+            let why = handoff::register(&app, |app| attempt(app, deadline, is_ending), || {});
+            why.is_none() && app.is_registered() && !app.is_remote()
+        })
+    }
+
+    const A_WHILE: Duration = Duration::from_millis(300);
+    const LONG: Duration = Duration::from_secs(30);
+
+    /// TDD 8.7a. Mutation: no wait at all, which makes the launch a guest that brings nothing
+    /// back.
+    #[gtktest::test]
+    fn a_copy_that_is_ending_is_waited_for_and_replaced() {
+        let id = "com.extollit.scribobulate.test.ending";
+        assert!(takes_the_place(id, A_WHILE, LONG, |_| true));
+    }
+
+    /// TDD 8.7a: it crashed while the launch was waiting for its answer. Mutations: a look
+    /// before or after alone; what an owner once said of its end not remembered.
+    #[gtktest::test]
+    fn a_copy_that_begins_to_end_while_it_is_asked_is_replaced_too() {
+        thread_local!(static ASKED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+        // It runs, then its core is written, then it is about to go.
+        let in_turn = |_| {
+            ASKED.set(ASKED.get() + 1);
+            ASKED.get() == 2
+        };
+        let id = "com.extollit.scribobulate.test.ending-later";
+        assert!(takes_the_place(id, A_WHILE, LONG, in_turn));
+    }
+
+    /// TDD 8.7, 8.7a: neither a frozen copy, nor one that never gets done with ending, has its
+    /// place taken. Mutations: every owner waited for; the deadline not looked at.
+    #[gtktest::test]
+    fn a_copy_that_stays_keeps_its_place() {
+        let id = "com.extollit.scribobulate.test.frozen";
+        assert!(!takes_the_place(id, A_WHILE, LONG, |_| false));
+        let id = "com.extollit.scribobulate.test.never-done";
+        assert!(!takes_the_place(id, A_WHILE, A_WHILE / 3, |_| true));
     }
 
     /// TDD 8.7, through the application's own command line: the file given to a launch the

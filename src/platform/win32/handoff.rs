@@ -34,10 +34,8 @@ use sessions::platform::win32::{
 };
 
 use super::process::{is_another_copy, is_ending, runs_our_program};
+use crate::app::handoff::ENDING_PATIENCE;
 
-/// How long a copy that is ending may take over it. It cannot be joined any more and will
-/// end, so this only bounds the wait: after a kill, the longest MEASURED is 34 seconds.
-const ENDING_PATIENCE: Duration = Duration::from_secs(60);
 /// How long to wait for a name whose owner does not say which process it is.
 const UNKNOWN_PATIENCE: Duration = Duration::from_secs(2);
 const RELEASE_PAUSE: Duration = Duration::from_millis(20);

@@ -399,6 +399,7 @@ support/src/forensics/signal.rs
 support/src/forensics/sink.rs
 support/src/forensics/timefmt.rs
 support/src/logrepeat.rs
+support/src/platform/linux/process.rs
 support/src/platform/unix/detach.rs
 support/src/privatedir.rs
 support/src/quoted.rs

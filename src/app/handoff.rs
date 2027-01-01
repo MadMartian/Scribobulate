@@ -41,6 +41,11 @@ use crate::platform::win32::handoff as platform;
 const RETRIES: u32 = 5;
 const RETRY_WAIT: Duration = Duration::from_millis(100);
 
+/// How long a copy that is ending may take over it. It cannot be joined any more and will
+/// end, so this only bounds the wait: the longest MEASURED is 34 seconds on Windows, after a
+/// kill, and about 30 on Linux, after a crash.
+pub(crate) const ENDING_PATIENCE: Duration = Duration::from_secs(60);
+
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
     Done,
@@ -153,7 +158,6 @@ pub(crate) fn start_separate_copy(app_id: &str) -> Option<gio::DBusConnection> {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn borrow_or_stand_beside(app_id: &str) -> Option<gio::DBusConnection> {
     // Ahead of the session's lock, which one that is ending may still hold.
-    #[cfg(windows)]
     platform::wait_for_ending_copies(&[app_id, &SEPARATE_COPY.of(app_id)]);
     crate::session::lent::borrow_unless_beside_another(|| start_separate_copy(app_id))
 }
