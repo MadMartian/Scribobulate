@@ -32,8 +32,8 @@
 //! - `capture(window, &mut Place)` corrects or completes a place read through GTK;
 //! - `watch(window)` follows a window for `capture`'s sake, where the platform needs it;
 //! - `present(window, place, monitor)` puts a sized window in its states and shows it;
-//! - with `test-support`, `resize_behind_gtk`, `restore_natively`,
-//!   `remembered_frame_is_current` and `full_screen_entries` for [`testing`].
+//! - with `test-support`, `resize_behind_gtk`, `present_to_a_silent_manager`,
+//!   `restore_natively`, `remembered_frame_is_current` and `full_screen_entries` for [`testing`].
 //!
 //! A fault one platform has is fixed in that platform's unit, never here.
 //!
@@ -231,6 +231,16 @@ pub mod testing {
     /// window manager already does it.
     pub fn resize_behind_gtk(window: &impl IsA<gtk::Window>, width: i32, height: i32) -> bool {
         crate::platform::resize_behind_gtk(window.upcast_ref(), width, height)
+    }
+
+    /// Show `window` in `place` under a stand-in window manager that answers no request,
+    /// and return where its window then is, in device pixels. `None` where that cannot be
+    /// arranged: anything but X11, or a display that has a window manager.
+    pub fn present_to_a_silent_manager(
+        window: &impl IsA<gtk::Window>,
+        place: &crate::Place,
+    ) -> Option<(i32, i32)> {
+        crate::platform::present_to_a_silent_manager(window.upcast_ref(), place)
     }
 
     /// Take a maximized `window` out of maximized the way its frame's restore button

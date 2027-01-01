@@ -1,12 +1,21 @@
 //! The X11 half of a place: the window properties a window manager reads when it first
 //! manages a window, and the order they have to be written in around `present` so they
 //! survive GTK 4.6 and reach KWin. MEASURED on a nested KWin 5.27.11 with GTK 4.6.9
-//! (`scripts/winplace-rig.sh`). The GDK half of each ordering rule is GTK4Rs/AP-367; the
-//! shaded rule is GTK4Rs/AP-368.
+//! (`scripts/winplace-rig.sh`), and the position also on KWin 6.6.4 with GTK 4.22.4. The
+//! GDK half of each ordering rule is GTK4Rs/AP-367; the shaded rule is GTK4Rs/AP-368.
 //!
-//! **Before `present`**, after realize: activities, position (`XMoveWindow` plus
-//! `USPosition` in `WM_NORMAL_HINTS`) and the no-border Motif hint. GTK does not touch
-//! these at map time.
+//! **Before `present`**, after realize: activities, position (a move plus `USPosition` in
+//! `WM_NORMAL_HINTS`) and the no-border Motif hint. GTK does not touch the properties at
+//! map time.
+//!
+//! **The move must have happened, not only been asked for, before `present`.** A window
+//! manager takes over every `XMoveWindow` of a toplevel (substructure redirect): it is a
+//! request, done when the manager gets to it. From 4.19.1 on, GDK's present reads the
+//! window's position back from the server and sends it again with the size
+//! (`gdk_x11_surface_toplevel_resize`). Under the grab below the manager cannot have
+//! answered yet, so GDK read 0,0 and asked for that after our request, and KWin put the
+//! window there (MEASURED, 4.22.4). So the window is override-redirect for the one move
+//! ([`Win::move_now`]): the server then does it at once and asks nobody.
 //!
 //! **Under a server grab held across `present`**: the virtual desktop and the above /
 //! below states. On the first map `gdk_x11_surface_show` runs `set_initial_hints`, which
@@ -109,6 +118,29 @@ struct XClientMessageEvent {
     _pad: [c_long; 12],
 }
 
+/// Xlib's `XSetWindowAttributes` (`X11/Xlib.h`).
+#[repr(C)]
+#[derive(Default)]
+struct XSetWindowAttributes {
+    background_pixmap: c_ulong,
+    background_pixel: c_ulong,
+    border_pixmap: c_ulong,
+    border_pixel: c_ulong,
+    bit_gravity: c_int,
+    win_gravity: c_int,
+    backing_store: c_int,
+    backing_planes: c_ulong,
+    backing_pixel: c_ulong,
+    save_under: c_int,
+    event_mask: c_long,
+    do_not_propagate_mask: c_long,
+    override_redirect: c_int,
+    colormap: c_ulong,
+    cursor: c_ulong,
+}
+
+/// `CWOverrideRedirect`: the one field of [`XSetWindowAttributes`] to apply.
+const CW_OVERRIDE_REDIRECT: c_ulong = 1 << 9;
 /// `USPosition`: the user chose this position, so the window manager honours it.
 const US_POSITION: c_long = 1 << 0;
 const PROP_MODE_REPLACE: c_int = 0;
@@ -139,6 +171,22 @@ extern "C" {
     fn XFlush(display: *mut XDisplay) -> c_int;
     fn XFree(data: *mut c_void) -> c_int;
     fn XMoveWindow(display: *mut XDisplay, w: XWindow, x: c_int, y: c_int) -> c_int;
+    fn XChangeWindowAttributes(
+        display: *mut XDisplay,
+        w: XWindow,
+        mask: c_ulong,
+        attributes: *mut XSetWindowAttributes,
+    ) -> c_int;
+    #[cfg(feature = "test-support")]
+    fn XOpenDisplay(name: *const c_char) -> *mut XDisplay;
+    #[cfg(feature = "test-support")]
+    fn XDisplayString(display: *mut XDisplay) -> *const c_char;
+    #[cfg(feature = "test-support")]
+    fn XCloseDisplay(display: *mut XDisplay) -> c_int;
+    #[cfg(feature = "test-support")]
+    fn XSelectInput(display: *mut XDisplay, w: XWindow, mask: c_long) -> c_int;
+    #[cfg(feature = "test-support")]
+    fn XSync(display: *mut XDisplay, discard: c_int) -> c_int;
     #[cfg(feature = "test-support")]
     fn XResizeWindow(
         display: *mut XDisplay,
@@ -465,6 +513,32 @@ impl Win {
         }
     }
 
+    /// Move the window, not yet mapped, without the window manager's part in it, so that it
+    /// is there when GDK's present reads its position (this module's header).
+    fn move_now(&self, x: c_int, y: c_int) {
+        let override_redirect = |on: bool| {
+            let mut attributes = XSetWindowAttributes {
+                override_redirect: c_int::from(on),
+                ..Default::default()
+            };
+            // SAFETY: GDK's live connection and its own window; the mask names the one
+            // field set.
+            unsafe {
+                XChangeWindowAttributes(
+                    self.xdisplay,
+                    self.xid,
+                    CW_OVERRIDE_REDIRECT,
+                    &mut attributes,
+                );
+            }
+        };
+        override_redirect(true);
+        // SAFETY: as above.
+        unsafe { XMoveWindow(self.xdisplay, self.xid, x, y) };
+        // Before the map: the window manager must manage this window.
+        override_redirect(false);
+    }
+
     /// Where the window's client area is, in root-window device pixels.
     fn client_origin(&self) -> Option<(i32, i32)> {
         let (mut x, mut y, mut child): (c_int, c_int, XWindow) = (0, 0, 0);
@@ -627,8 +701,8 @@ fn before_present(win: &Win, atoms: &Atoms, place: &Place, monitor: Option<Rect>
             hints.x = x;
             hints.y = y;
             XSetWMNormalHints(win.xdisplay, win.xid, &mut hints);
-            XMoveWindow(win.xdisplay, win.xid, x, y);
         }
+        win.move_now(x, y);
     }
 
     if place.no_border {
@@ -713,6 +787,38 @@ pub(crate) fn resize_behind_gtk(window: &gtk::Window, width: i32, height: i32) -
     unsafe { XResizeWindow(win.xdisplay, win.xid, w, h) };
     win.flush();
     true
+}
+
+/// Show `window` in `place` while a window manager is running that never answers a
+/// request, and return where its X window then is, in root device pixels. Test support:
+/// such a manager is what GDK's present meets under [`place_and_present`]'s grab. `None`
+/// when the display is not X11 or already has a window manager.
+#[cfg(feature = "test-support")]
+pub(crate) fn present_to_a_silent_manager(
+    window: &gtk::Window,
+    place: &Place,
+) -> Option<(i32, i32)> {
+    WidgetExt::realize(window);
+    let win = Win::of(window)?;
+    if win.wm_running(&win.atoms()) {
+        return None;
+    }
+    // SAFETY: a connection of our own to the display GDK is on, closed below; taking the
+    // redirect on the root is what makes a client the window manager.
+    let manager = unsafe { XOpenDisplay(XDisplayString(win.xdisplay)) };
+    if manager.is_null() {
+        return None;
+    }
+    // SAFETY: as above.
+    unsafe {
+        XSelectInput(manager, win.root, SUBSTRUCTURE_REDIRECT_MASK);
+        XSync(manager, 0);
+    }
+    crate::present(window, place);
+    let origin = win.client_origin();
+    // SAFETY: as above; not used again.
+    unsafe { XCloseDisplay(manager) };
+    origin
 }
 
 /// No frame of the platform's own draws a restore button here.
