@@ -6364,6 +6364,12 @@ that each release carries to say which version it is.
 - **When** it starts a session
 - **Then** the session has that environment and folder, and the Manager started with it keeps neither its terminal nor its files open
 
+### 33.17a Closing the terminal closes nothing
+- **Given** a session started from a terminal on Linux or macOS, with text typed a moment ago
+- **When** that terminal is closed
+- **Then** the session and the Manager stay, no text is lost, and the session goes on as before
+- **And** ending the session in the terminal itself, as with Ctrl+C, still ends it
+
 ### 33.18 Losing the Manager closes nothing
 - **Given** open sessions, some with unsaved documents
 - **When** the Manager crashes or is ended, or none can be started within 30 seconds of a launch

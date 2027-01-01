@@ -361,6 +361,13 @@ fn refusal_doc(path: &Path, refusal: &Refusal) -> String {
     )
 }
 
+/// Say it where the application was started, if that is still there: `eprintln!` panics once
+/// the terminal has been closed (TDD 33.17a).
+fn tell_the_terminal(what: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "scribobulate: {what}");
+}
+
 /// Turn a completed [`DocRead`] into the document to show. Main-thread half: the
 /// user-facing prose and the lifecycle records (POLICY § Logging — `info` is the
 /// forensic threshold, and these must reach the breadcrumb ring the crash report
@@ -369,10 +376,7 @@ fn describe(path: &Path, title: String, read: DocRead) -> LoadedDoc {
     match read {
         DocRead::Refused(refusal) => {
             log::warn!("refusing to load {}: {refusal}", path.display());
-            eprintln!(
-                "scribobulate: refusing to load {}: {refusal}",
-                path.display()
-            );
+            tell_the_terminal(&format!("refusing to load {}: {refusal}", path.display()));
             LoadedDoc {
                 title,
                 source: refusal_doc(path, &refusal),
@@ -405,7 +409,7 @@ fn describe(path: &Path, title: String, read: DocRead) -> LoadedDoc {
         }
         DocRead::Failed(e) => {
             log::warn!("cannot read {}: {e}", path.display());
-            eprintln!("scribobulate: cannot read {}: {e}", path.display());
+            tell_the_terminal(&format!("cannot read {}: {e}", path.display()));
             LoadedDoc {
                 title,
                 source: read_error_doc(path, &e),

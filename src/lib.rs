@@ -254,6 +254,8 @@ pub fn run() -> glib::ExitCode {
     {
         return code;
     }
+    #[cfg(unix)]
+    platform::session_end::outlive_the_terminal();
     // Windows only: GLib counts what `run_with_args` is given and nothing more (below).
     #[cfg(windows)]
     let raw_argv = argv.clone();
