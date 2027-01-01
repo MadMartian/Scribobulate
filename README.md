@@ -198,6 +198,9 @@ sudo apt install ./scribobulate_1.4.0_amd64.deb     # Debian, Ubuntu
 sudo dnf install ./scribobulate-1.4.0-1.x86_64.rpm  # Fedora, RHEL
 ```
 
+The packages need glibc 2.39 or later, as in Ubuntu 24.04, Debian 13, Fedora 40 and
+anything newer. On an older system, build from source.
+
 Or build from source, which is what you want if you intend to change it:
 
 ```bash
