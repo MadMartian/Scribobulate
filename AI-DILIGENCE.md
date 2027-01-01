@@ -80,7 +80,7 @@ writing to somebody else's server would undo all three at once.
   no publication plans either way.
 - **Two registers, two jobs.** [`sdd/ISSUES.md`](sdd/ISSUES.md) is a working
   register: ephemeral, tightly scoped, and meant for tracking within and across
-  developer sessions. It is supposed to *shrink*, and it holds 8 open items as I
+  developer sessions. It is supposed to *shrink*, and it holds 7 open items as I
   write this. GitHub issues do the other job, the permanent public record, and
   each register serves its own purpose.
 - **Attribution is maintained.** Apache-2.0, with every dependency's licence
@@ -92,7 +92,7 @@ This is the part I care about most, because a green test run is where the work
 starts. The gates below are mandatory, and the ones an agent would most like to
 skip are the ones written down hardest.
 
-- **Behaviour is pinned before it is built.** [`sdd/TDD.md`](sdd/TDD.md) holds 911
+- **Behaviour is pinned before it is built.** [`sdd/TDD.md`](sdd/TDD.md) holds 912
   Given/When/Then rubrics, and a change that introduces behaviour with no rubric
   is incomplete by policy.
 - **Roughly 3,400 automated tests** run under `cargo test` plus a GTK integration
