@@ -322,11 +322,45 @@ fn leave_one_blank_window(app: &Application, asked: &[ApplicationWindow]) {
     blank.present();
 }
 
+thread_local! {
+    /// The right to the front that came with the request now being answered.
+    static ASKED_WITH: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The request about to be answered came with `right`; `None` once it has been.
+pub(super) fn asked_with(right: Option<String>) {
+    ASKED_WITH.set(right);
+}
+
+/// The question one of `app`'s windows is waiting on, which is what a reader brought here
+/// has to see and answer (TDD 33.11a, 33.11b): it may be over another window than the one
+/// last used.
+fn question_over(app: &Application) -> Option<gtk::Window> {
+    let toplevels = gtk::Window::toplevels();
+    (0..toplevels.n_items())
+        .filter_map(|at| toplevels.item(at).and_downcast::<gtk::Window>())
+        .rfind(|one| {
+            let over = one.transient_for().and_then(|over| over.application());
+            one.is_visible() && one.is_modal() && over.as_ref() == Some(app.upcast_ref())
+        })
+}
+
 /// Bring this session forward, as another session asked.
 fn come_forward(app: &Application) {
-    if let Some(window) = super::setup::front_window(app) {
+    let question = question_over(app);
+    let asking = question.as_ref().and_then(|question| {
+        let over = question.transient_for()?;
+        over.downcast::<ApplicationWindow>().ok()
+    });
+    if let Some(window) = asking.or_else(|| super::setup::front_window(app)) {
         window.present();
         crate::platform::raise_for_second_launch(&window);
+        // The question has the keyboard, not the window it is over.
+        let wanted = question.unwrap_or_else(|| window.upcast());
+        wanted.present();
+        ASKED_WITH.with_borrow(|right| {
+            gtkbase::front::ask_for_the_front(&wanted, right.as_deref());
+        });
     }
 }
 
@@ -343,14 +377,12 @@ fn go_to(app: &Application, name: Option<SessionName>) {
     let app = app.clone();
     glib::spawn_future_local(async move {
         let reached = sessions::reach::come_forward(bus, base, name.clone(), right.clone()).await;
-        // Nobody will say that it has started: the desktop would go on waiting.
-        if !matches!(reached, Reached::Told(_)) {
-            launch_failed(right);
-        }
         let called = called(name.as_ref());
         // Chosen again while it starts: it is not there to be told yet, and one start is
         // on its way.
         if !matches!(reached, Reached::Told(_)) && is_starting(name.as_ref()) {
+            // Nobody will say that it has started: the desktop would go on waiting.
+            launch_failed(right);
             return;
         }
         match reached {
@@ -364,13 +396,15 @@ fn go_to(app: &Application, name: Option<SessionName>) {
                 let notice = format!("{called} could not be started");
                 STARTING.with_borrow_mut(|all| all.push((name.clone(), Instant::now())));
                 let failed = name.clone();
-                start(name.as_ref(), move || {
+                start(name.as_ref(), right.clone().as_deref(), move || {
                     let _hold = hold;
+                    launch_failed(right);
                     no_longer_starting(failed.as_ref());
                     tell(&app, chosen_in.as_ref(), &notice);
                 });
             }
             Reached::Silent => {
+                launch_failed(right);
                 let notice = format!("{called} did not come forward");
                 tell(&app, chosen_in.as_ref(), &notice);
             }
@@ -441,16 +475,16 @@ pub(super) fn right_to_the_front() -> Option<String> {
         .map(Into::into)
 }
 
-/// Start an editor on the session `name`, as a launch of its own. `not_started` runs if
-/// it cannot be.
-fn start(name: Option<&SessionName>, not_started: impl FnOnce() + 'static) {
+/// Start an editor on the session `name`, as a launch of its own with the `right` to come
+/// to the front. `not_started` runs if it cannot be.
+fn start(name: Option<&SessionName>, right: Option<&str>, not_started: impl FnOnce() + 'static) {
     let name = name.map(SessionName::shown);
     // A test's "editor" would be the test program itself.
     #[cfg(all(test, feature = "gtk-integration-tests"))]
-    testing::start(name, not_started);
+    testing::start(name, right, not_started);
     #[cfg(not(all(test, feature = "gtk-integration-tests")))]
     match sessions::manager::this_program() {
-        Ok(editor) => sessions::manager::start_session(editor, name, not_started),
+        Ok(editor) => sessions::manager::start_session(editor, name, right, not_started),
         Err(e) => {
             log::warn!("cannot tell which program this is: {e}");
             not_started();

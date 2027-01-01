@@ -1,5 +1,9 @@
 //! The Manager's window: every session, which are open, and what can be done with them
-//! (TDD 33.10, 33.11, 33.11a).
+//! (TDD 33.10, 33.11, 33.11a, 33.11b, 33.41).
+//!
+//! **What acts on the selected session stands beside the list; what closes the window stands
+//! alone below.** Close Session ends a session, Done closes this window as Escape and the
+//! title bar do, and nothing is called just "Close", which would say neither.
 //!
 //! **It is on the process's main thread, and the Manager is not.** GTK is started when the
 //! window is first asked for, so a Manager nobody asks has none of its cost. The Manager
@@ -34,7 +38,7 @@ use crate::restart::Session;
 /// What its windows are called, dialogs among them.
 pub(crate) const TITLE: &str = "Scribobulate";
 const EVERYDAY: &str = "Everyday Session";
-const WIDTH: i32 = 460;
+const WIDTH: i32 = 600;
 const HEIGHT: i32 = 420;
 const GAP: i32 = 12;
 const SMALL_GAP: i32 = 6;
@@ -98,10 +102,10 @@ impl Desk {
         on_the_main_thread(move || with_the_window(|shown| shown.wait(what.as_deref(), can_stop)));
     }
 
-    /// Bring the session `name` forward, which asks its reader something. The right to come to
+    /// Bring `session` forward, which asks its reader something. The right to come to
     /// the front is the window's, where the reader has just been.
-    pub(crate) fn bring_forward(&self, name: SessionName) {
-        on_the_main_thread(move || with_the_window(|shown| shown.go_to(Some(name), false)));
+    pub(crate) fn bring_forward(&self, session: Session) {
+        on_the_main_thread(move || with_the_window(|shown| shown.go_to(session, false)));
     }
 
     /// A change is over: say what came of it, and be ready for the next. `selects` is the
@@ -160,6 +164,7 @@ fn come_forward(window: &gtk::Window, right: Option<&str>) {
         window.set_startup_id(right);
     }
     window.present();
+    gtkbase::front::ask_for_the_front(window, right);
     #[cfg(windows)]
     gtkbase::platform::win32::foreground::raise(window);
     #[cfg(target_os = "macos")]
@@ -180,7 +185,7 @@ impl Listed {
 }
 
 /// The session's name, or what the everyday one is called.
-fn called(session: &Session) -> &str {
+pub(crate) fn called(session: &Session) -> &str {
     session.as_ref().map_or(EVERYDAY, SessionName::shown)
 }
 
@@ -222,11 +227,13 @@ struct Shown {
     window: gtk::Window,
     rows: gtk::ListBox,
     open: gtk::Button,
+    close: gtk::Button,
     add: gtk::Button,
     rename: gtk::Button,
     delete: gtk::Button,
     said: gtk::Label,
     stop: gtk::Button,
+    done: gtk::Button,
     desk: Desk,
     may_change: bool,
     /// The names of the sessions that are connected.
@@ -292,30 +299,41 @@ impl Shown {
         said.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         said.set_hexpand(true);
         said.set_selectable(false);
-        let stop = button(
-            "_Stop Waiting",
-            "Leave the session open and do not delete it",
-        );
+        let stop = button("_Stop Waiting", "Leave the session open as it is");
         stop.set_visible(false);
         stop.set_valign(gtk::Align::Center);
         let status = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
         status.append(&said);
         status.append(&stop);
 
-        let open = button("_Open", "Open the session, or bring it forward");
+        let open = button("_Open Session", "Open the session, or bring it forward");
         open.add_css_class("suggested-action");
+        let close = button(
+            "_Close Session",
+            "Quit the session. Its windows close, and come back when it is next opened",
+        );
         let add = button("_Add…", "Add a session with no documents");
         let rename = button("_Rename…", "Change the name of the session");
         let delete = button("_Delete…", "Delete the session, but none of its documents");
-        let changes = gtk::Box::new(gtk::Orientation::Horizontal, SMALL_GAP);
-        changes.set_hexpand(true);
+        // A column, so that every button is as wide as the widest.
+        let changes = gtk::Box::new(gtk::Orientation::Vertical, SMALL_GAP);
+        changes.set_margin_top(GAP);
         for button in [&add, &rename, &delete] {
             changes.append(button);
             button.set_visible(may_change);
         }
-        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, SMALL_GAP);
-        buttons.append(&changes);
-        buttons.append(&open);
+        let on_the_selected = gtk::Box::new(gtk::Orientation::Vertical, SMALL_GAP);
+        on_the_selected.set_valign(gtk::Align::Start);
+        on_the_selected.append(&open);
+        on_the_selected.append(&close);
+        on_the_selected.append(&changes);
+        let middle = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
+        scrolled.set_hexpand(true);
+        middle.append(&scrolled);
+        middle.append(&on_the_selected);
+
+        let done = button("Do_ne", "Close this window. Every session stays as it is");
+        done.set_halign(gtk::Align::End);
 
         let all = gtk::Box::new(gtk::Orientation::Vertical, GAP);
         all.set_margin_top(GAP);
@@ -323,21 +341,24 @@ impl Shown {
         all.set_margin_start(GAP);
         all.set_margin_end(GAP);
         all.append(&heading);
-        all.append(&scrolled);
+        all.append(&middle);
         all.append(&status);
-        all.append(&buttons);
+        all.append(&done);
         window.set_child(Some(&all));
+        ask::close_on_escape(&window);
         gtkbase::close_by_the_usual_keys(&window);
 
         let shown = Rc::new(Self {
             window,
             rows,
             open,
+            close,
             add,
             rename,
             delete,
             said,
             stop,
+            done,
             desk: desk.clone(),
             may_change,
             typed: RefCell::new(Vec::new()),
@@ -349,9 +370,9 @@ impl Shown {
         });
         if !may_change {
             shown.say(
-                "Scribobulate runs as administrator, so sessions can only be brought forward \
-                 here. To add, rename or delete one, close every session and open Scribobulate \
-                 as usual.",
+                "Scribobulate runs as administrator, so here a session can only be brought \
+                 forward with Open Session, or ended with Close Session. To add, rename or \
+                 delete one, close every session and open Scribobulate as usual.",
             );
         }
         shown.connect();
@@ -371,6 +392,9 @@ impl Shown {
             });
         };
         on(&self.open, Self::open_selected);
+        on(&self.close, Self::close_selected);
+        // The way Escape and the title bar close it.
+        on(&self.done, |shown| shown.window.close());
         on(&self.add, ask::new_name);
         on(&self.rename, ask::other_name);
         on(&self.delete, ask::delete);
@@ -417,6 +441,11 @@ impl Shown {
         self.is_working.set(true);
         self.say("");
         self.apply();
+        // The session may have something to ask, and the keyboard is to be the question's.
+        #[cfg(target_os = "macos")]
+        if let Ok(editor) = std::ffi::CString::new(crate::updating::APP_ID) {
+            gtkbase::platform::mac::giveway::give_way_to(&editor);
+        }
         self.order(Order::Change(change));
     }
 
@@ -431,14 +460,37 @@ impl Shown {
 
     /// Which buttons can be used. The everyday session has no name to change, and is always
     /// there.
+    ///
+    /// A session can be closed while it is open, by a Manager that runs as administrator too:
+    /// its editor does the closing.
     fn apply(&self) {
         let chosen = self.chosen();
         let is_named = chosen.as_ref().is_some_and(|one| one.session.is_some());
-        let may_change = self.may_change && !self.is_working.get();
-        self.open.set_sensitive(chosen.is_some());
-        self.add.set_sensitive(may_change);
-        self.rename.set_sensitive(may_change && is_named);
-        self.delete.set_sensitive(may_change && is_named);
+        let is_open = chosen.as_ref().is_some_and(|one| one.is_open);
+        let is_free = !self.is_working.get();
+        let may_change = self.may_change && is_free;
+        let buttons = [
+            (&self.open, chosen.is_some()),
+            (&self.close, is_open && is_free),
+            (&self.add, may_change),
+            (&self.rename, may_change && is_named),
+            (&self.delete, may_change && is_named),
+        ];
+        // A button that cannot be used gives the keyboard to the list, not to nobody. GTK
+        // 4.24.1 does so itself (measured on macOS); this is for the GTKs that do not. The
+        // window's own focus, which it keeps while another application is in front.
+        let focus = GtkWindowExt::focus(&self.window);
+        let is_lost = buttons
+            .iter()
+            .any(|(button, may)| !may && focus.as_ref() == Some(button.upcast_ref()));
+        for (button, may) in buttons {
+            button.set_sensitive(may);
+        }
+        if is_lost {
+            if let Some(row) = self.rows.selected_row() {
+                row.grab_focus();
+            }
+        }
     }
 
     fn say(&self, words: &str) {
@@ -520,6 +572,13 @@ impl Shown {
         self.apply();
     }
 
+    /// Close the chosen session, as its Quit would.
+    fn close_selected(self: &Rc<Self>) {
+        if let Some(chosen) = self.chosen().filter(|one| one.is_open) {
+            self.change(Change::Close(chosen.session));
+        }
+    }
+
     /// Bring the chosen session forward, or start it.
     fn open_selected(self: &Rc<Self>) {
         if let Some(chosen) = self.chosen() {
@@ -540,11 +599,15 @@ impl Shown {
             let bus = session_bus().await;
             let base = crate::updating::APP_ID.to_owned();
             let token = right.as_ref().map(|(_, right)| right.clone());
+            let token_kept = token.clone();
             let reached = sessions::reach::come_forward(bus, base, session.clone(), token).await;
-            // Nobody will say that it has started: the desktop would go on waiting.
-            if let (false, Some((launches, right))) = (matches!(reached, Reached::Told(_)), right) {
-                launches.launch_failed(&right);
-            }
+            // Where nothing is started for it, nobody will say that it has: the desktop
+            // would go on waiting.
+            let given_up = move || {
+                if let Some((launches, right)) = right {
+                    launches.launch_failed(&right);
+                }
+            };
             let say = move |words: String| {
                 if let Some(shown) = shown.upgrade().filter(|_| chosen) {
                     // What a change waits for stays, unless there is something to say.
@@ -562,15 +625,22 @@ impl Shown {
                     }
                     say(String::new());
                 }
-                Reached::Silent => say(format!("{named} did not come forward.")),
-                Reached::NotRunning if !chosen => {}
-                Reached::NotRunning if !may_start => say(format!(
-                    "{named} is not open. Scribobulate runs as administrator, so it cannot \
-                     be opened here."
-                )),
+                Reached::Silent => {
+                    given_up();
+                    say(format!("{named} did not come forward."));
+                }
+                Reached::NotRunning if !chosen => given_up(),
+                Reached::NotRunning if !may_start => {
+                    given_up();
+                    say(format!(
+                        "{named} is not open. Scribobulate runs as administrator, so it cannot \
+                         be opened here."
+                    ));
+                }
                 Reached::NotRunning => {
                     say(String::new());
-                    start(&session, move || {
+                    start(&session, token_kept.as_deref(), move || {
+                        given_up();
                         say(format!("{named} could not be started."));
                     });
                 }
@@ -579,11 +649,12 @@ impl Shown {
     }
 }
 
-/// Start an editor on `session`. `not_started` runs if it cannot be.
-fn start(session: &Session, not_started: impl FnOnce() + 'static) {
+/// Start an editor on `session`, with the `right` to come to the front. `not_started` runs
+/// if it cannot be.
+fn start(session: &Session, right: Option<&str>, not_started: impl FnOnce() + 'static) {
     let name = session.as_ref().map(SessionName::shown);
     match crate::resident::editor_program() {
-        Ok(editor) => sessions::manager::start_session(&editor, name, not_started),
+        Ok(editor) => sessions::manager::start_session(&editor, name, right, not_started),
         Err(e) => {
             log::warn!(target: LOG_TARGET, "the window: cannot tell where the editor is: {e}");
             not_started();

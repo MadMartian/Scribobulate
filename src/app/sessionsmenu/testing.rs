@@ -7,6 +7,7 @@ thread_local! {
     static BASE: RefCell<Option<String>> = const { RefCell::new(None) };
     static REFUSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static STARTED: RefCell<Vec<Option<String>>> = const { RefCell::new(Vec::new()) };
+    static RIGHT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// While it lives, sessions are reached where only a test's stand-ins are.
@@ -44,7 +45,8 @@ pub(super) fn refuse_starts(refuse: bool) {
 }
 
 /// Stands in for the start of an editor.
-pub(super) fn start(name: Option<&str>, not_started: impl FnOnce()) {
+pub(super) fn start(name: Option<&str>, right: Option<&str>, not_started: impl FnOnce()) {
+    RIGHT.set(right.map(str::to_owned));
     if REFUSING.get() {
         not_started();
         return;
@@ -55,4 +57,9 @@ pub(super) fn start(name: Option<&str>, not_started: impl FnOnce()) {
 /// The sessions started since the last call, the everyday one as `None`.
 pub(super) fn started() -> Vec<Option<String>> {
     STARTED.take()
+}
+
+/// The right to the front the last start was given.
+pub(super) fn right() -> Option<String> {
+    RIGHT.take()
 }

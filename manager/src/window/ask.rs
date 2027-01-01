@@ -150,7 +150,7 @@ fn ask_name(
 }
 
 /// As GTK's own dialogs do.
-fn close_on_escape(dialog: &gtk::Window) {
+pub(super) fn close_on_escape(dialog: &gtk::Window) {
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(|keys, key, _, _| {
         let dialog = keys.widget().and_downcast::<gtk::Window>();

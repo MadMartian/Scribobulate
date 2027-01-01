@@ -47,6 +47,8 @@ fetch/src/download.rs
 fetch/src/fetch.rs
 gtkbase/src/a11y.rs
 gtkbase/src/focusrelease.rs
+gtkbase/src/front.rs
+gtkbase/src/front/x11.rs
 gtkbase/src/workaround.rs
 htmlmark/src/destination.rs
 htmlmark/src/model.rs

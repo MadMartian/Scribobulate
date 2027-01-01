@@ -77,8 +77,10 @@ and record each qualifying observation in its tally.
 |----|----------|-------|-------|----------|
 | [A](#a-after-a-live-reload-the-preview-can-show-only-the-documents-last-line) | Any | Production | After a live reload in preview mode the preview could show only the document's last line, the rest blank, until a resize or mode switch; the cause is found and fixed | Medium |
 | [G](#g-split-mode-live-reload-tests-sometimes-find-the-editor-short-of-where-they-parked-it-on-windows-ci) | Windows, Mac | Test | Two split-mode live-reload tests in `window::outline_reload_tests` intermittently fail on Windows CI because the editor is not where the test parked it (top line 0, or 70 where >100 is required) | Low |
+| [H](#h-on-windows-the-session-managers-window-once-opened-behind-the-document) | Windows | Production | Once, Sessions ▸ Manage opened the session manager's window behind the document instead of in front; cause unknown | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286) | Medium |
 | [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back could return to a different section on a busy machine; a cause that fits is fixed | Low |
+| [M](#m-a-test-that-hands-activation-back-to-a-window-timed-out-once-on-linux) | Linux | Test | One GTK test that gives a window its activation back timed out once, in a coverage run; cause unknown | Low |
 | [N](#n-a-menu-that-goes-away-can-leave-every-window-deaf-to-clicks-on-linux) | Linux | Upstream | A menu that closes while it is still opening, or whose window is closed under it, leaves every window of the process ignoring clicks while hover effects still work. GTK before 4.10.3 (GNOME/gtk#5730, closed); worked around. What closed the menu in the reported freeze is unknown | High |
 | [V](#v-the-right-click-menus-annotate-raised-no-comment-card-in-one-test-run) | Any | Project | In one test run, Annotate in the preview's right-click menu left no comment card on the page. | Low |
 
@@ -577,6 +579,28 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 52967436035 (`feature/sessions`, packaging): pass (macOS green; Linux red on the coverage file list only; Windows red before the GTK suite)
 - run 52980575376 (`feature/sessions`, packaging): pass (all three platforms green)
 
+## H. On Windows, the session manager's window once opened behind the document
+
+**Severity**: Low (seen once; choosing Manage again brings the window forward).
+
+With the everyday session on a second virtual desktop, the first Sessions ▸ Manage opened the
+Manager's window, and the document stayed in front of it for the 15 s it was watched (Windows 10
+19045, GTK 4.24.1, 2026-12-31). The machine was idle and no log said anything.
+
+**Not reproduced since**: 48 first openings in the same setup, 35 in others, 227 reopenings.
+
+**Ruled out by test**: a Manager that answers up to 2 s late, after the key is released, or after
+the mouse has moved.
+
+**Not known**: the cause. Whether Windows refused the request, or it was never made, could not be
+told: `gtkbase/src/platform/win32/foreground.rs` logged a refusal at debug level, which the
+Manager's log does not keep. It now logs it at info level.
+
+**Trigger**: any report, or any run of MANUAL-TEST 33.z7 on Windows, in which the Manager's window
+opens behind another. Look in the Manager's log for "Windows kept the window in the background".
+
+**Tally**: none yet.
+
 ## I. Closing a full-screen window logs a frame-clock critical on macOS
 
 **Severity**: Low (one critical per window closed; nothing visible, the session saves
@@ -779,6 +803,22 @@ run since 50603901797):
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
 now fixed there); the thread stacks tell them apart.
+
+## M. A test that hands activation back to a window timed out once on Linux
+
+**Severity**: Low (a test; seen once).
+
+`activation_re_derives_copy_after_a_selection_lost_while_inactive` (`src/window/actions.rs`) waited
+30 s in vain for its window to be active again after `present` (leg B of the coverage gate, local,
+2026-12-31). The other 4,430 tests of that run passed, and the test's own group passed 10 of 10 straight
+after, without the coverage build.
+
+**Not known**: the cause. The branch it was seen on changes nothing that test runs.
+
+**Trigger**: any run of the GTK suite on Linux. Fixed or explained, or 20 runs without it: delete.
+
+**Tally**:
+- 2026-12-31, local coverage run: failed (the sighting)
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 

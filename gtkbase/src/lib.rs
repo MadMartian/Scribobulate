@@ -5,6 +5,7 @@
 //! |---|---|
 //! | [`a11y`] | the accessible name and the tooltip of a control, set together |
 //! | [`focusrelease`] | giving up a window's keyboard focus before what holds it is torn down |
+//! | [`front`] | X11: a window the reader asked for, brought to them wherever it is |
 //! | `workaround` | Linux and macOS: GTK 4.6's crash on a large `~/.XCompose` |
 //! | `colorscheme` | Windows and macOS: telling GTK the desktop is light or dark |
 //! | `platform` | Windows and macOS: following that setting, coming to the front, and macOS's Dock and menu bar |
@@ -15,6 +16,7 @@ pub mod a11y;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod colorscheme;
 pub mod focusrelease;
+pub mod front;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod platform;
 #[cfg(unix)]

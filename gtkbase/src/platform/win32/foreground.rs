@@ -49,7 +49,7 @@ pub fn raise(window: &impl IsA<gtk::Window>) {
     }
     // SAFETY: `hwnd` is a live top-level window of this process.
     if unsafe { SetForegroundWindow(hwnd) } == 0 {
-        log::debug!(
+        log::info!(
             "Windows kept the window in the background: this launch held no foreground right"
         );
     }
