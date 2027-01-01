@@ -150,6 +150,8 @@ pub(crate) fn raise_for_second_launch(window: &gtk::ApplicationWindow) {
     window.present();
     gtkbase::platform::mac::giveway::bring_back(window.upcast_ref());
     mac::giveway::take_the_front();
+    // Chosen in the session manager's window, which lets the front go as it asks for this.
+    mac::giveway::take_the_front_from(sessions::messages::MANAGER_ID.to_owned());
 }
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn raise_for_second_launch(_window: &gtk::ApplicationWindow) {}

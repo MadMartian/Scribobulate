@@ -19,6 +19,7 @@ pub(crate) const CASES: &[Case] = cases![
     every_control_has_a_name,
     adding_and_renaming_ask_for_a_name_that_can_be_used,
     deleting_asks_first,
+    the_keyboard_belongs_to_the_question,
     a_wait_can_be_stopped_and_its_end_is_said,
     asked_for_again_it_is_the_same_window,
     a_manager_that_runs_as_administrator_only_lists,
@@ -322,6 +323,31 @@ fn adding_and_renaming_ask_for_a_name_that_can_be_used() {
     no_dialog();
     let (from, to) = (name("work"), name("Work"));
     assert_eq!(rig.orders(), [Order::Change(Change::Rename { from, to })]);
+}
+
+/// TDD 33.40, macOS: what is made the key window where one is asked for. Mutations: the window
+/// under its question; a question that has gone; another window's question.
+fn the_keyboard_belongs_to_the_question() {
+    #[cfg(target_os = "macos")]
+    {
+        use gtkbase::platform::mac::giveway::question_over;
+        let _rig = Rig::new();
+        let shown = shown();
+        assert_eq!(question_over(&shown.window), shown.window);
+        choose(Some("work"));
+        shown.delete.emit_clicked();
+        let asking = dialog();
+        assert_eq!(question_over(&shown.window), asking);
+        assert_eq!(question_over(&asking), asking);
+        let other = gtk::Window::new();
+        assert_eq!(question_over(&other), other);
+        other.destroy();
+        asking.close();
+        no_dialog();
+        assert_eq!(question_over(&shown.window), shown.window);
+    }
+    #[cfg(not(target_os = "macos"))]
+    println!("SKIPPED [TDD 33.40]: the key window is macOS's");
 }
 
 /// TDD 33.11. Mutations: deleted unasked; Cancel taken for yes; what is lost not told, or

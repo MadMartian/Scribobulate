@@ -15,6 +15,8 @@
 //! on the current one instead (2 of 2, GTK 4.24.1, macOS 26.7): `present` does not change
 //! Space, and the activation keyed what AppKit had on screen. [`bring_back`] makes the chosen
 //! window key once the application is active, which takes the reader to its Space (TDD 33.40).
+//! By then the window may have a question up, and the keyboard is the question's: made key
+//! itself, the window took it back 24 ms later (measured, GTK 4.24.1, macOS 27.3).
 
 use std::ffi::{c_char, c_ulong, c_void};
 use std::time::Duration;
@@ -193,7 +195,10 @@ pub fn bring_back(window: &gtk::Window) {
     let window = window.downgrade();
     let mut left = TIMES;
     let make_key = move || {
-        let Some(native) = window.upgrade().and_then(|window| native_window(&window)) else {
+        let Some(native) = window
+            .upgrade()
+            .and_then(|window| native_window(&question_over(&window)))
+        else {
             return true;
         };
         if !is_active() {
@@ -220,6 +225,27 @@ pub fn bring_back(window: &gtk::Window) {
         }
         glib::ControlFlow::Continue
     });
+}
+
+/// The question `window` is waiting on, or the one that waits on, or `window` itself: which of
+/// them the keyboard belongs to now.
+pub fn question_over(window: &gtk::Window) -> gtk::Window {
+    use gtk::prelude::*;
+    let toplevels = gtk::Window::toplevels();
+    let mut asking = window.clone();
+    // Each step is to another window, so there are no more steps than windows.
+    for _ in 0..toplevels.n_items() {
+        let over = (0..toplevels.n_items())
+            .filter_map(|at| toplevels.item(at).and_downcast::<gtk::Window>())
+            .rfind(|one| {
+                one.is_visible() && one.is_modal() && one.transient_for().as_ref() == Some(&asking)
+            });
+        match over {
+            Some(over) => asking = over,
+            None => break,
+        }
+    }
+    asking
 }
 
 /// The NSWindow of `window`'s surface, once it has one.

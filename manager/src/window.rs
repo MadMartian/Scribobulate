@@ -441,6 +441,11 @@ impl Shown {
         self.is_working.set(true);
         self.say("");
         self.apply();
+        // The session may have something to ask, and the keyboard is to be the question's.
+        #[cfg(target_os = "macos")]
+        if let Ok(editor) = std::ffi::CString::new(crate::updating::APP_ID) {
+            gtkbase::platform::mac::giveway::give_way_to(&editor);
+        }
         self.order(Order::Change(change));
     }
 
