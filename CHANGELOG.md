@@ -70,6 +70,17 @@ release closes a security hole there.
 - **Importing from a site with a bad security certificate** says so, instead of saying that
   the site could not be reached.
 
+### Linux and macOS
+
+- **Closing the terminal you started the app from** no longer closes the app with it, which
+  lost the last seconds of typing.
+
+### Linux
+
+- **Starting again right after a crash** brings back your windows and unsaved text. It could
+  take half a minute and then show an empty window.
+- **Windows open where you left them** on X11 with GTK 4.20 or later, not in the top left corner.
+
 ### macOS
 
 - **The first click in a right-click menu** always counts. It sometimes closed the menu and
