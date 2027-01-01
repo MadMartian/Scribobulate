@@ -24,11 +24,13 @@ pub(super) type Run<'a> = &'a dyn Fn(&str, &[&str]) -> Result<String, String>;
 
 /// [`Run`] for real, in this repository.
 pub(super) fn run(program: &str, args: &[&str]) -> Result<String, String> {
-    let ran = std::process::Command::new(program)
-        .args(args)
-        .current_dir(repository()?)
-        .output()
-        .map_err(|e| format!("{program}: {e}"))?;
+    let root = repository()?;
+    let mut command = std::process::Command::new(program);
+    command.args(args).current_dir(&root);
+    if is_the_tests_folder(std::env::var_os("XDG_CONFIG_HOME"), &root) {
+        command.env_remove("XDG_CONFIG_HOME");
+    }
+    let ran = command.output().map_err(|e| format!("{program}: {e}"))?;
     if !ran.status.success() {
         return Err(format!(
             "{program} {}: {}",
@@ -37,6 +39,12 @@ pub(super) fn run(program: &str, args: &[&str]) -> Result<String, String> {
         ));
     }
     String::from_utf8(ran.stdout).map_err(|e| format!("{program}: {e}"))
+}
+
+/// Whether `given` is the settings folder that `.cargo/config.toml` gives whatever Cargo
+/// starts, for the tests' sake. `gh` would look for its login there.
+fn is_the_tests_folder(given: Option<std::ffi::OsString>, root: &Path) -> bool {
+    given.is_some_and(|given| Path::new(&given) == root.join("target").join("test-config"))
 }
 
 /// The application's version in this checkout, which its installers have.
@@ -195,6 +203,23 @@ mod tests {
     }
 
     /// What this file's own reader makes of the keys file as it is now.
+    /// Mutation: the folder left in place, and `gh` asks for a login it has.
+    #[test]
+    fn what_is_run_keeps_the_users_own_settings_folder() {
+        let root = repository().unwrap();
+        // Cargo gave this test the folder, unless whoever started it has one of their own.
+        let given = std::env::var_os("XDG_CONFIG_HOME");
+        let own = std::ffi::OsString::from("/home/reader/.config");
+        assert!(!is_the_tests_folder(Some(own), &root));
+        assert!(!is_the_tests_folder(None, &root));
+        let tests = root.join("target").join("test-config").into_os_string();
+        assert!(is_the_tests_folder(Some(tests.clone()), &root));
+        if cfg!(unix) && given.as_ref() == Some(&tests) {
+            let seen = run("sh", &["-c", "echo \"[$XDG_CONFIG_HOME]\""]).unwrap();
+            assert_eq!(seen.trim(), "[]");
+        }
+    }
+
     #[test]
     fn the_keys_of_a_release_are_read_from_its_source() {
         let now = std::fs::read_to_string(repository().unwrap().join(KEYS_FILE)).unwrap();
