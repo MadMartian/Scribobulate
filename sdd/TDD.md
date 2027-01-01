@@ -9,7 +9,7 @@
 | 5 | Reconciliation (conflict handling) | 5.1 – 5.8 |
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
-| 8 | Single-instance lifecycle | 8.1 – 8.23 |
+| 8 | Single-instance lifecycle | 8.1 – 8.24 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.51 |
 | 10 | Markdown formatting commands | 10.1 – 10.32 |
 | 11 | Find & replace | 11.1 – 11.28 |
@@ -1782,6 +1782,12 @@
 - **When** the application asks whether that session exists, or lists the stored ones
 - **Then** a place holding nothing but the marks of who has it open is no session
 - **And** where that cannot be told, it is taken for a session, and one whose openness cannot be told is taken to be open
+
+### 8.24 The taskbar follows a session to its new name
+- **Given** a running session on Linux, with any number of windows
+- **When** it takes another name, saved as another session or renamed
+- **Then** the taskbar counts its windows to the new name, under that session's launcher where it has one, at once and without a restart
+- **And** so it does the windows opened afterwards, and after each further change of name
 
 ## 9. Menu bar, toolbar, and actions
 

@@ -426,7 +426,8 @@ pub fn run() -> glib::ExitCode {
     // A named instance's program name, `<program-name>-<instance-name>`, is the X11
     // window class its launcher's `StartupWMClass` names. Set before
     // `run_with_args`, which only sets it if unset, and before any window exists: a
-    // window keeps the class it was created with. The default instance leaves GLib's.
+    // window is created with the class of that moment. A change of name while running is
+    // `gtkbase::grouping`'s. The default instance leaves GLib's.
     if let Some(program) = argv
         .first()
         .and_then(|program| sessions::name::program_name_for(program, sessions::current()))

@@ -61,7 +61,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
-| [C](#c-after-save-as-or-a-rename-the-taskbar-can-keep-a-sessions-windows-under-the-old-name) | Linux | Production | After Sessions ▸ Save As, or the rename of an open session, the taskbar can go on grouping its windows under the old name until the session is started again | Low |
 | [D](#d-a-restored-session-on-macos-sometimes-ends-with-the-wrong-window-on-screen) | Mac | Project | A GTK test that restores two windows, one of them in full screen, sometimes finds the window that was behind on the screen instead of the one that was in front; cause unknown | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
@@ -283,23 +282,6 @@ here because this entry exists in order to be deleted when the defect is fixed, 
 evidence must outlive it. Do not restate its figures here; several carry caveats that do not
 survive summarising, and the transferable lessons already have permanent homes in
 `sdd/ANTI-PATTERNS.md`.
-
-## C. After Save As or a rename, the taskbar can keep a session's windows under the old name
-
-**Severity**: Low (appearance only; ends when the session is started again).
-
-A named session runs under a program name of its own, which the desktop groups windows by (TDD §8). GTK gives it to a
-window when the window is created. A running copy that takes another name, through Save As or a rename in the session
-manager's window, keeps its windows, and so their old grouping: the everyday session saved as "Work" can still sit
-with the everyday windows, or under a launcher of the old name. Windows opened afterwards were not looked at.
-
-Linux only, read from the code: no other platform's grouping uses the program name.
-
-**Options**:
-- On X11 the property (`WM_CLASS`) can be changed on an open window. Whether KDE and GNOME then regroup it is
-  untested, and is the first thing to try.
-- On Wayland the application ID of an open window can be set through GDK; also untested.
-- Accept it.
 
 ## D. A restored session on macOS sometimes ends with the wrong window on screen
 

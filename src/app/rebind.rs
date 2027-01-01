@@ -23,8 +23,7 @@
 //! of the two names, and nothing is ever replaced.
 //!
 //! **What was derived from the old name and kept** does not follow by itself, and a new one
-//! of its kind belongs in [`switch`]. The window class (X11) and the application ID GTK gave
-//! each window stay those of the start: a window keeps what it was made with.
+//! of its kind belongs in [`switch`].
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -453,10 +452,24 @@ fn switch(app: &Application) {
     for window in document_windows(app) {
         crate::window::update_window_title(&window);
     }
+    group_windows(app);
     spellmenu::instance_renamed();
     managerlink::rejoin();
     super::sessionsmenu::refresh(app);
     crate::window::protect_now(app);
+}
+
+/// The taskbar puts the windows, later ones too, with the new name's (TDD 8.24), by the two
+/// names a start of this session would have given them (`lib.rs`).
+fn group_windows(app: &Application) {
+    let session = sessions::current();
+    let program = std::env::args()
+        .next()
+        .and_then(|program| sessions::name::program_name_for(&program, session));
+    if let Some(program) = program {
+        let app_id = sessions::name::app_id_for(crate::APP_ID, session);
+        gtkbase::grouping::group_windows_under(app, &program, &app_id);
+    }
 }
 
 /// The session this copy was.
