@@ -41,21 +41,6 @@ FLOOR="$(tr -d '[:space:]' < "$FLOOR_FILE" 2>/dev/null)" || FLOOR=""
 [[ "$FLOOR" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
     || { echo "error: $FLOOR_FILE does not hold one x.y.z version (got '$FLOOR')" >&2; exit 1; }
 
-# 0 when $1 >= $2, numerically per component (so 2.100.0 > 2.63.2, which a string compare
-# gets wrong).
-version_at_least() {
-    local IFS=.
-    local -a have=($1) want=($2)
-    local i h w
-    for i in 0 1 2; do
-        h="${have[$i]:-0}"; w="${want[$i]:-0}"
-        [[ "$h" =~ ^[0-9]+$ && "$w" =~ ^[0-9]+$ ]] || return 2
-        if [ "$h" -gt "$w" ]; then return 0; fi
-        if [ "$h" -lt "$w" ]; then return 1; fi
-    done
-    return 0
-}
-
 # Prints the runtime version of the librsvg at $1, or fails.
 #
 # Through Python's ctypes, NOT a compiled C probe. MEASURED on this seat (Xcode 26.5 with the

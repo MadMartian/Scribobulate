@@ -12,6 +12,56 @@ pub fn rendezvous_dir(base: &Path) -> std::path::PathBuf {
     base.join(format!("scribobulate-{uid}"))
 }
 
+/// Whether this process has rights that the user's ordinary programs lack, so that what
+/// those can change must not lead it. Windows alone tells the two apart.
+pub fn outranks_the_user() -> bool {
+    #[cfg(windows)]
+    return crate::platform::win32::privacy::outranks_the_user();
+    #[cfg(not(windows))]
+    false
+}
+
+/// Whether what is in the state directory `dir` may be read: `false` where an elevated
+/// process on Windows would not write there either. Judged once for each directory.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn is_usable(dir: &Path) -> bool {
+    #[cfg(windows)]
+    return crate::platform::win32::privacy::is_usable(dir);
+    #[cfg(not(windows))]
+    true
+}
+
+/// The first directory this process refused, by [`is_usable`] or [`create_state_dir`], and
+/// why.
+pub fn refused() -> Option<(std::path::PathBuf, String)> {
+    #[cfg(windows)]
+    return crate::platform::win32::privacy::refused_folder();
+    #[cfg(not(windows))]
+    None
+}
+
+/// Create the new folder `name` where only administrators can put anything in its place, and
+/// say where it is: for a process of which [`outranks_the_user`] is true, and no other.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn create_administrators_dir(name: &str) -> std::io::Result<std::path::PathBuf> {
+    #[cfg(windows)]
+    return crate::platform::win32::privacy::create_administrators_directory(name);
+    #[cfg(not(windows))]
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// The folders [`create_administrators_dir`] made that are still there, of those called as
+/// `is_ours` says. Nobody but administrators can have changed or replaced one.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn administrators_dirs(
+    is_ours: impl Fn(&str) -> bool,
+) -> std::io::Result<Vec<std::path::PathBuf>> {
+    #[cfg(windows)]
+    return crate::platform::win32::privacy::administrators_directories(is_ours);
+    #[cfg(not(windows))]
+    Ok(Vec::new())
+}
+
 /// Create the state directory **private to the owning user**, and tighten it if an
 /// earlier version left it open.
 ///
@@ -106,9 +156,9 @@ pub fn create_state_dir(dir: &Path) -> std::io::Result<()> {
         // Windows needs a PROTECTED DACL, which `std::fs` cannot express — hence the
         // seam. `create_private_directory` creates with `SECURITY_ATTRIBUTES` so there
         // is no instant in which the directory exists unprotected, and tightens an
-        // existing one via `SetNamedSecurityInfoW`, mirroring the create/migrate split
-        // above for the same reason: a creation-time-only fix reaches nobody who has
-        // already run the app.
+        // existing one through its handle, mirroring the create/migrate split above for
+        // the same reason: a creation-time-only fix reaches nobody who has already run
+        // the app. An elevated process tightens nothing, and refuses one that is open.
         //
         // The error is PROPAGATED, not swallowed. Unlike the unix tighten there is no
         // `0700`-created floor underneath a failure here: if the DACL does not land the
@@ -240,8 +290,8 @@ mod tests {
     /// **Both platforms now assert, by their own privacy mechanism.** Windows carries the
     /// property on a PROTECTED DACL rather than on mode bits, so the Windows arm reads
     /// the DACL back out of the OS and checks the same two things the unix arm does: that
-    /// a freshly created directory is private, and that a directory an earlier build left
-    /// open is TIGHTENED. Asserting the SDDL we passed in would prove nothing — this
+    /// a freshly created directory is private, and (beside the code that does it) that one an
+    /// earlier build left open is TIGHTENED. Asserting the SDDL we passed in would prove nothing — this
     /// reads what the OS stored.
     #[test]
     fn the_state_directory_is_private_to_its_owner() {
@@ -259,7 +309,8 @@ mod tests {
                 let sddl = crate::platform::win32::directory_dacl_sddl(dir)
                     .unwrap_or_else(|| panic!("{case}: could not read the DACL back"));
                 assert!(
-                    sddl.starts_with("D:P"),
+                    // An elevated process has judged what it inherits instead.
+                    sddl.starts_with("D:P") || super::outranks_the_user(),
                     "{case}: DACL is not PROTECTED, so it still inherits: {sddl}",
                 );
                 for principal in [";AU)", ";BU)", ";WD)"] {
@@ -282,12 +333,8 @@ mod tests {
             create_state_dir(&fresh).expect("create");
             assert_private(&fresh, "freshly created");
 
-            // Migration: a directory an earlier build created with a bare
-            // `create_dir_all`, inheriting whatever the parent granted.
-            let stale = base.join("stale");
-            std::fs::create_dir_all(&stale).unwrap();
-            create_state_dir(&stale).expect("create over an existing directory");
-            assert_private(&stale, "pre-existing directory");
+            // One an earlier build left open: `platform/win32/privacy/existing/tests.rs`,
+            // since what becomes of it depends on whether this process is elevated.
 
             let _ = std::fs::remove_dir_all(&base);
         }

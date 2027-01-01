@@ -173,7 +173,8 @@ fn a_change_waits_for_no_other_and_for_no_update() {
     assert_eq!(rig.sessions(), ["Trip", "Vet notes", "Work"]);
 }
 
-/// TDD 33.36. Mutation: the check left out.
+/// TDD 33.36. Mutations: the check left out; made of a Manager that has no more rights than
+/// the user's other programs.
 #[test]
 fn a_manager_that_runs_as_administrator_changes_nothing() {
     let mut rig = Rig::new();
@@ -189,6 +190,10 @@ fn a_manager_that_runs_as_administrator_changes_nothing() {
         assert!(matches!(outcome.failed, Some(Why::Elevated)));
         rig.left_alone();
     }
+    let as_every_program = StandIn::new();
+    as_every_program.be_elevated_as_every_program();
+    rig.editors = Editors::under(&as_every_program.platform());
+    assert!(rig.begin(Change::Add(name("Trip"))).is_none(), "begun");
 }
 
 /// TDD 33.11a. Mutations: closed before it is ready; deleted before its lock is free.
@@ -599,7 +604,7 @@ fn a_session_that_is_closed_already_is_so_quietly() {
     rig.left_alone();
 }
 
-/// TDD 33.11b, 33.36. Mutations: closing refused to a Manager that runs as administrator;
+/// TDD 33.11b, 33.36. Mutations: closing allowed to a Manager that runs as administrator;
 /// allowed during an update or another change; the delete's words for one that cannot be
 /// asked.
 #[test]
@@ -621,12 +626,9 @@ fn closing_is_refused_only_where_a_rename_would_be() {
     rig.editors = Editors::under(&stand_in.platform());
     rig.editors
         .join(VET, Who::Named(name("Vet notes")), rig.vet.clone());
-    assert!(rig.begin(close(Some("Vet notes"))).is_none());
-    assert_eq!(
-        rig.heard(),
-        [Tell::AskUnsaved],
-        "its editor does the closing"
-    );
+    let outcome = rig.begin(close(Some("Vet notes"))).unwrap();
+    assert!(matches!(outcome.failed, Some(Why::Elevated)));
+    assert_eq!(rig.heard(), []);
 
     let mut rig = Rig::new();
     let _lock = rig.claim("Work");

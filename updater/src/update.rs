@@ -273,7 +273,7 @@ pub mod testing {
     }
 
     use super::Host;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::{Mutex, PoisonError};
 
     /// The application id the stand-in host carries.
@@ -282,6 +282,28 @@ pub mod testing {
     /// Process-wide, because a download asks from a thread of its own.
     static STATE_DIRECTORY: Mutex<Option<PathBuf>> = Mutex::new(None);
     static ONE_STATE_DIRECTORY: Mutex<()> = Mutex::new(());
+    static DOWNLOADS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    /// The folder of every download since the state directory in force was put there,
+    /// whether it is still there or not. Not each is in that directory: an administrator's
+    /// is kept elsewhere, and a test that looked for it there would find nothing left.
+    pub fn downloads() -> Vec<PathBuf> {
+        DOWNLOADS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn note_download(folder: &Path) {
+        DOWNLOADS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(folder.to_owned());
+    }
+
+    fn forget_downloads() -> Vec<PathBuf> {
+        std::mem::take(&mut *DOWNLOADS.lock().unwrap_or_else(PoisonError::into_inner))
+    }
 
     /// An application that is nobody's: its folder is the one a test puts in force, or
     /// none, and it takes a session name of ASCII letters, digits and spaces.
@@ -314,9 +336,14 @@ pub mod testing {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = to;
         };
+        forget_downloads();
         set(Some(folder));
         body();
         set(None);
+        // One kept for an installer, where no temporary folder of the test's goes with it.
+        for left in forget_downloads() {
+            drop(std::fs::remove_dir_all(left));
+        }
     }
 
     use super::manifest::{FORMAT, PRODUCT, SIGNATURE_PREFIX};

@@ -88,6 +88,7 @@ Each entry carries, in this order:
 | [ScrSEC-1](#scrsec-1-librsvg-use-after-free-through-an-svgs-xinclude-cve-2026-96889) | Worked around | High | CVE-2026-96889 / CWE-416; workaround leaks CWE-436, CWE-184, CWE-407, CWE-636/693 | librsvg use-after-free through an SVG's XInclude |
 | [ScrSEC-2](#scrsec-2-the-macos-bundle-could-load-a-library-placed-beside-the-app) | Patched | High | no CVE / CWE-427 | The macOS bundle could load a library placed beside the `.app` |
 | [ScrSEC-3](#scrsec-3-gtk-424s-win32-input-method-keeps-a-message-filter-on-a-freed-context) | Worked around | Medium | no CVE / CWE-416 | GTK 4.24's Win32 input method keeps a message filter on a freed context |
+| [ScrSEC-4](#scrsec-4-on-windows-an-ordinary-program-could-use-a-copy-that-runs-as-administrator) | Patched | High | no CVE / CWE-427, CWE-59, CWE-732, CWE-367 | On Windows, an ordinary program could use a copy that runs as administrator |
 
 ---
 
@@ -448,3 +449,52 @@ it stays clear of this.
 **To close for good**: a GTK release carrying MR !10411, delivered through the gvsbuild pin. The
 GTK suite on Windows must then stay free of the critical without the hook; delete
 `gtkbase/src/focusrelease.rs` and mark this entry Closed.
+
+---
+
+## ScrSEC-4. On Windows, an ordinary program could use a copy that runs as administrator
+
+**Status**: Patched, in our own code.
+
+**Severity**: High. A program that already runs as the user could gain administrator rights. It
+needs the user to start Scribobulate as administrator by themselves: nothing in the application
+asks for that. macOS and Linux are not affected.
+
+**Classification** (no CVE assigned: our own code):
+- [CWE-427: Uncontrolled Search Path Element](https://cwe.mitre.org/data/definitions/427.html),
+  the variables that name a library to load.
+- [CWE-59: Improper Link Resolution Before File Access](https://cwe.mitre.org/data/definitions/59.html)
+  and [CWE-732: Incorrect Permission Assignment for Critical Resource](https://cwe.mitre.org/data/definitions/732.html),
+  the state folder.
+- [CWE-367: Time-of-check Time-of-use Race Condition](https://cwe.mitre.org/data/definitions/367.html),
+  the folder and the downloaded installer.
+
+**Upstream**: None: our own code.
+
+**Upstream ticket**: None: our own code.
+
+**How it reaches us**: any program of the user's may set variables and make links and files that a
+copy started as administrator then meets:
+- a variable such as `GIO_EXTRA_MODULES` or `GTK_PATH` had the bundled libraries load a library of
+  its choosing (measured);
+- the state folder is named by the environment, or can be a link. Making it private opened to the
+  user whatever folder that led to, one only administrators may change included;
+- the installer of an update was downloaded among the user's own files, where it could be replaced
+  between its check and its start.
+
+**Workaround / patch**, for a process with rights the user's other programs lack:
+- it starts itself again without the variables that lead to code (`support/src/platform/win32/planted.rs`);
+- it opens a folder once, judges it through that handle, changes no permissions, and does without a
+  folder that is not private already (`support/src/platform/win32/privacy/existing.rs`);
+- it downloads an installer into a new folder that belongs to the administrators
+  (`updater/src/staging.rs`);
+- it has the desktop open addresses and files, so that what opens them has the user's rights
+  (`support/src/platform/win32/process.rs`).
+
+A benign user loses crash recovery and saved sessions in such a copy where the state folder is open
+to others, and is told so in the window.
+
+**Leaks found and closed**: None yet.
+
+**To close for good**: Nothing upstream. The list of variables was read from the versions of the
+bundled libraries that `planted.rs` names, so it is to be read again when one of them moves.

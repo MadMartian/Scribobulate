@@ -232,6 +232,18 @@ pub fn run() -> glib::ExitCode {
         println!("{}", app::STARTUP_PROBE_MARKER);
         return glib::ExitCode::SUCCESS;
     }
+    // Windows: with administrator rights, never with what an ordinary program may have put
+    // into the environment for the libraries to load. Before anything they are asked for.
+    #[cfg(windows)]
+    if let Some(again) = support::platform::win32::planted::start_again_without_them() {
+        return match again {
+            Ok(()) => glib::ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("scribobulate: could not start again: {e}");
+                glib::ExitCode::FAILURE
+            }
+        };
+    }
     // The process that replaces the bundle while the application is not running, answered
     // before a setting, a log or GTK is touched. The session manager starts its own program
     // for it; an editor of a version before the manager, still running after its bundle was

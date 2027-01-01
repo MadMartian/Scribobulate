@@ -20,8 +20,9 @@
 //!
 //! **Windows: a Manager that runs as administrator changes no session** (TDD 33.36). It would
 //! work with those rights in a folder that every program of the user's can change, and an
-//! editor it started would have them too. It closes one all the same: the editor does that,
-//! and the Manager writes nothing.
+//! editor it started would have them too. Where every program of the user's has them (User
+//! Account Control is off) it does. Nor does it close one, so that
+//! the rule has no exception.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -285,9 +286,7 @@ impl Managing {
         now: Instant,
     ) -> Option<Outcome> {
         let is_added = matches!(change, Change::Add(_));
-        let is_closed = matches!(change, Change::Close(_));
-        // Closing is the editor's, which writes what it writes with its own rights.
-        let refused = if editors.runs_elevated() && !is_closed {
+        let refused = if !editors.may_change_sessions() {
             Some(Why::Elevated)
         } else if self.is_busy() {
             Some(Why::AnotherChange)

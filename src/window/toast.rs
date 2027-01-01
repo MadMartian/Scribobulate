@@ -433,17 +433,17 @@ pub(crate) fn show_unmatched_patterns_notice(window: &ApplicationWindow, pattern
     );
 }
 
-/// The reader's keymap was not read, or some of its entries were not applied
-/// (TDD 28.5): one notice, in the window in front, with the details in the log
-/// (SCHEMA § Keymap file). A timed notice, CAM Status-notice row 3. The
-/// text quotes nothing from the file (the log does, escaped), and is shown as plain
-/// text.
-pub(crate) fn show_keymap_notice(window: &ApplicationWindow, notice: &str) {
+/// Something found while starting: the reader's keymap was not read, or some of its entries
+/// were not applied (TDD 28.5; the text quotes nothing from the file, which the log does,
+/// escaped); or the state folder is not used (Windows, as administrator). One notice, in the
+/// window in front, shown as plain text. A timed notice, CAM Status-notice row 3.
+/// `detail`, for the status bar, may be longer than the notice has room for.
+pub(crate) fn show_startup_notice(window: &ApplicationWindow, notice: &str, detail: &str) {
     show_info_toast(
         window,
         Icon::DialogWarning.name(),
         notice,
-        notice.trim_end_matches('.'),
+        detail.trim_end_matches('.'),
     );
 }
 

@@ -4,6 +4,9 @@
 //! It is gone when its [`Staging`] is, unless the installer in it is to run after this
 //! process ([`Staging::leave`]). [`sweep`] removes what a crash, or that, left behind; the
 //! lock each folder holds keeps it away from the download of another running copy.
+//!
+//! A process with rights the user's own programs lack keeps it where those cannot change it
+//! (`support::privatedir::create_administrators_dir`), and a later one of its kind removes it.
 
 use crate::Host;
 use std::fs::File;
@@ -12,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 /// The folder of such folders, in this instance's state directory.
 const FOLDER: &str = "updates";
+/// How the name of one that administrators keep begins, which is among other programs'.
+const ADMINISTRATORS_PREFIX: &str = "scribobulate-update-";
 /// The file in each that its owner holds locked.
 const LOCK: &str = "lock";
 /// How many random bytes a folder's name is made of.
@@ -27,6 +32,21 @@ pub(super) struct Staging {
 
 impl Staging {
     pub(super) fn new(host: Host) -> io::Result<Self> {
+        let staging = Self::new_as(host, support::privatedir::outranks_the_user());
+        #[cfg(any(test, feature = "test-support"))]
+        if let Ok(staging) = &staging {
+            crate::testing::note_download(&staging.folder);
+        }
+        staging
+    }
+
+    fn new_as(host: Host, outranks_the_user: bool) -> io::Result<Self> {
+        // The user's programs lack the rights the installer will run with, and can change
+        // everything in the state directory, between the check and the start too.
+        if outranks_the_user {
+            let name = format!("{ADMINISTRATORS_PREFIX}{}", unguessable_name()?);
+            return Self::held(support::privatedir::create_administrators_dir(&name)?);
+        }
         let state = (host.state_directory)().ok_or(io::ErrorKind::NotFound)?;
         support::privatedir::create_state_dir(&state)?;
         Self::under(&state.join(FOLDER))
@@ -37,6 +57,11 @@ impl Staging {
         // Each private to this user from its first moment.
         support::privatedir::create_state_dir(root)?;
         support::privatedir::create_state_dir(&folder)?;
+        Self::held(folder)
+    }
+
+    /// The staging in `folder`, which is new.
+    fn held(folder: PathBuf) -> io::Result<Self> {
         // Held by a `Staging` from here, so that a failure below removes the folder.
         let mut staging = Self { folder, lock: None };
         let lock = File::create_new(staging.folder.join(LOCK))?;
@@ -51,8 +76,8 @@ impl Staging {
         File::create_new(&path).map(|file| (path, file))
     }
 
-    /// Keep the folder: its installer runs once this process has ended. A later start
-    /// removes it.
+    /// Keep the folder: its installer runs once this process has ended. [`sweep`] removes
+    /// it later, in a process with the same rights as this one.
     pub(super) fn leave(mut self) {
         // Released only when the process ends, so that no other copy removes it meanwhile.
         std::mem::forget(self.lock.take());
@@ -101,21 +126,44 @@ fn is_ours(name: &str) -> bool {
 /// still has its file open. **Blocks**; not for the main thread.
 #[must_use]
 pub fn sweep(host: Host) -> bool {
+    sweep_as(host, support::privatedir::outranks_the_user())
+}
+
+fn sweep_as(host: Host, outranks_the_user: bool) -> bool {
+    if outranks_the_user {
+        // Not in the state directory: there the user's programs can change what a path
+        // leads to meanwhile. The next ordinary start sweeps that.
+        return match support::privatedir::administrators_dirs(is_administrators) {
+            Ok(folders) => clear(folders),
+            Err(e) => {
+                log::debug!("updates: earlier downloads cannot be looked for: {e}");
+                true
+            }
+        };
+    }
     (host.state_directory)().is_none_or(|state| sweep_under(&state.join(FOLDER)))
+}
+
+fn is_administrators(name: &str) -> bool {
+    name.strip_prefix(ADMINISTRATORS_PREFIX)
+        .is_some_and(is_ours)
 }
 
 fn sweep_under(root: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(root) else {
         return true; // No update was ever downloaded.
     };
-    let mut is_clean = true;
-    for entry in entries.flatten() {
+    clear(entries.flatten().filter_map(|entry| {
         // A link is left alone, whatever it is called.
         let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if !is_folder || !entry.file_name().to_str().is_some_and(is_ours) {
-            continue;
-        }
-        let folder = entry.path();
+        (is_folder && entry.file_name().to_str().is_some_and(is_ours)).then(|| entry.path())
+    }))
+}
+
+/// Remove those of `folders` that no copy is using. Whether all of them are gone.
+fn clear(folders: impl IntoIterator<Item = PathBuf>) -> bool {
+    let mut is_clean = true;
+    for folder in folders {
         if !is_in_use(&folder) {
             is_clean &= remove(&folder);
         }
@@ -194,5 +242,68 @@ mod tests {
         assert!(!killed.exists() && !unlocked.exists());
         assert!(running.folder.exists() && not_ours.exists());
         assert!(sweep_under(&dir.path().join("absent")));
+    }
+
+    /// Mutations: a download kept in the state directory by a process with rights the user's
+    /// programs lack; what such a one left behind never removed, or removed while in use.
+    #[test]
+    fn with_more_rights_than_the_user_a_download_is_not_kept_among_their_files() {
+        fn state() -> Option<PathBuf> {
+            Some(std::env::temp_dir().join(format!("scrib-kept-{}", std::process::id())))
+        }
+        let host = Host {
+            state_directory: state,
+            ..crate::testing::host()
+        };
+        let root = state().unwrap();
+        if crate::platform::update::this_process_is_elevated() {
+            let mut left = Staging::new_as(host, true).unwrap();
+            let running = Staging::new_as(host, true).unwrap();
+            let killed = std::mem::take(&mut left.folder);
+            drop(left);
+            assert!(!killed.starts_with(&root) && killed.exists());
+            assert!(sweep_as(host, true));
+            assert!(!killed.exists() && running.folder.exists());
+        } else {
+            println!("SKIPPED [32.13 elevated]: only an administrator can make that folder");
+            assert!(Staging::new_as(host, true).is_err());
+        }
+        assert!(!root.exists());
+        assert!(Staging::new_as(host, false).is_ok());
+        assert!(root.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_of_the_administrators_is_known_by_its_whole_name() {
+        let hex = "ab".repeat(NAME_BYTES);
+        assert!(is_administrators(&format!("scribobulate-update-{hex}")));
+        for other in [
+            hex.clone(),
+            format!("scribobulate-update-{hex}0"),
+            "scribobulate-update-notes".into(),
+        ] {
+            assert!(!is_administrators(&other), "{other}");
+        }
+    }
+
+    /// Mutation: a sweep by a process with rights the user's programs lack.
+    #[test]
+    fn with_more_rights_than_the_user_nothing_is_removed() {
+        fn state() -> Option<PathBuf> {
+            Some(std::env::temp_dir().join(format!("scrib-sweep-{}", std::process::id())))
+        }
+        let host = Host {
+            state_directory: state,
+            ..crate::testing::host()
+        };
+        let root = state().unwrap();
+        let left = root.join(FOLDER).join("ab".repeat(NAME_BYTES));
+        std::fs::create_dir_all(&left).unwrap();
+        assert!(sweep_as(host, true));
+        assert!(left.exists());
+        assert!(sweep_as(host, false));
+        assert!(!left.exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

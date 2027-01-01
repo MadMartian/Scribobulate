@@ -83,6 +83,21 @@ rpaths_of() {
     printf '%s\n' "$out" | awk '/cmd LC_RPATH/{f=1} f&&/ path /{if (!seen[$2]++) print $2; f=0}'
 }
 
+# 0 when $1 >= $2, numerically per component (so 2.100.0 > 2.63.2, which a string compare
+# gets wrong).
+version_at_least() {
+    local IFS=.
+    local -a have=($1) want=($2)
+    local i h w
+    for i in 0 1 2; do
+        h="${have[$i]:-0}"; w="${want[$i]:-0}"
+        [[ "$h" =~ ^[0-9]+$ && "$w" =~ ^[0-9]+$ ]] || return 2
+        if [ "$h" -gt "$w" ]; then return 0; fi
+        if [ "$h" -lt "$w" ]; then return 1; fi
+    done
+    return 0
+}
+
 # The dependencies Mach-O $1's load commands name (`otool -L`, without the header line).
 # Every Mach-O links at least libSystem, so an empty list is a misread, not an answer.
 load_deps() {
@@ -91,6 +106,26 @@ load_deps() {
     out="$(printf '%s\n' "$out" | awk 'NF && !seen[$1]++ {print $1}')"
     [ -n "$out" ] || { echo "rpath.sh: otool -L listed no dependencies for $1" >&2; return 2; }
     printf '%s\n' "$out"
+}
+
+# The lowest macOS Mach-O $1 says it runs on, the highest of its slices'. A slice that does
+# not say is a misread, not one that runs anywhere.
+min_macos() {
+    local lcs vers v high="" slices
+    lcs="$(load_commands "$1")" || return 2
+    vers="$(awk '$1 == "cmd" { c = $2 }
+        c == "LC_BUILD_VERSION" && $1 == "minos" { print $2 }
+        c == "LC_VERSION_MIN_MACOSX" && $1 == "version" { print $2 }' <<< "$lcs")"
+    slices="$(lipo -archs "$1")" || { echo "rpath.sh: lipo failed on $1" >&2; return 2; }
+    if [ -z "$vers" ] || [ "$(wc -l <<< "$vers")" -ne "$(wc -w <<< "$slices")" ]; then
+        echo "rpath.sh: $1 does not say for each architecture which macOS it needs" >&2
+        return 2
+    fi
+    while IFS= read -r v; do
+        version_at_least "$v" 0 || { echo "rpath.sh: $1 needs macOS '$v', which is no version" >&2; return 2; }
+        if [ -z "$high" ] || version_at_least "$v" "$high"; then high="$v"; fi
+    done <<< "$vers"
+    printf '%s\n' "$high"
 }
 
 # The install ID of Mach-O $1, or nothing for an executable or loadable bundle, which has

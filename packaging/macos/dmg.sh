@@ -45,6 +45,10 @@ APP="$OUT_DIR/Scribobulate.app"
 echo ":: Building Scribobulate.app"
 "$REPO_ROOT/packaging/macos/bundle.sh" "$OUT_DIR"
 
+# In its strict form, which bundle.sh does not run: whoever gets this image may have the
+# oldest macOS that Info.plist promises. Before anything is staged, so no image is made.
+"$REPO_ROOT/packaging/macos/verify-selfcontained.sh" "$APP"
+
 # Version comes from the just-built bundle's Info.plist, not a second parse of
 # Cargo.toml. bundle.sh already derived it once from Cargo.toml — the same single
 # source packaging/windows/scribobulate.iss reads via ReadIni — so reading it back

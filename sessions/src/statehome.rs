@@ -8,7 +8,8 @@ use std::path::PathBuf;
 /// update record). An editor looks only for whether it is there.
 pub const UPDATE_RECORD: &str = "updates.toml";
 
-/// The everyday session's state folder, or `None` when the environment names no place.
+/// The everyday session's state folder, or `None` when the environment names no place, or
+/// one that this process must not use ([`support::privatedir::is_usable`]).
 ///
 /// A relative `XDG_STATE_HOME` is ignored, as the XDG specification says: each program
 /// would take it from its own current folder, and the Manager's is not the editor's.
@@ -18,6 +19,7 @@ pub const UPDATE_RECORD: &str = "updates.toml";
 /// `HOME` is a POSIX convention that Windows does not set (GEP-42).
 pub fn app_state_directory() -> Option<PathBuf> {
     app_state_directory_in(|var| std::env::var_os(var))
+        .filter(|folder| support::privatedir::is_usable(folder))
 }
 
 /// [`app_state_directory`] of the environment `env` looks up.

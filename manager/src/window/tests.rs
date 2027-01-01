@@ -222,8 +222,10 @@ fn the_list_follows_and_keeps_what_was_chosen() {
     choose(Some("work"));
     alter::create(rig.dir.path(), &name("Aviary")).unwrap();
     rig.desk.refresh(Vec::new());
-    pump("the new row", || rows().len() == 4);
-    assert_eq!(rows(), [EVERYDAY, "Aviary", "Vet notes", "work"]);
+    // The window's first list may be read while the session is being added, and shows it open:
+    // that takes its lock. The one after it does not.
+    let listed = [EVERYDAY, "Aviary", "Vet notes", "work"];
+    pump("the new row", || rows() == listed);
     let chosen = || shown().chosen().map(|one| one.title().to_owned());
     assert_eq!(chosen().as_deref(), Some("work"));
     alter::rename(rig.dir.path(), &name("work"), &name("Zoo")).unwrap();
@@ -429,23 +431,18 @@ fn asked_for_again_it_is_the_same_window() {
 
 /// TDD 33.36. Mutation: the buttons there all the same.
 fn a_manager_that_runs_as_administrator_only_lists() {
-    let _rig = Rig::with(false);
+    let rig = Rig::with(false);
     let shown = shown();
     choose(Some("work"));
-    for button in [&shown.add, &shown.rename, &shown.delete] {
+    for button in [&shown.close, &shown.add, &shown.rename, &shown.delete] {
         assert!(!button.is_visible());
     }
     assert!(shown.open.is_sensitive());
     assert!(shown.said.text().contains("runs as administrator"));
-    assert!(
-        shown.said.text().contains("Close Session"),
-        "what it can do"
-    );
-    // Its editor closes it; this Manager writes nothing.
-    let _open = _rig.claim("work");
-    _rig.desk.refresh(Vec::new());
+    let _open = rig.claim("work");
+    rig.desk.refresh(Vec::new());
     pump("it open", || rows().contains(&"work: Open".to_owned()));
-    assert!(shown.close.is_visible() && shown.close.is_sensitive());
+    assert!(!shown.close.is_visible() && !shown.close.is_sensitive());
 }
 
 /// TDD 33.10. Mutations: the Manager not told; the window kept.

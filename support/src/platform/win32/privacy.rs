@@ -9,6 +9,11 @@ use std::ffi::c_void;
 
 use super::{wide, CloseHandle, GetLastError};
 
+mod existing;
+pub(crate) use existing::{
+    administrators_directories, is_usable, outranks_the_user, refused_folder,
+};
+
 // ── Private state directory ───────────────────────────────────────────────────
 //
 // `std::fs` cannot express this, which is the whole reason the seam exists. On unix
@@ -41,7 +46,7 @@ const TOKEN_QUERY: u32 = 0x0008;
 const TOKEN_USER_CLASS: u32 = 1;
 /// `SDDL_REVISION_1`.
 const SDDL_REVISION_1: u32 = 1;
-/// `SE_FILE_OBJECT` — the object type `SetNamedSecurityInfoW` is addressing.
+/// `SE_FILE_OBJECT` — a file or a folder, of the kinds of object that carry permissions.
 const SE_FILE_OBJECT: u32 = 1;
 /// `DACL_SECURITY_INFORMATION`.
 const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
@@ -49,8 +54,6 @@ const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
 /// directory keeps inheriting the parent's ACEs and the permissive ones survive
 /// alongside ours; with it, inheritance is severed and only the ACEs below apply.
 const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
-/// `ERROR_ALREADY_EXISTS` from `CreateDirectoryW`.
-const ERROR_ALREADY_EXISTS: u32 = 183;
 
 #[link(name = "advapi32")]
 extern "system" {
@@ -69,21 +72,6 @@ extern "system" {
         descriptor: *mut *mut c_void,
         size: *mut u32,
     ) -> i32;
-    fn GetSecurityDescriptorDacl(
-        descriptor: *mut c_void,
-        present: *mut i32,
-        acl: *mut *mut c_void,
-        defaulted: *mut i32,
-    ) -> i32;
-    fn SetNamedSecurityInfoW(
-        name: *mut u16,
-        object_type: u32,
-        info: u32,
-        owner: *mut c_void,
-        group: *mut c_void,
-        dacl: *mut c_void,
-        sacl: *mut c_void,
-    ) -> u32;
 }
 
 // Read-back half, used only by the privacy test. Kept in its own block so the shipped
@@ -205,7 +193,8 @@ pub(crate) fn inherits_only_from(
     }
     let dir_sddl = directory_dacl_sddl(dir).ok_or("the directory's DACL is unreadable")?;
     let file_sddl = directory_dacl_sddl(file).ok_or("the file's DACL is unreadable")?;
-    if !dir_sddl.starts_with("D:P") {
+    // An elevated process has judged what the directory inherits instead.
+    if !dir_sddl.starts_with("D:P") && !outranks_the_user() {
         return Err(format!("the directory is not protected: {dir_sddl}"));
     }
     if trustees(&file_sddl) != trustees(&dir_sddl) {
@@ -229,6 +218,7 @@ pub(crate) fn inherits_only_from(
 extern "system" {
     fn GetCurrentProcess() -> *mut c_void;
     fn CreateDirectoryW(path: *const u16, security: *const SecurityAttributes) -> i32;
+    fn GetSystemWindowsDirectoryW(out: *mut u16, length: u32) -> u32;
     fn LocalFree(mem: *mut c_void) -> *mut c_void;
 }
 
@@ -288,16 +278,22 @@ pub(super) fn current_user_sid() -> Option<String> {
     // SAFETY: the buffer was filled by GetTokenInformation with a TOKEN_USER, whose
     // first member is the PSID we read here.
     let sid = unsafe { *buffer.as_ptr().cast::<*mut c_void>() };
-    let mut raw: *mut u16 = std::ptr::null_mut();
     // SAFETY: `sid` points into `buffer`, which is still alive.
-    let converted = unsafe { ConvertSidToStringSidW(sid, &mut raw) };
+    let text = unsafe { sid_text(sid) };
     // SAFETY: valid handle; nothing below reads through it.
     unsafe { CloseHandle(token) };
-    if converted == 0 || raw.is_null() {
-        return None;
-    }
-    // SAFETY: `raw` is a NUL-terminated LocalAlloc'd UTF-16 string owned by us now.
-    Some(unsafe { take_local_wide(raw) })
+    text
+}
+
+/// `sid` in string form.
+///
+/// # Safety
+/// `sid` must point at a valid SID.
+pub(super) unsafe fn sid_text(sid: *mut c_void) -> Option<String> {
+    let mut raw: *mut u16 = std::ptr::null_mut();
+    let converted = ConvertSidToStringSidW(sid, &mut raw);
+    // On success the text is NUL-terminated, allocated with LocalAlloc, and ours.
+    (converted != 0 && !raw.is_null()).then(|| take_local_wide(raw))
 }
 
 /// A self-relative security descriptor carrying an owner-only, protected DACL, plus its
@@ -378,19 +374,17 @@ fn with<R>(
     Ok(result)
 }
 
-/// Create `dir` with an owner-only protected DACL, or tighten it if it already exists.
-///
-/// **Both halves are load-bearing and neither substitutes for the other**, which is the
-/// same split the unix branch makes and for the same reason:
+/// Create `dir` with an owner-only protected DACL, or see to it that the one already there
+/// is private.
 ///
 /// * **Creation** carries the descriptor into `CreateDirectoryW`, so the directory is
 ///   never, for any instant, visible to other users. A create-then-tighten leaves a
 ///   window — and that window is wider here than on unix, because what it would be open
 ///   *as* is the inherited ACL, which off the profile volume is genuinely permissive
 ///   rather than merely `0755`.
-/// * **Migration** reaches installations that already ran. Anyone who has used an
-///   earlier build has an open directory today, and a creation-time-only fix reaches
-///   none of them — the exact trap the unix branch's comment calls out.
+/// * **An existing one** is judged, and tightened where that is safe, by [`existing`].
+///   Anyone who has used an earlier build has an open directory today, and a
+///   creation-time-only fix reaches none of them.
 ///
 /// Only the LEAF is protected. Ancestors are created with `create_dir_all` and left
 /// alone: they are the user's own `XDG_STATE_HOME`, not ours to re-permission.
@@ -402,83 +396,86 @@ fn with<R>(
 /// otherwise write the user's unsaved prose. Callers that cannot proceed safely should
 /// decline rather than continue.
 pub(crate) fn create_private_directory(dir: &std::path::Path) -> std::io::Result<()> {
-    let io = |msg: String| std::io::Error::new(std::io::ErrorKind::PermissionDenied, msg);
+    let elevated = outranks_the_user();
+    let outcome = create_private_directory_as(dir, elevated);
+    if elevated {
+        existing::note(dir, &outcome);
+    }
+    outcome
+}
 
+fn create_private_directory_as(dir: &std::path::Path, elevated: bool) -> std::io::Result<()> {
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // One look: another process may remove it at any moment.
-    let found = std::fs::metadata(dir);
-    let existed = found.is_ok();
-    // A file there would take the permissions below as well as a directory does.
-    if found.is_ok_and(|entry| !entry.is_dir()) {
-        return Err(std::io::ErrorKind::NotADirectory.into());
-    }
-    let (descriptor, sddl) = private_descriptor().map_err(io)?;
-
-    let result = if existed {
-        // Migration. `PROTECTED_DACL_SECURITY_INFORMATION` is what severs the inherited
-        // ACEs; `DACL_SECURITY_INFORMATION` alone would merge ours alongside the
-        // permissive ones and leave the exposure exactly where it was.
-        let mut present: i32 = 0;
-        let mut acl: *mut c_void = std::ptr::null_mut();
-        let mut defaulted: i32 = 0;
-        // SAFETY: `descriptor` is a valid SD from `private_descriptor`; all three
-        // out-parameters are live.
-        let got = unsafe {
-            GetSecurityDescriptorDacl(descriptor, &mut present, &mut acl, &mut defaulted)
-        };
-        if got == 0 || present == 0 {
-            Err(format!("the built descriptor carries no DACL ({sddl})"))
-        } else {
-            let mut path = wide(&dir.to_string_lossy());
-            // SAFETY: `path` is NUL-terminated and outlives the call; `acl` points into
-            // `descriptor`, which is still alive.
-            let status = unsafe {
-                SetNamedSecurityInfoW(
-                    path.as_mut_ptr(),
-                    SE_FILE_OBJECT,
-                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    acl,
-                    std::ptr::null_mut(),
-                )
-            };
-            if status == 0 {
-                Ok(())
-            } else {
-                Err(format!("SetNamedSecurityInfoW failed with error {status}"))
-            }
-        }
+    // Never look first: whatever is there when the creation fails is held to the same
+    // terms, whoever put it there and when.
+    let created = if elevated {
+        // As the place gives it, and then judged: who may use the folders around it may put
+        // something else in its stead, whatever its own permissions say.
+        std::fs::create_dir(dir)
     } else {
-        let attributes = SecurityAttributes {
-            length: std::mem::size_of::<SecurityAttributes>() as u32,
-            descriptor,
-            inherit_handle: 0,
-        };
-        let path = wide(&dir.to_string_lossy());
-        // SAFETY: both `path` and `attributes` outlive the call, and `attributes.length`
-        // matches the struct's real size.
-        let created = unsafe { CreateDirectoryW(path.as_ptr(), &attributes) };
-        if created != 0 {
-            Ok(())
-        } else {
-            // SAFETY: called immediately after the failing call on this thread.
-            let err = unsafe { GetLastError() };
-            if err == ERROR_ALREADY_EXISTS {
-                // Raced with another instance between `exists()` and here. The other
-                // instance created it through this same function, so it is already
-                // protected.
-                Ok(())
-            } else {
-                Err(format!("CreateDirectoryW failed with error {err}"))
-            }
-        }
+        create_new(dir)
     };
+    let why = match created {
+        Ok(()) if !elevated => return Ok(()),
+        created => created.err(),
+    };
+    match existing::make_private(dir, elevated) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(why.unwrap_or(e)),
+        judged => judged,
+    }
+}
 
-    // SAFETY: `descriptor` came from ConvertStringSecurityDescriptorToSecurityDescriptorW,
-    // which allocates with LocalAlloc, and nothing reads it after this point.
-    unsafe { LocalFree(descriptor) };
-    result.map_err(io)
+/// Create `dir`, which must not exist, private from its first moment.
+fn create_new(dir: &std::path::Path) -> std::io::Result<()> {
+    with_private_security(|security| create_new_with(dir, security))?
+}
+
+fn create_new_with(dir: &std::path::Path, security: &SecurityAttributes) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let path: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: the path is NUL-terminated, and it and `security` outlive the call.
+    if unsafe { CreateDirectoryW(path.as_ptr(), security) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Create the new folder `name`, which only administrators and the system may open or put
+/// anything in the place of, and say where it is. For a process that runs as administrator;
+/// Windows refuses any other.
+///
+/// It is in the temporary folder of Windows itself, asked of Windows and not of the
+/// environment: others may add to that one, but touch nothing in it that is not theirs. The
+/// folder belongs to the administrators and not to the user, since an owner may always
+/// change the permissions.
+pub(crate) fn create_administrators_directory(name: &str) -> std::io::Result<std::path::PathBuf> {
+    let dir = administrators_place()?.join(name);
+    create_administrators_directory_at(&dir, "O:BA")?;
+    Ok(dir)
+}
+
+fn create_administrators_directory_at(dir: &std::path::Path, owner: &str) -> std::io::Result<()> {
+    let sddl = format!("{owner}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+    with(descriptor_of(sddl), |security| {
+        create_new_with(dir, security)
+    })?
+}
+
+/// Where [`create_administrators_directory`] makes its folders.
+fn administrators_place() -> std::io::Result<std::path::PathBuf> {
+    Ok(windows_directory()?.join("Temp"))
+}
+
+fn windows_directory() -> std::io::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut buffer = [0u16; 260];
+    // SAFETY: `buffer` holds the length given.
+    let length =
+        unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if length == 0 || length >= buffer.len() {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(std::ffi::OsString::from_wide(&buffer[..length]).into())
 }

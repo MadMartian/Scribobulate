@@ -533,7 +533,10 @@ fi
 # resolves inside the bundle, and it launches with the Homebrew prefix unreadable. Run on
 # every build, because a bundle that still links Homebrew launches perfectly on the machine
 # that built it, which is the only machine that ever runs this script.
-"$REPO_ROOT/packaging/macos/verify-selfcontained.sh" "$APP"
+#
+# --for-this-mac, because install.sh comes this way too: a Mac on a newer macOS than the one
+# Info.plist promises builds a copy that is right for itself. dmg.sh has no such licence.
+"$REPO_ROOT/packaging/macos/verify-selfcontained.sh" --for-this-mac "$APP"
 
 # Refresh Launch Services so the Dock/Finder pick up the icon immediately rather
 # than after an unpredictable cache delay.

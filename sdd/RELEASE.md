@@ -319,6 +319,7 @@ already brought up to date, and so that the writing does not move the target.
   runner capacity, not a crash and not the code: re-run the failed job
   (`gh run rerun <id> --failed`). A job that ran steps and died is a different shape,
   read from its log.
+  Where GitHub stays without a macOS runner, [the release waits](#when-github-has-no-macos-runner).
 - **Proof:** the run's URL, and the commit hash it reports is the target.
 
 ### 5. Packaging dry run
@@ -603,6 +604,15 @@ The final step after the release has gone live is to notify the operator accordi
 - **Application Name**: `"DevOps"`
 - **Summary**: `"Scribobulate version <version-num> has been released! 🎉🚀"`
 - **Message**: *Any further details*
+
+## When GitHub has no macOS runner
+
+The shortage can last for days. It holds up a release, not the work:
+
+- **Before a merge**, a Mac of ours can prove the code: `packaging/macos/pipeline.sh` on the target commit, on an unlocked
+  screen, with Linux and Windows green in the run itself.
+- **A release waits** for GitHub's macOS runner. Gates 4, 5 and 12 take its run and its image, never one built on a Mac
+  of ours. `gh run rerun <run> --failed` asks for the macOS jobs again and keeps what the others did.
 
 ## Rig notes
 

@@ -61,7 +61,7 @@ pub(crate) fn state_directory() -> Option<PathBuf> {
             static WARNED: std::sync::Once = std::sync::Once::new();
             WARNED.call_once(|| {
                 log::warn!(
-                    "no user state directory could be located \
+                    "no user state directory could be located or used \
                  (checked XDG_STATE_HOME, then the platform fallback); \
                  window geometry and open tabs will not persist"
                 );
@@ -72,10 +72,8 @@ pub(crate) fn state_directory() -> Option<PathBuf> {
     // A named instance keeps its state one level down, in `instances/<name>`, so the
     // default instance's folder is the one it always used (TDD 8.12, 8.15). Applied
     // here, in the single lookup, so session, swap and forensics all follow it.
-    Some(sessions::name::state_dir_for(
-        app_state,
-        sessions::current(),
-    ))
+    let folder = sessions::name::state_dir_for(app_state, sessions::current());
+    support::privatedir::is_usable(&folder).then_some(folder)
 }
 
 #[cfg(test)]

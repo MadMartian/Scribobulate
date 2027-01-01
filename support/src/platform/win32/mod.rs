@@ -5,6 +5,7 @@ pub(crate) mod detach;
 pub mod device_name;
 pub(crate) mod environment;
 pub mod owner;
+pub mod planted;
 pub mod privacy;
 pub mod process;
 pub mod spawn;

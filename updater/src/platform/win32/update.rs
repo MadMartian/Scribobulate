@@ -223,6 +223,10 @@ pub fn can_update_itself(_host: &Host) -> bool {
 
 /// Does this process run as administrator? So does the Setup it starts, whose own question
 /// this is.
+///
+/// Not the same as `support::privatedir::outranks_the_user`: with User Account Control off
+/// this is true of every program of an administrator's. Setup sees no more than this either,
+/// and refuses an update where it is elevated and was not told to start nothing.
 pub fn is_elevated() -> bool {
     // SAFETY: takes nothing and only reads this process's token.
     unsafe { IsUserAnAdmin() != 0 }

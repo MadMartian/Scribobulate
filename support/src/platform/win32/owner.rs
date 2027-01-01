@@ -5,19 +5,18 @@
 use std::ffi::c_void;
 use std::os::windows::io::{AsRawHandle, BorrowedHandle};
 
-use super::privacy::{current_user_sid, take_local_wide};
+use super::privacy::{current_user_sid, sid_text};
 
-const SE_KERNEL_OBJECT: i32 = 6;
-const OWNER_SECURITY_INFORMATION: u32 = 1;
+const SE_KERNEL_OBJECT: u32 = 6;
+pub(super) const OWNER_SECURITY_INFORMATION: u32 = 1;
 /// The administrators' group, which owns what an elevated process of theirs makes.
-const ADMINISTRATORS: &str = "S-1-5-32-544";
+pub(super) const ADMINISTRATORS: &str = "S-1-5-32-544";
 
 #[link(name = "advapi32")]
 extern "system" {
-    fn ConvertSidToStringSidW(sid: *mut c_void, text: *mut *mut u16) -> i32;
-    fn GetSecurityInfo(
+    pub(super) fn GetSecurityInfo(
         object: *mut c_void,
-        kind: i32,
+        kind: u32,
         what: u32,
         owner: *mut *mut c_void,
         group: *mut *mut c_void,
@@ -56,18 +55,17 @@ fn owner(object: BorrowedHandle<'_>) -> Option<String> {
     if error != 0 {
         return None;
     }
-    let mut text = std::ptr::null_mut();
-    // SAFETY: `sid` points into `descriptor`, which is freed after it and once; the text is
-    // a NUL-terminated string that the call allocated for us.
+    // SAFETY: `sid` points into `descriptor`, which is freed after it and once.
     unsafe {
-        let converted = ConvertSidToStringSidW(sid, &mut text);
+        let text = sid_text(sid);
         LocalFree(descriptor);
-        (converted != 0).then(|| take_local_wide(text))
+        text
     }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing {
+    use super::super::privacy::take_local_wide;
     use super::*;
 
     const DACL_SECURITY_INFORMATION: u32 = 4;
