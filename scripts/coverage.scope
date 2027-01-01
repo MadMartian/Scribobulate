@@ -352,6 +352,7 @@ src/widgets/table/cellselect.rs
 src/widgets/table/layout.rs
 src/widgets/table/linkcell.rs
 src/widgets/table/linkink.rs
+src/widgets/table/wash.rs
 src/widgets/textfield.rs
 src/widgets/wrapbox.rs
 src/window/find/bodytext.rs

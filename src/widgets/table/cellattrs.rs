@@ -6,9 +6,9 @@
 //! [`super::linkink`]). Each writing the list directly would erase the other's — a match
 //! vanishing the moment a cell's selection is inked, and the ink vanishing when find
 //! clears — so each states its own part here, and the label is given their composition.
-//! Where both cover the same text the match wins, in the colours a selection leaves on one
-//! in prose (TDD 18.6): a label lays an attribute's background OVER its selection, where a
-//! text view lays its selection over a tag's. `clippy.toml` bans the raw setter everywhere
+//! Where both cover the same text the match wins; the two meet only in passing, since matches
+//! are shown while the find bar is open and the selection is a tint then, laid over the whole
+//! cell by the table ([`super::wash`]). `clippy.toml` bans the raw setter everywhere
 //! else.
 //!
 //! Every write ends in [`force_cell_repaint`], because a cell sits inside an anchored
@@ -30,29 +30,11 @@ pub(crate) struct Match {
     pub(crate) look: MatchLook,
 }
 
-/// Every match in one cell, and the see-through fill of a selection while the find bar is
-/// open, which is the only time there are any.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Matches {
-    pub(crate) found: Vec<Match>,
-    pub(crate) selection: gdk::RGBA,
-}
-
-/// Which selection covers a cell's text, because GTK draws the two in different places.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SelectedBy {
-    /// The cell's own: the label draws its fill, between two drawings of the text.
-    Cell,
-    /// The page's, across the whole table: the text view draws its fill beneath the cell.
-    Page,
-}
-
 /// The selected text in one cell, in bytes, and the ink it takes.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Selected {
     pub(crate) bytes: Range<u32>,
     pub(crate) ink: gdk::RGBA,
-    pub(crate) by: SelectedBy,
 }
 
 /// The nearest Pango has to a transparent background: it reads an alpha of 0 as unset,
@@ -61,7 +43,7 @@ pub(super) const CLEAR: u16 = 1;
 
 #[derive(Default)]
 struct Overlay {
-    matches: Option<Matches>,
+    matches: Option<Vec<Match>>,
     selected: Option<Selected>,
 }
 
@@ -72,34 +54,12 @@ impl Overlay {
             return None;
         }
         let out = pango::AttrList::new();
-        let selected = self.selected.as_ref();
-        let covered: Vec<_> = selected.map(|s| s.bytes.clone()).into_iter().collect();
-        for (found, selection) in self
-            .matches
-            .iter()
-            .flat_map(|m| m.found.iter().map(|found| (found, m.selection)))
-        {
-            for part in outside(found.bytes.clone(), &covered) {
-                paint_match(&out, part, found.look);
-            }
-            if let Some(selected) = selected {
-                let look = match selected.by {
-                    SelectedBy::Cell => found.look.in_own_selection(selection),
-                    SelectedBy::Page => found.look.over_selection(selection),
-                };
-                let from = found.bytes.start.max(selected.bytes.start);
-                let to = found.bytes.end.min(selected.bytes.end);
-                if from < to {
-                    paint_match(&out, from..to, look);
-                }
-            }
+        let matches = || self.matches.iter().flatten();
+        for found in matches() {
+            paint_match(&out, found.bytes.clone(), found.look);
         }
-        if let Some(selected) = selected {
-            let found: Vec<_> = self
-                .matches
-                .iter()
-                .flat_map(|m| m.found.iter().map(|found| found.bytes.clone()))
-                .collect();
+        if let Some(selected) = &self.selected {
+            let found: Vec<_> = matches().map(|found| found.bytes.clone()).collect();
             for part in outside(selected.bytes.clone(), &found) {
                 paint_ink(&out, part.clone(), selected.ink);
                 // A label draws a run's background over the selection's fill, so an
@@ -187,7 +147,7 @@ pub(crate) fn has_matches(label: &Label) -> bool {
 }
 
 /// Show `matches` on `label` in place of the ones there (`None` takes them away).
-pub(crate) fn set_matches(label: &Label, matches: Option<Matches>) {
+pub(crate) fn set_matches(label: &Label, matches: Option<Vec<Match>>) {
     change(label, |overlay| overlay.matches = matches);
 }
 
@@ -231,8 +191,6 @@ mod tests {
     use super::*;
     use gtk::pango::AttrType;
 
-    const TINT: gdk::RGBA = gdk::RGBA::new(0.0, 0.0, 1.0, 0.25);
-
     fn look() -> MatchLook {
         MatchLook {
             fill: gdk::RGBA::new(1.0, 1.0, 0.0, 0.5),
@@ -240,17 +198,14 @@ mod tests {
         }
     }
 
-    fn matches(bytes: Range<u32>) -> Option<Matches> {
+    fn matches(bytes: Range<u32>) -> Option<Vec<Match>> {
         let look = look();
-        Some(Matches {
-            found: vec![Match { bytes, look }],
-            selection: TINT,
-        })
+        Some(vec![Match { bytes, look }])
     }
 
-    fn selected(bytes: Range<u32>, by: SelectedBy) -> Option<Selected> {
+    fn selected(bytes: Range<u32>) -> Option<Selected> {
         let ink = gdk::RGBA::WHITE;
-        Some(Selected { bytes, ink, by })
+        Some(Selected { bytes, ink })
     }
 
     /// One attribute: where it starts and ends, and its colour if it has one.
@@ -281,41 +236,30 @@ mod tests {
         assert_eq!(outside(3..6, std::slice::from_ref(&(8..9))), vec![3..6]);
     }
 
-    /// A match half in the selection takes the selected look on that half alone, and the
-    /// selection inks the rest of itself. Mutation: paint the match's whole range plain, or
-    /// take one selection's look for the other's.
+    /// A match keeps its look all through, and the selection inks the rest of itself.
+    /// Mutation: ink the selection's whole range.
     #[test]
-    fn a_match_takes_the_selections_colours_only_where_it_is_selected() {
-        let selected_look = |by| match by {
-            SelectedBy::Cell => look().in_own_selection(TINT),
-            SelectedBy::Page => look().over_selection(TINT),
+    fn a_match_keeps_its_look_where_the_selection_covers_it() {
+        let overlay = Overlay {
+            matches: matches(0..5),
+            selected: selected(2..9),
         };
-        for by in [SelectedBy::Cell, SelectedBy::Page] {
-            let overlay = Overlay {
-                matches: matches(0..5),
-                selected: selected(2..9, by),
-            };
-            let (plain, inside) = (look(), selected_look(by));
-            assert_eq!(
-                spans(&overlay, AttrType::Background),
-                vec![
-                    (0, 2, Some(channels(plain.fill))),
-                    (2, 5, Some(channels(inside.fill)))
-                ]
-            );
-            assert_eq!(
-                spans(&overlay, AttrType::Foreground),
-                vec![
-                    (0, 2, Some(channels(plain.ink))),
-                    (2, 5, Some(channels(inside.ink))),
-                    (5, 9, Some(channels(gdk::RGBA::WHITE)))
-                ]
-            );
-            assert_eq!(
-                spans(&overlay, AttrType::BackgroundAlpha),
-                vec![(0, 2, None), (2, 5, None), (5, 9, None)]
-            );
-        }
+        let look = look();
+        assert_eq!(
+            spans(&overlay, AttrType::Background),
+            vec![(0, 5, Some(channels(look.fill)))]
+        );
+        assert_eq!(
+            spans(&overlay, AttrType::Foreground),
+            vec![
+                (0, 5, Some(channels(look.ink))),
+                (5, 9, Some(channels(gdk::RGBA::WHITE)))
+            ]
+        );
+        assert_eq!(
+            spans(&overlay, AttrType::BackgroundAlpha),
+            vec![(0, 5, None), (5, 9, None)]
+        );
     }
 
     #[test]
@@ -328,7 +272,7 @@ mod tests {
         assert_eq!(spans(&only_found, AttrType::Background).len(), 1);
         let only_selected = Overlay {
             matches: None,
-            selected: selected(1..4, SelectedBy::Cell),
+            selected: selected(1..4),
         };
         assert!(spans(&only_selected, AttrType::Background).is_empty());
         let white = Some(channels(gdk::RGBA::WHITE));
@@ -342,7 +286,7 @@ mod tests {
     /// reads as opaque.
     #[test]
     fn alphas_are_stated_and_never_zero() {
-        let mut selected = selected(4..9, SelectedBy::Cell);
+        let mut selected = selected(4..9);
         if let Some(selected) = &mut selected {
             selected.ink.set_alpha(0.0);
         }
@@ -386,19 +330,12 @@ mod gtk_integration_tests {
             fill: gdk::RGBA::BLUE,
             ink: gdk::RGBA::WHITE,
         };
-        set_matches(
-            &label,
-            Some(Matches {
-                found: vec![Match { bytes: 0..5, look }],
-                selection: gdk::RGBA::RED,
-            }),
-        );
+        set_matches(&label, Some(vec![Match { bytes: 0..5, look }]));
         set_selected(
             &label,
             Some(Selected {
                 bytes: 6..10,
                 ink: gdk::RGBA::RED,
-                by: SelectedBy::Cell,
             }),
         );
         let count = |kind| kinds(&label).iter().filter(|k| **k == kind).count();

@@ -1292,7 +1292,8 @@ pub(crate) fn wire_annotation_overlay(
         });
         view.store_primary_sel_handler(&clip, id);
         view.connect_map(move |view| {
-            crate::widgets::table::refresh_cell_selection_ink(view);
+            // The find bar may have opened or closed while another tab was shown.
+            crate::preview::refresh_selection_marks(view);
             arm();
         });
     }

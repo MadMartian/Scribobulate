@@ -3,7 +3,7 @@
 //!
 //! Pixels, because GTK decides the parts no stylesheet or attribute list shows: a text view
 //! lays its selection over a tag's background, and a label lays a background over its
-//! selection and draws it twice.
+//! selection and draws it twice. What the selection does to everything else is `washtests`'.
 
 use super::super::testkit::{test_app, ThemeInForce, ThemeSheet};
 use super::testkit::{search, until_readout};
@@ -86,7 +86,7 @@ impl Drop for PreferDark {
 }
 
 /// The colour most of `rect`'s pixels hold, `except` one.
-fn commonest(
+pub(super) fn commonest(
     frame: &[u8],
     width: usize,
     rect: gdk::Rectangle,
@@ -115,7 +115,7 @@ fn commonest(
 
 /// Wait for a frame drawn after this call: a test reads the last frame, and one from before
 /// the step it just took is not evidence.
-fn next_frame(view: &CodePreviewView) {
+pub(super) fn next_frame(view: &CodePreviewView) {
     let clock = view.frame_clock().expect("mapped");
     let painted = Rc::new(Cell::new(false));
     let seen = painted.clone();
@@ -126,7 +126,7 @@ fn next_frame(view: &CodePreviewView) {
 }
 
 /// Where characters `[from, to)` of the body are drawn, on `view`.
-fn body_rect(view: &CodePreviewView, from: i32, to: i32) -> gdk::Rectangle {
+pub(super) fn body_rect(view: &CodePreviewView, from: i32, to: i32) -> gdk::Rectangle {
     let buf = view.buffer();
     let area = view.iter_location(&buf.iter_at_offset(from));
     let area = area.union(&view.iter_location(&buf.iter_at_offset(to - 1)));
@@ -135,7 +135,12 @@ fn body_rect(view: &CodePreviewView, from: i32, to: i32) -> gdk::Rectangle {
 }
 
 /// Where bytes `[from, to)` of a cell are drawn, on `view`.
-fn cell_rect(view: &CodePreviewView, cell: &Label, from: usize, to: usize) -> gdk::Rectangle {
+pub(super) fn cell_rect(
+    view: &CodePreviewView,
+    cell: &Label,
+    from: usize,
+    to: usize,
+) -> gdk::Rectangle {
     let layout = cell.layout();
     let at = |byte: usize| layout.index_to_pos(i32::try_from(byte).expect("short"));
     let px = |units: i32| f64::from(units) / f64::from(pango::SCALE);
@@ -291,7 +296,7 @@ fn page(name: &str, n: usize) -> (ApplicationWindow, CodePreviewView) {
 }
 
 /// Run `check` for each theme the app comes with, System's on a light and a dark desktop.
-fn in_every_theme(mut check: impl FnMut(&str, &Theme)) {
+pub(super) fn in_every_theme(mut check: impl FnMut(&str, &Theme)) {
     // Not `themes()`, which reads whatever copy is installed on this machine.
     let themes = Themes::builtin();
     for dark in [false, true] {
@@ -308,11 +313,11 @@ fn in_every_theme(mut check: impl FnMut(&str, &Theme)) {
     }
 }
 
-fn hex(c: gdk::RGBA) -> String {
+pub(super) fn hex(c: gdk::RGBA) -> String {
     crate::palette::to_hex_opaque(c)
 }
 
-fn same(a: gdk::RGBA, b: gdk::RGBA) -> bool {
+pub(super) fn same(a: gdk::RGBA, b: gdk::RGBA) -> bool {
     // The text view's own second drawing of selected text is 1% ink, so not exact.
     difference(a, b) <= 4.0 / 255.0
 }

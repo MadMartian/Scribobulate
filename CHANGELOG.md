@@ -55,6 +55,8 @@ release closes a security hole there.
 - **After a long paste**, the editor scrolls to the end of what you pasted.
 - **Find and Replace** work in documents with Windows line endings, and Replace All replaces
   every match it counted. One Undo takes it all back.
+- **Selected text in a table** keeps its highlights, notes and link colours while the find bar
+  is open, as the text around the table does.
 - **Exports to HTML and PDF** keep every comment, where you wrote it, and every word around a
   collapsible section that is badly nested.
 - **A collapsible section's title that is never closed, or given twice,** keeps its words in

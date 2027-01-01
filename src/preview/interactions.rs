@@ -35,7 +35,7 @@ pub(crate) fn refresh_selection_marks(view: &CodePreviewView) {
     if let Some(rd) = super::scrib_render_data(view) {
         mark_selected_children(&view.buffer(), &rd);
     }
-    crate::widgets::table::refresh_cell_selection_ink(view);
+    crate::widgets::table::restyle_cell_selection(view);
 }
 
 fn mark_selected_children(buf: &TextBuffer, rd: &Rc<RefCell<RenderData>>) {
@@ -56,17 +56,17 @@ fn mark_selected_children(buf: &TextBuffer, rd: &Rc<RefCell<RenderData>>) {
     for (anchor, tint) in &rd.image_tints {
         tint.set_visible(selected(anchor));
     }
-    // The body's selection ink is read once, by the first table the selection spans,
+    // How the body's selection looks is read once, by the first table the selection spans,
     // and handed to every table — a Select All over hundreds of tables would
     // otherwise read it once per cell.
-    let mut ink = None;
+    let mut read = None;
     for (anchor, table) in &rd.table_anchors {
-        let cell_ink = if selected(anchor) {
-            *ink.get_or_insert_with(|| crate::widgets::table::body_selection_ink(table))
+        let look = if selected(anchor) {
+            *read.get_or_insert_with(|| crate::widgets::table::body_selection_look(table))
         } else {
             None
         };
-        table.set_in_body_selection(cell_ink);
+        table.set_in_body_selection(look);
     }
 }
 

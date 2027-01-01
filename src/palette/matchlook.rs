@@ -1,18 +1,18 @@
-//! What a find match is painted in: its fill and the ink on it, wherever it is drawn.
-//!
-//! Prose is a text view's and a table cell is a label, and GTK draws a selection over a
-//! tag's background in the one and under an attribute's in the other. So a match in a
-//! selected cell is given the colours the selection's tint leaves on one in prose
-//! ([`MatchLook::over_selection`], [`MatchLook::in_own_selection`]). Pure.
+//! What a find match is painted in: its fill and the ink on it, wherever it is drawn. Pure.
 
 use super::codechips::over;
-use super::{contrast, ink_on, mix_rgba, Palette, WCAG_AA_TEXT};
+use super::{contrast, ink_on, Palette, WCAG_AA_TEXT};
 use crate::theme::Theme;
 use gtk::gdk;
 
 /// How solid the selection's fill is while the find bar is open. The static sheet
 /// (`preview::css`) states the same number.
 pub(crate) const FINDING_SELECTION_ALPHA: f32 = 0.25;
+
+/// The ink of a text view's selected text while the find bar is open: not seen, so the text
+/// beneath shows in its own colours. The static sheet states the same number, and why it is
+/// not 0. A table cell knows by it that the selection is see-through (`widgets::table`).
+pub(crate) const UNDRAWN_INK_ALPHA: f32 = 0.01;
 
 /// The selection's fill while the find bar is open, as `preview::css` states it: see-through.
 pub(crate) fn finding_selection(theme: &Theme) -> gdk::RGBA {
@@ -60,35 +60,6 @@ impl MatchLook {
         };
         Self { fill, ink }
     }
-
-    /// In a cell the text view has already laid `tint` beneath, the colours that leave what
-    /// `tint` laid over the match would.
-    ///
-    /// With a fill `F` of alpha `a` on a page `P`, prose shows `t·T + (1-t)(a·F + (1-a)P)`.
-    /// Here the page is already `t·T + (1-t)P`, so a fill of `t·T + (1-t)F` at the same
-    /// alpha gives it, whatever the page is.
-    pub(crate) fn over_selection(self, tint: gdk::RGBA) -> Self {
-        let tinted = |c: gdk::RGBA| with_alpha(over(c, tint), c.alpha());
-        Self {
-            fill: tinted(self.fill),
-            ink: tinted(self.ink),
-        }
-    }
-
-    /// In the part of a cell the cell's own selection covers, the same. A label draws its
-    /// text and backgrounds, the tint over them, then both again, so a see-through fill is
-    /// laid twice, once beneath the tint: each is given the alpha `b` that two coats of make
-    /// `a`, and the colour that solves the sum.
-    pub(crate) fn in_own_selection(self, tint: gdk::RGBA) -> Self {
-        let t = f64::from(tint.alpha());
-        let b = 1.0 - (1.0 - f64::from(self.fill.alpha())).sqrt();
-        // Of `(t·T + (1-t)(2-b)·F) / (1 + (1-b)(1-t))`, how much is `T`.
-        let share = t / (1.0 + (1.0 - b) * (1.0 - t));
-        Self {
-            fill: with_alpha(mix_rgba(self.fill, tint, share), b as f32),
-            ink: self.over_selection(tint).ink,
-        }
-    }
 }
 
 fn with_alpha(mut c: gdk::RGBA, alpha: f32) -> gdk::RGBA {
@@ -119,37 +90,11 @@ pub(crate) fn difference(a: gdk::RGBA, b: gdk::RGBA) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::palette::mix_rgba;
     use crate::theme::{ChooserEntry, Themes};
 
     fn rgb(hex: &str) -> gdk::RGBA {
         gdk::RGBA::parse(hex).expect("a colour")
-    }
-
-    fn close(a: gdk::RGBA, b: gdk::RGBA) -> bool {
-        let near = |x: f32, y: f32| (x - y).abs() < 0.002;
-        near(a.red(), b.red()) && near(a.green(), b.green()) && near(a.blue(), b.blue())
-    }
-
-    /// TDD 18.6: a selected cell's match composites to what prose shows, for an opaque and
-    /// a see-through fill. Mutation: give either the plain look.
-    #[test]
-    fn a_selected_cell_composites_to_what_prose_shows() {
-        let tint = with_alpha(rgb("#ff3caf"), FINDING_SELECTION_ALPHA);
-        let page = rgb("#1a1033");
-        for alpha in [1.0, 0.4, 0.0] {
-            let look = MatchLook {
-                fill: with_alpha(rgb("#5555ff"), alpha),
-                ink: rgb("#e6d9ff"),
-            };
-            let prose = over(over(page, look.fill), tint);
-            let beneath = look.over_selection(tint);
-            assert!(close(over(over(page, tint), beneath.fill), prose));
-            assert!(close(beneath.ink, over(look.ink, tint)));
-            let own = look.in_own_selection(tint);
-            let drawn = over(over(over(page, own.fill), tint), own.fill);
-            assert!(close(drawn, prose), "alpha {alpha}: {drawn} {prose}");
-            assert_eq!(own.ink, beneath.ink);
-        }
     }
 
     /// TDD 18.5: an ordinary match stands off every row of every band a theme draws behind

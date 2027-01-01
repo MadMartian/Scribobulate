@@ -2756,6 +2756,7 @@
 - **Then** whatever they had selected in the document stays selected, nothing becomes selected that they did not select, and the caret does not move; a selection inside a preview table cell is the exception, lost when the find field takes the keyboard
 - **And** *Search in selection* is therefore available exactly while the reader has a selection, or has already confined the search to one
 - **And** the current match is shown by a highlight of its own, which stays visible inside the selection: the selection is drawn see-through while the bar is open
+- **And** the see-through selection looks the same in a table, header included, as in the text around it, whether it runs across the table or lies inside one cell: whatever it covers keeps its own colours and fills under the same tint
 - **And** that highlight is the reading theme's colour in both panes, and the selected text stays readable while the selection is see-through, in dark themes too
 - **And when** the reader edits the text while a match is current
 - **Then** the highlight follows that match, or goes if it no longer matches, and the count names its new position
@@ -4136,14 +4137,14 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **Then** the cell's selection highlight is the theme's selection colour — the same colour as the body's selection — not the desktop default; and under System, where the body selection stays the desktop default, the cell selection matches it (both fall back together, never one themed and the other not)
 
 ### 18.17 Selected text stays the theme's, and stays legible
-- **Given** any reading theme that states its own page, and a selection covering body text, a heading, and text inside a table cell
+- **Given** any reading theme that states its own page, the find bar closed (11.24 is the see-through selection while it is open), and a selection covering body text, a heading, and text inside a table cell
 - **When** it is rendered
 - **Then** the selected text is drawn in a colour the THEME owns — never the desktop's selected-text ink — and its contrast against that theme's selection fill clears the same legibility floor as body text (18.8), on both the body and the in-cell path
 - **And** a theme may state that ink outright (`selection_fg`); omitted, it is derived from the page and its own ink, so a theme that states only a fill still cannot strand its selected text
 - **And** under System, where no page is stated, both paths keep the desktop's own selection colours together, exactly as before themes existed (18.2)
 - **And** a link is selected text like any other, under every theme including System: the selected part of a link — in body text or inside a table cell — is drawn in the same ink as the selected text beside it, while any unselected part of it keeps the link colour
 - **And** text selected inside a table cell is drawn in the same ink as selected body text, under every theme including System — a desktop theme that inks a label's selection differently over the same fill (GTK 4.6's Adwaita: white on its pale fill, where the body's selected text stays dark) does not leave a cell's selection low-contrast
-- **And** a selection that spans a whole table (e.g. Select All in the preview) draws the text and links of the table's body cells as selected text, as it does the paragraphs around the table; a header cell, whose own fill covers the selection's, keeps its own ink
+- **And** a selection that spans a whole table (e.g. Select All in the preview) draws the text and links of the table's cells, header included, as selected text, as it does the paragraphs around the table
 
 ### 18.18 A table cell and the export sinks render themed emphasis identically to the body
 - **Given** a document with bold, superscript, or subscript both in body prose and inside a table cell, under a theme setting `bold_weight` and `supsub_scale`

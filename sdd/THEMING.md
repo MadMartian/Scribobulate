@@ -516,7 +516,8 @@ through the same `widgets::paint_band_into` a heading band takes.
 > drops a fill, not a header.
 
 While a body selection spans the table neither mechanism fills the header, so the
-selection's own fill, which lies beneath, shows there too (TDD 2.9b).
+selection's own fill, which lies beneath, shows there too (TDD 2.9b). With the find bar open
+the selection is a tint, and the header keeps its fill under it (TDD 11.24).
 
 **The band's extent is the header CELL, not the header row** — one band per column
 heading, so a scene appears once per heading and the gaps between columns stay
@@ -571,25 +572,27 @@ page the reading theme does not own.
 > differently over one fill: GTK 4.6's Adwaita gives a label's selection white text on
 > the same pale fill the body's dark selected text sits on (~1.5:1).
 
-**While the find bar is open the fill is see-through**, in both panes and in cells, because
+**While the find bar is open the selection is see-through**, in both panes and in cells, because
 GTK draws no highlight under an opaque selection and the matches inside it would vanish
 (TDD 11.24). The static sheet has the rule for the
 editor and an unthemed page, and the generated one for a themed page, from `selection_bg`.
 GTK draws a text view's selected text a second time in the selection node's one ink, over
 the text in its own colours; while finding, that ink is all but transparent, so prose, links
-and matches show through the tint in the colours they have outside it. A cell's text keeps
-the page's ink.
+and matches show through the tint in the colours they have outside it.
 
 **A match states its own ink** (`palette::MatchLook`): the page's where that reads on
 `find_hl_all_color` at 4.5:1, over the page and over a table's header, else black or white; the
 current match always black or white. So a link or a heading takes that ink inside a match, not
 its own, which was chosen for another surface.
 
-**A match in a selected cell is given the tinted colours**, because GTK stacks the two the other
-way round there: a text view draws its selection over a tag's background, a label draws an
-attribute's background over its selection. `MatchLook::over_selection` and `in_own_selection`
-compute the colours that composite to what prose shows, for a see-through fill too, and
-`cellattrs` uses them on the selected part of each match.
+**A table lays that tint itself** (`widgets::table::wash`), because GTK stacks the two the other
+way round in a cell: a label draws its text and fills again over its selection, and a selection
+of the page lies beneath the whole table. A cell with a selection of its own is drawn once by
+the table, with the tint over the selected part; a table the page's selection spans is drawn
+through a colour matrix that gives what the tint laid over it would, its header's fill or band
+included. So no ink or fill in a cell is restated, and no stylesheet rule colours a cell's
+selection while finding. The table learns that the bar is open from the body's selection ink,
+which is all but transparent only then (`linkink`).
 
 ### Why a key on top of a working derivation
 
