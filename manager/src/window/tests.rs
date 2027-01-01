@@ -222,8 +222,10 @@ fn the_list_follows_and_keeps_what_was_chosen() {
     choose(Some("work"));
     alter::create(rig.dir.path(), &name("Aviary")).unwrap();
     rig.desk.refresh(Vec::new());
-    pump("the new row", || rows().len() == 4);
-    assert_eq!(rows(), [EVERYDAY, "Aviary", "Vet notes", "work"]);
+    // The window's first list may be read while the session is being added, and shows it open:
+    // that takes its lock. The one after it does not.
+    let listed = [EVERYDAY, "Aviary", "Vet notes", "work"];
+    pump("the new row", || rows() == listed);
     let chosen = || shown().chosen().map(|one| one.title().to_owned());
     assert_eq!(chosen().as_deref(), Some("work"));
     alter::rename(rig.dir.path(), &name("work"), &name("Zoo")).unwrap();
