@@ -579,6 +579,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 52967436035 (`feature/sessions`, packaging): pass (macOS green; Linux red on the coverage file list only; Windows red before the GTK suite)
 - run 52980575376 (`feature/sessions`, packaging): pass (all three platforms green)
 - run 53014703598 (`bug/issue-batch-12`, packaging): pass (Linux and Windows green; no macOS runner for the tests, which passed on the macOS seat)
+- run 53068036722 (`feature/session-manager-close`): pass (all three platforms green)
 
 ## H. On Windows, the session manager's window once opened behind the document
 
@@ -801,6 +802,7 @@ run since 50603901797):
 - run 52967436035 (`feature/sessions`, packaging): pass (macOS green; Linux red on the coverage file list only; Windows red before the GTK suite)
 - run 52980575376 (`feature/sessions`, packaging): pass (all three platforms green)
 - run 53014703598 (`bug/issue-batch-12`, packaging): pass (Linux and Windows green; no macOS runner for the tests, which passed on the macOS seat)
+- run 53068036722 (`feature/session-manager-close`): pass (all three platforms green)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -821,6 +823,7 @@ after, without the coverage build.
 
 **Tally**:
 - 2026-12-31, local coverage run: failed (the sighting)
+- 2026-12-31, run 53068036722: passed
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
