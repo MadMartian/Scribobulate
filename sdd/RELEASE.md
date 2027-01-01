@@ -319,7 +319,7 @@ already brought up to date, and so that the writing does not move the target.
   runner capacity, not a crash and not the code: re-run the failed job
   (`gh run rerun <id> --failed`). A job that ran steps and died is a different shape,
   read from its log.
-  Where GitHub stays without a macOS runner, [our own Macs stand in](#when-github-has-no-macos-runner).
+  Where GitHub stays without a macOS runner, [the release waits](#when-github-has-no-macos-runner).
 - **Proof:** the run's URL, and the commit hash it reports is the target.
 
 ### 5. Packaging dry run
@@ -607,24 +607,12 @@ The final step after the release has gone live is to notify the operator accordi
 
 ## When GitHub has no macOS runner
 
-The shortage can last for days. Linux and Windows still have to be green in the run itself; our own Macs
-then replace its macOS half, in gates 4, 5 and 12:
+The shortage can last for days. It holds up a release, not the work:
 
-- **The tests**: `packaging/macos/pipeline.sh` on the target commit, on a Mac whose screen is unlocked and which can be
-  driven. Any macOS will do.
-- **The image**: on a Mac that runs the oldest macOS `Info.plist` promises, since Homebrew's libraries are built for
-  the macOS they are installed on. `dmg.sh` refuses an image that needs more (TDD 26.12). There:
-  1. `brew update`, then upgrade `gtk4`, `gtksourceview5`, `adwaita-icon-theme` and `librsvg`, as the workflow does.
-  2. Use the Rust version that `rust-toolchain.toml` pins. Homebrew's own Rust ignores that file, so check
-     `rustc --version` in the checkout.
-  3. In a clean checkout of the target (of the tag, for gate 12): `SCRIB_PUBLISHED_BUILD=1 packaging/macos/dmg.sh`.
-     Without the variable the copy says it was built from source.
-  4. `cargo xtask check-published` on the bundle's `Contents/MacOS/scribobulate`, then start the application from the
-     image once.
-- **Attaching**: the workflow's attach job needs all three platforms, so it does not run. Proceed as gate 12 says for a
-  failed attach job, with the image from step 3 in the place of the run's own.
-- **Proof**: the macOS pipeline's last lines with the commit, the three conditions `verify-selfcontained.sh` prints, and
-  the image's SHA-256.
+- **Before a merge**, a Mac of ours can prove the code: `packaging/macos/pipeline.sh` on the target commit, on an unlocked
+  screen, with Linux and Windows green in the run itself.
+- **A release waits** for GitHub's macOS runner. Gates 4, 5 and 12 take its run and its image, never one built on a Mac
+  of ours. `gh run rerun <run> --failed` asks for the macOS jobs again and keeps what the others did.
 
 ## Rig notes
 
