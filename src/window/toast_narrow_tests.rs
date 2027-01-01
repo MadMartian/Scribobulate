@@ -271,3 +271,68 @@ fn a_prompts_buttons_are_beside_its_text_only_on_one_line() {
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
+
+/// TDD 25.14, 9.38: the passing notice of a failure shows its whole sentence in a wide window
+/// and in the narrowest, as its text grows and beside an open outline, and never widens that
+/// least width. Only one too long for any window shortens (TDD 8.18), and it stays inside too.
+/// Mutations: the text kept to one line; let narrow to a word a line; no most lines.
+#[gtktest::test]
+fn a_failures_passing_notice_is_whole_in_any_window() {
+    let _teardown = Teardown::new();
+    let _app_sheet = ThemeSheet::of_the_app();
+    let _sheet = ThemeSheet::install(&crate::theme::active());
+    let app = test_app_suffixed("failurenarrow");
+    let window = new_window_sized(&app, "IT", "text\n", WIDE, HEIGHT);
+    window.present();
+    let chrome = winstate::chrome(&window).expect("chrome");
+    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    let sentences = [
+        super::export::describe_export_error(&denied),
+        crate::export::too_deep_to_export().to_string(),
+    ]
+    .map(|why| format!("Export failed — {why}"));
+    let endless = format!("No files match {}", "/a/long/folder/*.md, ".repeat(200));
+    let toast = chrome.info_toast.widget().clone();
+    let mut found = Vec::new();
+    for (percent, sidebar) in [(100, false), (125, false), (100, true), (125, true)] {
+        change_action_state(&window, "outline", &sidebar.to_variant());
+        let _size = TextSize::new(percent);
+        for width in [WIDE, MIN_WINDOW_WIDTH] {
+            resize_until_reached(&window, width, HEIGHT);
+            for (text, fits) in sentences
+                .iter()
+                .map(|sentence| (sentence, true))
+                .chain([(&endless, false)])
+            {
+                super::toast::show_export_toast(&chrome, text);
+                until(Clock::Frame, "the notice to be laid out", || {
+                    toast.is_mapped() && toast.width() > 0
+                });
+                drain_for(Clock::Frame, Duration::from_millis(100));
+                let what = format!("{percent}%, sidebar {sidebar}, {width} px, {text:.40}");
+                assert_eq!(
+                    window.measure(gtk::Orientation::Horizontal, -1).0,
+                    MIN_WINDOW_WIDTH,
+                    "{what}: it sets the window's floor"
+                );
+                let mut all = vec![toast.clone().upcast()];
+                parts(toast.upcast_ref(), &mut all);
+                for part in &all {
+                    let b = part.compute_bounds(&window).expect("in the window");
+                    let (right, bottom) = (b.x() + b.width(), b.y() + b.height());
+                    let (w, h) = (window.width() as f32, window.height() as f32);
+                    if b.x() < 0.0 || b.y() < 0.0 || right > w || bottom > h {
+                        found.push(format!("{what}: {} outside", part.type_()));
+                    }
+                }
+                let label = all.iter().find_map(|part| part.downcast_ref::<Label>());
+                let layout = label.expect("the text").layout();
+                if layout.is_ellipsized() == fits {
+                    found.push(format!("{what}: shortened {}", !fits));
+                }
+                chrome.info_toast.hide();
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}

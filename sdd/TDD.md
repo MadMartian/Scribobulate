@@ -1740,7 +1740,7 @@
 ### 8.18 A file pattern is never taken for a file name
 - **Given** a launch naming a file pattern (`*`, `?` or `[...]`) that names no existing file — on Linux and macOS because the pattern matched nothing (bash passes it through), on Windows because its shells never expand
 - **When** the app starts, or a running instance receives the launch
-- **Then** the pattern opens every file it matches, sorted, in one window; a pattern that matches nothing opens no tab, and the window the launch opens or brings forward says `No files match <pattern>` — a launch naming only such patterns opens the window a launch naming nothing would, and a notice too long for the window shortens in the middle with "…" while the status bar keeps it whole; a file that exists under a name with those characters still opens as itself, and a missing name without them is still a new document
+- **Then** the pattern opens every file it matches, sorted, in one window; a pattern that matches nothing opens no tab, and the window the launch opens or brings forward says `No files match <pattern>` — a launch naming only such patterns opens the window a launch naming nothing would, and a long notice wraps, and one too long for the window even so shortens with "…" while the status bar keeps it whole; a file that exists under a name with those characters still opens as itself, and a missing name without them is still a new document
 
 ### 8.19 A file asked for while the application is in front opens at once
 - **Given** Scribobulate is the application in front, and idle
@@ -5329,6 +5329,7 @@ up doing.
 - **Given** a completed export
 - **Then** a notice and the status bar both report the outcome — on success *and* on failure — because a silent export is indistinguishable from a broken one and the file it wrote is somewhere the reader was not watching
 - **And** the notice of a success stays, with an offer to open the file (25.32); the notice of a failure passes by itself and offers nothing to open, and a cancelled export raises none
+- **And** the notice of a failure, an import's included, shows its whole sentence on as many lines as it needs, in the narrowest window too and in larger text, and never sets how narrow the window can be (9.38)
 
 ### 25.15 An export does not move the footprint
 - **Given** a release build with a representative document open

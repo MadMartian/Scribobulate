@@ -17,18 +17,12 @@
 //! It takes no keyboard focus, and gives back any it holds when it goes: a hidden widget's
 //! focus otherwise lands on a toolbar button (`window::panefocus`).
 
-use super::toast::{message_with_answers, TOAST_MARGIN_BOTTOM, TOAST_MARGIN_END};
+use super::toast::{message_with_answers, wrap_lines, TOAST_MARGIN_BOTTOM, TOAST_MARGIN_END};
 use super::*;
 use crate::icons::Icon;
 use crate::widgets::wrapbox::ToolbarWrapBox;
 use std::cell::Cell;
 
-/// The most characters a line of the notice holds before it wraps.
-const LINE_CHARS: i32 = 44;
-/// The narrowest a longer text gets, in pixels. Beside an open sidebar in the narrowest window
-/// the document has room for about one word a line, and a notice that thin can be taller
-/// than the window; at this width it covers part of the sidebar instead, until answered.
-const TEXT_MIN_WIDTH: i32 = 150;
 /// Space between the notice's parts.
 const SPACING: i32 = 10;
 
@@ -87,11 +81,7 @@ impl CornerNotice {
         let icon = gtk::Image::new();
         icon.set_valign(gtk::Align::Start);
         let label = Label::new(None);
-        label.set_xalign(0.0);
-        label.set_wrap(true);
-        // A file name can be longer than a line without a space in it.
-        label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-        label.set_max_width_chars(LINE_CHARS);
+        wrap_lines(&label);
         let message = gtk::Box::new(gtk::Orientation::Horizontal, SPACING);
         message.append(&icon);
         message.append(&label);
@@ -156,12 +146,7 @@ impl CornerNotice {
 
     /// Say `text` instead, leaving everything else as it is.
     pub(super) fn say(&self, text: &str) {
-        self.label.set_text(text);
-        // A shorter text keeps its own width.
-        self.label.set_size_request(-1, -1);
-        let (_, one_line, _, _) = self.label.measure(gtk::Orientation::Horizontal, -1);
-        self.label
-            .set_size_request(one_line.min(TEXT_MIN_WIDTH), -1);
+        winstate::set_notice_text(&self.label, text);
     }
 
     fn button(&self, reply: Reply) -> gtk::Button {
