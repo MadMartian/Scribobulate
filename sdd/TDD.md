@@ -6242,6 +6242,7 @@ that each release carries to say which version it is.
 - **And** a quit in a session that is being asked or has agreed first makes unsaved again what was given up for the update, then asks as any quit does, and no session closes while it asks; where that is cancelled, or leaves the session open, the update is called off; where the update was chosen, quitting calls it off
 - **And** refusing in any one, or cancelling or quitting where the update was chosen, leaves every other session open and nothing installed
 - **And** so does a session that does not answer, one that cannot be asked, one that crashes or is killed while asked, and one that does not close in time
+- **And** the notice then says which: a session that crashed or was killed while asked did not answer, and only one that runs and cannot be reached has to be closed and opened again
 - **But** a session other than that one, quit by its reader meanwhile, is simply closed, and the update goes on for the others
 - **And** a separate copy is asked nothing and holds nothing up
 - **And** on macOS, a session that is open at the moment the application would be replaced ends the update, and nothing is replaced

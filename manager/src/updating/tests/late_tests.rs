@@ -243,9 +243,6 @@ fn a_session_that_crashed_and_is_back_calls_the_update_off() {
         rig.updating.joined(&mut rig.editors, 7, &who(WORK));
         rig.tick();
         assert!(rig.is_over());
-        assert_eq!(
-            every.heard(),
-            [Tell::GoOn, not_updated(Reason::NotConnected)]
-        );
+        assert_eq!(every.heard(), [Tell::GoOn, not_updated(Reason::NoAnswer)]);
     });
 }
