@@ -61,7 +61,6 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
-| [D](#d-a-restored-session-on-macos-sometimes-ends-with-the-wrong-window-on-screen) | Mac | Project | A GTK test that restores two windows, one of them in full screen, sometimes finds the window that was behind on the screen instead of the one that was in front; cause unknown | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
@@ -282,24 +281,6 @@ here because this entry exists in order to be deleted when the defect is fixed, 
 evidence must outlive it. Do not restate its figures here; several carry caveats that do not
 survive summarising, and the transferable lessons already have permanent homes in
 `sdd/ANTI-PATTERNS.md`.
-
-## D. A restored session on macOS sometimes ends with the wrong window on screen
-
-**Symptom**: `the_window_that_was_in_front_is_on_the_screen` (`src/app/startfront.rs`, TDD
-7.2) sometimes fails on macOS with `left: ["back"]`, `right: ["front"]`: 15 seconds after a
-restore, the window that was behind is on the screen. Two of the test's three cases expect
-`["front"]`, one with the window behind in full screen and one with the window in front in
-full screen; the reports do not say which one failed.
-
-**Seen** (2026-12-31, reported by the macOS seat): once in a run of the GTK suite. Run alone,
-2 of 21 failed on one build of the sessions work, both in the first two runs, and 0 of 21 on
-another; the difference between the builds does not explain it.
-
-**Not known**: the cause, and whether a reader's own restored session can end this way. The
-restore code under test is what a real start runs, so it is not filed as a test fault.
-
-**Next step**: record the case's name with the failure, then see whether the first start
-after a build is the condition.
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
