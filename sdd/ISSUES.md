@@ -82,6 +82,7 @@ and record each qualifying observation in its tally.
 | [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back could return to a different section on a busy machine; a cause that fits is fixed | Low |
 | [M](#m-a-test-that-hands-activation-back-to-a-window-timed-out-once-on-linux) | Linux | Test | One GTK test that gives a window its activation back timed out once, in a coverage run; cause unknown | Low |
 | [N](#n-a-menu-that-goes-away-can-leave-every-window-deaf-to-clicks-on-linux) | Linux | Upstream | A menu that closes while it is still opening, or whose window is closed under it, leaves every window of the process ignoring clicks while hover effects still work. GTK before 4.10.3 (GNOME/gtk#5730, closed); worked around. What closed the menu in the reported freeze is unknown | High |
+| [O](#o-code-scanning-calls-a-checked-pointer-on-linux-invalid) | Linux | Project | GitHub's code scanning calls a pointer that is checked before its use invalid (alert 5); a false alarm, and the code is now written in a form it has not objected to elsewhere | Low |
 | [V](#v-the-right-click-menus-annotate-raised-no-comment-card-in-one-test-run) | Any | Project | In one test run, Annotate in the preview's right-click menu left no comment card on the page. | Low |
 
 ## Closed issues
@@ -905,6 +906,17 @@ of 9 before, 0 of 6 after, on a 2.6 MB document. Inferred, not known: that the o
 
 **Tally**:
 - none yet.
+
+## O. Code scanning calls a checked pointer on Linux invalid
+
+**Severity**: Low (a false alarm, rated high by the scanner).
+
+Alert 5, `rust/access-invalid-pointer`, on `first` in `gtkbase/src/front/x11.rs` (`master`, 2027-01-01): what
+`XGetWindowProperty` gives is read after its status and a null check. Nothing was wrong there. It is now
+read as a slice, as `winplace/src/x11.rs` reads the same kind of property with no alert.
+
+**Trigger**: the scan of `master` after this change has reached it. Alert 5 closed: delete this entry. Still
+open: dismiss it on GitHub as a false positive, which is the operator's to approve.
 
 ## V. The right-click menu's Annotate raised no comment card in one test run
 

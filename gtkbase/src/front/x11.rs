@@ -110,8 +110,10 @@ impl Connection {
         if status != 0 || data.is_null() {
             return None;
         }
-        // SAFETY: Xlib gives 32-bit items as an array of `long`, and at least `items`.
-        let value = (format == 32 && items > 0).then(|| unsafe { *data.cast::<c_ulong>() });
+        let value = (format == 32)
+            // SAFETY: Xlib gives 32-bit items as an array of `long`, `items` of them.
+            .then(|| unsafe { std::slice::from_raw_parts(data.cast::<c_ulong>(), items as usize) })
+            .and_then(|items| items.first().copied());
         // SAFETY: allocated by Xlib, freed once.
         unsafe { XFree(data.cast()) };
         value
