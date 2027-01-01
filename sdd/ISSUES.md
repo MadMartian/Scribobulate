@@ -878,7 +878,8 @@ of 9 before, 0 of 6 after, on a 2.6 MB document. Inferred, not known: that the o
 **Severity**: Low (everything but the uninstaller works as before; a user who can approve a Windows prompt only
 sees one more).
 
-Measured once, without a control case (1.4.0 before its release, 2027-01-01): a copy installed for one user without
+Measured with its control (1.4.0 before its release, 2027-01-01: the same Setup run without rights leaves the mark
+unset, run as administrator sets it): a copy installed for one user without
 administrator rights, updated through **Update and Close** by a session manager that runs as administrator. Its
 uninstaller then asks for an administrator's approval, and installing again as the ordinary user does not undo that.
 Somebody who has no administrator's password cannot uninstall the copy.
