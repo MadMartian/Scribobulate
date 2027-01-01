@@ -66,7 +66,8 @@ release closes a security hole there.
   open after all.
 - **Closing a menu while the app is busy** no longer crashes it.
 - **Choosing from View ▸ Toolbar or Edit ▸ Annotate** no longer leaves another menu open.
-- **Prompts and notices** are whole and usable in a narrow window.
+- **Prompts and notices** are whole and usable in a narrow window, and a long one stays long
+  enough to read.
 - **Importing from a site with a bad security certificate** says so, instead of saying that
   the site could not be reached.
 

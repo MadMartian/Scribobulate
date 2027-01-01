@@ -5329,7 +5329,7 @@ up doing.
 - **Given** a completed export
 - **Then** a notice and the status bar both report the outcome — on success *and* on failure — because a silent export is indistinguishable from a broken one and the file it wrote is somewhere the reader was not watching
 - **And** the notice of a success stays, with an offer to open the file (25.32); the notice of a failure passes by itself and offers nothing to open, and a cancelled export raises none
-- **And** the notice of a failure, an import's included, shows its whole sentence on as many lines as it needs, in the narrowest window too and in larger text, and never sets how narrow the window can be (9.38)
+- **And** the notice of a failure, an import's included, shows its whole sentence on as many lines as it needs, in the narrowest window too and in larger text, stays long enough to read it, and never sets how narrow the window can be (9.38)
 
 ### 25.15 An export does not move the footprint
 - **Given** a release build with a representative document open

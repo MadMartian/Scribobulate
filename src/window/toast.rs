@@ -33,8 +33,21 @@ const PROMPT_LEAST_CHARS: i32 = 16;
 /// Space between a prompt's parts.
 const PROMPT_SPACING: i32 = 10;
 
-/// How long an info notice stays up before auto-dismissing (TDD 5.4: "~2.5 s").
+/// How long an info notice of a few words stays up before auto-dismissing (TDD 5.4: "~2.5 s").
 const INFO_TOAST_TIME: Duration = Duration::from_millis(2500);
+/// The characters read within [`INFO_TOAST_TIME`].
+const INFO_TOAST_CHARS: usize = 40;
+/// What each further character adds: about 20 are read in a second.
+const TIME_PER_CHAR: Duration = Duration::from_millis(50);
+/// The longest an info notice stays, whatever its length.
+const INFO_TOAST_MOST: Duration = Duration::from_secs(15);
+
+/// How long an info notice saying `text` stays up, so that it can be read (TDD 25.14).
+fn time_to_read(text: &str) -> Duration {
+    let further = text.chars().count().saturating_sub(INFO_TOAST_CHARS);
+    let further = u32::try_from(further).unwrap_or(u32::MAX);
+    (INFO_TOAST_TIME + TIME_PER_CHAR.saturating_mul(further)).min(INFO_TOAST_MOST)
+}
 /// The most lines an info notice's text takes before it shortens in the middle of the last
 /// with "…". Every sentence of the app's own fits, in the narrowest window too: what does
 /// not is a long list or path of the reader's.
@@ -406,7 +419,7 @@ pub(super) fn show_info_toast(
     super::chrome_fit::apply_visible_area_inset(st.chrome().info_toast.widget(), TOAST_MARGIN_END);
     st.chrome()
         .info_toast
-        .show(icon_name, toast_text, INFO_TOAST_TIME);
+        .show(icon_name, toast_text, time_to_read(toast_text));
     // Through the chrome, never re-resolved through the window/tab at fire time:
     // the handle must be retracted from the stack that issued it. See
     // `WindowChrome::push_timed_notice`.
@@ -493,8 +506,25 @@ pub(super) fn show_export_toast(chrome: &std::rc::Rc<winstate::WindowChrome>, te
     super::chrome_fit::apply_visible_area_inset(chrome.info_toast.widget(), TOAST_MARGIN_END);
     chrome
         .info_toast
-        .show(Icon::DocumentSaveAs.name(), text, INFO_TOAST_TIME);
-    chrome.push_timed_notice(text, INFO_STATUS_TIME);
+        .show(Icon::DocumentSaveAs.name(), text, time_to_read(text));
+    chrome.push_timed_notice(text, INFO_STATUS_TIME.max(time_to_read(text)));
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::*;
+
+    /// TDD 5.4, 25.14. Mutations: every notice given the short time; no end to a long one.
+    #[test]
+    fn a_notice_stays_as_long_as_its_text_takes_to_read() {
+        assert_eq!(time_to_read("File reloaded from disk."), INFO_TOAST_TIME);
+        let failure = "x".repeat(INFO_TOAST_CHARS + 100);
+        assert_eq!(
+            time_to_read(&failure),
+            INFO_TOAST_TIME + TIME_PER_CHAR * 100
+        );
+        assert_eq!(time_to_read(&"x".repeat(5000)), INFO_TOAST_MOST);
+    }
 }
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
