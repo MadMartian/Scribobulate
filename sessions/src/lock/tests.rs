@@ -25,7 +25,7 @@ fn turn_until(context: &glib::MainContext, what: &str, done: impl Fn() -> bool) 
 }
 
 /// Another owner's hold, as another process has it: a lock belongs to the open file.
-fn elsewhere(folder: &Path, file: &str) -> File {
+fn elsewhere(folder: &Path, file: &str) -> Held {
     std::fs::create_dir_all(folder).unwrap();
     let held = File::options()
         .write(true)
@@ -34,7 +34,17 @@ fn elsewhere(folder: &Path, file: &str) -> File {
         .open(folder.join(file))
         .unwrap();
     held.lock().unwrap();
-    held
+    Held(held)
+}
+
+/// Unlocks as [`SessionLock`] does: only closed, a child that another test is starting would
+/// keep it held for an instant.
+struct Held(File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.unlock().unwrap();
+    }
 }
 
 /// TDD 8.21: open while an owner holds it, and not once it has let go.
@@ -251,8 +261,7 @@ fn a_borrowed_session_is_open_and_cannot_be_claimed() {
         !is_held(&folder.path().join(OPEN_LOCK)).unwrap(),
         "the refused claim lets go of what it took"
     );
-    // Closing alone is not enough: a child another test is starting holds a copy.
-    loan.unlock().unwrap();
+    drop(loan);
     assert!(!is_open(folder.path()).unwrap());
 }
 
