@@ -67,6 +67,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
+| [O](#o-on-windows-an-update-made-as-administrator-leaves-a-copy-only-an-administrator-can-uninstall) | Windows | Production | A copy installed without administrator rights, once updated while it runs as administrator, asks for an administrator's approval to be uninstalled from then on | Low |
 
 ## Monitored issues
 
@@ -908,6 +909,26 @@ of 9 before, 0 of 6 after, on a 2.6 MB document. Inferred, not known: that the o
 
 **Tally**:
 - none yet.
+
+## O. On Windows, an update made as administrator leaves a copy only an administrator can uninstall
+
+**Severity**: Low (everything but the uninstaller works as before; a user who can approve a Windows prompt only
+sees one more).
+
+Measured once, without a control case (1.4.0 before its release, 2027-01-01): a copy installed for one user without
+administrator rights, updated through **Update and Close** by a session manager that runs as administrator. Its
+uninstaller then asks for an administrator's approval, and installing again as the ordinary user does not undo that.
+Somebody who has no administrator's password cannot uninstall the copy.
+
+**Cause** (read in Inno Setup 6.7.3's source, and stated in its help under "Non Administrative Install Mode"): a Setup that
+runs with administrator rights always marks the uninstaller as needing them, also where it installs for one user
+(`ufAdminInstalled`, `Setup.Install.pas`). Later installs append to `unins000.dat`, which keeps the mark. No directive or
+switch prevents it; `UninstallLogMode=overwrite` would drop the mark at the next ordinary install, but Inno advises
+against it, because what earlier versions installed is then forgotten.
+
+**What would fix it**: starting Setup without administrator rights where the copy is installed for one user. The download
+is kept where only administrators can write precisely so that no ordinary program can change what an administrator's
+Setup runs, so this needs its own look at who may touch the installer in between.
 
 ## V. The right-click menu's Annotate raised no comment card in one test run
 
