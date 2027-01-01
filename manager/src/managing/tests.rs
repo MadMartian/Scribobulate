@@ -604,7 +604,7 @@ fn a_session_that_is_closed_already_is_so_quietly() {
     rig.left_alone();
 }
 
-/// TDD 33.11b, 33.36. Mutations: closing refused to a Manager that runs as administrator;
+/// TDD 33.11b, 33.36. Mutations: closing allowed to a Manager that runs as administrator;
 /// allowed during an update or another change; the delete's words for one that cannot be
 /// asked.
 #[test]
@@ -626,12 +626,9 @@ fn closing_is_refused_only_where_a_rename_would_be() {
     rig.editors = Editors::under(&stand_in.platform());
     rig.editors
         .join(VET, Who::Named(name("Vet notes")), rig.vet.clone());
-    assert!(rig.begin(close(Some("Vet notes"))).is_none());
-    assert_eq!(
-        rig.heard(),
-        [Tell::AskUnsaved],
-        "its editor does the closing"
-    );
+    let outcome = rig.begin(close(Some("Vet notes"))).unwrap();
+    assert!(matches!(outcome.failed, Some(Why::Elevated)));
+    assert_eq!(rig.heard(), []);
 
     let mut rig = Rig::new();
     let _lock = rig.claim("Work");

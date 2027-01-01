@@ -318,6 +318,7 @@ impl Shown {
         // A column, so that every button is as wide as the widest.
         let changes = gtk::Box::new(gtk::Orientation::Vertical, SMALL_GAP);
         changes.set_margin_top(GAP);
+        close.set_visible(may_change);
         for button in [&add, &rename, &delete] {
             changes.append(button);
             button.set_visible(may_change);
@@ -370,9 +371,9 @@ impl Shown {
         });
         if !may_change {
             shown.say(
-                "Scribobulate runs as administrator, so here a session can only be brought \
-                 forward with Open Session, or ended with Close Session. To add, rename or \
-                 delete one, close every session and open Scribobulate as usual.",
+                "Scribobulate runs as administrator, so sessions can only be brought forward \
+                 here. To add, rename, delete or close one, quit every session and open \
+                 Scribobulate as usual.",
             );
         }
         shown.connect();
@@ -460,9 +461,6 @@ impl Shown {
 
     /// Which buttons can be used. The everyday session has no name to change, and is always
     /// there.
-    ///
-    /// A session can be closed while it is open, by a Manager that runs as administrator too:
-    /// its editor does the closing.
     fn apply(&self) {
         let chosen = self.chosen();
         let is_named = chosen.as_ref().is_some_and(|one| one.session.is_some());
@@ -471,7 +469,7 @@ impl Shown {
         let may_change = self.may_change && is_free;
         let buttons = [
             (&self.open, chosen.is_some()),
-            (&self.close, is_open && is_free),
+            (&self.close, may_change && is_open),
             (&self.add, may_change),
             (&self.rename, may_change && is_named),
             (&self.delete, may_change && is_named),

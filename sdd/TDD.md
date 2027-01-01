@@ -6434,7 +6434,7 @@ that each release carries to say which version it is.
 ### 33.36 A Manager that runs as administrator changes no session
 - **Given** a session manager on Windows that runs as administrator, with rights the user's other programs lack (not so with User Account Control off)
 - **When** its window is opened
-- **Then** it lists the sessions, brings open ones forward and closes them, and says why it starts, adds, renames and deletes none
+- **Then** it lists the sessions and brings open ones forward, and says why it starts, adds, renames, deletes and closes none
 - **And** a change that a crash cut short is left for a Manager that does not
 
 ### 33.37 A change that is cut short loses nothing

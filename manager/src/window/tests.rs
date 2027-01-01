@@ -431,23 +431,18 @@ fn asked_for_again_it_is_the_same_window() {
 
 /// TDD 33.36. Mutation: the buttons there all the same.
 fn a_manager_that_runs_as_administrator_only_lists() {
-    let _rig = Rig::with(false);
+    let rig = Rig::with(false);
     let shown = shown();
     choose(Some("work"));
-    for button in [&shown.add, &shown.rename, &shown.delete] {
+    for button in [&shown.close, &shown.add, &shown.rename, &shown.delete] {
         assert!(!button.is_visible());
     }
     assert!(shown.open.is_sensitive());
     assert!(shown.said.text().contains("runs as administrator"));
-    assert!(
-        shown.said.text().contains("Close Session"),
-        "what it can do"
-    );
-    // Its editor closes it; this Manager writes nothing.
-    let _open = _rig.claim("work");
-    _rig.desk.refresh(Vec::new());
+    let _open = rig.claim("work");
+    rig.desk.refresh(Vec::new());
     pump("it open", || rows().contains(&"work: Open".to_owned()));
-    assert!(shown.close.is_visible() && shown.close.is_sensitive());
+    assert!(!shown.close.is_visible() && !shown.close.is_sensitive());
 }
 
 /// TDD 33.10. Mutations: the Manager not told; the window kept.
