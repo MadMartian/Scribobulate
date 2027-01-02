@@ -65,6 +65,10 @@ Read all of the above, plus:
   before bumping the version, tagging, or touching a GitHub release.
 - [`sdd/PLAN.distribution.md`](sdd/PLAN.distribution.md) — before adding a distribution
   channel (Homebrew, winget, Flathub, a package repository) or a step that feeds one.
+- [`sdd/PLAN.preferences.md`](sdd/PLAN.preferences.md) — before giving a `config.toml` setting
+  a control in the application, or making `config()` reload or write the file.
+- [`sdd/PLAN.help.md`](sdd/PLAN.help.md) — before adding in-app documentation, showing the
+  preview outside a document tab, or moving the preview into a crate.
 - [`sdd/PLAN.profiling.md`](sdd/PLAN.profiling.md) — before profiling, proposing a
   performance gate, or reaching for a GTK debug channel.
 - [`sdd/PLAN.test-flakes.md`](sdd/PLAN.test-flakes.md) — before touching a flaky test, adding a

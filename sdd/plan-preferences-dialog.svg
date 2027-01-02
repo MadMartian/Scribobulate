@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" width="960" height="500" role="img" aria-label="Preferences dialog: six sections in a list on the left. Page shows one setting, Margins, as four number fields in a cross around a small picture of a page. A pane at the bottom holds OK, Apply and Cancel">
+  <title>Preferences dialog: six sections in a list on the left. Page shows one setting, Margins, as four number fields in a cross around a small picture of a page. A pane at the bottom holds OK, Apply and Cancel</title>
+  <rect x="0" y="0" width="960" height="500" rx="0" fill="#e9edf2"/>
+  <rect x="28" y="29" width="600" height="430" rx="8" fill="#c6ccd5"/>
+  <rect x="24" y="24" width="600" height="430" rx="8" fill="#ffffff" stroke="#98a2b0" stroke-width="1"/>
+  <path d="M24 56V32a8 8 0 0 1 8 -8H616a8 8 0 0 1 8 8V56Z" fill="#dfe3e9" stroke="#98a2b0"/>
+  <text x="324.0" y="45" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold" text-anchor="middle">Preferences</text>
+  <path d="M602 36l8 8M610 36l-8 8" fill="none" stroke="#5f6877" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="25" y="57" width="140" height="343" rx="0" fill="#f0f2f5"/>
+  <path d="M165 57L165 400" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M24 400L624 400" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="32" y="69" width="126" height="30" rx="5" fill="#d9e6fb"/>
+  <text x="45" y="89" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold">Page</text>
+  <text x="45" y="123" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230">Reading</text>
+  <text x="45" y="157" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230">Documents</text>
+  <text x="45" y="191" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230">Code</text>
+  <text x="45" y="225" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230">Windows</text>
+  <text x="45" y="259" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230">Limits</text>
+  <rect x="36" y="413" width="158" height="28" rx="5" fill="#f0f2f5" stroke="#cfd5de" stroke-width="1"/>
+  <text x="115.0" y="431" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230" text-anchor="middle">Open Settings File…</text>
+  <rect x="336" y="413" width="86" height="28" rx="5" fill="#f0f2f5" stroke="#cfd5de" stroke-width="1"/>
+  <text x="379.0" y="431" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230" text-anchor="middle">OK</text>
+  <rect x="335" y="412" width="88" height="30" rx="6" fill="none" stroke="#2f6fd0" stroke-width="1.5"/>
+  <rect x="430" y="413" width="86" height="28" rx="5" fill="#f0f2f5" stroke="#cfd5de" stroke-width="1"/>
+  <text x="473.0" y="431" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230" text-anchor="middle">Apply</text>
+  <rect x="524" y="413" width="86" height="28" rx="5" fill="#f0f2f5" stroke="#cfd5de" stroke-width="1"/>
+  <text x="567.0" y="431" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230" text-anchor="middle">Cancel</text>
+  <text x="184" y="86" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="14" fill="#1c2230" font-weight="bold">Page</text>
+  <rect x="178" y="100" width="434" height="216" rx="7" fill="#ffffff" stroke="#cfd5de" stroke-width="1"/>
+  <text x="192" y="126" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230">Margins</text>
+  <path d="M584 119a7 7 0 1 1 -1 5M583 114v5h5" fill="none" stroke="#2f6fd0" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="343" y="120" width="104" height="28" rx="5" fill="#ffffff" stroke="#cfd5de" stroke-width="1"/>
+  <text x="353" y="138" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">16</text>
+  <path d="M395 120L395 148" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M421 120L421 148" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M404 134h8" fill="none" stroke="#1c2230" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M430 134h8M434 130v8" fill="none" stroke="#1c2230" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="218" y="194" width="104" height="28" rx="5" fill="#ffffff" stroke="#cfd5de" stroke-width="1"/>
+  <text x="228" y="212" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">48</text>
+  <path d="M270 194L270 222" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M296 194L296 222" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M279 208h8" fill="none" stroke="#1c2230" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M305 208h8M309 204v8" fill="none" stroke="#1c2230" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="468" y="194" width="104" height="28" rx="5" fill="#ffffff" stroke="#cfd5de" stroke-width="1"/>
+  <text x="478" y="212" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">48</text>
+  <path d="M520 194L520 222" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M546 194L546 222" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M529 208h8" fill="none" stroke="#1c2230" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M555 208h8M559 204v8" fill="none" stroke="#1c2230" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="343" y="268" width="104" height="28" rx="5" fill="#ffffff" stroke="#cfd5de" stroke-width="1"/>
+  <text x="353" y="286" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">16</text>
+  <path d="M395 268L395 296" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M421 268L421 296" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M404 282h8" fill="none" stroke="#1c2230" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M430 282h8M434 278v8" fill="none" stroke="#1c2230" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="357" y="158" width="76" height="100" rx="2" fill="#ffffff" stroke="#98a2b0" stroke-width="1"/>
+  <rect x="369" y="168" width="52" height="80" rx="0" fill="none" stroke="#2f6fd0" stroke-width="1" stroke-dasharray="3 3"/>
+  <path d="M373 178L417 178" fill="none" stroke="#c5ccd6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M373 190L417 190" fill="none" stroke="#c5ccd6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M373 202L399 202" fill="none" stroke="#c5ccd6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M373 214L417 214" fill="none" stroke="#c5ccd6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M373 226L417 226" fill="none" stroke="#c5ccd6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M373 238L399 238" fill="none" stroke="#c5ccd6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M395 150v6" fill="none" stroke="#b3bac5" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M395 266v-6" fill="none" stroke="#b3bac5" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M326 208h26" fill="none" stroke="#b3bac5" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M464 208h-26" fill="none" stroke="#b3bac5" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="192" y="342" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="11.5" fill="#5f6877" font-style="italic">In pixels, at 100% zoom</text>
+  <circle cx="24" cy="122" r="10" fill="#b4501e"/>
+  <text x="24" y="126" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="11" fill="#ffffff" font-weight="bold" text-anchor="middle">1</text>
+  <circle cx="178" cy="208" r="10" fill="#b4501e"/>
+  <text x="178" y="212" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="11" fill="#ffffff" font-weight="bold" text-anchor="middle">2</text>
+  <circle cx="566" cy="122" r="10" fill="#b4501e"/>
+  <text x="566" y="126" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="11" fill="#ffffff" font-weight="bold" text-anchor="middle">3</text>
+  <circle cx="518" cy="401" r="10" fill="#b4501e"/>
+  <text x="518" y="405" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="11" fill="#ffffff" font-weight="bold" text-anchor="middle">4</text>
+  <circle cx="666" cy="48" r="10" fill="#b4501e"/>
+  <text x="666" y="52" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="11" fill="#ffffff" font-weight="bold" text-anchor="middle">1</text>
+  <text x="686" y="52" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold">One section at a time</text>
+  <text x="686" y="70" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">The list on the left chooses it.</text>
+  <circle cx="666" cy="98" r="10" fill="#b4501e"/>
+  <text x="666" y="102" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="11" fill="#ffffff" font-weight="bold" text-anchor="middle">2</text>
+  <text x="686" y="102" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold">Margins in a cross</text>
+  <text x="686" y="120" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">Each field sits on the side of the</text>
+  <text x="686" y="138" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">page that it changes.</text>
+  <circle cx="666" cy="166" r="10" fill="#b4501e"/>
+  <text x="666" y="170" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="11" fill="#ffffff" font-weight="bold" text-anchor="middle">3</text>
+  <text x="686" y="170" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold">Reset</text>
+  <text x="686" y="188" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">One arrow for all four. Shown only when</text>
+  <text x="686" y="206" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">they differ from the default.</text>
+  <circle cx="666" cy="234" r="10" fill="#b4501e"/>
+  <text x="666" y="238" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="11" fill="#ffffff" font-weight="bold" text-anchor="middle">4</text>
+  <text x="686" y="238" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold">OK, Apply, Cancel</text>
+  <text x="686" y="256" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">OK applies and closes. Apply applies</text>
+  <text x="686" y="274" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">and stays open; it is grey until there</text>
+  <text x="686" y="292" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">is something to apply. Cancel closes</text>
+  <text x="686" y="310" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">and drops what was not applied.</text>
+  <text x="24" y="482" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">Nothing changes in any window until OK or Apply.</text>
+</svg>

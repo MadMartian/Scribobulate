@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-label="Help window, proposal B: Topics on the left, the Outline of the page on the right">
+  <title>Help window, proposal B: Topics on the left, the Outline of the page on the right</title>
+  <rect x="0" y="0" width="960" height="560" rx="0" fill="#e9edf2"/>
+  <rect x="28" y="25" width="912" height="440" rx="8" fill="#c6ccd5"/>
+  <rect x="24" y="20" width="912" height="440" rx="8" fill="#ffffff" stroke="#98a2b0" stroke-width="1"/>
+  <path d="M24 52V28a8 8 0 0 1 8 -8H928a8 8 0 0 1 8 8V52Z" fill="#dfe3e9" stroke="#98a2b0"/>
+  <text x="480.0" y="41" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold" text-anchor="middle">Scribobulate Help</text>
+  <path d="M914 32l8 8M922 32l-8 8" fill="none" stroke="#5f6877" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="25" y="53" width="910" height="40" rx="0" fill="#f0f2f5"/>
+  <path d="M25 93L935 93" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="35" y="59" width="30" height="28" rx="5" fill="#ffffff" stroke="#cfd5de" stroke-width="1"/>
+  <path d="M53 67l-6 6l6 6" fill="none" stroke="#1c2230" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="69" y="59" width="30" height="28" rx="5" fill="#ffffff" stroke="#cfd5de" stroke-width="1"/>
+  <path d="M81 67l6 6l-6 6" fill="none" stroke="#b3bac5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="25" y="94" width="220" height="365" rx="0" fill="#f7f8fa"/>
+  <path d="M245 94L245 459" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="37" y="116" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold">Topics</text>
+  <rect x="35" y="128" width="200" height="28" rx="5" fill="#ffffff" stroke="#cfd5de" stroke-width="1"/>
+  <path d="M53 145l4 4" fill="none" stroke="#5f6877" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="50" cy="141" r="4.5" fill="none" stroke="#5f6877" stroke-width="1.5"/>
+  <text x="65" y="146" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#8b94a2">Filter topics</text>
+  <text x="41" y="183" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">Getting started</text>
+  <text x="41" y="210" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">Reading</text>
+  <text x="41" y="237" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">Editing</text>
+  <text x="41" y="264" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">Live reload</text>
+  <rect x="31" y="274" width="208" height="25" rx="5" fill="#d9e6fb"/>
+  <text x="41" y="291" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230" font-weight="bold">Annotations</text>
+  <text x="41" y="318" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">Find and replace</text>
+  <text x="41" y="345" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">Tabs, windows and sessions</text>
+  <rect x="246" y="94" width="468" height="365" rx="0" fill="#ffffff"/>
+  <text x="272" y="134" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="23" fill="#1c2230" font-weight="bold">Annotations</text>
+  <text x="272" y="162" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">Mark what you think of a document without leaving it. Your</text>
+  <text x="272" y="180" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">notes are saved in the file, where its author can read them.</text>
+  <text x="272" y="216" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="17" fill="#1c2230" font-weight="bold">Highlight a claim</text>
+  <text x="272" y="242" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">Select some text in the preview and choose Annotate, or</text>
+  <text x="272" y="260" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">press</text>
+  <rect x="314" y="247" width="50" height="18" rx="4" fill="#f0f2f5" stroke="#cfd5de" stroke-width="1"/>
+  <text x="339" y="260" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" font-size="11" fill="#1c2230" text-anchor="middle">Ctrl+/</text>
+  <text x="370" y="260" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">. It then looks like this:</text>
+  <rect x="272" y="277" width="236" height="20" rx="0" fill="#ffeeb0"/>
+  <text x="276" y="291" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">This claim has a comment beside it.</text>
+  <rect x="670" y="278" width="20" height="16" rx="4" fill="#f6c945" stroke="#a8821a" stroke-width="1"/>
+  <path d="M675 284h10M675 288h6" fill="none" stroke="#6b5310" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="272" y="314" width="398" height="84" rx="6" fill="#eef2f8" stroke="#cfd5de" stroke-width="1"/>
+  <text x="480.0" y="352.0" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877" font-style="italic" text-anchor="middle">picture: the annotation card</text>
+  <text x="480.0" y="370.0" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="11" fill="#5f6877" text-anchor="middle">taken on macOS by the script</text>
+  <text x="272" y="437" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">See also</text>
+  <text x="334" y="437" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#2f6fd0" text-decoration="underline">Find and replace</text>
+  <rect x="702" y="98" width="8" height="357" rx="4" fill="#f0f2f5"/>
+  <rect x="702" y="100" width="8" height="120" rx="4" fill="#aeb6c2"/>
+  <rect x="714" y="94" width="221" height="365" rx="0" fill="#f7f8fa"/>
+  <path d="M714 94L714 459" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="726" y="116" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold">Outline</text>
+  <path d="M714 126L935 126" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M728 142h8l-4 5z" fill="#5f6877"/>
+  <text x="742" y="149" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">Annotations</text>
+  <rect x="720" y="159" width="209" height="25" rx="5" fill="#d9e6fb"/>
+  <text x="758" y="176" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230" font-weight="bold">Highlight a claim</text>
+  <text x="758" y="203" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">Suggest an edit</text>
+  <text x="758" y="230" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">Read them in order</text>
+  <text x="758" y="257" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">Working with an agent</text>
+  <text x="24" y="496" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="14" fill="#1c2230" font-weight="bold">Proposal B: outline on the right</text>
+  <text x="24" y="518" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">For: both lists get the full height, as on many documentation websites.</text>
+  <text x="24" y="536" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">Against: a third column takes width from the page, and a document window keeps its outline on the left.</text>
+</svg>

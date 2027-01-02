@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 700" width="960" height="700" role="img" aria-label="Two separate previews: a document tab’s is interactive, with the annotation bar and the full context menu; the help’s is read-only, with a menu of Copy and Select All">
+  <title>Two separate previews: a document tab’s is interactive, with the annotation bar and the full context menu; the help’s is read-only, with a menu of Copy and Select All</title>
+  <rect x="0" y="0" width="960" height="700" rx="0" fill="#e9edf2"/>
+  <text x="24" y="34" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="14" fill="#1c2230" font-weight="bold">Document tab: interactive</text>
+  <rect x="28" y="53" width="444" height="528" rx="8" fill="#c6ccd5"/>
+  <rect x="24" y="48" width="444" height="528" rx="8" fill="#ffffff" stroke="#98a2b0" stroke-width="1"/>
+  <path d="M24 80V56a8 8 0 0 1 8 -8H460a8 8 0 0 1 8 8V80Z" fill="#dfe3e9" stroke="#98a2b0"/>
+  <text x="246.0" y="69" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold" text-anchor="middle">notes.md</text>
+  <path d="M446 60l8 8M454 60l-8 8" fill="none" stroke="#5f6877" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="48" y="112" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="19" fill="#1c2230" font-weight="bold">Release checklist</text>
+  <rect x="48" y="128" width="190" height="20" fill="#b9d2f7"/>
+  <text x="52" y="142" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Some text the reader selected</text>
+  <rect x="48" y="170" width="14" height="14" rx="3" fill="#2f6fd0" stroke="#2f6fd0" stroke-width="1"/>
+  <path d="M51 177l3 3l5 -6" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="72" y="182" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">A finished task</text>
+  <rect x="48" y="196" width="14" height="14" rx="3" fill="#ffffff" stroke="#5f6877" stroke-width="1"/>
+  <text x="72" y="208" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">An open task</text>
+  <rect x="244" y="122" width="104" height="30" rx="7" fill="#2c3340"/>
+  <text x="296" y="141" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#ffffff" text-anchor="middle">Annotate</text>
+  <rect x="243" y="162" width="204" height="408" rx="7" fill="#c6ccd5"/>
+  <rect x="240" y="158" width="204" height="408" rx="7" fill="#ffffff" stroke="#98a2b0" stroke-width="1"/>
+  <text x="254" y="180" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Undo</text>
+  <text x="254" y="204" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Redo</text>
+  <path d="M248 216.5L436 216.5" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="254" y="237" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Copy</text>
+  <text x="254" y="261" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#a5adb9">Cut</text>
+  <text x="254" y="285" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#a5adb9">Paste</text>
+  <text x="254" y="309" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Copy Document</text>
+  <text x="254" y="333" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#a5adb9">Copy Link Location</text>
+  <text x="254" y="357" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#a5adb9">Delete</text>
+  <path d="M248 369.5L436 369.5" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="254" y="390" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Select All</text>
+  <text x="254" y="414" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Focus Here in Editor</text>
+  <path d="M248 426.5L436 426.5" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="254" y="447" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Find</text>
+  <text x="254" y="471" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Find &amp; Replace</text>
+  <path d="M248 483.5L436 483.5" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="254" y="504" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Annotate</text>
+  <path d="M426 496l4 4l-4 4" fill="none" stroke="#5f6877" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="254" y="528" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#a5adb9">Insert Emoji</text>
+  <text x="254" y="552" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#a5adb9">Change Case</text>
+  <path d="M426 544l4 4l-4 4" fill="none" stroke="#5f6877" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="48" y="246" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">Ticking a task</text>
+  <text x="48" y="262" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">changes the file.</text>
+  <text x="492" y="34" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="14" fill="#1c2230" font-weight="bold">Help: read-only</text>
+  <rect x="496" y="53" width="444" height="528" rx="8" fill="#c6ccd5"/>
+  <rect x="492" y="48" width="444" height="528" rx="8" fill="#ffffff" stroke="#98a2b0" stroke-width="1"/>
+  <path d="M492 80V56a8 8 0 0 1 8 -8H928a8 8 0 0 1 8 8V80Z" fill="#dfe3e9" stroke="#98a2b0"/>
+  <text x="714.0" y="69" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold" text-anchor="middle">Scribobulate Help</text>
+  <path d="M914 60l8 8M922 60l-8 8" fill="none" stroke="#5f6877" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="516" y="112" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="19" fill="#1c2230" font-weight="bold">Annotations</text>
+  <rect x="516" y="128" width="190" height="20" fill="#b9d2f7"/>
+  <text x="520" y="142" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Some text the reader selected</text>
+  <rect x="516" y="170" width="14" height="14" rx="3" fill="#2f6fd0" stroke="#2f6fd0" stroke-width="1"/>
+  <path d="M519 177l3 3l5 -6" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="540" y="182" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">A finished task</text>
+  <rect x="516" y="196" width="14" height="14" rx="3" fill="#ffffff" stroke="#5f6877" stroke-width="1"/>
+  <text x="540" y="208" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12.5" fill="#1c2230">An open task</text>
+  <rect x="711" y="168" width="204" height="60" rx="7" fill="#c6ccd5"/>
+  <rect x="708" y="164" width="204" height="60" rx="7" fill="#ffffff" stroke="#98a2b0" stroke-width="1"/>
+  <text x="722" y="186" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Copy</text>
+  <text x="722" y="210" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#1c2230">Select All</text>
+  <text x="708" y="246" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">On a link, also Copy Link Location.</text>
+  <text x="516" y="246" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">These are pictures</text>
+  <text x="516" y="262" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">of boxes.</text>
+  <text x="516" y="330" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">No Annotate bar over a selection, and no greyed</text>
+  <text x="516" y="348" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">commands: what does not apply is not there.</text>
+  <rect x="24" y="588" width="912" height="92" rx="7" fill="#ffffff" stroke="#cfd5de" stroke-width="1"/>
+  <text x="42" y="612" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold">Each has its own</text>
+  <text x="42" y="632" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">page, selection, scroll position, collapsed sections,</text>
+  <text x="42" y="649" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">outline, zoom and Back history. Neither affects the other.</text>
+  <path d="M480 600L480 668" fill="none" stroke="#cfd5de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="500" y="612" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="13" fill="#1c2230" font-weight="bold">Both share, with the whole application,</text>
+  <text x="500" y="632" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">the reading theme, the settings and</text>
+  <text x="500" y="649" font-family="DejaVu Sans, Segoe UI, Helvetica, sans-serif" font-size="12" fill="#5f6877">the cache of decoded pictures.</text>
+</svg>
