@@ -244,10 +244,21 @@ mod tests {
         assert!(sweep_under(&dir.path().join("absent")));
     }
 
+    /// Held by a test that sweeps the administrators' folder, of which a machine has one. Of
+    /// two sweeps removing the same leftover at once, Windows can refuse one.
+    static ADMINISTRATORS_FOLDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn administrators_folder() -> std::sync::MutexGuard<'static, ()> {
+        ADMINISTRATORS_FOLDER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Mutations: a download kept in the state directory by a process with rights the user's
     /// programs lack; what such a one left behind never removed, or removed while in use.
     #[test]
     fn with_more_rights_than_the_user_a_download_is_not_kept_among_their_files() {
+        let _alone = administrators_folder();
         fn state() -> Option<PathBuf> {
             Some(std::env::temp_dir().join(format!("scrib-kept-{}", std::process::id())))
         }
@@ -290,6 +301,7 @@ mod tests {
     /// Mutation: a sweep by a process with rights the user's programs lack.
     #[test]
     fn with_more_rights_than_the_user_nothing_is_removed() {
+        let _alone = administrators_folder();
         fn state() -> Option<PathBuf> {
             Some(std::env::temp_dir().join(format!("scrib-sweep-{}", std::process::id())))
         }
