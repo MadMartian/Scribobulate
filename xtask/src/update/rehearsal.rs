@@ -243,7 +243,8 @@ mod tests {
             let text = std::fs::read_to_string(root.join(file)).unwrap();
             let text = text.replace("\r\n", "\n");
             let before = format!("{table}\nname = \"scribobulate\"\nversion = \"");
-            let changed = with_version(&text, &before, "9.0.1".parse().unwrap());
+            // One that no rehearsal has: this test runs in their builds too.
+            let changed = with_version(&text, &before, "98.7.6".parse().unwrap());
             assert!(changed.is_some_and(|new| new != text), "{file}");
         }
     }

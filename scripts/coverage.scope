@@ -49,6 +49,10 @@ gtkbase/src/a11y.rs
 gtkbase/src/focusrelease.rs
 gtkbase/src/front.rs
 gtkbase/src/front/x11.rs
+gtkbase/src/grouping.rs
+gtkbase/src/grouping/linux.rs
+gtkbase/src/grouping/linux/wayland.rs
+gtkbase/src/grouping/linux/x11.rs
 gtkbase/src/workaround.rs
 htmlmark/src/destination.rs
 htmlmark/src/model.rs
@@ -348,6 +352,7 @@ src/widgets/table/cellselect.rs
 src/widgets/table/layout.rs
 src/widgets/table/linkcell.rs
 src/widgets/table/linkink.rs
+src/widgets/table/wash.rs
 src/widgets/textfield.rs
 src/widgets/wrapbox.rs
 src/window/find/bodytext.rs
@@ -395,6 +400,7 @@ support/src/forensics/signal.rs
 support/src/forensics/sink.rs
 support/src/forensics/timefmt.rs
 support/src/logrepeat.rs
+support/src/platform/linux/process.rs
 support/src/platform/unix/detach.rs
 support/src/privatedir.rs
 support/src/quoted.rs

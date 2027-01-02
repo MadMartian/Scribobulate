@@ -35,7 +35,7 @@ system-wide copy.
 .I themes.toml
 holds the preview reading themes: the colours, typography and decoration
 geometry the rendered document is drawn with. It is searched for in several
-places and merged, so a user file can adjust a single key of a shipped theme
+places and merged, so a user file can adjust a single key of a built-in theme
 without restating it.
 .PP
 .I keymap.toml
@@ -142,10 +142,10 @@ and per key, with earlier rows winning.
 .fi
 .RE
 .PP
-Because the merge is per key, a user file may override one key of a shipped
+Because the merge is per key, a user file may override one key of a built-in
 theme, override an application-wide default through the
 .B [themes.system]
-block, or define an entirely new theme. A theme the application does not ship
+block, or define an entirely new theme. A theme of your own
 appears in the theme chooser alongside the built-in ones.
 .SS File structure
 Each theme is a table named for its id:
@@ -354,7 +354,7 @@ row of a heading that soft-wraps.
 .B heading_marker_size
 Integer, default 22 17 14 12 11 per level. The marker's box height in design
 pixels at zoom 1.0; the width follows the sprite's aspect. Clamped 0\-400. The
-defaults are the cap height of the shipped heading scales, which is what puts the
+defaults are the cap height of the default heading scales, which is what puts the
 box bottom on the text baseline. Art for this key must be bottom-flush and
 full-height. Ignored where the level states no marker.
 .TP
@@ -692,7 +692,7 @@ Colour, default
 .IR #ff7800 .
 Highlight for the current find match, its text in black or white.
 .SH EXAMPLES
-Darken one shipped theme's headings without restating the theme:
+Darken one built-in theme's headings without restating the theme:
 .PP
 .RS 4
 .nf

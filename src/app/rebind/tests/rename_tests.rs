@@ -94,6 +94,36 @@ fn an_open_session_is_renamed_and_nothing_of_the_old_name_stays() {
     });
 }
 
+/// TDD 8.24. Mutations: nothing told; the class or the ID alone; the open windows alone, or
+/// the later ones alone; a later window still given the name before last.
+#[gtktest::test]
+fn the_taskbar_counts_every_window_to_the_present_name() {
+    rig("rebind.grouping", |rig| {
+        let can_be_asked = gtkbase::grouping::group_of(&rig.windows()[0]).is_some();
+        if !can_be_asked {
+            println!("SKIPPED [TDD 8.24]: only X11 can be asked what a window is counted to");
+        }
+        let all_are = |key: &str| {
+            for window in rig.windows().iter().filter(|_| can_be_asked) {
+                let (program, id) = gtkbase::grouping::group_of(window).unwrap();
+                assert!(program.ends_with(&format!("-{key}")), "{program}");
+                assert_eq!(id, format!("{}.{key}", crate::APP_ID));
+            }
+        };
+        assert_eq!(rig.save_as("Vet notes"), Ok(()));
+        all_are("vet_snotes");
+        crate::window::new_window(&rig.app, "IT", "", None);
+        assert_eq!(rig.windows().len(), 3, "precondition");
+        all_are("vet_snotes");
+
+        assert_eq!(rig.rename("Pets"), Ok(()));
+        all_are("pets");
+        crate::window::new_window(&rig.app, "IT", "", None);
+        assert_eq!(rig.windows().len(), 4, "precondition");
+        all_are("pets");
+    });
+}
+
 /// TDD 33.11: the process dying at any step leaves one whole session. Mutations: its files
 /// copied; the recovery copies left in the old folder; the old one cleared away first.
 #[gtktest::test]

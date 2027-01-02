@@ -63,6 +63,9 @@ mod replacetests;
 /// **Search in selection** — the shape of the captured bound and the arithmetic over
 /// it. Pure; the marks and the buffer reads are here in the parent.
 mod scope;
+/// The see-through selection looks the same over a cell as over prose (TDD 2.9b, 11.24).
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod washtests;
 pub(crate) use editorhit::EditorHit;
 pub(crate) use lineends::Searched;
 /// Opening the bar must not cost the document its selection (TDD 11.24).
@@ -789,9 +792,8 @@ fn apply_preview_highlights(
     // every application path"), alpha included.
     let theme = crate::theme::active();
     let (ordinary, current) = (MatchLook::ordinary(&theme), MatchLook::current(&theme));
-    let selection = crate::palette::finding_selection(&theme);
-    let matches = |spans: &Vec<plan::CellSpan>| cellattrs::Matches {
-        found: spans
+    let matches = |spans: &Vec<plan::CellSpan>| {
+        spans
             .iter()
             .map(|span| cellattrs::Match {
                 bytes: span.byte_start..span.byte_end,
@@ -800,8 +802,7 @@ fn apply_preview_highlights(
                     plan::Wash::Current => current,
                 },
             })
-            .collect(),
-        selection,
+            .collect()
     };
     // Apply per cell: a matched cell gets its match-only list, every other cell is
     // cleared. Force the repaint on any cell that HAS or HAD an overlay (an unmatched,

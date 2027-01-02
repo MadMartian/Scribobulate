@@ -13,7 +13,9 @@ pub(crate) use codechips::{surface_at, CodeChips, CodeRunSurface, CodeSurface};
 pub(crate) use linkinks::LinkInks;
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 pub(crate) use matchlook::{difference, MATCH_FILL_FLOOR};
-pub(crate) use matchlook::{finding_selection, MatchLook, FINDING_SELECTION_ALPHA};
+pub(crate) use matchlook::{
+    finding_selection, MatchLook, FINDING_SELECTION_ALPHA, UNDRAWN_INK_ALPHA,
+};
 pub(crate) use suggestion::{SuggestionInks, SuggestionStyle};
 
 /// Convert a syntect highlighting color (0–255 channels) to a GDK RGBA.

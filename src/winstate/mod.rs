@@ -139,7 +139,7 @@ pub(crate) use folderwatch::{
     FolderWatchAction, WatchedFolder,
 };
 pub(crate) use ids::{TabId, WindowId};
-pub(crate) use infotoast::InfoToast;
+pub(crate) use infotoast::{set_notice_text, InfoToast};
 pub(crate) use navhistory::{
     departure_stamp, find_departure_stamp, traversal_to, NavDir, NavHistory, NavPlace, NavSpot,
 };

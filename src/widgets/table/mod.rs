@@ -38,8 +38,11 @@ mod cellselect;
 pub(crate) mod layout;
 mod linkcell;
 mod linkink;
+mod wash;
 pub(crate) use cellselect::make_cell_selectable;
-pub(crate) use linkink::{body_selection_ink, refresh_cell_selection_ink};
+pub(crate) use linkink::{
+    body_selection_look, refresh_cell_selection_ink, restyle_cell_selection, SelectionLook,
+};
 
 pub(crate) use linkcell::{cell_markup_label, label_link_at, link_markup_open, LINK_MARKUP_CLOSE};
 
@@ -76,10 +79,10 @@ mod imp {
         pub(crate) ncols: std::cell::Cell<usize>,
         pub(crate) nrows: std::cell::Cell<usize>,
         pub(crate) layout: RefCell<Layout>,
-        /// The body's selection ink while a body selection spans this table — the
+        /// How the body's selection looks while a body selection spans this table — the
         /// last answer [`super::ScribTableWidget::set_in_body_selection`] was given, so
         /// the cells are touched only when it changes.
-        pub(crate) body_ink: std::cell::Cell<Option<gdk::RGBA>>,
+        pub(crate) body_selection: std::cell::Cell<Option<super::SelectionLook>>,
         /// Left inset (px) this table inherits from an enclosing list item and/or
         /// blockquote — the view bounds every anchored child to `content − 1` as if it
         /// started at the content edge, but a table nested in a list/quote actually
@@ -106,6 +109,32 @@ mod imp {
     }
 
     impl ScribTableWidget {
+        /// The cells, in the order they were parented. One whose own selection is
+        /// see-through is drawn by [`wash`]; with none, this is GTK's own drawing.
+        fn draw_cells(&self, snapshot: &gtk::Snapshot, page_washed: bool) {
+            let cells = self.cells.borrow();
+            let washed = |cell: &Cell| {
+                let label = cell.widget.downcast_ref::<gtk::Label>()?;
+                Some((label.clone(), linkink::own_wash(label)?))
+            };
+            if cells.iter().all(|cell| washed(cell).is_none()) {
+                self.parent_snapshot(snapshot);
+                return;
+            }
+            let table = self.obj();
+            for cell in cells.iter() {
+                match washed(cell) {
+                    Some((label, tint)) => wash::draw_selected_cell(
+                        snapshot,
+                        table.upcast_ref(),
+                        &label,
+                        (!page_washed).then_some(tint),
+                    ),
+                    None => table.snapshot_child(&cell.widget, snapshot),
+                }
+            }
+        }
+
         /// Each HEADER cell's cached rectangle, in column order — the extents the
         /// header's band is painted into.
         ///
@@ -193,13 +222,19 @@ mod imp {
         // disagree by construction rather than by mistake. It also keeps the column gaps
         // page-coloured, exactly as they were before this band existed.
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let selection = self.body_selection.get();
+            let page_tint = selection.and_then(super::SelectionLook::wash);
+            if let Some(tint) = page_tint {
+                wash::push_washed_page(snapshot, tint);
+            }
             let theme = crate::theme::active();
             // One pass over this widget's sprite table, bracketing the band whether or
             // not the theme paints one — so a theme that stops painting it releases
             // what the last pass was playing.
             self.sprites.begin_pass();
-            // Not under a body selection, whose fill lies beneath the band and must show.
-            if theme.table_head_is_painted() && self.body_ink.get().is_none() {
+            // Not under a solid body selection, whose fill lies beneath the band and must show.
+            let covered = selection.is_some() && page_tint.is_none();
+            if theme.table_head_is_painted() && !covered {
                 let decor = theme.table_head_decor();
                 let obj = self.obj();
                 let frames = self.sprites.frames(obj.upcast_ref());
@@ -239,7 +274,10 @@ mod imp {
             }
             self.sprites.end_pass();
             // Then the cells themselves, on top of it.
-            self.parent_snapshot(snapshot);
+            self.draw_cells(snapshot, selection.is_some());
+            if page_tint.is_some() {
+                snapshot.pop();
+            }
         }
 
         // (5) Reuse cached rects. At a steady bound width every validation pass lands
@@ -345,19 +383,21 @@ impl ScribTableWidget {
         self.imp().nrows.get().saturating_sub(1)
     }
 
-    /// Tell the table whether the preview's selection spans it — `Some` carrying the
-    /// body's selection ink ([`body_selection_ink`], read once per selection change by
+    /// Tell the table whether the preview's selection spans it — `Some` carrying how the
+    /// body's selection looks ([`body_selection_look`], read once per selection change by
     /// the caller rather than once per cell) — so its cells ink their text as
-    /// selected body text is inked (`linkink`, case 2). The header gives up its own fill,
-    /// which would cover the selection's: a flat one by [`HEAD_IN_SELECTION`], a painted
-    /// one by not being painted. Called on every selection change; touches the cells only
-    /// when the answer changes.
-    pub(crate) fn set_in_body_selection(&self, ink: Option<gdk::RGBA>) {
+    /// selected body text is inked (`linkink`, case 2). Where it is see-through the cells
+    /// and the header keep their colours and the table is tinted whole ([`wash`]). Else the
+    /// header gives up its own fill, which would cover the selection's: a flat one by
+    /// [`HEAD_IN_SELECTION`], a painted one by not being painted. Called on every selection
+    /// change; touches the cells only when the answer changes.
+    pub(crate) fn set_in_body_selection(&self, look: Option<SelectionLook>) {
         use gtk::subclass::prelude::*;
         let imp = self.imp();
-        if imp.body_ink.replace(ink) == ink {
+        if imp.body_selection.replace(look) == look {
             return;
         }
+        let ink = look.and_then(SelectionLook::ink);
         for cell in imp.cells.borrow().iter() {
             if cell.widget.has_css_class("cell-head") {
                 if ink.is_some() {
@@ -768,16 +808,13 @@ mod gtk_integration_tests {
         let rect = table.imp().layout.borrow().rects[0];
         cellattrs::set_matches(
             &first,
-            Some(cellattrs::Matches {
-                found: vec![cellattrs::Match {
-                    bytes: 2..6,
-                    look: crate::palette::MatchLook {
-                        fill: gdk::RGBA::new(1.0, 1.0, 0.0, 1.0),
-                        ink: gdk::RGBA::BLACK,
-                    },
-                }],
-                selection: gdk::RGBA::BLUE,
-            }),
+            Some(vec![cellattrs::Match {
+                bytes: 2..6,
+                look: crate::palette::MatchLook {
+                    fill: gdk::RGBA::new(1.0, 1.0, 0.0, 1.0),
+                    ink: gdk::RGBA::BLACK,
+                },
+            }]),
         );
         // Straight to the vfunc: a resize of the window's own would do this a frame later.
         gtk::subclass::prelude::WidgetImpl::size_allocate(

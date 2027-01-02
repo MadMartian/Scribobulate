@@ -495,6 +495,26 @@ fn an_open_session_that_is_not_connected_calls_it_off() {
     });
 }
 
+/// TDD 32.33. A session killed while it is asked has gone: there is none to close and open
+/// again. Its connection can end before its lock is free. Mutations: told as a session that
+/// runs and cannot be reached, at once or after the moment it has to let go.
+#[test]
+fn a_session_killed_while_asked_is_told_as_one_that_did_not_answer() {
+    rig(|mut rig| {
+        let (every, _work) = two_asked(&mut rig);
+        rig.say(WORK, Say::Ready);
+        rig.gone(WORK);
+        rig.agree(EVERY);
+        rig.tick();
+        assert!(!rig.is_over(), "it may still run");
+        assert_eq!(every.heard(), [], "nothing closes meanwhile");
+        rig.held.remove(&WORK);
+        rig.tick();
+        assert!(rig.is_over());
+        assert_eq!(every.heard(), [Tell::GoOn, not_updated(Reason::NoAnswer)]);
+    });
+}
+
 /// TDD 32.33. Mutations: an editor that has gone taken as ready; one whose session its
 /// reader has closed waited for; a crash, which frees the lock, taken for a quit.
 #[test]
@@ -520,10 +540,7 @@ fn an_editor_that_goes_while_asked_calls_it_off_unless_its_session_closed() {
         rig.gone(WORK);
         rig.tick();
         assert!(rig.is_over(), "at once");
-        assert_eq!(
-            every.heard(),
-            [Tell::GoOn, not_updated(Reason::NotConnected)]
-        );
+        assert_eq!(every.heard(), [Tell::GoOn, not_updated(Reason::NoAnswer)]);
     });
     rig(|mut rig| {
         let (every, _work) = two_asked(&mut rig);

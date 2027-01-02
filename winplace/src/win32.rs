@@ -171,6 +171,15 @@ pub(crate) fn resize_behind_gtk(_window: &gtk::Window, _width: i32, _height: i32
     false
 }
 
+/// Nor here.
+#[cfg(feature = "test-support")]
+pub(crate) fn present_to_a_silent_manager(
+    _window: &gtk::Window,
+    _place: &crate::Place,
+) -> Option<(i32, i32)> {
+    None
+}
+
 /// Whether `window` wears the native Win32 frame rather than GTK's client-side
 /// decorations, which GTK marks with the `csd` style class once the window is realized.
 fn native_frame(window: &gtk::Window) -> bool {

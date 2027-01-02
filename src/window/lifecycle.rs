@@ -549,6 +549,40 @@ mod tests {
         crate::session::load().windows[0].place.clone()
     }
 
+    /// TDD 15.10a: a restored window is at its place when it is first mapped, without
+    /// waiting for the window manager to move it there. GTK from 4.19.1 on reads the position
+    /// back while it presents and asks for it again, so a move still waiting on the window
+    /// manager put the window at 0,0 (`winplace/src/x11.rs`'s header).
+    #[gtktest::test]
+    fn a_restored_window_is_at_its_position_before_the_window_manager_answers() {
+        let _teardown = crate::window::testkit::Teardown::new();
+        let monitor = gtk::gdk::Display::default()
+            .and_then(|d| d.monitors().item(0))
+            .and_downcast::<gtk::gdk::Monitor>()
+            .expect("a monitor");
+        let corner = monitor.geometry();
+        let window = gtk::Window::new();
+        let place = winplace::Place {
+            width: 400,
+            height: 300,
+            monitor: monitor.connector().map(Into::into),
+            x: Some(100),
+            y: Some(80),
+            ..winplace::Place::default()
+        };
+        let origin = winplace::testing::present_to_a_silent_manager(&window, &place);
+        let scale = monitor.scale_factor();
+        let Some(origin) = origin else {
+            eprintln!("SKIPPED [TDD 15.10a position]: needs an X11 display with no window manager");
+            return;
+        };
+        assert_eq!(
+            origin,
+            ((corner.x() + 100) * scale, (corner.y() + 80) * scale),
+            "the X window is at the saved position"
+        );
+    }
+
     /// TDD 15.10b: a maximized window saves the size it returns to — its default size —
     /// never its maximized allocation; a save that reads `width()`/`height()` fails here.
     /// With no window manager on a test display nothing grows a maximized window, so the

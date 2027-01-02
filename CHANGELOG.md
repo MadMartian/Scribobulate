@@ -5,6 +5,110 @@ anything platform-specific — and leaves out what a user cannot (refactors, tes
 register work). The release notes on GitHub copy the section for that version and add
 Known issues, Requirements and the signing disclosure.
 
+## v1.4.0 — 2027-01-02
+
+Keep the windows and documents of one job apart from another's with sessions, and let
+Scribobulate tell you when there is a new version. Signing out or shutting down no longer
+loses unsaved text. If you run Scribobulate as administrator on Windows, please update: this
+release closes a security hole there.
+
+### New
+
+- **Sessions**: a session is a set of windows and documents that you keep and come back to.
+  The new **Sessions** menu saves the windows you have under a name and opens other sessions
+  beside them, and **Sessions ▸ Manage** lists all of them in one window, where you can open,
+  close, rename and delete them. If you never use sessions, nothing changes for you.
+- **Auto-update**: Scribobulate now looks for a new version every day, provided you agree when
+  it asks on its second start. On Windows and macOS, the **Update and Restart** button then
+  downloads the new version, asks about unsaved documents, installs it and brings your windows
+  back. On Linux, the notice leads to the download page. Version 1.3.4 lacks this feature, so
+  you will have to download 1.4.0 by hand.
+- **Numbered lists maintain consistent numbering**: add, delete, paste, indent or outdent an
+  item and the rest of the list follows, in one undo step. A number you type yourself stays
+  until then.
+- **Exported files**: after you export a file, an **Open** button now appears on the
+  "exported" notice, to open the file right away.
+
+### Changed
+
+- **Remote images** no longer freeze the window while they load. A slow server used to hold up
+  the whole application until its pictures arrived. Now the page shows at once, each picture
+  appears when it arrives, and the text you are reading stays where it is.
+- **Pictures in Side by Side**: scrolling the editor past a tall picture moves the preview
+  through it instead of jumping over it.
+- **Names given with `--instance`** may now hold spaces, hyphens and underscores and start
+  with a digit, but never with a hyphen. They need at least three characters: a shorter one,
+  accepted before, is refused.
+- **A small second program**, `scrib-manager`, runs while Scribobulate is open. It looks after
+  sessions and updates, and ends by itself after the last session closes.
+
+### Fixed
+
+- **Signing out, restarting or shutting down** keeps everything you typed, up to the last
+  moment, without holding the computer up. It is back, still unsaved, at the next start.
+- **Side by Side** stays aligned inside long paragraphs, code blocks and tables, and after a
+  reload.
+- **Down and Up in the outline** move one heading at each press in Side by Side. Every other
+  press used to jump back.
+- **Focus Here** shows the place in both panes of Side by Side, near the middle.
+- **After a long paste**, the editor scrolls to the end of what you pasted.
+- **Find and Replace** work in documents with Windows line endings, and Replace All replaces
+  every match it counted. One Undo takes it all back.
+- **Selected text in a table** keeps its highlights, notes and link colours while the find bar
+  is open, as the text around the table does.
+- **Exports to HTML and PDF** keep every comment, where you wrote it, and every word around a
+  collapsible section that is badly nested.
+- **A collapsible section's title that is never closed, or given twice,** keeps its words in
+  the preview, in exports and in copied text.
+- **The window that was in front** when you quit is in front again at the next start.
+- **A file opened while its window is closing** gets a window of its own instead of closing
+  with it.
+- **A document you saved while closing** no longer says "Unsaved changes" if its window stays
+  open after all.
+- **Closing a menu while the app is busy** no longer crashes it.
+- **Choosing from View ▸ Toolbar or Edit ▸ Annotate** no longer leaves another menu open.
+- **Prompts and notices** are whole and usable in a narrow window, and a long one stays long
+  enough to read.
+- **Importing from a site with a bad security certificate** says so, instead of saying that
+  the site could not be reached.
+
+### Linux and macOS
+
+- **Closing the terminal you started the app from** no longer closes the app with it, which
+  lost the last seconds of typing.
+
+### Linux
+
+- **Starting again right after a crash** brings back your windows and unsaved text. It could
+  take half a minute and then show an empty window.
+- **Windows open where you left them** on X11 with GTK 4.20 or later, not in the top left corner.
+
+### macOS
+
+- **The first click in a right-click menu** sometimes closed the menu and did nothing,
+  fixed.
+- **A file opened from Finder** goes to your everyday session, not to whichever session has
+  run longest, and its window comes to the front, also when the app was not running.
+- **A file opened with `open -n`** while the app runs is no longer lost.
+- **After a crash**, macOS no longer holds up the next start by asking whether to reopen
+  windows. Scribobulate brings them back itself.
+
+### Windows
+
+- **Security, for anyone who runs Scribobulate as administrator**: another program on your
+  account could use such a copy to gain administrator rights. Please update as soon as you
+  are able. If you start Scribobulate the ordinary way, as nearly everyone does, you are
+  not affected, and nor are macOS and Linux. A copy run as administrator may now go
+  without crash recovery and saved sessions, where the folder that holds them is open to
+  other programs. It tells you so in its window.
+- **Starting again right after a crash** brings back your windows and unsaved text. It could
+  open an empty window while Windows was still ending the old copy.
+- **With several copies open**, they no longer all close at once, without asking about unsaved
+  text, when the first one ends.
+- **BMP images** are shown now.
+- **The installer** puts the old version back if it fails or is cancelled. While Scribobulate
+  is open, it asks you to close it before installing or uninstalling.
+
 ## v1.3.4 — 2026-12-26
 
 A patch release. On macOS, shortcuts pressed in a save or open panel no longer change the

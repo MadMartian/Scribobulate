@@ -36,17 +36,17 @@ pub(crate) fn css() -> &'static str {
      floatingcard > .card-arrow { background-color: @theme_bg_color;
                          border: 1px solid alpha(@theme_fg_color, 0.25); }
      /* Base conflict toast — likewise recoloured by `theme_css` under a reading theme. */
-     /* While the find bar is open the selection is see-through, in both panes and in the
-        table cells: GTK draws no tag or attribute background under an opaque one, so the
-        matches inside it would vanish (TDD 11.24). GTK draws a text view's selected text
+     /* While the find bar is open the selection is see-through, in both panes: GTK draws no
+        tag background under an opaque one, so the matches inside it would vanish
+        (TDD 11.24). GTK draws a text view's selected text
         a second time, all in the selection's one ink, over the text in its own colours;
         that second drawing is made invisible, so a match keeps the ink its fill needs.
-        Not fully transparent: GTK reads an alpha of 0 as unset, which is opaque. A cell's
-        text is inked by `widgets::table::linkink`, so its rule keeps the page's ink. */
-     window.scrib-finding textview > text selection,
-     window.scrib-finding .cell selection {
-         background-color: alpha(@theme_selected_bg_color, 0.25); color: inherit; }
-     window.scrib-finding textview > text selection { color: alpha(currentColor, 0.01); }
+        Not fully transparent: GTK reads an alpha of 0 as unset, which is opaque. No rule
+        for a cell: the table draws its tint itself (`widgets::table::wash`), and knows the
+        bar is open by this ink. */
+     window.scrib-finding textview > text selection {
+         background-color: alpha(@theme_selected_bg_color, 0.25);
+         color: alpha(currentColor, 0.01); }
      .conflict-toast { border-radius: 10px; padding: 10px 16px;
                        background-color: mix(@theme_bg_color, @theme_selected_bg_color, 0.10);
                        border: 1px solid alpha(@theme_fg_color, 0.20); }
@@ -183,12 +183,8 @@ pub(crate) fn css() -> &'static str {
 
 // ── generated preview CSS ─────────────────────────────────────────────────────
 
-use crate::palette::{to_hex_opaque, Palette, FINDING_SELECTION_ALPHA};
+use crate::palette::{to_hex_opaque, Palette, FINDING_SELECTION_ALPHA, UNDRAWN_INK_ALPHA};
 use crate::theme::Theme;
-
-/// The ink of a text view's selected text while the find bar is open: not seen, so the text
-/// beneath shows in its own colours. The static sheet says why it is not 0.
-const UNDRAWN_INK_ALPHA: f32 = 0.01;
 
 /// An `rgba(r,g,b,a)` literal — for the few surfaces that must stay TRANSLUCENT
 /// because they overlay content (the image-selection tint sits over the image).
@@ -355,14 +351,9 @@ pub(crate) fn theme_css(theme: &Theme, palette: &Palette) -> String {
         // unthemed page and the editor (`css`, TDD 11.24). The ink is stated: `inherit`
         // reads the `text` node, where the DESKTOP's ink is, not this page's.
         out.push_str(&format!(
-            "window.scrib-finding textview.scrib-preview > text selection, \
-             window.scrib-finding scribtable .cell selection \
+            "window.scrib-finding textview.scrib-preview > text selection \
              {{ background-color: {}; color: {}; }}\n",
             rgba_css(palette.selection_bg, FINDING_SELECTION_ALPHA),
-            to_hex_opaque(palette.body_fg)
-        ));
-        out.push_str(&format!(
-            "window.scrib-finding textview.scrib-preview > text selection {{ color: {}; }}\n",
             rgba_css(palette.body_fg, UNDRAWN_INK_ALPHA)
         ));
     }
@@ -613,7 +604,7 @@ pub(crate) fn theme_css(theme: &Theme, palette: &Palette) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::css;
+    use super::{css, UNDRAWN_INK_ALPHA};
 
     /// Whether `selector` appears in a live rule HEAD of `sheet`: outside every comment,
     /// not as a prefix of a longer identifier, and before the next `{` rather than inside
@@ -881,23 +872,20 @@ mod tests {
             "selected text must not be drawn in the selection fill's own colour:\n{body}"
         );
 
-        // See-through while finding, so the ink is read against the page: it is the page's.
+        // See-through while finding, with the text's own colours under it. A cell has no
+        // rule of its own then: the table draws its tint (`widgets::table::wash`).
         let sheet = css_for("bedtime");
-        let finding = sheet
+        let finding: Vec<_> = sheet
             .lines()
-            .find(|l| l.starts_with("window.scrib-finding"))
-            .expect("a themed page must style the selection while finding");
-
-        let page = sheet
-            .lines()
-            .find(|l| l.starts_with("textview.scrib-preview {"))
-            .expect("the page rule");
-        let page_ink = page
-            .split("color: ")
-            .nth(1)
-            .and_then(|v| v.split(';').next())
-            .expect("the page states an ink");
-        assert_eq!(fg_of(finding), page_ink, "{finding}");
+            .filter(|l| l.contains("scrib-finding"))
+            .collect();
+        let [rule] = finding[..] else {
+            panic!("one rule for the selection while finding: {finding:?}");
+        };
+        assert!(
+            fg_of(rule).ends_with(&format!("{UNDRAWN_INK_ALPHA})")),
+            "{rule}"
+        );
 
         // System states no page, so the whole selection block is skipped — the cell
         // rule must NOT appear, or cells would tint while the body keeps GTK's default.

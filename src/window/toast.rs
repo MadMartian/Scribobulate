@@ -24,8 +24,8 @@ pub(super) const TOAST_MARGIN_END: i32 = 20;
 /// The toast shell's margin from the bottom edge of the content overlay.
 pub(super) const TOAST_MARGIN_BOTTOM: i32 = 20;
 
-/// The most characters a line of a prompt holds before it wraps.
-const PROMPT_LINE_CHARS: i32 = 44;
+/// The most characters a line of a prompt or a notice holds before it wraps.
+const LINE_CHARS: i32 = 44;
 /// The fewest characters wide a prompt's text is. Beside an open sidebar in a narrow window
 /// the document has room for about one word a line; at this width the prompt covers part of
 /// the sidebar instead, until answered.
@@ -33,11 +33,25 @@ const PROMPT_LEAST_CHARS: i32 = 16;
 /// Space between a prompt's parts.
 const PROMPT_SPACING: i32 = 10;
 
-/// How long an info notice stays up before auto-dismissing (TDD 5.4: "~2.5 s").
+/// How long an info notice of a few words stays up before auto-dismissing (TDD 5.4: "~2.5 s").
 const INFO_TOAST_TIME: Duration = Duration::from_millis(2500);
-/// The widest an info notice's text may be, in characters, before it shortens in the
-/// middle with "…".
-const INFO_TOAST_MAX_CHARS: i32 = 60;
+/// The characters read within [`INFO_TOAST_TIME`].
+const INFO_TOAST_CHARS: usize = 40;
+/// What each further character adds: about 20 are read in a second.
+const TIME_PER_CHAR: Duration = Duration::from_millis(50);
+/// The longest an info notice stays, whatever its length.
+const INFO_TOAST_MOST: Duration = Duration::from_secs(15);
+
+/// How long an info notice saying `text` stays up, so that it can be read (TDD 25.14).
+fn time_to_read(text: &str) -> Duration {
+    let further = text.chars().count().saturating_sub(INFO_TOAST_CHARS);
+    let further = u32::try_from(further).unwrap_or(u32::MAX);
+    (INFO_TOAST_TIME + TIME_PER_CHAR.saturating_mul(further)).min(INFO_TOAST_MOST)
+}
+/// The most lines an info notice's text takes before it shortens in the middle of the last
+/// with "…". Every sentence of the app's own fits, in the narrowest window too: what does
+/// not is a long list or path of the reader's.
+const INFO_TOAST_MAX_LINES: i32 = 16;
 
 /// How long the matching status-bar announcement stays up. Deliberately longer than
 /// the visual toast: the toast is glanceable and its job is done once seen, while
@@ -81,6 +95,15 @@ fn stands_on_one_line(label: &Label) -> bool {
     whole.line_count() == 1 && whole.pixel_size().0 <= widest
 }
 
+/// Have `label`, the text of a prompt or a notice, wrap rather than widen past a line's most.
+pub(super) fn wrap_lines(label: &Label) {
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    // A file name can be longer than a line without a space in it.
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    label.set_max_width_chars(LINE_CHARS);
+}
+
 /// Build a prompt: the toast shell with its icon and wrapping text, and a row for its
 /// buttons beside or under them ([`message_with_answers`]). Callers append their buttons to
 /// the row.
@@ -89,11 +112,8 @@ fn build_prompt(icon_name: &str, text: &str) -> (gtk::Box, Label, ToolbarWrapBox
     // Felt only where the prompt would otherwise reach the left edge.
     toast.set_margin_start(PROMPT_SPACING);
     icon.set_valign(gtk::Align::Start);
-    label.set_xalign(0.0);
-    label.set_wrap(true);
-    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    wrap_lines(&label);
     label.set_width_chars(PROMPT_LEAST_CHARS);
-    label.set_max_width_chars(PROMPT_LINE_CHARS);
     toast.remove(&icon);
     toast.remove(&label);
     let message = gtk::Box::new(gtk::Orientation::Horizontal, PROMPT_SPACING);
@@ -367,10 +387,14 @@ pub(crate) fn sync_recovery_toast(window: &ApplicationWindow) {
 /// per notice by [`show_info_toast`]; it starts hidden and unlabelled.
 pub(super) fn make_info_toast() -> winstate::InfoToast {
     let (widget, icon, label) = build_toast_shell(Icon::ViewRefresh.name(), "");
-    // A long notice (a full path, say) shortens in the middle rather than spilling past
-    // the window's left edge with its icon cut off; the status bar keeps the whole text.
+    // Felt only where the notice would otherwise reach the left edge.
+    widget.set_margin_start(PROMPT_SPACING);
+    icon.set_valign(gtk::Align::Start);
+    // A sentence is shown whole (TDD 25.14). Only past the last line does it shorten, so
+    // that no list of patterns can outgrow the window; the status bar has the whole text.
+    wrap_lines(&label);
+    label.set_lines(INFO_TOAST_MAX_LINES);
     label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-    label.set_max_width_chars(INFO_TOAST_MAX_CHARS);
     winstate::InfoToast::new(widget, icon, label)
 }
 
@@ -395,7 +419,7 @@ pub(super) fn show_info_toast(
     super::chrome_fit::apply_visible_area_inset(st.chrome().info_toast.widget(), TOAST_MARGIN_END);
     st.chrome()
         .info_toast
-        .show(icon_name, toast_text, INFO_TOAST_TIME);
+        .show(icon_name, toast_text, time_to_read(toast_text));
     // Through the chrome, never re-resolved through the window/tab at fire time:
     // the handle must be retracted from the stack that issued it. See
     // `WindowChrome::push_timed_notice`.
@@ -482,19 +506,36 @@ pub(super) fn show_export_toast(chrome: &std::rc::Rc<winstate::WindowChrome>, te
     super::chrome_fit::apply_visible_area_inset(chrome.info_toast.widget(), TOAST_MARGIN_END);
     chrome
         .info_toast
-        .show(Icon::DocumentSaveAs.name(), text, INFO_TOAST_TIME);
-    chrome.push_timed_notice(text, INFO_STATUS_TIME);
+        .show(Icon::DocumentSaveAs.name(), text, time_to_read(text));
+    chrome.push_timed_notice(text, INFO_STATUS_TIME.max(time_to_read(text)));
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::*;
+
+    /// TDD 5.4, 25.14. Mutations: every notice given the short time; no end to a long one.
+    #[test]
+    fn a_notice_stays_as_long_as_its_text_takes_to_read() {
+        assert_eq!(time_to_read("File reloaded from disk."), INFO_TOAST_TIME);
+        let failure = "x".repeat(INFO_TOAST_CHARS + 100);
+        assert_eq!(
+            time_to_read(&failure),
+            INFO_TOAST_TIME + TIME_PER_CHAR * 100
+        );
+        assert_eq!(time_to_read(&"x".repeat(5000)), INFO_TOAST_MOST);
+    }
 }
 
 #[cfg(all(test, feature = "gtk-integration-tests"))]
 mod gtk_integration_tests {
     use super::*;
 
-    /// **A long info notice shortens instead of growing past the window.** Measured, not
-    /// read off its properties: past the cap a notice stops asking for more width, so a
-    /// 1000-character one asks for no more than a 300-character one and can never spill
-    /// past the window's left edge with its icon cut off. Mutation: without the
-    /// ellipsizing, the longer notice asks for about three times the width.
+    /// **A long info notice wraps instead of growing past the window.** Measured, not
+    /// read off its properties: past a line's most a notice stops asking for more width, so
+    /// a 3000-character one asks for no more than a 1000-character one and can never spill
+    /// past the window's left edge with its icon cut off. Mutation: without the widest
+    /// line, the longer notice asks for about three times the width.
     #[gtktest::test]
     fn a_long_info_notice_stops_growing_at_the_cap() {
         let _teardown = crate::window::testkit::Teardown::new();
@@ -504,12 +545,12 @@ mod gtk_integration_tests {
             toast.widget().measure(gtk::Orientation::Horizontal, -1).1
         };
         let short = natural("File saved.");
-        let long = natural(&"x".repeat(300));
-        let longer = natural(&"x".repeat(1000));
+        let long = natural(&"x".repeat(1000));
+        let longer = natural(&"x".repeat(3000));
         assert!(short < long, "precondition: a short notice is narrower");
         assert_eq!(
             longer, long,
-            "a notice past the cap must not keep growing: 300 chars {long} px, 1000 chars \
+            "a notice past the cap must not keep growing: 1000 chars {long} px, 3000 chars \
              {longer} px"
         );
     }

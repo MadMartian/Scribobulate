@@ -388,7 +388,9 @@ mod option_argument_tests {
         let line = version_line();
         assert!(line.starts_with("scribobulate "), "{line}");
         assert!(line.contains(env!("CARGO_PKG_VERSION")), "{line}");
-        assert_eq!(line.contains("rehearsal"), cfg!(rehearsal_build));
+        // Not in a rehearsal's pipeline run either: `updater` has its test hooks here, and a
+        // build with those is never marked. `check-rehearsal` reads the packaged one.
+        assert!(!line.contains("rehearsal"), "{line}");
     }
 
     /// Every option this binary answers itself must be option-shaped, or it would be routed

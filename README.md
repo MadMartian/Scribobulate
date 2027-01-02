@@ -13,7 +13,7 @@ models), and live-reloads files the instant an agent changes them on disk.
 
 ![Scribobulate](data/icons/scalable/apps/com.extollit.scribobulate.svg "Scribobulate")
 
-> **Status: released — v1.3.4** ([downloads](https://github.com/MadMartian/Scribobulate/releases/latest):
+> **Status: released — v1.4.0** ([downloads](https://github.com/MadMartian/Scribobulate/releases/latest):
 > `.deb`, `.rpm`, `.dmg`, Windows installer). Rendering, the editing pane (with live
 > split-preview), live reload, and conflict handling are all in —
 > Scribobulate opens and displays full-fidelity Markdown (tables,
@@ -128,7 +128,8 @@ mostly ⌘ for Ctrl on macOS — and Help ▸ Keyboard Shortcuts lists them all.
   - Split view, editor-only, or preview-only
   - Format toolbar and shortcuts for bold, italic, headings, lists, quotes,
     code, task lists, and more
-  - Lists and quotes continue as you type; fenced code blocks close themselves
+  - Lists and quotes continue as you type, and numbered lists renumber themselves;
+    fenced code blocks close themselves
   - Insert a link to a file, or to any heading in the document, picked from the
     same outline you navigate by
   - Spell checking (Edit ▸ Spell Checker), off until you turn it on — right-click an
@@ -164,17 +165,19 @@ mostly ⌘ for Ctrl on macOS — and Help ▸ Keyboard Shortcuts lists them all.
   - Several documents per window; drag tabs to reorder, between windows, or
     out to a new window
   - Open more files without spawning more apps
-- **Sessions** — keep the windows and documents of one job apart from another's: start,
-  open, save and manage them from the Sessions menu
   - Back and Forward through the documents you have been reading — and the
     sections within them, so following a table-of-contents link is a step you can
     take back — on the keys and mouse buttons your browser uses (Alt+←/→, or the
     thumb switches)
   - Session restore brings back windows, tabs, zoom, split, and sidebars —
     including where each window's sidebar divider sat
+- **Sessions** — keep the windows and documents of one job apart from another's. Save
+  what you have open under a name, switch to it from the Sessions menu, and rename,
+  close or delete sessions in one window (Sessions ▸ Manage…)
 - **Stays up to date, if you let it** — it asks once whether it may look for new
-  versions, and tells you in a corner notice when there is one. On Windows and macOS an
-  installed copy can update itself and come back with your windows open.
+  versions, and tells you in a corner notice when there is one. On Windows and macOS a
+  downloaded copy can then update itself and come back with your windows open; on Linux
+  the notice leads to the release page.
 - **Safe by default**
   - Links and images stay inside the document's folder unless you opt in
   - Remote images are off until you enable them for documents you trust
@@ -191,9 +194,12 @@ Download the package from the [latest release](https://github.com/MadMartian/Scr
 and install it — no Rust toolchain, no development libraries:
 
 ```bash
-sudo apt install ./scribobulate_1.3.4_amd64.deb     # Debian, Ubuntu
-sudo dnf install ./scribobulate-1.3.4-1.x86_64.rpm  # Fedora, RHEL
+sudo apt install ./scribobulate_1.4.0_amd64.deb     # Debian, Ubuntu
+sudo dnf install ./scribobulate-1.4.0-1.x86_64.rpm  # Fedora, RHEL
 ```
+
+The packages need glibc 2.39 or later, as in Ubuntu 24.04, Debian 13, Fedora 40 and
+anything newer. On an older system, build from source.
 
 Or build from source, which is what you want if you intend to change it:
 
@@ -203,7 +209,7 @@ cargo build --release
 ./target/release/scribobulate path/to/document.md
 ```
 
-Or install from source into `~/.local` — binary, desktop entry, icon, themes, both
+Or install from source into `~/.local` — programs, desktop entry, icon, themes, both
 manual pages and the third-party notices — which also registers Scribobulate as a
 Markdown handler so a double-click in your file manager opens it:
 

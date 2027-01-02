@@ -4,31 +4,31 @@
 |---|-----------------|---------|
 | 1 | Opening & displaying documents | 1.1 – 1.12 |
 | 2 | Rendering fidelity | 2.1 – 2.27 |
-| 3 | Live reload (external edits) | 3.1 – 3.6 |
+| 3 | Live reload (external edits) | 3.1 – 3.7 |
 | 4 | Editing & saving | 4.1 – 4.15 |
 | 5 | Reconciliation (conflict handling) | 5.1 – 5.8 |
 | 6 | Resource footprint (viability gate) | 6.1 – 6.15 |
 | 7 | Window & layout | 7.0b – 7.34 |
-| 8 | Single-instance lifecycle | 8.1 – 8.23 |
+| 8 | Single-instance lifecycle | 8.1 – 8.24 |
 | 9 | Menu bar, toolbar, and actions | 9.1 – 9.51 |
 | 10 | Markdown formatting commands | 10.1 – 10.32 |
 | 11 | Find & replace | 11.1 – 11.28 |
 | 12 | Document outline | 12.1 – 12.30 |
 | 13 | Preview zoom | 13.1 – 13.12 |
-| 14 | Show Unsafe Images | 14.1 – 14.12 |
-| 15 | Tabbed documents | 15.1 – 15.23 |
+| 14 | Show Unsafe Images | 14.1 – 14.15 |
+| 15 | Tabbed documents | 15.1 – 15.24 |
 | 16 | Keyboard-shortcuts help & status surfaces | 16.1 – 16.19 |
 | 17 | Annotation & review (CriticMarkup) | 17.1 – 17.83 |
-| 18 | Preview reading themes | 18.1 – 18.65 |
+| 18 | Preview reading themes | 18.1 – 18.66 |
 | 19 | Local document-link navigation | 19.1 – 19.13 |
 | 20 | Annotations viewer | 20.1 – 20.25 |
-| 21 | Crash forensics | 21.1 – 21.15 |
+| 21 | Crash forensics | 21.1 – 21.16 |
 | 22 | Crash recovery (swap files) | 22.1 – 22.21 |
 | 23 | Back / Forward navigation history | 23.1 – 23.16 |
 | 24 | Renaming an open document | 24.1 – 24.14 |
 | 25 | Exporting a document | 25.1 – 25.36 |
-| 26 | Self-contained macOS bundle | 26.1 – 26.11 |
-| 27 | Animated images | 27.1 – 27.9 |
+| 26 | Self-contained macOS bundle | 26.1 – 26.12 |
+| 27 | Animated images | 27.1 – 27.10 |
 | 28 | Keymaps | 28.1 – 28.6 |
 | 29 | Formatted content on the clipboard | 29.1 – 29.12 |
 | 30 | Importing a document | 30.1 – 30.10 |
@@ -1740,7 +1740,7 @@
 ### 8.18 A file pattern is never taken for a file name
 - **Given** a launch naming a file pattern (`*`, `?` or `[...]`) that names no existing file — on Linux and macOS because the pattern matched nothing (bash passes it through), on Windows because its shells never expand
 - **When** the app starts, or a running instance receives the launch
-- **Then** the pattern opens every file it matches, sorted, in one window; a pattern that matches nothing opens no tab, and the window the launch opens or brings forward says `No files match <pattern>` — a launch naming only such patterns opens the window a launch naming nothing would, and a notice too long for the window shortens in the middle with "…" while the status bar keeps it whole; a file that exists under a name with those characters still opens as itself, and a missing name without them is still a new document
+- **Then** the pattern opens every file it matches, sorted, in one window; a pattern that matches nothing opens no tab, and the window the launch opens or brings forward says `No files match <pattern>` — a launch naming only such patterns opens the window a launch naming nothing would, and a long notice wraps, and one too long for the window even so shortens with "…" while the status bar keeps it whole; a file that exists under a name with those characters still opens as itself, and a missing name without them is still a new document
 
 ### 8.19 A file asked for while the application is in front opens at once
 - **Given** Scribobulate is the application in front, and idle
@@ -1782,6 +1782,12 @@
 - **When** the application asks whether that session exists, or lists the stored ones
 - **Then** a place holding nothing but the marks of who has it open is no session
 - **And** where that cannot be told, it is taken for a session, and one whose openness cannot be told is taken to be open
+
+### 8.24 The taskbar follows a session to its new name
+- **Given** a running session on Linux, with any number of windows
+- **When** it takes another name, saved as another session or renamed
+- **Then** the taskbar counts its windows to the new name, under that session's launcher where it has one, at once and without a restart
+- **And** so it does the windows opened afterwards, and after each further change of name
 
 ## 9. Menu bar, toolbar, and actions
 
@@ -2750,6 +2756,7 @@
 - **Then** whatever they had selected in the document stays selected, nothing becomes selected that they did not select, and the caret does not move; a selection inside a preview table cell is the exception, lost when the find field takes the keyboard
 - **And** *Search in selection* is therefore available exactly while the reader has a selection, or has already confined the search to one
 - **And** the current match is shown by a highlight of its own, which stays visible inside the selection: the selection is drawn see-through while the bar is open
+- **And** the see-through selection looks the same in a table, header included, as in the text around it, whether it runs across the table or lies inside one cell: whatever it covers keeps its own colours and fills under the same tint
 - **And** that highlight is the reading theme's colour in both panes, and the selected text stays readable while the selection is see-through, in dark themes too
 - **And when** the reader edits the text while a match is current
 - **Then** the highlight follows that match, or goes if it no longer matches, and the count names its new position
@@ -4130,14 +4137,14 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 - **Then** the cell's selection highlight is the theme's selection colour — the same colour as the body's selection — not the desktop default; and under System, where the body selection stays the desktop default, the cell selection matches it (both fall back together, never one themed and the other not)
 
 ### 18.17 Selected text stays the theme's, and stays legible
-- **Given** any reading theme that states its own page, and a selection covering body text, a heading, and text inside a table cell
+- **Given** any reading theme that states its own page, the find bar closed (11.24 is the see-through selection while it is open), and a selection covering body text, a heading, and text inside a table cell
 - **When** it is rendered
 - **Then** the selected text is drawn in a colour the THEME owns — never the desktop's selected-text ink — and its contrast against that theme's selection fill clears the same legibility floor as body text (18.8), on both the body and the in-cell path
 - **And** a theme may state that ink outright (`selection_fg`); omitted, it is derived from the page and its own ink, so a theme that states only a fill still cannot strand its selected text
 - **And** under System, where no page is stated, both paths keep the desktop's own selection colours together, exactly as before themes existed (18.2)
 - **And** a link is selected text like any other, under every theme including System: the selected part of a link — in body text or inside a table cell — is drawn in the same ink as the selected text beside it, while any unselected part of it keeps the link colour
 - **And** text selected inside a table cell is drawn in the same ink as selected body text, under every theme including System — a desktop theme that inks a label's selection differently over the same fill (GTK 4.6's Adwaita: white on its pale fill, where the body's selected text stays dark) does not leave a cell's selection low-contrast
-- **And** a selection that spans a whole table (e.g. Select All in the preview) draws the text and links of the table's body cells as selected text, as it does the paragraphs around the table; a header cell, whose own fill covers the selection's, keeps its own ink
+- **And** a selection that spans a whole table (e.g. Select All in the preview) draws the text and links of the table's cells, header included, as selected text, as it does the paragraphs around the table
 
 ### 18.18 A table cell and the export sinks render themed emphasis identically to the body
 - **Given** a document with bold, superscript, or subscript both in body prose and inside a table cell, under a theme setting `bold_weight` and `supsub_scale`
@@ -5323,6 +5330,7 @@ up doing.
 - **Given** a completed export
 - **Then** a notice and the status bar both report the outcome — on success *and* on failure — because a silent export is indistinguishable from a broken one and the file it wrote is somewhere the reader was not watching
 - **And** the notice of a success stays, with an offer to open the file (25.32); the notice of a failure passes by itself and offers nothing to open, and a cancelled export raises none
+- **And** the notice of a failure, an import's included, shows its whole sentence on as many lines as it needs, in the narrowest window too and in larger text, stays long enough to read it, and never sets how narrow the window can be (9.38)
 
 ### 25.15 An export does not move the footprint
 - **Given** a release build with a representative document open
@@ -6235,6 +6243,7 @@ that each release carries to say which version it is.
 - **And** a quit in a session that is being asked or has agreed first makes unsaved again what was given up for the update, then asks as any quit does, and no session closes while it asks; where that is cancelled, or leaves the session open, the update is called off; where the update was chosen, quitting calls it off
 - **And** refusing in any one, or cancelling or quitting where the update was chosen, leaves every other session open and nothing installed
 - **And** so does a session that does not answer, one that cannot be asked, one that crashes or is killed while asked, and one that does not close in time
+- **And** the notice then says which: a session that crashed or was killed while asked did not answer, and only one that runs and cannot be reached has to be closed and opened again
 - **But** a session other than that one, quit by its reader meanwhile, is simply closed, and the update goes on for the others
 - **And** a separate copy is asked nothing and holds nothing up
 - **And** on macOS, a session that is open at the moment the application would be replaced ends the update, and nothing is replaced
@@ -6357,6 +6366,12 @@ that each release carries to say which version it is.
 - **Given** a launch from a terminal or launcher with its own environment and current folder
 - **When** it starts a session
 - **Then** the session has that environment and folder, and the Manager started with it keeps neither its terminal nor its files open
+
+### 33.17a Closing the terminal closes nothing
+- **Given** a session started from a terminal on Linux or macOS, with text typed a moment ago
+- **When** that terminal is closed
+- **Then** the session and the Manager stay, no text is lost, and the session goes on as before
+- **And** ending the session in the terminal itself, as with Ctrl+C, still ends it
 
 ### 33.18 Losing the Manager closes nothing
 - **Given** open sessions, some with unsaved documents

@@ -2,7 +2,7 @@
 
 Scribobulate is built with AI, and I am not going to be coy about it: the
 overwhelming majority of the code, tests, and documentation in this repository was
-written by AI agents working under my direction, and 1,187 of its 1,319 commits carry a
+written by AI agents working under my direction, and 1,297 of its 1,448 commits carry a
 `Co-Authored-By: Claude` trailer to say so. If you are reading this, you probably
 work the same way. Here is the process I use, and the evidence that it holds up.
 
@@ -33,7 +33,7 @@ claims to support, and it has its own sharp edge, written up in POLICY
 explicit refspec, never a bare `git push`, and an integration is verified by
 diffing trees rather than by trusting the push.
 
-Scribobulate itself ships no AI features. It does not summarize your document, it
+Scribobulate itself has no AI features. It does not summarize your document, it
 does not call a model, and it has no account to sign into. It is a Markdown viewer
 and editor for the documents *your* agents write, and it earns its keep by staying
 out of the way: native CPU rendering, 0 MiB VRAM, about 80 MiB RAM for a small document, so the GPU
@@ -57,7 +57,7 @@ because freedom from cloud computing and cloud providers should always be an opt
 for a developer. I wanted it to be beautiful, which is what the theming system is
 for: this is a tool for humans working with AI, and the human deserves a pleasant
 place to do that work. I wanted collaboration with an agent to stop being a chore,
-which is what in-file annotations are for. A reader that quietly shipped your
+which is what in-file annotations are for. A reader that quietly sent your
 writing to somebody else's server would undo all three at once.
 
 ## Transparency diligence: who wrote what
@@ -80,7 +80,7 @@ writing to somebody else's server would undo all three at once.
   no publication plans either way.
 - **Two registers, two jobs.** [`sdd/ISSUES.md`](sdd/ISSUES.md) is a working
   register: ephemeral, tightly scoped, and meant for tracking within and across
-  developer sessions. It is supposed to *shrink*, and it holds 7 open items as I
+  developer sessions. It is supposed to *shrink*, and it holds 6 open items as I
   write this. GitHub issues do the other job, the permanent public record, and
   each register serves its own purpose.
 - **Attribution is maintained.** Apache-2.0, with every dependency's licence
@@ -92,11 +92,11 @@ This is the part I care about most, because a green test run is where the work
 starts. The gates below are mandatory, and the ones an agent would most like to
 skip are the ones written down hardest.
 
-- **Behaviour is pinned before it is built.** [`sdd/TDD.md`](sdd/TDD.md) holds 804
+- **Behaviour is pinned before it is built.** [`sdd/TDD.md`](sdd/TDD.md) holds 912
   Given/When/Then rubrics, and a change that introduces behaviour with no rubric
   is incomplete by policy.
-- **Roughly 3,000 automated tests** run under `cargo test` plus a GTK integration
-  suite of about 1,400 more. A test may never be `#[cfg]`'d out per platform, because a compiled-out
+- **Roughly 3,400 automated tests** run under `cargo test` plus a GTK integration
+  suite of about 1,700 more. A test may never be `#[cfg]`'d out per platform, because a compiled-out
   test is a deleted test that still reports green.
 - **Every regression is locked down in two independent areas** (POLICY § Testing):
   an automated test *and* a `tests/MANUAL-TEST.md` check that drives the exact
@@ -112,7 +112,7 @@ skip are the ones written down hardest.
 - **Categories of change have completeness matrices.** [`sdd/CAM.md`](sdd/CAM.md)
   forces a new command to account for every surface (menu, toolbar, accelerator,
   overlay), and new markup to account for every context it can appear in. These
-  catch the gaps that ship looking fine and surface as bug reports later.
+  catch the gaps that look fine at release and surface as bug reports later.
 - **Code review runs as a campaign.** Reviews go through *QA*, a skill of my own
   (closed source, at least for now), which fans out a fleet of specialized
   reviewer agents the way a building inspection sends one specialist per trade: a

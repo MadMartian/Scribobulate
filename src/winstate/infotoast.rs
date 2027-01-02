@@ -7,6 +7,20 @@ use std::time::Duration;
 use gtk::glib;
 use gtk::prelude::*;
 
+/// The narrowest a notice's longer text gets, in pixels. Beside an open sidebar in the
+/// narrowest window the document has room for about one word a line, and a notice that thin
+/// can be taller than the window; at this width it covers part of the sidebar instead.
+const TEXT_MIN_WIDTH: i32 = 150;
+
+/// Put `text` in `label`, the wrapping text of a notice, and keep it from narrowing to a
+/// column a word wide. A shorter text keeps its own width.
+pub(crate) fn set_notice_text(label: &gtk::Label, text: &str) {
+    label.set_text(text);
+    label.set_size_request(-1, -1);
+    let (_, one_line, _, _) = label.measure(gtk::Orientation::Horizontal, -1);
+    label.set_size_request(one_line.min(TEXT_MIN_WIDTH), -1);
+}
+
 /// The floating, auto-dismissing info notice: a bottom-right icon+label box shown
 /// briefly after a clean reload (TDD 5.4) or a successful save, then hidden again.
 ///
@@ -63,7 +77,7 @@ impl InfoToast {
             id.remove();
         }
         self.icon.set_icon_name(Some(icon_name));
-        self.label.set_text(text);
+        set_notice_text(&self.label, text);
         self.widget.set_visible(true);
 
         let widget = self.widget.downgrade();

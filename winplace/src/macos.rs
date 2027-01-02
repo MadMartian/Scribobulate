@@ -58,6 +58,15 @@ pub(crate) fn resize_behind_gtk(_window: &gtk::Window, _width: i32, _height: i32
     false
 }
 
+/// Nor here.
+#[cfg(feature = "test-support")]
+pub(crate) fn present_to_a_silent_manager(
+    _window: &gtk::Window,
+    _place: &crate::Place,
+) -> Option<(i32, i32)> {
+    None
+}
+
 /// How many enter-full-screen transitions AppKit has finished (`fullscreen`).
 #[cfg(feature = "test-support")]
 pub(crate) fn full_screen_entries() -> Option<u64> {

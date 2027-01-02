@@ -136,7 +136,8 @@ const EDITOR: &str = "scribobulate";
 /// to prevent — while a false "not live" costs at worst a duplicated tab. So this
 /// answers `true` only on positive confirmation, and `false` wherever it cannot tell.
 ///
-/// Confirmation is available on Linux through `/proc`, on macOS through
+/// Confirmation is available on Linux through `/proc` and
+/// `support::platform::linux::process::is_ending`, on macOS through
 /// `support::platform::mac::process::executable_name`, and on Windows through
 /// `support::platform::win32::process::is_another_copy`. On any other platform it still returns
 /// `false`, which means two concurrent instances there (reachable only via
@@ -144,12 +145,12 @@ const EDITOR: &str = "scribobulate";
 /// the other's live snapshot into a tab of its own — a bounded limitation, and preferred
 /// to guessing at liveness.
 ///
-/// **The three confirming arms answer the same question by different mechanisms, and the
-/// Windows one is not the shape the other two are.** `/proc` and `proc_pidpath` both stop
-/// answering once the process is gone, so on those platforms "the name resolved" already
-/// implies "the process exists". On Windows a terminated process still answers
-/// `OpenProcess` for as long as any handle to it is held, so existence has to be
-/// established separately — see `support::platform::win32::process` for the measurements and for
+/// **The three confirming arms answer the same question by different mechanisms.**
+/// `proc_pidpath` stops answering once the process is gone, so on macOS "the name resolved"
+/// already implies "the process exists". `/proc` answers a while longer, and says that the
+/// process is ending. On Windows a terminated process still answers `OpenProcess` for as long
+/// as any handle to it is held, so existence has to be established separately — see
+/// `support::platform::win32::process` for the measurements and for
 /// why a false "live" is the failure that matters.
 pub fn owner_is_live(pid: u32) -> bool {
     if pid == std::process::id() {
@@ -158,7 +159,8 @@ pub fn owner_is_live(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
     {
         let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
-        comm.trim() == EDITOR
+        // One whose core is being written writes nothing more, and keeps its name meanwhile.
+        comm.trim() == EDITOR && !support::platform::linux::process::is_ending(pid)
     }
     #[cfg(target_os = "macos")]
     {

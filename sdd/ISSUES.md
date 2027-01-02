@@ -61,12 +61,11 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | ID | Platform | Scope | Issue | Severity |
 |----|----------|-------|-------|----------|
 | [B](#b-every-native-file-chooser-invocation-grows-rss-on-macos) | Mac | Upstream | macOS only: every native file-chooser invocation (Open, Save, Export) grows RSS by ~1.1 MB and does not give it back. Roughly four fifths is AppKit's own price for presenting an `NSSavePanel` — reproduced with no GTK in the process — with about a fifth GTK-attributable. Caching the panel upstream would recover ~95% | Medium |
-| [C](#c-after-save-as-or-a-rename-the-taskbar-can-keep-a-sessions-windows-under-the-old-name) | Linux | Production | After Sessions ▸ Save As, or the rename of an open session, the taskbar can go on grouping its windows under the old name until the session is started again | Low |
-| [D](#d-a-restored-session-on-macos-sometimes-ends-with-the-wrong-window-on-screen) | Mac | Project | A GTK test that restores two windows, one of them in full screen, sometimes finds the window that was behind on the screen instead of the one that was in front; cause unknown | Low |
 | [E](#e-on-windows-the-editors-scrollbar-slider-sometimes-goes-missing-after-an-edit) | Windows | Upstream | After an edit the editor's scrollbar slider is sometimes not drawn until the next scroll (2 of 40 Enters); a GTK defect fixed upstream in 4.25.1, not yet in a stable release | Low |
 | [F](#f-every-svg-is-decoded-by-librsvg-which-has-a-published-use-after-free) | Linux | Upstream | A crafted SVG can corrupt memory: Linux decodes SVG through the distribution's librsvg, which may lack the fix for a published use-after-free (CVE-2026-96889, fixed in 2.63.2; current Ubuntu and Debian releases carry it as a backport), and refuses any SVG that may use XInclude before librsvg sees it until the librsvg it loads carries the fix. Windows and the macOS bundle carry 2.63.2, and their builds fail below it | Medium |
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
+| [O](#o-on-windows-an-update-made-as-administrator-leaves-a-copy-only-an-administrator-can-uninstall) | Windows | Production | A copy installed without administrator rights, once updated while it runs as administrator, asks for an administrator's approval to be uninstalled from then on | Low |
 
 ## Monitored issues
 
@@ -82,7 +81,6 @@ and record each qualifying observation in its tally.
 | [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back could return to a different section on a busy machine; a cause that fits is fixed | Low |
 | [M](#m-a-test-that-hands-activation-back-to-a-window-timed-out-once-on-linux) | Linux | Test | One GTK test that gives a window its activation back timed out once, in a coverage run; cause unknown | Low |
 | [N](#n-a-menu-that-goes-away-can-leave-every-window-deaf-to-clicks-on-linux) | Linux | Upstream | A menu that closes while it is still opening, or whose window is closed under it, leaves every window of the process ignoring clicks while hover effects still work. GTK before 4.10.3 (GNOME/gtk#5730, closed); worked around. What closed the menu in the reported freeze is unknown | High |
-| [O](#o-code-scanning-calls-a-checked-pointer-on-linux-invalid) | Linux | Project | GitHub's code scanning calls a pointer that is checked before its use invalid (alert 5); a false alarm, and the code is now written in a form it has not objected to elsewhere | Low |
 | [V](#v-the-right-click-menus-annotate-raised-no-comment-card-in-one-test-run) | Any | Project | In one test run, Annotate in the preview's right-click menu left no comment card on the page. | Low |
 
 ## Closed issues
@@ -283,41 +281,6 @@ here because this entry exists in order to be deleted when the defect is fixed, 
 evidence must outlive it. Do not restate its figures here; several carry caveats that do not
 survive summarising, and the transferable lessons already have permanent homes in
 `sdd/ANTI-PATTERNS.md`.
-
-## C. After Save As or a rename, the taskbar can keep a session's windows under the old name
-
-**Severity**: Low (appearance only; ends when the session is started again).
-
-A named session runs under a program name of its own, which the desktop groups windows by (TDD §8). GTK gives it to a
-window when the window is created. A running copy that takes another name, through Save As or a rename in the session
-manager's window, keeps its windows, and so their old grouping: the everyday session saved as "Work" can still sit
-with the everyday windows, or under a launcher of the old name. Windows opened afterwards were not looked at.
-
-Linux only, read from the code: no other platform's grouping uses the program name.
-
-**Options**:
-- On X11 the property (`WM_CLASS`) can be changed on an open window. Whether KDE and GNOME then regroup it is
-  untested, and is the first thing to try.
-- On Wayland the application ID of an open window can be set through GDK; also untested.
-- Accept it.
-
-## D. A restored session on macOS sometimes ends with the wrong window on screen
-
-**Symptom**: `the_window_that_was_in_front_is_on_the_screen` (`src/app/startfront.rs`, TDD
-7.2) sometimes fails on macOS with `left: ["back"]`, `right: ["front"]`: 15 seconds after a
-restore, the window that was behind is on the screen. Two of the test's three cases expect
-`["front"]`, one with the window behind in full screen and one with the window in front in
-full screen; the reports do not say which one failed.
-
-**Seen** (2026-12-31, reported by the macOS seat): once in a run of the GTK suite. Run alone,
-2 of 21 failed on one build of the sessions work, both in the first two runs, and 0 of 21 on
-another; the difference between the builds does not explain it.
-
-**Not known**: the cause, and whether a reader's own restored session can end this way. The
-restore code under test is what a real start runs, so it is not filed as a test fault.
-
-**Next step**: record the case's name with the failure, then see whether the first start
-after a build is the condition.
 
 ## E. On Windows the editor's scrollbar slider sometimes goes missing after an edit
 
@@ -581,6 +544,7 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 52980575376 (`feature/sessions`, packaging): pass (all three platforms green)
 - run 53014703598 (`bug/issue-batch-12`, packaging): pass (Linux and Windows green; no macOS runner for the tests, which passed on the macOS seat)
 - run 53068036722 (`feature/session-manager-close`): pass (all three platforms green)
+- run 53098490381 (`chore/release-prep`, packaging): pass (all three platforms green)
 
 ## H. On Windows, the session manager's window once opened behind the document
 
@@ -804,6 +768,7 @@ run since 50603901797):
 - run 52980575376 (`feature/sessions`, packaging): pass (all three platforms green)
 - run 53014703598 (`bug/issue-batch-12`, packaging): pass (Linux and Windows green; no macOS runner for the tests, which passed on the macOS seat)
 - run 53068036722 (`feature/session-manager-close`): pass (all three platforms green)
+- run 53098490381 (`chore/release-prep`, packaging): pass (all three platforms green)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -825,6 +790,7 @@ after, without the coverage build.
 **Tally**:
 - 2026-12-31, local coverage run: failed (the sighting)
 - 2026-12-31, run 53068036722: passed
+- 2027-01-01, run 53098490381: passed
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -907,16 +873,26 @@ of 9 before, 0 of 6 after, on a 2.6 MB document. Inferred, not known: that the o
 **Tally**:
 - none yet.
 
-## O. Code scanning calls a checked pointer on Linux invalid
+## O. On Windows, an update made as administrator leaves a copy only an administrator can uninstall
 
-**Severity**: Low (a false alarm, rated high by the scanner).
+**Severity**: Low (everything but the uninstaller works as before; a user who can approve a Windows prompt only
+sees one more).
 
-Alert 5, `rust/access-invalid-pointer`, on `first` in `gtkbase/src/front/x11.rs` (`master`, 2027-01-01): what
-`XGetWindowProperty` gives is read after its status and a null check. Nothing was wrong there. It is now
-read as a slice, as `winplace/src/x11.rs` reads the same kind of property with no alert.
+Measured with its control (1.4.0 before its release, 2027-01-01: the same Setup run without rights leaves the mark
+unset, run as administrator sets it): a copy installed for one user without
+administrator rights, updated through **Update and Close** by a session manager that runs as administrator. Its
+uninstaller then asks for an administrator's approval, and installing again as the ordinary user does not undo that.
+Somebody who has no administrator's password cannot uninstall the copy.
 
-**Trigger**: the scan of `master` after this change has reached it. Alert 5 closed: delete this entry. Still
-open: dismiss it on GitHub as a false positive, which is the operator's to approve.
+**Cause** (read in Inno Setup 6.7.3's source, and stated in its help under "Non Administrative Install Mode"): a Setup that
+runs with administrator rights always marks the uninstaller as needing them, also where it installs for one user
+(`ufAdminInstalled`, `Setup.Install.pas`). Later installs append to `unins000.dat`, which keeps the mark. No directive or
+switch prevents it; `UninstallLogMode=overwrite` would drop the mark at the next ordinary install, but Inno advises
+against it, because what earlier versions installed is then forgotten.
+
+**What would fix it**: starting Setup without administrator rights where the copy is installed for one user. The download
+is kept where only administrators can write precisely so that no ordinary program can change what an administrator's
+Setup runs, so this needs its own look at who may touch the installer in between.
 
 ## V. The right-click menu's Annotate raised no comment card in one test run
 

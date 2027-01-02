@@ -42,6 +42,11 @@
 //! only for a label outside any view); the real nodes are private to GTK. The ink therefore matches the selected
 //! text beside it by construction, on every theme and in every window state.
 //!
+//! **While the find bar is open there is no ink at all.** The selection is a tint then, and a
+//! text view's selected text keeps its own colours under it, which it says by all but hiding
+//! the selection node's ink (`preview::css`). Read here, that is [`SelectionLook::Wash`]:
+//! the cell's text is left alone and the table lays the tint itself ([`super::wash`]).
+//!
 //! The ink is one part of the cell's attributes ([`super::cellattrs`]), so it composes
 //! with find's matches rather than replacing them.
 //!
@@ -50,7 +55,8 @@
 //! replacement per step that moves the selection and no style resolution.
 //! Case 1 is driven by [`refresh_cell_selection_ink`], case 2 by the table.
 
-use super::cellattrs::{set_selected, Selected, SelectedBy};
+use super::cellattrs::{set_selected, Selected};
+use crate::palette::UNDRAWN_INK_ALPHA;
 use crate::saferizer::qdata_key::QdataKey;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -59,6 +65,31 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
+/// How the body shows its selected text, which a cell follows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SelectionLook {
+    /// On the selection's solid fill, all in this ink.
+    Ink(gtk::gdk::RGBA),
+    /// In its own colours, with this tint over it: the find bar is open.
+    Wash(gtk::gdk::RGBA),
+}
+
+impl SelectionLook {
+    pub(super) fn ink(self) -> Option<gtk::gdk::RGBA> {
+        match self {
+            Self::Ink(ink) => Some(ink),
+            Self::Wash(_) => None,
+        }
+    }
+
+    pub(super) fn wash(self) -> Option<gtk::gdk::RGBA> {
+        match self {
+            Self::Ink(_) => None,
+            Self::Wash(tint) => Some(tint),
+        }
+    }
+}
+
 /// The qdata a cell's ink state lives under, so the table can reach it for case 2.
 const INK_STATE: QdataKey<Rc<InkState>> = QdataKey::new("scrib-cell-ink");
 
@@ -66,7 +97,8 @@ const INK_STATE: QdataKey<Rc<InkState>> = QdataKey::new("scrib-cell-ink");
 pub(crate) fn track_selection_ink(label: &Label) {
     let state = Rc::new(InkState {
         body_ink: std::cell::Cell::new(None),
-        own_ink: std::cell::Cell::new(None),
+        own_look: std::cell::Cell::new(None),
+        own_wash: std::cell::Cell::new(None),
         applied: RefCell::new(None),
     });
     INK_STATE.set(label, state.clone());
@@ -82,9 +114,11 @@ pub(crate) fn track_selection_ink(label: &Label) {
             return;
         }
         if state.body_ink.get().is_some() {
-            state.body_ink.set(body_selection_ink(label));
+            state
+                .body_ink
+                .set(body_selection_look(label).and_then(SelectionLook::ink));
         }
-        state.own_ink.set(None);
+        state.own_look.set(None);
         state.refresh(label);
     });
 }
@@ -107,6 +141,15 @@ thread_local! {
 /// or keyed, which is how its selection changes — and the one that last took ink, which
 /// is the only other cell that can be carrying any.
 pub(crate) fn refresh_cell_selection_ink(view: &impl IsA<gtk::Widget>) {
+    refresh_selected_cells(view, |_| ());
+}
+
+/// The same after the way a selection is DRAWN changed, not its extent.
+pub(crate) fn restyle_cell_selection(view: &impl IsA<gtk::Widget>) {
+    refresh_selected_cells(view, |state| state.own_look.set(None));
+}
+
+fn refresh_selected_cells(view: &impl IsA<gtk::Widget>, before: impl Fn(&InkState)) {
     let focused = view
         .root()
         .and_then(|root| root.focus())
@@ -115,8 +158,9 @@ pub(crate) fn refresh_cell_selection_ink(view: &impl IsA<gtk::Widget>) {
     let mut still_inked = None;
     for label in previous.iter().chain(focused.iter()) {
         if let Some(state) = INK_STATE.get(label) {
+            before(&state);
             state.refresh(label);
-            if state.applied.borrow().is_some() {
+            if state.applied.borrow().is_some() || state.own_wash.get().is_some() {
                 still_inked = Some(label.clone());
             }
         }
@@ -125,7 +169,7 @@ pub(crate) fn refresh_cell_selection_ink(view: &impl IsA<gtk::Widget>) {
 }
 
 /// Case 2: ink `label` as the body's selected text (`Some(ink)`, read once per selection
-/// change by [`body_selection_ink`]) or return it to its own ink (`None`), when a body
+/// change by [`body_selection_look`]) or return it to its own ink (`None`), when a body
 /// selection starts or stops spanning its table. A label built without
 /// [`track_selection_ink`] is left alone.
 pub(crate) fn set_body_selection_ink(label: &Label, ink: Option<gtk::gdk::RGBA>) {
@@ -135,23 +179,44 @@ pub(crate) fn set_body_selection_ink(label: &Label, ink: Option<gtk::gdk::RGBA>)
     }
 }
 
+/// The tint over `label`'s own selection, when it has one and the find bar is open. The
+/// table then draws the cell ([`super::wash`]).
+pub(super) fn own_wash(label: &Label) -> Option<gtk::gdk::RGBA> {
+    INK_STATE.get(label)?.own_wash.get()
+}
+
+/// The bytes `label`'s own selection covers.
+pub(super) fn own_selection_bytes(label: &Label) -> Option<Range<usize>> {
+    let (a, b) = label.selection_bounds()?;
+    selected_bytes(&label.text(), a, b)
+}
+
 /// What one cell knows: the body's selection ink while a body selection spans its
-/// table, the ink its own selection takes (read on first use and dropped when the
-/// window's state changes, so a drag does not re-read it per step), and what it last
-/// applied, so an unchanged answer costs nothing.
+/// table, the look its own selection takes (read on first use and dropped when the
+/// window's state changes, so a drag does not re-read it per step), the tint over that
+/// selection if it is see-through, and the ink it last applied, so an unchanged answer
+/// costs nothing.
 struct InkState {
     body_ink: std::cell::Cell<Option<gtk::gdk::RGBA>>,
-    own_ink: std::cell::Cell<Option<gtk::gdk::RGBA>>,
+    own_look: std::cell::Cell<Option<SelectionLook>>,
+    own_wash: std::cell::Cell<Option<gtk::gdk::RGBA>>,
     applied: RefCell<Option<Selected>>,
 }
 
 impl InkState {
     fn refresh(&self, label: &Label) {
-        let next = if let Some(ink) = self.body_ink.get() {
-            selected(0..label.text().len(), ink, SelectedBy::Page)
+        let (next, wash) = if let Some(ink) = self.body_ink.get() {
+            (selected(0..label.text().len(), ink), None)
         } else {
-            self.own_selection(label)
+            match self.own_selection(label) {
+                Some((bytes, SelectionLook::Ink(ink))) => (selected(bytes, ink), None),
+                Some((_, SelectionLook::Wash(tint))) => (None, Some(tint)),
+                None => (None, None),
+            }
         };
+        if self.own_wash.replace(wash) != wash {
+            label.queue_draw();
+        }
         if *self.applied.borrow() == next {
             return;
         }
@@ -159,28 +224,23 @@ impl InkState {
         self.applied.replace(next);
     }
 
-    /// Case 1: the cell's own selected text, links included, in the ink the body's
-    /// selected text takes — see [`cell_selection_ink`].
-    fn own_selection(&self, label: &Label) -> Option<Selected> {
-        let text = label.text();
-        let (a, b) = label.selection_bounds()?;
-        let range = selected_bytes(&text, a, b)?;
-        let ink = match self.own_ink.get() {
-            Some(ink) => ink,
-            None => {
-                let ink = cell_selection_ink(label);
-                self.own_ink.set(Some(ink));
-                ink
-            }
-        };
-        selected(range, ink, SelectedBy::Cell)
+    /// Case 1: the cell's own selected text, links included, and the look the body's
+    /// selected text takes — see [`cell_selection_look`].
+    fn own_selection(&self, label: &Label) -> Option<(Range<usize>, SelectionLook)> {
+        let range = own_selection_bytes(label)?;
+        let look = self.own_look.get().unwrap_or_else(|| {
+            let look = cell_selection_look(label);
+            self.own_look.set(Some(look));
+            look
+        });
+        Some((range, look))
     }
 }
 
 /// `None` past the length a Pango attribute can index.
-fn selected(bytes: Range<usize>, ink: gtk::gdk::RGBA, by: SelectedBy) -> Option<Selected> {
+fn selected(bytes: Range<usize>, ink: gtk::gdk::RGBA) -> Option<Selected> {
     let bytes = u32::try_from(bytes.start).ok()?..u32::try_from(bytes.end).ok()?;
-    Some(Selected { bytes, ink, by })
+    Some(Selected { bytes, ink })
 }
 
 /// The byte range a label selection between characters `a` and `b` covers, in either
@@ -190,7 +250,7 @@ pub(crate) fn selected_bytes(text: &str, a: i32, b: i32) -> Option<Range<usize>>
     (a != b).then(|| a.min(b)..a.max(b))
 }
 
-/// The ink a cell's own selected text takes: the BODY's selected-text ink when the cell
+/// The look a cell's own selected text takes: the BODY's selected text's when the cell
 /// sits in a preview, else (a label outside any text view) its own `selection` node's.
 ///
 /// Not the label's own node, because a desktop theme may ink the two selections
@@ -201,12 +261,12 @@ pub(crate) fn selected_bytes(text: &str, a: i32, b: i32) -> Option<Range<usize>>
 /// ordinary dark text. On a themed page the two rules are the same `palette.selection_fg`
 /// (`preview::css`), and Breeze states the same fill and ink on both, so reading the
 /// body's changes nothing there and fixes Adwaita.
-fn cell_selection_ink(label: &Label) -> gtk::gdk::RGBA {
-    body_selection_ink(label).unwrap_or_else(|| {
-        probe_ink(
+fn cell_selection_look(label: &Label) -> SelectionLook {
+    body_selection_look(label).unwrap_or_else(|| {
+        SelectionLook::Ink(probe_ink(
             label.upcast_ref(),
             &[glib::Object::new::<SelectionNodeProbe>().upcast()],
-        )
+        ))
     })
 }
 
@@ -219,17 +279,24 @@ fn byte_at(text: &str, index: i32) -> usize {
         .map_or(text.len(), |(byte, _)| byte)
 }
 
-/// The colour the body's selected text is drawn in, for the preview `inside` sits in:
-/// the `color` of `textview > text > selection`. `None` for a widget not (yet) in a view.
-pub(crate) fn body_selection_ink(inside: &impl IsA<gtk::Widget>) -> Option<gtk::gdk::RGBA> {
+/// How the body's selected text is drawn, for the preview `inside` sits in: in the `color`
+/// of `textview > text > selection`, or under a tint where that colour is the undrawn one.
+/// `None` for a widget not (yet) in a view.
+pub(crate) fn body_selection_look(inside: &impl IsA<gtk::Widget>) -> Option<SelectionLook> {
     let view = inside.ancestor(gtk::TextView::static_type())?;
-    Some(probe_ink(
+    let ink = probe_ink(
         &view,
         &[
             glib::Object::new::<TextNodeProbe>().upcast(),
             glib::Object::new::<SelectionNodeProbe>().upcast(),
         ],
-    ))
+    );
+    // Twice, for the rounding of a colour that went through the stylesheet.
+    Some(if ink.alpha() < 2.0 * UNDRAWN_INK_ALPHA {
+        SelectionLook::Wash(crate::palette::finding_selection(&crate::theme::active()))
+    } else {
+        SelectionLook::Ink(ink)
+    })
 }
 
 /// The `color` the last node of `chain` resolves to, each node parented under the one
@@ -245,10 +312,7 @@ fn probe_ink(parent: &gtk::Widget, chain: &[gtk::Widget]) -> gtk::gdk::RGBA {
         node.set_state_flags(flags, true);
         above = node;
     }
-    let mut ink = above.style_context().color();
-    // Invisible in a text view while the find bar is open (`preview::css`), where the text
-    // beneath shows instead; a cell has no text beneath.
-    ink.set_alpha(1.0);
+    let ink = above.style_context().color();
     for node in chain.iter().rev() {
         node.unparent();
     }
@@ -480,7 +544,7 @@ mod gtk_integration_tests {
             ],
         ));
 
-        table.set_in_body_selection(super::body_selection_ink(&table));
+        table.set_in_body_selection(super::body_selection_look(&table));
         let whole = |l: &Label| u32::try_from(l.text().len()).expect("short text");
         assert_eq!(
             foregrounds(plain.attributes()),
@@ -524,7 +588,8 @@ mod gtk_integration_tests {
         plain.set_parent(&view);
         let window = gtk::Window::new();
         window.set_child(Some(&view));
-        let body = rgb(super::body_selection_ink(&plain).expect("inside a view"));
+        let look = super::body_selection_look(&plain).expect("inside a view");
+        let body = rgb(look.ink().expect("no find bar here"));
         // The assertion below can only tell the two inks apart where the host theme
         // inks them differently; under a theme that inks both selections alike it
         // would pass on the defect, so it says so instead of passing.

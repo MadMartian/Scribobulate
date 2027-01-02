@@ -58,7 +58,8 @@ const CLOSE_LIMIT: Duration = Duration::from_secs(30);
 /// its download: one just started joins within it, and one that has no Manager never does.
 const JOIN_WAIT: Duration = Duration::from_secs(30);
 
-/// A quit's connection ends a moment before its process lets go of its session's lock.
+/// A process that ends, by a quit or killed, can lose its connection a moment before it lets
+/// go of its session's lock.
 const GONE_GRACE: Duration = Duration::from_secs(2);
 
 /// How long a session started again has to join and be told what it is owed.
@@ -636,16 +637,18 @@ impl Updating {
                 }
                 return true;
             }
-            // Gone without a word of quitting: it crashed.
-            if !one.quitting {
-                lost = Some(Reason::NotConnected);
-                return true;
-            }
             let session = session_of(&one.who).unwrap_or_default();
-            // Quit by its reader: nothing is left to ask.
-            if !lock::is_owned(&folder(app_state, &session)) {
-                return false;
+            let has_rejoined = there.iter().any(|other| same(other, &session));
+            if has_rejoined || !lock::is_owned(&folder(app_state, &session)) {
+                // Gone without a word of quitting: it crashed or was killed, and there is
+                // nothing left for the reader to close. Its answer will not come.
+                if !one.quitting {
+                    lost = Some(Reason::NoAnswer);
+                }
+                // Quit by its reader: nothing is left to ask.
+                return !one.quitting;
             }
+            // It still runs, or is on its way out.
             let since = *one.gone_since.get_or_insert(now);
             if now.duration_since(since) >= GONE_GRACE {
                 lost = Some(Reason::NotConnected);

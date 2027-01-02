@@ -111,8 +111,8 @@ means so the reduction is read off the diff, not argued:
   section whose rubric a fix cites (each fix names the rubric it makes hold — that is
   what makes it a patch). The report lists the items run and why; the operator's 👍 is
   still the proof.
-- **Gate 9 (install, launch, uninstall)**: by gate 9's own rule — full when the diff
-  touches what that rule lists, lite otherwise.
+- **Gate 9 (install, launch, uninstall)**: by gate 9's own rule, which is the same for
+  both kinds: run when the diff touches what that rule lists, skipped otherwise.
 - **Gate 10 (documentation, confirmed)**: `cargo xtask lint-references`, and any correction
   gates 8 and 9 raised.
 
@@ -412,8 +412,7 @@ Every published artefact carries the notices its dependencies require (POLICY
     item testing one of those surfaces runs.
 
 - **Owed to the next release, at either tier, by a person:** MANUAL-TEST 26.8 with the
-  `.dmg` downloaded in a browser, and 32.15's update of a Windows copy installed for all
-  users. Delete this point once both have passed.
+  `.dmg` downloaded in a browser. Delete this point once it has passed.
 
   Each pass records every item's verdict in its run-sheet
   (`tests/reports/MANUAL-TEST-REPORT.md`, per its §7); a pass with an un-verdicted item
@@ -434,10 +433,16 @@ Every published artefact carries the notices its dependencies require (POLICY
 
 ### 8b. The update, rehearsed
 
-- A copy that cannot update itself cannot be sent the fix for that, so every release, of
-  either kind, proves an update before it is published. Run `tests/MANUAL-TEST.md` 32.15
-  from beginning to end on Windows and on macOS, with installers built from the target
-  commit, or as the next point says; the item says how. A Linux copy does not update itself.
+- A copy that cannot update itself cannot be sent the fix for that, so this gate is the
+  exception to gate 9's rule for skipping: **every release, of either kind, proves on Windows
+  and on macOS that the application finds the new version, downloads it and starts its
+  installer.** A Linux copy does not update itself.
+- **The installation itself** is proved again only when something it rests on has changed
+  since it was last tested ([gate 9's list](#run-or-skipped), and the code that starts the
+  installer, closes the sessions and brings them back). Then run `tests/MANUAL-TEST.md` 32.15
+  from beginning to end, with installers built from the target commit, or as the next point
+  says; the item says how. Otherwise stop once the installer has started, and the record
+  names the release that last proved the rest.
 - From the release after 1.4.0 on, the older of the two rehearsals is built from the
   **previous release's tag**, and the newer from the target commit. The application that
   updates and the installer it starts then differ as they will for readers, so a switch,
@@ -453,7 +458,8 @@ Every published artefact carries the notices its dependencies require (POLICY
   everything and asks the operator once, for the clicks alone.
 - They are rehearsal builds: a dispatch of their own with a throwaway key, never gate 5's
   files, and never attached to a release. Two dispatches on one ref cancel each other, so
-  start each after the last one, gate 5's included, has finished.
+  give each rehearsal a temporary branch of its own at the commit it is built from, and
+  delete those afterwards.
 - A **FAIL** is a fix the release needs, never a deferral.
 - **Proof:** one line per platform in the release record: the two rehearsal runs' URLs, the
   commit each was built from, and the verdict on each part of the item.
@@ -480,37 +486,30 @@ On each platform, from the gate-5 artefact, by the platform procedure in MANUAL-
   `--help` leaves out by design: the packaging probe `--probe-startup` and GLib's own
   switches.
 - Uninstall leaves nothing behind that the installer put there.
-- The steps above run in full once per release campaign; after that, each target move
-  takes the full run or the lite run by the rule below.
-- **Proof:** one line per platform in the release record, saying full or lite.
+- **Proof:** one line per platform in the release record: the verdict, or that the gate was
+  skipped, with the diff that allows it and the release that last passed it.
 
-#### Full or lite
+#### Run or skipped
 
-A change that cannot alter whether the package installs or the binary launches does
-not need the full gate again. The diff since the last full run decides, by category —
+This gate, and every other test of an installer, is **skipped** when nothing it rests on has
+changed since it last passed. (Decided by the operator, 2027-01-01; gate 8b has the one
+exception.) It is run when the diff since then touches any of these, judged by category and
 not by a fixed file list, because the files move:
 
-- **Packaging and the build of the artefact**: the per-platform packaging trees and
-  their READMEs, the CI workflow, and the pipeline step list that every runner derives
-  from (AGENTS.md's "building, running, or testing" section names them).
-- **The dependency graph and the build script**: the Cargo manifest and lock file, and
-  any build script the manifest declares.
-- **Bundled resources**: whatever the packaging copies beside the binary — desktop
-  entry, icons, MIME registration, the macOS property list and entitlements, the
-  licence bundle, themes. The packaging trees say what they copy.
-- **Startup and lifecycle code**: the entry point, application setup and activation,
-  logging and crash handling, and the migration of settings and sessions.
-  [TECH.md](TECH.md)'s module map names the modules that hold these today.
+- **Packaging**: the per-platform packaging trees with their READMEs, and whatever they copy
+  beside the binary (desktop entry, icons, MIME registration, the macOS property list and
+  entitlements, the licence bundle, themes, dictionaries).
+- **The CI/CD code that makes the installers**: the workflow's packaging and attaching parts,
+  and the packaging steps of `scripts/pipeline.steps` and its runners.
+- **The parts of Scribobulate that read or write paths which depend on the system**: where
+  settings, state, logs, crash reports, bundled resources and the second program are found,
+  and whatever else is taken from the operating system's environment. [TECH.md](TECH.md)'s
+  module map names the modules that hold these today.
 
-To confirm, list the files the diff touches (`git diff --stat <last-full-gate-9
-commit>..<target>`) and assign each to a category or to none. One file in a category
-→ the full gate on every platform whose artefact it reaches. None → **gate 9 lite**:
-verify the artefact's sum, install it over the previous build, prove the version
-(`--version`), the help (`--help`, as above) and the commit, launch once, quit once. The commit proof is the log's
-identity line where the log carries one (Windows, macOS); where it does not (Linux),
-it is the commit found in the installed binary and the previous one absent. On macOS
-the lite run strips quarantine from its scratch copy, so it costs the operator no
-Gatekeeper click — the full run already proved what Gatekeeper shows.
+To decide, list the files the diff touches (`git diff --stat <commit it last passed on>..<target>`)
+and assign each to a category or to none. One file in a category → the gate is run on every
+platform whose artefact it reaches. None → it is skipped there. Within one release the same
+rule holds when the target moves.
 
 ### 10. Documentation, confirmed
 

@@ -98,8 +98,14 @@ mod gtk_integration_tests {
 
     /// A cold start with a saved session of `front.md` over `back.md`, those of them in full
     /// screen that `full` names, and `asked.md` opened just after it where `with_file`; the
-    /// windows in the Space on screen once they have settled, for which `expected` is waited for.
-    fn start(suffix: &str, full: &[&str], with_file: bool, expected: &[&str]) -> Vec<String> {
+    /// windows in the Space on screen once they have settled, for which `expected` is waited
+    /// for, and the application that had the front by then if it was not this one.
+    fn start(
+        suffix: &str,
+        full: &[&str],
+        with_file: bool,
+        expected: &[&str],
+    ) -> (Vec<String>, Option<String>) {
         let dir = tempfile::tempdir().unwrap();
         let file = |name: &str| {
             let path = dir.path().join(name);
@@ -157,6 +163,8 @@ mod gtk_integration_tests {
             let settling = if full.is_empty() { 700 } else { 2500 };
             drain_for(Clock::Frame, Duration::from_millis(settling));
             let on_screen = on_screen();
+            let in_front = (!app.windows().iter().any(|w| w.is_active()))
+                .then(|| crate::platform::frontmost_bundle_id().unwrap_or_default());
             // AppKit calls back into a window that is closed in full screen; see
             // `destroy_settled` in `window/lifecycle.rs`.
             for window in app.windows().iter().filter(|w| w.is_fullscreen()) {
@@ -169,12 +177,32 @@ mod gtk_integration_tests {
                 );
                 assert!(left.converged, "leaving full screen never settled");
             }
-            on_screen
+            (on_screen, in_front)
         })
     }
 
+    /// Whoever takes the front while a full-screen window is restored takes the screen back to
+    /// the desktop, and the restore leaves it to them, as it should (TDD 33.40): with Finder
+    /// brought forward 0.7 s or more into `startbarefront`, `back` was on the screen in 4 of 4
+    /// (macOS 27.3). Such a start says nothing about the order, so it is made again. One that
+    /// ends wrong with this application in front, or with no window in full screen, fails at
+    /// once: the order on the desktop is the same whoever has the front.
     fn ends_as(suffix: &str, full: &[&str], with_file: bool, expected: &[&str]) {
-        assert_eq!(start(suffix, full, with_file, expected), expected);
+        const STARTS: usize = 4;
+        let mut taken_by = Vec::new();
+        for attempt in 0..STARTS {
+            let (on_screen, in_front) =
+                start(&format!("{suffix}{attempt}"), full, with_file, expected);
+            if on_screen == expected {
+                return;
+            }
+            let Some(other) = in_front.filter(|_| !full.is_empty()) else {
+                panic!("{suffix}: {on_screen:?} on the screen, not {expected:?}");
+            };
+            println!("{suffix}: {on_screen:?} on the screen, but {other:?} took the front");
+            taken_by.push(other);
+        }
+        panic!("{suffix}: another application took the front in every start: {taken_by:?}");
     }
 
     /// TDD 8.2: macOS hands the file over just after the launch, while the saved session is
