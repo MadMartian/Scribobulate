@@ -339,7 +339,7 @@ pub(crate) fn update_edit_action_state(window: &ApplicationWindow) {
 /// default state is "preview", so a session that opens in preview never fires the
 /// change-state handler, and without this call the initial gating would be skipped.
 /// Refresh the Reading Theme toolbar picker for `window`: its label shows the active
-/// theme's name, and it is sensitive only when the active tab has a preview to theme
+/// theme as its menu item does, and it is sensitive only when the active tab has a preview to theme
 /// (disabled in edit-only mode). Called from `apply_mode_action_state` (mode AND tab
 /// switch → sensitivity, since `on_active_tab_changed` routes through it) and from the
 /// theme-switch re-render sweep (→ label). The theme is app-wide; this only reflects it.
@@ -348,8 +348,10 @@ pub(crate) fn refresh_theme_button(window: &ApplicationWindow) {
         return;
     };
     let t = crate::theme::active();
-    ch.theme_btn
-        .set_label(&crate::window::theme_button_label(&t.name));
+    ch.theme_btn.set_label(&crate::window::theme_button_label(
+        &t.name,
+        t.symbol.as_deref(),
+    ));
     ch.theme_btn
         .set_sensitive(current_mode(window).is_preview_visible());
 }

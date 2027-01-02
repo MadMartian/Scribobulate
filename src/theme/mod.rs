@@ -264,7 +264,8 @@ impl Themes {
     }
 
     /// The picker label for a theme: `"<symbol>  <name>"` when it has a symbol, else
-    /// just the name. Shared by both menus so they read identically; the toolbar button shows the name alone.
+    /// just the name. Shared by both menus and the toolbar button (`window::theme_button_label`)
+    /// so they read identically.
     pub(crate) fn chooser_label(name: &str, symbol: Option<&str>) -> String {
         match symbol {
             Some(s) => format!("{s}\u{2002}{name}"),

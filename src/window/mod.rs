@@ -466,13 +466,21 @@ pub(crate) fn new_window(
 /// the chrome rather than of whatever theme happens to be loaded.
 const THEME_BUTTON_MAX_CHARS: usize = 22;
 
-/// The reading-theme combo's label — the theme's name alone, ellipsised to
-/// [`THEME_BUTTON_MAX_CHARS`]. No picker symbol: the button sits among monochrome
-/// symbolic glyphs, and a colour emoji there reads as a stray icon (TDD 18.1). The
-/// menu items it opens keep their symbols and are NOT capped: a dropdown sizes itself
-/// and never constrains the window, so only the button needs bounding.
-pub(crate) fn theme_button_label(name: &str) -> String {
-    crate::window::tabs::ellipsize(name, THEME_BUTTON_MAX_CHARS)
+/// Above this many `char`s a theme's `symbol` is no emoji, and the button leaves it
+/// off: it comes out of the same user-supplied file as the name, so it is bounded for
+/// the same reason (TDD 9.38). The longest emoji sequences are about ten.
+const THEME_BUTTON_MAX_SYMBOL_CHARS: usize = 16;
+
+/// The reading-theme combo's label — the one its menu item shows
+/// ([`crate::theme::Themes::chooser_label`], TDD 18.1), with the name ellipsised to
+/// [`THEME_BUTTON_MAX_CHARS`] and the symbol never cut. The menu items are not capped:
+/// a dropdown sizes itself and never constrains the window, so only the button needs
+/// bounding.
+pub(crate) fn theme_button_label(name: &str, symbol: Option<&str>) -> String {
+    crate::theme::Themes::chooser_label(
+        &crate::window::tabs::ellipsize(name, THEME_BUTTON_MAX_CHARS),
+        symbol.filter(|s| s.chars().count() <= THEME_BUTTON_MAX_SYMBOL_CHARS),
+    )
 }
 
 pub(crate) fn new_window_from_source(
@@ -2210,11 +2218,20 @@ pub(crate) mod gtk_integration_tests {
 
 #[cfg(test)]
 mod combo_label_tests {
-    use super::{theme_button_label, THEME_BUTTON_MAX_CHARS};
+    use super::{theme_button_label, THEME_BUTTON_MAX_CHARS, THEME_BUTTON_MAX_SYMBOL_CHARS};
+    use crate::theme::Themes;
 
     #[test]
     fn a_short_theme_name_is_left_exactly_as_it_is() {
-        assert_eq!(theme_button_label("Sepia"), "Sepia");
+        assert_eq!(theme_button_label("Sepia", None), "Sepia");
+    }
+
+    #[test]
+    fn a_symbol_is_shown_as_the_menu_shows_it() {
+        assert_eq!(
+            theme_button_label("Sepia", Some("\u{1F4D6}")),
+            Themes::chooser_label("Sepia", Some("\u{1F4D6}"))
+        );
     }
 
     #[test]
@@ -2223,7 +2240,7 @@ mod combo_label_tests {
         // file, so without this the toolbar's widest item — and so the window's floor
         // — is whatever someone typed into a theme header.
         let absurd = "A Theme Whose Author Was Paid By The Character And Meant It";
-        let out = theme_button_label(absurd);
+        let out = theme_button_label(absurd, None);
         assert!(
             out.chars().count() <= THEME_BUTTON_MAX_CHARS,
             "label {out:?} is {} chars, past the {THEME_BUTTON_MAX_CHARS} cap",
@@ -2235,14 +2252,31 @@ mod combo_label_tests {
     #[test]
     fn a_name_exactly_at_the_cap_is_not_cut() {
         let exact: String = "x".repeat(THEME_BUTTON_MAX_CHARS);
-        assert_eq!(theme_button_label(&exact), exact);
+        assert_eq!(theme_button_label(&exact, None), exact);
+    }
+
+    #[test]
+    fn an_over_long_name_never_costs_the_symbol_or_splits_it() {
+        let symbol = "\u{1F579}\u{FE0F}";
+        let name = "é".repeat(80);
+        let cut = format!("{}\u{2026}", "é".repeat(THEME_BUTTON_MAX_CHARS - 1));
+        assert_eq!(
+            theme_button_label(&name, Some(symbol)),
+            Themes::chooser_label(&cut, Some(symbol))
+        );
+    }
+
+    #[test]
+    fn a_symbol_too_long_to_be_an_emoji_cannot_set_the_windows_minimum_width() {
+        let absurd = "*".repeat(THEME_BUTTON_MAX_SYMBOL_CHARS + 1);
+        assert_eq!(theme_button_label("Sepia", Some(&absurd)), "Sepia");
     }
 
     #[test]
     fn a_multibyte_name_is_cut_on_a_character_never_inside_one() {
         // Sliced by char, never by byte — a cut that split a UTF-8 sequence would
         // panic rather than merely look wrong.
-        let out = theme_button_label(&"é".repeat(80));
+        let out = theme_button_label(&"é".repeat(80), None);
         assert!(out.chars().count() <= THEME_BUTTON_MAX_CHARS);
     }
 }

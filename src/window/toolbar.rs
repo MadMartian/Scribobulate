@@ -341,20 +341,22 @@ pub(super) fn build_toolbar() -> BuiltToolbar {
     // Presented as a labelled dropdown to match the Heading picker (`formatbar.rs`):
     // both are `flat`, focus-preserving `GtkMenuButton`s with a text label + the
     // built-in dropdown arrow, so the two toolbar comboboxes read consistently.
-    // The label shows the ACTIVE theme's name (refreshed on switch by
+    // The label shows the ACTIVE theme's symbol and name (refreshed on switch by
     // `window::refresh_theme_button` via the re-render sweep), so the button reads as a
     // real combobox showing its current value — unlike the Heading picker's static
     // "(Hn)", because a theme HAS a well-defined current value where a caret's heading
     // level does not.
+    let active_theme = crate::theme::active();
     let theme_btn = gtk::MenuButton::builder()
         .label(crate::window::theme_button_label(
-            &crate::theme::active().name,
+            &active_theme.name,
+            active_theme.symbol.as_deref(),
         ))
         .focus_on_click(false)
         .menu_model(&crate::app::build_reading_theme_toolbar_menu())
         .build();
     // Named for what the control IS, not what it currently shows: its visible label is
-    // the ACTIVE theme's name and `refresh_theme_button` rewrites it on every switch, so
+    // the ACTIVE theme and `refresh_theme_button` rewrites it on every switch, so
     // a name derived from the label would announce a value where AT expects an identity.
     crate::a11y::name(&theme_btn, "Reading Theme");
     theme_btn.add_css_class("flat");
@@ -524,15 +526,79 @@ mod default_width_tests {
             "precondition: the default sections"
         );
         let tb = &ch.toolbar;
-        let (_, natural, _, _) = tb.measure(gtk::Orientation::Horizontal, -1);
-        let one_row = tb.measure(gtk::Orientation::Vertical, natural).0;
         let width = crate::config::WindowConfig::default().width;
-        let margin = width - natural;
-        assert_eq!(
-            tb.measure(gtk::Orientation::Vertical, width).0,
-            one_row,
-            "the default toolbar's one-row width is {natural} px on this machine's fonts; \
-             a {width} px window wraps it (margin {margin} px)"
-        );
+        // The theme button is as wide as the active theme's label, so every shipped
+        // theme's has to fit.
+        for theme in crate::theme::Themes::builtin().chooser_list() {
+            let label = crate::window::theme_button_label(&theme.label, theme.symbol.as_deref());
+            ch.theme_btn.set_label(&label);
+            let (_, natural, _, _) = tb.measure(gtk::Orientation::Horizontal, -1);
+            let one_row = tb.measure(gtk::Orientation::Vertical, natural).0;
+            let margin = width - natural;
+            println!("toolbar one-row width with {label:?}: {natural} px (margin {margin} px)");
+            assert_eq!(
+                tb.measure(gtk::Orientation::Vertical, width).0,
+                one_row,
+                "with {label:?} the default toolbar's one-row width is {natural} px on this \
+                 machine's fonts; a {width} px window wraps it (margin {margin} px)"
+            );
+        }
+    }
+}
+
+/// TDD 18.1: the theme button reads as its menu item does, as built and after a switch.
+#[cfg(all(test, feature = "gtk-integration-tests"))]
+mod theme_button_tests {
+    use super::*;
+    use gtk::gio;
+
+    /// Puts the process-wide theme back, even on a panic.
+    struct RestoreTheme;
+
+    impl Drop for RestoreTheme {
+        fn drop(&mut self) {
+            crate::theme::set_active(crate::theme::SYSTEM_ID);
+        }
+    }
+
+    /// The label the toolbar's theme menu gives theme `id`.
+    fn menu_label(id: &str) -> String {
+        fn find(model: &gio::MenuModel, id: &str) -> Option<String> {
+            (0..model.n_items()).find_map(|i| {
+                let text = |name| {
+                    model
+                        .item_attribute_value(i, name, None)
+                        .and_then(|v| v.str().map(str::to_owned))
+                };
+                if text("target").as_deref() == Some(id) {
+                    return text("label");
+                }
+                ["section", "submenu"]
+                    .iter()
+                    .find_map(|link| find(&model.item_link(i, link)?, id))
+            })
+        }
+        let menu = crate::app::build_reading_theme_toolbar_menu();
+        find(menu.upcast_ref(), id).expect("the menu offers the theme")
+    }
+
+    #[gtktest::test]
+    fn the_theme_button_reads_as_its_menu_item_does_at_build_and_after_a_switch() {
+        let _restore = RestoreTheme;
+        let _teardown = crate::window::testkit::Teardown::new();
+        let app =
+            crate::window::testkit::test_app("com.extollit.scribobulate.integrationtest.tblabel");
+        crate::app::add_preview_theme_action(&app);
+        app.change_action_state("preview-theme", &"sepia".to_variant());
+        let win = new_window(&app, "IT-tblabel", "# H\n", None);
+        let ch = crate::winstate::chrome(&win).expect("chrome");
+        let label = || ch.theme_btn.label().expect("a labelled button").to_string();
+
+        let sepia = menu_label("sepia");
+        assert!(sepia.ends_with("Sepia") && sepia != "Sepia", "{sepia:?}");
+        assert_eq!(label(), sepia, "as built");
+
+        app.activate_action("pick-preview-theme", Some(&"bedtime".to_variant()));
+        assert_eq!(label(), menu_label("bedtime"), "after a switch");
     }
 }
