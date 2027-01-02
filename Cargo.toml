@@ -30,7 +30,7 @@ toml = "0.8"
 
 [package]
 name = "scribobulate"
-version = "1.4.0"
+version = "1.4.1"
 edition = "2021"
 description = "A native Linux Markdown viewer/editor that renders on the CPU with live reload"
 license = "Apache-2.0"

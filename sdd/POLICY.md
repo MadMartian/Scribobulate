@@ -21,7 +21,8 @@ a rule here on your own initiative.
   file the coverage gate will measure without listing it in `scripts/coverage.scope`
   (fix: `scripts/coverage.sh --update-scope` in that commit). That check reads only git
   objects and can misjudge a module enabled only by cfg or a feature at its declaration;
-  `SCRIB_PREPUSH_SKIP_SCOPE=1` skips it alone.
+  `SCRIB_PREPUSH_SKIP_SCOPE=1` skips it alone. GitHub drops a push that waits long
+  for it: push with `GIT_SSH_COMMAND="ssh -o ServerAliveInterval=15"`, and compare `git ls-remote` afterwards.
 
 ## Build pipeline
 

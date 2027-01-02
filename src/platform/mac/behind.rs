@@ -10,6 +10,7 @@
 //! opens behind the program in front, until the reader chooses it (measured).
 
 use std::ffi::{c_void, CStr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 use sessions::manager::BEHIND;
@@ -33,6 +34,14 @@ const ACTIVATE: &CStr = c"activateIgnoringOtherApps:";
 /// The method as it was, as an address.
 static ORIGINAL: OnceLock<usize> = OnceLock::new();
 
+static TOLD: AtomicBool = AtomicBool::new(false);
+
+/// Whether the session manager started this copy to open again a session that an update
+/// closed: a launch nobody asked for, and not the one the update was chosen in.
+pub(crate) fn was_told() -> bool {
+    TOLD.load(Ordering::Relaxed)
+}
+
 /// Stay behind if this copy was started to. Before GTK opens the display.
 pub(crate) fn stay_if_told() {
     if std::env::var_os(BEHIND).is_none() {
@@ -40,6 +49,7 @@ pub(crate) fn stay_if_told() {
     }
     // Not for what this copy starts.
     std::env::remove_var(BEHIND);
+    TOLD.store(true, Ordering::Relaxed);
     if !ignore_the_next_activation() {
         log::warn!("this copy may open in front: AppKit is not as expected");
     }
