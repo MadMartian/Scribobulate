@@ -2353,6 +2353,47 @@ mod gtk_integration_tests {
         assert!(!labels[3].has_css_class("cell-head"), "b2 is a body cell");
     }
 
+    /// TDD 18.64: a suggestion in a header cell takes the header's inks, and one in a
+    /// body cell the page's.
+    #[gtktest::test]
+    fn a_header_cells_suggestion_takes_the_headers_inks() {
+        use crate::palette::{to_hex_opaque, CodeSurface, Palette};
+        let theme = crate::theme::Themes::builtin().resolve("pixelquest");
+        let inks = Palette::for_theme(&theme).suggestion_inks;
+        let md = "| {++added++} {--removed--} |\n|---|\n| {++added++} {--removed--} |";
+        let products = super::build_render_products_with_theme(
+            None,
+            md,
+            None,
+            1.0,
+            false,
+            std::rc::Rc::new(theme),
+            &crate::fold::FoldState::default(),
+        );
+        let labels = collect_cell_labels(&products.anchored);
+        let (head, page) = (inks.on(CodeSurface::TableHead), inks.on(CodeSurface::Page));
+        assert_ne!(
+            head.addition.fg, page.addition.fg,
+            "the two must differ here"
+        );
+        assert_ne!(
+            head.deletion.fg, page.deletion.fg,
+            "the two must differ here"
+        );
+        for (label, on) in labels
+            .iter()
+            .zip([CodeSurface::TableHead, CodeSurface::Page])
+        {
+            let markup = label.label();
+            let pair = inks.on(on);
+            for style in [pair.addition, pair.deletion] {
+                let ink = format!("foreground=\"{}\"", to_hex_opaque(style.fg));
+                assert!(markup.contains(&ink), "{on:?}: no {ink} in {markup}");
+            }
+        }
+        assert_eq!(labels.len(), 2);
+    }
+
     /// A CriticMarkup `{==highlight==}{>>comment<<}` renders the bare claim in the
     /// buffer (delimiters and comment removed by the pre-parse extraction) and the
     /// `annotation-highlight` tag covers EXACTLY the claim's characters — not the

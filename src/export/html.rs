@@ -459,7 +459,7 @@ img {{ max-width: 100%; height: auto; }}
         comment_size = BASE_PT * COMMENT_SCALE,
         rule = to_hex_rgba(p.rule),
         chip_css = annotation_chip_css(t),
-        suggestion_css = suggestion_css(p, t),
+        suggestion_css = suggestion_css(p),
     );
     css
 }
@@ -488,24 +488,42 @@ fn claim_class(style: crate::annotate::ClaimStyle) -> &'static str {
 }
 
 /// A suggested edit's two sides, from the palette's resolved inks — the values the
-/// preview's body tags read: an ink, a fill only where the theme states one, and the
-/// removed side struck through in the strike colour where one is set.
-fn suggestion_css(p: &Palette, t: &Theme) -> String {
-    let side = |s: crate::palette::SuggestionStyle| {
+/// preview reads: an ink, a fill only where the theme states one, and the removed side
+/// struck through in the strike colour where one is set. A table's header gets its own
+/// rules where the page's inks cannot be read on it.
+fn suggestion_css(p: &Palette) -> String {
+    use crate::palette::{CodeSurface, SuggestionStyle};
+    let colour = |s: SuggestionStyle| format!("color: {};", to_hex_rgba(s.fg));
+    let side = |s: SuggestionStyle| {
         let bg =
             s.bg.map(|bg| format!(" background: {};", to_hex_rgba(bg)))
                 .unwrap_or_default();
-        format!("color: {};{bg}", to_hex_rgba(s.fg))
+        format!("{}{bg}", colour(s))
     };
-    let strike = t
-        .strikethrough_color
-        .map(|c| format!(" text-decoration-color: {};", to_hex_rgba(c)))
-        .unwrap_or_default();
-    format!(
+    let line = |c: gtk::gdk::RGBA| format!(" text-decoration-color: {};", to_hex_rgba(c));
+    let page = p.suggestion_inks.on(CodeSurface::Page);
+    let head = p.suggestion_inks.on(CodeSurface::TableHead);
+    let mut css = format!(
         ".claim-addition {{ {add} }}\n.claim-deletion {{ {del} text-decoration: line-through;{strike} }}\n",
-        add = side(p.suggestion_inks.addition),
-        del = side(p.suggestion_inks.deletion),
-    )
+        add = side(page.addition),
+        del = side(page.deletion),
+        strike = page.deletion.strike.map(line).unwrap_or_default(),
+    );
+    if head.addition != page.addition {
+        let _ = writeln!(css, "th .claim-addition {{ {} }}", colour(head.addition));
+    }
+    if head.deletion != page.deletion {
+        let strike = match head.deletion.strike {
+            Some(c) => line(c),
+            None => " text-decoration-color: currentColor;".to_string(),
+        };
+        let _ = writeln!(
+            css,
+            "th .claim-deletion {{ {}{strike} }}",
+            colour(head.deletion)
+        );
+    }
+    css
 }
 
 /// Headings: the theme's scale ladder, applied to the base size. Five entries, not
@@ -3243,6 +3261,35 @@ mod html_sink_tests {
             h1.contains("no-repeat"),
             "a scene with no fill must still paint: {h1}"
         );
+    }
+
+    /// TDD 18.64: the sheet gives a header's suggestions their own inks where the page's
+    /// cannot be read there, and no rule where they can.
+    #[test]
+    fn a_headers_suggestion_inks_reach_the_artefact() {
+        use crate::palette::CodeSurface;
+        let themes = crate::theme::Themes::builtin();
+        let sheet = |id: &str| {
+            let theme = themes.resolve(id);
+            let palette = Palette::for_paper(&theme);
+            let css = super::stylesheet(&palette, &theme, &super::SpriteUris::default());
+            (css, palette.suggestion_inks.on(CodeSurface::TableHead))
+        };
+        let (css, head) = sheet("pixelquest");
+        for (class, ink) in [
+            ("claim-addition", head.addition.fg),
+            ("claim-deletion", head.deletion.fg),
+        ] {
+            let rule = format!("th .{class} {{ color: {};", super::to_hex_rgba(ink));
+            assert!(css.contains(&rule), "no `{rule}` in:\n{css}");
+        }
+        assert!(
+            css.lines().any(|l| l.starts_with("th .claim-deletion")
+                && l.contains("text-decoration-color: currentColor")),
+            "the header's strike line must follow its ink:\n{css}"
+        );
+        let (css, _) = sheet("terminal");
+        assert!(!css.contains("th .claim-addition"), "{css}");
     }
 
     /// The chip reaches the artefact per SURFACE (TDD 18.61 / 25.9): one descendant

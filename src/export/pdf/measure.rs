@@ -59,6 +59,7 @@ pub(crate) fn lay_out(
         box_face: super::boxface::new(),
         chips: paper.code_chips,
         link_inks: paper.link_inks,
+        suggestion_inks: paper.suggestion_inks,
         width_pt,
         max_height_pt: height_pt,
         lines: Vec::new(),
@@ -159,6 +160,7 @@ struct Layouter<'a> {
     /// rather than re-derived so the two stages cannot answer differently.
     chips: crate::palette::CodeChips,
     link_inks: crate::palette::LinkInks,
+    suggestion_inks: crate::palette::SuggestionInks,
     width_pt: f64,
     /// The printable height of one page — an image is contained to it, so a tall one
     /// is scaled to fit rather than running off the bottom.

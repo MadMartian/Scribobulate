@@ -181,6 +181,13 @@ impl Renderer {
                     let align = htmlmark::table::column_align(&ts.aligns, ts.col);
                     // Table-cell annotation: paint CriticMarkup claim highlights into the cell label.
                     if !self.ann_highlights.is_empty() {
+                        // A header cell has a fill of its own; a body cell is judged
+                        // against the page.
+                        let suggestions = self.suggestion_inks.on(if ts.in_head {
+                            crate::palette::CodeSurface::TableHead
+                        } else {
+                            crate::palette::CodeSurface::Page
+                        });
                         ts.cell_markup = Self::finalize_cell_markup(
                             &ts.cell_markup,
                             &ts.cell_plain,
@@ -188,7 +195,7 @@ impl Renderer {
                             &self.cleaned,
                             &self.scripts,
                             &self.ann_highlights,
-                            &|style| super::claim_open(style, &self.theme, self.suggestion_inks),
+                            &|style| super::claim_open(style, &self.theme, suggestions),
                         );
                     }
                     // Every cell is a selectable GtkLabel with Pango markup for

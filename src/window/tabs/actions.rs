@@ -17,7 +17,11 @@ pub(crate) fn register_tab_actions(window: &ApplicationWindow) {
         #[weak(rename_to = w)]
         window,
         move |_, _| {
-            close_active_tab(&w);
+            // macOS's menu bar fires this on the document while a dialog is in front
+            // of it, and the dialog is then what is being closed (TDD 15.2).
+            if !crate::window::dialogs::close_dialog_over(&w) {
+                close_active_tab(&w);
+            }
         }
     ));
     window.add_action(&close_tab_action);

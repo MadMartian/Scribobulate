@@ -3197,6 +3197,10 @@
 - **And given** a window with exactly one tab
 - **When** the user closes that tab
 - **Then** the window itself closes (parity with §7.4's window-close prompt)
+- **And given** one of the application's dialogs in front of the window
+- **When** the Close Tab command reaches the window behind it, as from macOS's menu bar
+- **Then** the dialog closes, a question it asked being answered as cancelled, and no tab or window closes
+- **And** where the desktop gives the shortcut to the dialog alone, no tab or window closes either
 
 ### 15.3 View ▸ New Window opens a separate window
 - **Given** the application is running with one or more windows open
@@ -4486,7 +4490,8 @@ appearance that predates the feature; `Sepia` is the book-like reading theme.
 ### 18.64 A theme sets each suggested-edit colour, and an unset fill is absent
 - **Given** a reading theme
 - **When** it defines an addition or deletion fill, or leaves either out
-- **Then** a defined fill is drawn behind that kind's text and an undefined one draws nothing behind it; the inks come from the theme, and on every built-in theme — and on the System page, light or dark — both are legible on the page they are drawn on
+- **Then** a defined fill is drawn behind that kind's text and an undefined one draws nothing behind it; the inks come from the theme, and on every built-in theme — and on the System page, light or dark — both are legible on what they are drawn on, the page or a table's header fill, in the preview and in both exports
+- **And** an ink the header's fill would hide is lightened or darkened in the header alone, keeping its hue, and a removal's strike line that would be lost there takes the ink's colour
 
 ### 18.65 A link can be read wherever it sits
 - **Given** a link on a surface a theme fills with its own colour — a heading's band, a quote's panel, a table's header

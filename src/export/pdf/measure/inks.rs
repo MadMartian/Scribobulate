@@ -47,6 +47,7 @@ impl Layouter<'_> {
             chip: self.chips.on(on),
             link: self.link_inks.instead_on(on),
             page_face: None,
+            suggestions: self.suggestion_inks.on(on),
         }
     }
 }

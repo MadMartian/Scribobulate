@@ -132,7 +132,7 @@ pub(crate) fn annotation_claim(t: &Theme) -> Span {
 /// for what it would remove — the strike line, in the strike colour where one is set
 /// (TDD 17.71). The resolved `style` is the palette's, the same
 /// value the preview's body tag reads.
-pub(crate) fn suggestion(style: crate::palette::SuggestionStyle, struck: bool, t: &Theme) -> Span {
+pub(crate) fn suggestion(style: crate::palette::SuggestionStyle, struck: bool) -> Span {
     let mut attrs = format!(
         " foreground=\"{}\"",
         crate::palette::to_hex_opaque(style.fg)
@@ -148,7 +148,7 @@ pub(crate) fn suggestion(style: crate::palette::SuggestionStyle, struck: bool, t
     }
     if struck {
         attrs.push_str(" strikethrough=\"true\"");
-        if let Some(c) = t.strikethrough_color {
+        if let Some(c) = style.strike {
             let _ = write!(
                 attrs,
                 " strikethrough_color=\"{}\"",
@@ -164,13 +164,13 @@ pub(crate) fn suggestion(style: crate::palette::SuggestionStyle, struck: bool, t
 pub(crate) fn claim(
     style: crate::annotate::ClaimStyle,
     t: &Theme,
-    inks: crate::palette::SuggestionInks,
+    inks: crate::palette::SuggestionPair,
 ) -> Span {
     use crate::annotate::ClaimStyle;
     match style {
         ClaimStyle::Highlight => annotation_claim(t),
-        ClaimStyle::Addition => suggestion(inks.addition, false, t),
-        ClaimStyle::Deletion => suggestion(inks.deletion, true, t),
+        ClaimStyle::Addition => suggestion(inks.addition, false),
+        ClaimStyle::Deletion => suggestion(inks.deletion, true),
     }
 }
 
@@ -760,16 +760,18 @@ mod claim_span_tests {
     use super::*;
     use crate::annotate::ClaimStyle;
 
-    fn inks() -> crate::palette::SuggestionInks {
+    fn inks() -> crate::palette::SuggestionPair {
         let rgba = |s: &str| gtk::gdk::RGBA::parse(s).expect("a colour");
-        crate::palette::SuggestionInks {
+        crate::palette::SuggestionPair {
             addition: crate::palette::SuggestionStyle {
                 fg: rgba("#008800"),
                 bg: Some(rgba("rgba(0,255,0,0.5)")),
+                strike: None,
             },
             deletion: crate::palette::SuggestionStyle {
                 fg: rgba("#880000"),
                 bg: None,
+                strike: Some(rgba("#aa0000")),
             },
         }
     }
@@ -789,10 +791,10 @@ mod claim_span_tests {
     }
 
     /// TDD 17.71: an addition takes its ink and fill, a deletion is struck in the
-    /// theme's strike colour, and a plain highlight is neither.
+    /// resolved strike colour, and a plain highlight is neither.
     #[test]
     fn each_claim_style_has_its_own_span() {
-        let t = themed("strikethrough_color = \"#aa0000\"\n");
+        let t = themed("");
         let added = claim(ClaimStyle::Addition, &t, inks());
         let removed = claim(ClaimStyle::Deletion, &t, inks());
         parses(&added);
@@ -813,9 +815,10 @@ mod claim_span_tests {
     }
 
     #[test]
-    fn a_deletion_on_a_theme_with_no_strike_colour_is_struck_in_its_own_ink() {
-        let t = crate::theme::Themes::builtin().resolve(crate::theme::SYSTEM_ID);
-        let removed = suggestion(inks().deletion, true, &t);
+    fn a_deletion_with_no_strike_colour_is_struck_in_its_own_ink() {
+        let mut style = inks().deletion;
+        style.strike = None;
+        let removed = suggestion(style, true);
         parses(&removed);
         assert_eq!(
             removed.open,

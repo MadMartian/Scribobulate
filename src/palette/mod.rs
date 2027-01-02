@@ -16,7 +16,7 @@ pub(crate) use matchlook::{difference, MATCH_FILL_FLOOR};
 pub(crate) use matchlook::{
     finding_selection, MatchLook, FINDING_SELECTION_ALPHA, UNDRAWN_INK_ALPHA,
 };
-pub(crate) use suggestion::{SuggestionInks, SuggestionStyle};
+pub(crate) use suggestion::{SuggestionInks, SuggestionPair, SuggestionStyle};
 
 /// Convert a syntect highlighting color (0–255 channels) to a GDK RGBA.
 fn syntect_color_to_rgba(c: syntect::highlighting::Color) -> gdk::RGBA {
@@ -203,7 +203,7 @@ pub(crate) struct Palette {
     /// styled by generated CSS rather than a tag).
     pub(crate) rule: gdk::RGBA,
     pub(crate) syntect_theme: String,
-    /// A suggested edit's colours, walked to the legibility floor on this page.
+    /// A suggested edit's colours, walked to the legibility floor on each surface.
     pub(crate) suggestion_inks: SuggestionInks,
 }
 
@@ -444,7 +444,7 @@ impl Palette {
                 .rule_color
                 .unwrap_or_else(|| mix_rgba(bg, chrome_fg, 0.25)),
             syntect_theme,
-            suggestion_inks: SuggestionInks::resolve(theme, bg),
+            suggestion_inks: SuggestionInks::resolve(theme, bg, table_head_bg),
         }
     }
 

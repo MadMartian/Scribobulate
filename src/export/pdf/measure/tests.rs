@@ -3132,6 +3132,66 @@ fn an_inline_code_chip_reaches_the_pdf_on_the_surface_it_sits_on() {
     }
 }
 
+/// TDD 18.64: a header cell's suggestion is inked for the header's fill on the page, and a
+/// body cell's for the page.
+#[test]
+fn a_header_cells_suggestion_reaches_the_pdf_in_the_headers_inks() {
+    use crate::palette::CodeSurface;
+    let t = crate::theme::Themes::builtin().resolve("pixelquest");
+    let inks = crate::palette::Palette::for_paper(&t).suggestion_inks;
+    let d = doc::build(
+        "| {++hadd++} {--hdel--} |\n|---|\n| {++badd++} {--bdel--} |\n",
+        &RenderOptions::default(),
+    );
+    let laid = lay_out(&d, &ctx(), PAGE_WIDTH_PT, PAGE_HEIGHT_PT, &t);
+
+    // Every run's ink, against the text it covers.
+    let mut seen: Vec<(String, [u16; 3])> = Vec::new();
+    for line in &laid.lines {
+        let crate::export::pdf::LineKind::TableRow { cells, .. } = &line.kind else {
+            continue;
+        };
+        for layout in cells.iter().map(|cell| cell.layout()) {
+            let text = layout.text().to_string();
+            for a in layout.attributes().into_iter().flat_map(|l| l.attributes()) {
+                if a.type_() != gtk::pango::AttrType::Foreground {
+                    continue;
+                }
+                let run = a.start_index() as usize..(a.end_index() as usize).min(text.len());
+                if let Ok(c) = a.downcast::<gtk::pango::AttrColor>() {
+                    let c = c.color();
+                    let ink = [c.red() >> 8, c.green() >> 8, c.blue() >> 8];
+                    seen.push((text[run].to_string(), ink));
+                }
+            }
+        }
+    }
+
+    let (head, page) = (inks.on(CodeSurface::TableHead), inks.on(CodeSurface::Page));
+    assert_ne!(
+        head.addition.fg, page.addition.fg,
+        "the two must differ here"
+    );
+    assert_ne!(
+        head.deletion.fg, page.deletion.fg,
+        "the two must differ here"
+    );
+    for (word, style) in [
+        ("hadd", head.addition),
+        ("hdel", head.deletion),
+        ("badd", page.addition),
+        ("bdel", page.deletion),
+    ] {
+        let hex = crate::palette::to_hex_opaque(style.fg);
+        let want = gtk::gdk::RGBA::parse(&hex).expect("a hex colour");
+        let want = [want.red(), want.green(), want.blue()].map(|c| (c * 255.0).round() as u16);
+        assert!(
+            seen.iter().any(|(t, ink)| t == word && *ink == want),
+            "`{word}` must be inked {hex}; saw {seen:?}"
+        );
+    }
+}
+
 /// An item begins at one edge, whatever its marker: a wrapped line of its text, its second
 /// paragraph and a block of its own stand where its first line does, and so do those of the
 /// items around it (TDD 25.3c). The marker ends left of that edge, on the page.

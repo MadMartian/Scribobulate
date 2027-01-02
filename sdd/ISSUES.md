@@ -66,8 +66,7 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [O](#o-on-windows-an-update-made-as-administrator-leaves-a-copy-only-an-administrator-can-uninstall) | Windows | Production | A copy installed without administrator rights, once updated while it runs as administrator, asks for an administrator's approval to be uninstalled from then on | Low |
-| [C](#c-with-about-or-another-dialog-in-front-cmdw-closes-the-document-tab-behind-it) | Mac | Production | With About or another dialog in front, Cmd+W closes the document tab behind it | Low |
-| [D](#d-pixel-quest-a-suggested-insertion-in-a-tables-header-can-hardly-be-read) | Any | Production | Pixel Quest: a suggested insertion in a table's header can hardly be read | Low |
+| [C](#c-a-suggested-edit-in-a-heading-or-a-quote-can-hardly-be-read-in-two-themes) | Any | Production | A suggested edit in a heading or a quote can hardly be read in two themes | Low |
 | [P](#p-system-theme-a-highlight-shows-faintly-through-selected-prose-and-not-in-a-table-cell) | Any | Production | System theme: a highlight shows faintly through selected prose, and not in a table cell | Low |
 | [Q](#q-open--g-with-the-app-not-running-brings-it-to-the-front) | Mac | Production | `open -g` with the app not running brings it to the front | Low |
 
@@ -553,6 +552,9 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 53185309745 (`rehearsal/9.0.0`, packaging, macOS attempt 2): pass (all three platforms green)
 - run 53188117212 (`rehearsal/9.0.1`, packaging): pass (all three platforms green)
 - run 53224326635 (`release/1.4.0`, packaging): pass (all three platforms green)
+- run 53248876363 (`v1.4.0` release): pass (all three platforms green)
+- run 53261286228 (`chore/post-1.4.0`): pass (all three platforms green)
+- run 53268502876 (`bug/theme-button-emoji`): pass (all three platforms green)
 
 ## H. On Windows, the session manager's window once opened behind the document
 
@@ -781,6 +783,9 @@ run since 50603901797):
 - run 53185309745 (`rehearsal/9.0.0`, packaging, macOS attempt 2): pass (all three platforms green)
 - run 53188117212 (`rehearsal/9.0.1`, packaging): pass (all three platforms green)
 - run 53224326635 (`release/1.4.0`, packaging): pass (all three platforms green)
+- run 53248876363 (`v1.4.0` release): pass (all three platforms green)
+- run 53261286228 (`chore/post-1.4.0`): pass (all three platforms green)
+- run 53268502876 (`bug/theme-button-emoji`): pass (all three platforms green)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
@@ -806,6 +811,7 @@ after, without the coverage build.
 - 2027-01-01, runs 53181882076, 53185309745, 53188117212 and 53224326635: passed
 - 2027-01-01, local coverage run on the release branch: failed, the same wait; the other 4,441 tests passed, and the test alone
   passed 12 of 12 afterwards without the coverage build
+- 2027-01-02, runs 53248876363, 53261286228 and 53268502876: passed
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -909,24 +915,23 @@ against it, because what earlier versions installed is then forgotten.
 is kept where only administrators can write precisely so that no ordinary program can change what an administrator's
 Setup runs, so this needs its own look at who may touch the installer in between.
 
-## C. With About or another dialog in front, Cmd+W closes the document tab behind it
+## C. A suggested edit in a heading or a quote can hardly be read in two themes
 
-**Severity**: Low (it asks about unsaved text, and Cancel keeps everything).
+**Severity**: Low (two themes; the words are in the source and the comment card as written).
 
-Seen on macOS in 1.4.0 (3 of 3) and in 1.3.4 (3 of 3), 2027-01-01. With About, Go To Line, an Insert form's window,
-Rename, Sessions ▸ Save As or Keyboard Shortcuts in front, Cmd+W closes the front tab of the document window behind. With
-one document the application quits. The session manager's window closes itself, as it should.
+Computed 2027-01-02 from the themes' colours; not looked at on screen. The floor is 4.5:1.
 
-**Expected**: the window in front closes, or nothing does.
+| Theme | Surface | Addition | Deletion |
+|---|---|---|---|
+| Pixel Quest | h1 | 1.84 | 1.58 |
+| Pixel Quest | h2 | 1.68 | 1.44 |
+| Pixel Quest | h3 | 1.36 | 1.17 |
+| Pixel Quest | quote panel | 2.03 | 2.36 |
+| Candy | h1 | 4.66 | 2.58 |
+| Candy | h2 | 4.64 | 2.57 |
 
-**Not known**: whether Linux and Windows do the same; neither was tried.
-
-## D. Pixel Quest: a suggested insertion in a table's header can hardly be read
-
-**Severity**: Low (one theme, one place).
-
-Measured on macOS, 2027-01-01: `addition_fg` `#006b00` on `table_head_bg` `#22603a` is 1.11:1. The contrast tests read a
-suggestion's ink against the page and not against a header's fill. Other themes and `deletion_fg` were not measured.
+**Cause**: `SuggestionInks::on` (`src/palette/suggestion.rs`) gives a heading and a quote the page's inks. A table's header
+has its own. In the preview, headings and quotes are styled by buffer tags, so each needs a tag of its own, as links have there.
 
 ## P. System theme: a highlight shows faintly through selected prose, and not in a table cell
 
@@ -967,7 +972,7 @@ turn and the menu's release, and its failure says "never up", "up without the ke
 
 **Falsified when**: it fails with the fix in place. "Up and gone" means that a reader can meet it: fix the application.
 
-**Tally**: 15 clean whole runs.
+**Tally**: 18 clean whole runs.
 
 ## CLSD-02. A paragraph that mixes fonts lays out wider than the wrap width it was given
 
@@ -1378,6 +1383,11 @@ document, 64 to 76 ms after the start, and no `odoc` followed, in the new copy o
 
 So it happens from Finder too, and still a minute after the copying. Whether it ends is not known: at
 1 to 2 losses in 100, a run of 100 often shows none. Nor is it known why the rate differs between runs.
+
+**Perhaps not only after copying** (2027-01-02, macOS seat): two builds, each copied once and then started
+repeatedly with `open -n -a APP FILE...`, lost the files in 2 of 28 starts (2.5 and 11.5 minutes after the
+copying) and, for 1.4.0, in 1 of 11 (over 15 minutes after). Nothing logged the Apple events, and other
+copies with the same bundle identifier came and went meanwhile, so that these are the same fault is inferred.
 
 **Evidence that it is macOS's**: the bare AppKit program has none of our code and no GTK, declares the
 same document types, and loses the document the same way: `oapp`, and no document in the 1.5 s it

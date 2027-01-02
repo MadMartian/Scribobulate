@@ -29,6 +29,8 @@ pub(super) struct RunInks<'a> {
     pub(super) chip: Option<gtk::gdk::RGBA>,
     /// A link's ink where the theme's own cannot be read (`palette::LinkInks`).
     pub(super) link: Option<gtk::gdk::RGBA>,
+    /// A suggested edit's colours there (`palette::SuggestionInks`).
+    pub(super) suggestions: crate::palette::SuggestionPair,
     /// The page's own face, where the run is in a block that is set in another: what a
     /// comment in it is set in.
     pub(super) page_face: Option<&'a str>,
@@ -161,13 +163,12 @@ impl Run<'_> {
                     let opens_the_run = self.is_at_the_start();
                     // The claim highlight, or a suggested edit's colours on paper — the ONE
                     // builder the preview's table cell also reads.
-                    let inks = crate::palette::SuggestionInks::for_paper(self.theme);
                     // No chip inside a claim: Pango paints a nested span's background over
                     // its parent's, so an opaque chip would hide the claim's wash on the
                     // code it holds. Without one the code shows the claim's highlight, as
                     // the preview draws it (TDD 25.13).
                     self.within(
-                        crate::pangospan::claim(*style, self.theme, inks),
+                        crate::pangospan::claim(*style, self.theme, surface.suggestions),
                         v,
                         RunInks {
                             chip: None,

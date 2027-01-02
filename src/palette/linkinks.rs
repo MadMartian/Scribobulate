@@ -81,7 +81,7 @@ impl LinkInks {
 }
 
 /// The colours a band runs through; none where it is a tile alone, or absent.
-fn colours(band: &Band<'_>) -> Vec<gdk::RGBA> {
+pub(super) fn colours(band: &Band<'_>) -> Vec<gdk::RGBA> {
     match band.without_sprite() {
         Some(BandPaint::Gradient { from, to }) => vec![from, to],
         Some(BandPaint::Flat(c)) => vec![c],

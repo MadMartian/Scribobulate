@@ -7,6 +7,7 @@
 //! menus reach a document. Each window says why. All is put back when the [`Freeze`] is
 //! dropped: a notice and a command as their own state then says.
 
+use super::dialogs::document_window_of;
 use super::toast::INFO_STATUS_TIME;
 use super::*;
 use gtk::gio;
@@ -167,20 +168,6 @@ fn close_dialogs(app: &gtk::Application) {
         .filter(|window| !window.is::<ApplicationWindow>() && window.is_visible())
         .filter(is_over_a_document)
         .for_each(|window| window.close());
-}
-
-/// `window`, or the first it is over, that is a document window of `app`.
-fn document_window_of(
-    mut window: Option<gtk::Window>,
-    app: &gtk::Application,
-) -> Option<ApplicationWindow> {
-    while let Some(one) = window {
-        window = one.transient_for();
-        if let Ok(document) = one.downcast::<ApplicationWindow>() {
-            return (document.application().as_ref() == Some(app)).then_some(document);
-        }
-    }
-    None
 }
 
 /// What the dialog was for is not done, and is not to be taken for done.

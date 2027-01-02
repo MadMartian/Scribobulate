@@ -1259,7 +1259,9 @@ fn a_suggestion_in_a_table_cell_is_highlighted_and_has_a_marker() {
     win.present();
     settle("the cell's chip to paint", || hitbox_count(&view) == 1);
     let theme = crate::theme::active();
-    let inks = crate::palette::Palette::for_theme(&theme).suggestion_inks;
+    let inks = crate::palette::Palette::for_theme(&theme)
+        .suggestion_inks
+        .on(crate::palette::CodeSurface::Page);
     let (old, new) = (
         crate::pangospan::claim(crate::annotate::ClaimStyle::Deletion, &theme, inks).open,
         crate::pangospan::claim(crate::annotate::ClaimStyle::Addition, &theme, inks).open,

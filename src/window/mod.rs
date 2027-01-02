@@ -223,6 +223,7 @@ mod chrome_fit;
 mod copylink;
 mod cornernotice;
 mod departure;
+mod dialogs;
 mod editoractions;
 mod editorstay;
 #[cfg(all(test, feature = "gtk-integration-tests"))]

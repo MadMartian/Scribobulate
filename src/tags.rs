@@ -569,7 +569,9 @@ pub(crate) fn setup_tags_with_theme(buf: &TextBuffer, palette: &Palette, zoom: f
     // the legibility floor on this page, a fill only where the theme states one, and the
     // removed side struck through with the strike line's own colour where one is set.
     // The SAME resolved values feed the table-cell path (`renderer::suggestion_open`).
-    let inks = palette.suggestion_inks;
+    let inks = palette
+        .suggestion_inks
+        .on(crate::palette::CodeSurface::Page);
     let style = |t: &TextTag, s: crate::palette::SuggestionStyle| {
         t.set_foreground_rgba(Some(&s.fg));
         if let Some(bg) = s.bg {
@@ -579,11 +581,10 @@ pub(crate) fn setup_tags_with_theme(buf: &TextBuffer, palette: &Palette, zoom: f
     add(TagName::SuggestionAddition.name(), &|t| {
         style(t, inks.addition)
     });
-    let strike = theme.strikethrough_color;
     add(TagName::SuggestionDeletion.name(), &|t| {
         style(t, inks.deletion);
         t.set_strikethrough(true);
-        if let Some(c) = strike {
+        if let Some(c) = inks.deletion.strike {
             t.set_strikethrough_rgba(Some(&c));
         }
     });

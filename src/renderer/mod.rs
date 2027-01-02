@@ -105,7 +105,7 @@ pub(crate) const ANN_HL_CLOSE: &str = "</span>";
 pub(crate) fn claim_open(
     style: crate::annotate::ClaimStyle,
     theme: &crate::theme::Theme,
-    inks: crate::palette::SuggestionInks,
+    inks: crate::palette::SuggestionPair,
 ) -> String {
     // The ONE builder the PDF sink also reads, so a suggestion in a table cell and on
     // paper cannot be spelled two ways (`pangospan`).
@@ -549,7 +549,7 @@ pub(crate) struct Renderer {
     /// Cleaned-document runs every annotation marks, with the style each takes
     /// (table-cell annotation — painted into cell labels via [`annotate_markup_styled`]).
     pub(crate) ann_highlights: Vec<(std::ops::Range<usize>, crate::annotate::ClaimStyle)>,
-    /// A suggested edit's colours on this page, for the cell spans.
+    /// A suggested edit's colours on each surface, for the cell spans.
     pub(crate) suggestion_inks: crate::palette::SuggestionInks,
     /// The cleaned Markdown this render is walking (for cell highlight mapping).
     pub(crate) cleaned: String,
