@@ -66,6 +66,10 @@ in the other direction: a `CLSD-dd` number stays in the file and is never reused
 | [I](#i-closing-a-full-screen-window-logs-a-frame-clock-critical-on-macos) | Mac | Upstream | Closing a full-screen window (Exit or ⌘W) logs `Gdk-CRITICAL gdk_surface_request_layout: assertion 'frame_clock' failed` once: AppKit's exit-full-screen transition resizes the already-destroyed surface, and GDK's resize handler does not check for that; no visible effect | Low |
 | [J](#j-a-dictionary-made-to-be-slow-can-still-hang-the-app-while-it-checks-a-word) | Any | Upstream | A spelling dictionary built to make the checker explore every way of splitting a word can freeze the window for a minute or more on one word, each time checking starts; no published dictionary does this at the word length the app checks | Low |
 | [O](#o-on-windows-an-update-made-as-administrator-leaves-a-copy-only-an-administrator-can-uninstall) | Windows | Production | A copy installed without administrator rights, once updated while it runs as administrator, asks for an administrator's approval to be uninstalled from then on | Low |
+| [C](#c-with-about-or-another-dialog-in-front-cmdw-closes-the-document-tab-behind-it) | Mac | Production | With About or another dialog in front, Cmd+W closes the document tab behind it | Low |
+| [D](#d-pixel-quest-a-suggested-insertion-in-a-tables-header-can-hardly-be-read) | Any | Production | Pixel Quest: a suggested insertion in a table's header can hardly be read | Low |
+| [P](#p-system-theme-a-highlight-shows-faintly-through-selected-prose-and-not-in-a-table-cell) | Any | Production | System theme: a highlight shows faintly through selected prose, and not in a table cell | Low |
+| [Q](#q-open--g-with-the-app-not-running-brings-it-to-the-front) | Mac | Production | `open -g` with the app not running brings it to the front | Low |
 
 ## Monitored issues
 
@@ -79,7 +83,7 @@ and record each qualifying observation in its tally.
 | [H](#h-on-windows-the-session-managers-window-once-opened-behind-the-document) | Windows | Production | Once, Sessions ▸ Manage opened the session manager's window behind the document instead of in front; cause unknown | Low |
 | [K](#k-the-gtk-suite-on-ci-intermittently-dies-on-a-finalized-object-ref) | Mac, Linux | Test | The GTK suite on CI intermittently dies on `object_ref: assertion '!object_already_finalized'`: GTK's icon cache lets a loader thread finalize an icon the main thread is looking up (upstream GNOME/gtk#8286) | Medium |
 | [L](#l-going-from-preview-to-edit-and-back-can-return-to-another-place) | Any | Production | Switching from Preview to Edit and back could return to a different section on a busy machine; a cause that fits is fixed | Low |
-| [M](#m-a-test-that-hands-activation-back-to-a-window-timed-out-once-on-linux) | Linux | Test | One GTK test that gives a window its activation back timed out once, in a coverage run; cause unknown | Low |
+| [M](#m-a-test-that-hands-activation-back-to-a-window-timed-out-twice-on-linux) | Linux | Test | One GTK test that gives a window its activation back timed out twice, in local coverage runs only; cause unknown | Low |
 | [N](#n-a-menu-that-goes-away-can-leave-every-window-deaf-to-clicks-on-linux) | Linux | Upstream | A menu that closes while it is still opening, or whose window is closed under it, leaves every window of the process ignoring clicks while hover effects still work. GTK before 4.10.3 (GNOME/gtk#5730, closed); worked around. What closed the menu in the reported freeze is unknown | High |
 | [V](#v-the-right-click-menus-annotate-raised-no-comment-card-in-one-test-run) | Any | Project | In one test run, Annotate in the preview's right-click menu left no comment card on the page. | Low |
 
@@ -545,6 +549,10 @@ early clamp, and only the kick-off idle running after it lands the position.
 - run 53014703598 (`bug/issue-batch-12`, packaging): pass (Linux and Windows green; no macOS runner for the tests, which passed on the macOS seat)
 - run 53068036722 (`feature/session-manager-close`): pass (all three platforms green)
 - run 53098490381 (`chore/release-prep`, packaging): pass (all three platforms green)
+- run 53181882076 (`release/1.4.0`, packaging, macOS attempt 2): pass (all three platforms green)
+- run 53185309745 (`rehearsal/9.0.0`, packaging, macOS attempt 2): pass (all three platforms green)
+- run 53188117212 (`rehearsal/9.0.1`, packaging): pass (all three platforms green)
+- run 53224326635 (`release/1.4.0`, packaging): pass (all three platforms green)
 
 ## H. On Windows, the session manager's window once opened behind the document
 
@@ -769,14 +777,18 @@ run since 50603901797):
 - run 53014703598 (`bug/issue-batch-12`, packaging): pass (Linux and Windows green; no macOS runner for the tests, which passed on the macOS seat)
 - run 53068036722 (`feature/session-manager-close`): pass (all three platforms green)
 - run 53098490381 (`chore/release-prep`, packaging): pass (all three platforms green)
+- run 53181882076 (`release/1.4.0`, packaging, macOS attempt 2): pass (all three platforms green)
+- run 53185309745 (`rehearsal/9.0.0`, packaging, macOS attempt 2): pass (all three platforms green)
+- run 53188117212 (`rehearsal/9.0.1`, packaging): pass (all three platforms green)
+- run 53224326635 (`release/1.4.0`, packaging): pass (all three platforms green)
 
 **The message alone does not identify this**: GTK 4.24 can print the same one (4.22.5 does not) when several
 threads load SVG icons before the first widget exists (GTK4Rs/AP-429). That is another fault (seen in a test of ours,
 now fixed there); the thread stacks tell them apart.
 
-## M. A test that hands activation back to a window timed out once on Linux
+## M. A test that hands activation back to a window timed out twice on Linux
 
-**Severity**: Low (a test; seen once).
+**Severity**: Low (a test; seen twice).
 
 `activation_re_derives_copy_after_a_selection_lost_while_inactive` (`src/window/actions.rs`) waited
 30 s in vain for its window to be active again after `present` (leg B of the coverage gate, local,
@@ -791,6 +803,9 @@ after, without the coverage build.
 - 2026-12-31, local coverage run: failed (the sighting)
 - 2026-12-31, run 53068036722: passed
 - 2027-01-01, run 53098490381: passed
+- 2027-01-01, runs 53181882076, 53185309745, 53188117212 and 53224326635: passed
+- 2027-01-01, local coverage run on the release branch: failed, the same wait; the other 4,441 tests passed, and the test alone
+  passed 12 of 12 afterwards without the coverage build
 
 ## N. A menu that goes away can leave every window deaf to clicks on Linux
 
@@ -893,6 +908,40 @@ against it, because what earlier versions installed is then forgotten.
 **What would fix it**: starting Setup without administrator rights where the copy is installed for one user. The download
 is kept where only administrators can write precisely so that no ordinary program can change what an administrator's
 Setup runs, so this needs its own look at who may touch the installer in between.
+
+## C. With About or another dialog in front, Cmd+W closes the document tab behind it
+
+**Severity**: Low (it asks about unsaved text, and Cancel keeps everything).
+
+Seen on macOS in 1.4.0 (3 of 3) and in 1.3.4 (3 of 3), 2027-01-01. With About, Go To Line, an Insert form's window,
+Rename, Sessions ▸ Save As or Keyboard Shortcuts in front, Cmd+W closes the front tab of the document window behind. With
+one document the application quits. The session manager's window closes itself, as it should.
+
+**Expected**: the window in front closes, or nothing does.
+
+**Not known**: whether Linux and Windows do the same; neither was tried.
+
+## D. Pixel Quest: a suggested insertion in a table's header can hardly be read
+
+**Severity**: Low (one theme, one place).
+
+Measured on macOS, 2027-01-01: `addition_fg` `#006b00` on `table_head_bg` `#22603a` is 1.11:1. The contrast tests read a
+suggestion's ink against the page and not against a header's fill. Other themes and `deletion_fg` were not measured.
+
+## P. System theme: a highlight shows faintly through selected prose, and not in a table cell
+
+**Severity**: Low (cosmetic).
+
+With the find bar closed, a ==highlight== or an annotation stays faintly visible under the solid selection in a paragraph,
+and a selected table cell shows none. Seen on Windows and macOS, 2027-01-01, in the System theme alone; the first
+1.4.0 candidate was pixel-identical. Themes that state their own page do not show it.
+
+## Q. `open -g` with the app not running brings it to the front
+
+**Severity**: Low (`open -g` asks for a start in the background; the file opens correctly).
+
+Measured on macOS, 2027-01-01: 1.4.0 comes to the front 10 of 10, 1.3.4 1 of 5. **Not known**: the cause. 1.4.0 brings a
+file opened from Finder to the front on purpose; whether the two can be told apart there is the first question.
 
 ## V. The right-click menu's Annotate raised no comment card in one test run
 
