@@ -263,11 +263,14 @@ fn hold_separate(path: &Path) -> (bool, Option<Held>) {
 ///
 /// `args` is argv minus the program name and minus the already-stripped
 /// `--new-instance` switch — i.e. exactly the list `run_with_args` would hand to
-/// `open`. `told` is the word `--update-failed` gave this launch, to pass on.
+/// `open`. `told` is the word `--update-failed` gave this launch, to pass on. `reopening` is
+/// a launch nobody asked for, made only so that its session is open again: with nothing to
+/// pass on, it asks nothing of a primary it finds.
 pub fn elect(
     app: &gio::Application,
     args: &[String],
     told: Option<&str>,
+    reopening: bool,
     served: Served,
 ) -> Launch {
     let Some((lock_path, sock_path)) = paths(crate::current()) else {
@@ -278,6 +281,7 @@ pub fn elect(
         sock_path,
         args,
         told,
+        reopening,
         ANSWER_TIMEOUT,
         |lock, sock_path| Launch::Primary(become_primary(app, lock, sock_path, served)),
     )
@@ -290,6 +294,7 @@ fn elect_at(
     sock_path: PathBuf,
     args: &[String],
     told: Option<&str>,
+    reopening: bool,
     patience: Duration,
     lead: impl FnOnce(File, PathBuf) -> Launch,
 ) -> Launch {
@@ -306,7 +311,7 @@ fn elect_at(
         }
     };
 
-    match join(&lock, &sock_path, args, told, patience) {
+    match join(&lock, &sock_path, args, told, reopening, patience) {
         Joined::Elected => lead(lock, sock_path),
         Joined::HandedOver(to) => {
             log::info!(
@@ -337,7 +342,8 @@ fn elect_at(
 enum Joined {
     /// The lock is ours.
     Elected,
-    /// The running primary, this process, has the arguments.
+    /// The running primary, this process, has the arguments. No process where there was
+    /// nothing to give it.
     HandedOver(Option<libc::pid_t>),
     /// A primary is there and did not take them in the time allowed, or it has no socket to
     /// be reached by. The session is its own.
@@ -352,9 +358,12 @@ fn join(
     sock_path: &Path,
     args: &[String],
     told: Option<&str>,
+    reopening: bool,
     patience: Duration,
 ) -> Joined {
     let deadline = Instant::now() + patience;
+    // A bare launch is a request for a window, and nobody asked for one.
+    let asks_nothing = reopening && args.is_empty() && told.is_none();
     let mut nobody = 0;
     loop {
         match lock.try_lock() {
@@ -365,8 +374,10 @@ fn join(
                 return Joined::Independent;
             }
         }
-        let handed = ask(sock_path, deadline)
-            .and_then(|confirms| forward(sock_path, args, told, confirms, deadline));
+        let handed = ask(sock_path, deadline).and_then(|confirms| match asks_nothing {
+            true => Ok((Receipt::Confirmed, None)),
+            false => forward(sock_path, args, told, confirms, deadline),
+        });
         match handed {
             Ok((Receipt::Confirmed, to)) => return Joined::HandedOver(to),
             Ok((Receipt::Unconfirmed, _)) if ends_shortly(lock) => return Joined::Elected,
@@ -1094,6 +1105,7 @@ mod tests {
             &path,
             &["a.md".into()],
             None,
+            false,
             Duration::from_secs(20),
         );
         assert_eq!(joined, Joined::Elected);
@@ -1111,9 +1123,46 @@ mod tests {
             heard(&listener).0.write_all(READY).unwrap();
             heard(&listener).0.write_all(TAKEN).unwrap();
         });
-        let joined = join(&asking, &path, &[], None, Duration::from_secs(20));
+        let joined = join(&asking, &path, &[], None, false, Duration::from_secs(20));
         assert!(matches!(joined, Joined::HandedOver(_)), "{joined:?}");
         primary.join().unwrap();
+    }
+
+    /// TDD 32.34: a session started again that runs already, started by something else in
+    /// the same moment, gets no window more; what the launch brings is still handed over.
+    /// Mutations: a bare launch handed over whoever made it; a reopening one never, its
+    /// file or what it was told with it; one the reader made left unserved.
+    #[test]
+    fn a_session_started_again_asks_nothing_of_the_copy_that_runs() {
+        let file = ["/nowhere/a.md".to_owned()];
+        for (reopening, args, told, is_served) in [
+            (true, &file[..0], None, false),
+            (true, &file[..], None, true),
+            (true, &file[..0], Some("failed"), true),
+            (false, &file[..0], None, true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("handoff.sock");
+            let (_held, asking) = held_and_asking(dir.path());
+            let listener = UnixListener::bind(&path).unwrap();
+            let primary = std::thread::spawn(move || {
+                heard(&listener).0.write_all(READY).unwrap();
+                let (mut launch, said) = heard(&listener);
+                // The one below, which only ends this, is gone by now.
+                let _ = launch.write_all(TAKEN);
+                said
+            });
+            let patience = Duration::from_secs(20);
+            let joined = join(&asking, &path, args, told, reopening, patience);
+            let case = format!("reopening: {reopening}, {args:?}, {told:?}");
+            assert!(
+                matches!(joined, Joined::HandedOver(_)),
+                "{case}: {joined:?}"
+            );
+            drop(UnixStream::connect(&path));
+            let said = primary.join().unwrap();
+            assert_eq!(!said.is_empty(), is_served, "{case}: {said:?}");
+        }
     }
 
     /// TDD 8.7: a primary that freezes at any point, its own ending included, is given up
@@ -1134,7 +1183,7 @@ mod tests {
                 listener
             });
             assert_eq!(
-                join(&asking, &path, &[], None, patience),
+                join(&asking, &path, &[], None, false, patience),
                 Joined::GuestOfUnanswering,
                 "answered the question first: {answered_first}"
             );
@@ -1148,7 +1197,7 @@ mod tests {
         drop(UnixListener::bind(&path).unwrap());
         let started = Instant::now();
         assert_eq!(
-            join(&asking, &path, &[], None, patience),
+            join(&asking, &path, &[], None, false, patience),
             Joined::GuestOfUnanswering
         );
         assert!(started.elapsed() >= patience, "it was given its time");
@@ -1170,7 +1219,14 @@ mod tests {
         let args: Vec<String> = (0..500).map(|n| format!("/{n:0>100}.md")).collect();
         let (told, outcome) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let joined = join(&asking, &path, &args, None, Duration::from_millis(400));
+            let joined = join(
+                &asking,
+                &path,
+                &args,
+                None,
+                false,
+                Duration::from_millis(400),
+            );
             let _ = told.send(joined);
         });
         assert_eq!(
@@ -1196,7 +1252,7 @@ mod tests {
             listener
         });
         let started = Instant::now();
-        let joined = join(&asking, &path, &[], None, patience);
+        let joined = join(&asking, &path, &[], None, false, patience);
         let took = started.elapsed();
         assert_eq!(joined, Joined::GuestOfUnanswering);
         assert!(
@@ -1223,7 +1279,7 @@ mod tests {
                 hang_up(message);
                 (!ends).then_some(held)
             });
-            let joined = join(&asking, &path, &[], None, Duration::from_secs(20));
+            let joined = join(&asking, &path, &[], None, false, Duration::from_secs(20));
             let expected = if ends {
                 Joined::Elected
             } else {
@@ -1251,7 +1307,7 @@ mod tests {
             message.write_all(TAKEN).unwrap();
             said
         });
-        let joined = join(&asking, &path, &[], None, Duration::from_secs(20));
+        let joined = join(&asking, &path, &[], None, false, Duration::from_secs(20));
         assert!(matches!(joined, Joined::HandedOver(_)), "{joined:?}");
         assert!(primary.join().unwrap().starts_with(CONFIRMED_TAG));
     }
@@ -1263,7 +1319,7 @@ mod tests {
         let (_held, asking) = held_and_asking(dir.path());
         let path = dir.path().join("handoff.sock");
         let started = Instant::now();
-        let joined = join(&asking, &path, &[], None, Duration::from_secs(20));
+        let joined = join(&asking, &path, &[], None, false, Duration::from_secs(20));
         assert_eq!(joined, Joined::GuestOfUnanswering);
         assert!(started.elapsed() < Duration::from_secs(10));
     }
@@ -1288,6 +1344,7 @@ mod tests {
             dir.join("handoff.sock"),
             &["a.md".into()],
             None,
+            false,
             patience,
             |lock, _| {
                 leads = is_locked(&lock_path);

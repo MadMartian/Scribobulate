@@ -22,7 +22,14 @@ fn has_window(app: &gtk::gio::Application) -> bool {
 /// long as the process runs.
 pub(crate) fn elect(app: &gtk::Application, args: &[String]) -> Option<Guard> {
     let told = crate::app::failed_update_to_tell().map(Failure::word);
-    elected(single_instance::elect(app.upcast_ref(), args, told, SERVED))
+    let reopening = super::behind::was_told();
+    elected(single_instance::elect(
+        app.upcast_ref(),
+        args,
+        told,
+        reopening,
+        SERVED,
+    ))
 }
 
 /// What this copy answers launches through, from the guard its election gave.
