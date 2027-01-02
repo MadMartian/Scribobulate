@@ -110,7 +110,7 @@ an animation-only defect is guarded only by the tests that opt in.
 `until(value == target)`. A wait on deferred production work waits on that work's completion:
 `farscroll::after_line_heights_validated` for layout, or a test-only counter (the operator accepts
 these in production deferral code, compiled only into the GTK integration-test build). Not yet
-applied beyond approaches 2 and 3.
+applied beyond approaches 2 and 3 and the preview-mode undo tests in `editoractions.rs`.
 
 ### ❌ 10. Per-case process isolation by default
 
@@ -135,17 +135,14 @@ still fails.
 
 ### 2. Audit the quiet-period waits
 
-19 `until_stable` calls remain outside `src/testpump.rs`, in 12 files. There were 20 when this plan
-was written; two of today's are in test files added since, and no rule discourages another. A first
-reading, to be confirmed at each call:
+21 `until_stable` calls remain outside `src/testpump.rs`, in 15 files. There were 20 when this plan
+was written, and no rule discourages another. A first reading, to be confirmed at each call:
 
 - **A known target, so `until`:** both in `outline_reload_tests.rs` (first, because a flake there
-  would spoil approach 2's observation); the parking scroll in `editoractions.rs`; the
-  un-maximized size in `lifecycle.rs`.
-- **Layout finishing, so its completion:** the preview height in `scrollsync.rs`, the re-rendered
-  preview in `editoractions.rs`.
-- **Nothing may move, so quiescence may be the honest subject:** the undo/redo check in
-  `editoractions.rs`, the excursion rig in `preview/splice/excursion/rig.rs`.
+  would spoil approach 2's observation); the un-maximized size in `lifecycle.rs`.
+- **Layout finishing, so its completion:** the preview height in `scrollsync.rs`.
+- **Nothing may move, so quiescence may be the honest subject:** the excursion rig in
+  `preview/splice/excursion/rig.rs`.
 - **Not yet classified:** the rest.
 
 ## Recommendation

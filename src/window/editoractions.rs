@@ -921,13 +921,7 @@ mod gtk_integration_tests {
         for command in ["undo", "redo"] {
             // The preview is new, or the previous step rendered it again, and a scroll issued
             // while its layout is still growing can be dropped (GTK4Rs/AP-260).
-            let settled = crate::testpump::until_stable(
-                crate::testpump::Clock::Frame,
-                std::time::Duration::from_secs(10),
-                std::time::Duration::from_millis(300),
-                || adjustment().upper() as i64,
-            );
-            assert!(settled.converged, "the preview's layout to settle");
+            crate::window::testkit::settle_panes(&st);
             if !at_top() {
                 #[expect(
                     clippy::disallowed_methods,
@@ -1036,8 +1030,12 @@ mod gtk_integration_tests {
                 .expect("the preview view")
         };
         let adjustment = || preview().vadjustment().expect("the preview scrolls");
+        // A view not yet allocated has no page, and any height is twice that.
         pump_until(
-            || adjustment().upper() > adjustment().page_size() * 2.0,
+            || {
+                adjustment().page_size() > 0.0
+                    && adjustment().upper() > adjustment().page_size() * 2.0
+            },
             "the preview to be laid out taller than two screens",
         );
         // The preview renders the document as loaded, so it shows no `MARKER` yet; the
@@ -1052,30 +1050,38 @@ mod gtk_integration_tests {
         // Park a few lines above the change, so the change is on screen below the top.
         let mut park = marker_at;
         park.backward_lines(4);
+        // The park goes out once, so only to a pane that has come to rest: the switch's own
+        // restore is still to run, and a page being measured can lose a scroll.
+        crate::window::testkit::settle_panes(&st);
         #[expect(
             clippy::disallowed_methods,
             reason = "a test fixture positioning the view as a precondition, not a navigation"
         )]
         preview().scroll_to_buffer_offset(park.offset());
-        let parked = crate::testpump::until_stable(
-            crate::testpump::Clock::Frame,
-            std::time::Duration::from_secs(10),
-            std::time::Duration::from_millis(300),
-            || adjustment().value() as i64,
-        );
-        assert!(
-            parked.converged,
-            "precondition: the parking scroll to settle"
-        );
-        let on_screen = || {
-            super::super::panescroll::preview_lines_on_screen(&st)
-                .expect("the preview is on screen")
+        let lines_on_screen = || super::super::panescroll::preview_lines_on_screen(&st);
+        let on_screen = || lines_on_screen().expect("the preview is on screen");
+        // A preview with no layout to read, which this answers with `None`, is one to wait for.
+        let change_below_top = || {
+            lines_on_screen()
+                .is_some_and(|(top, bottom)| top < change_line && change_line <= bottom)
         };
+        // The scroll runs from a later idle, which a preview still being measured holds
+        // back: a page that has not moved yet is not one that has come to rest.
+        let reached = crate::testpump::until_or_for(
+            crate::testpump::Clock::Frame,
+            std::time::Duration::from_secs(30),
+            change_below_top,
+        );
+        if reached {
+            crate::window::testkit::settle_panes(&st);
+        }
         let (top, bottom) = on_screen();
         assert!(
-            top < change_line && change_line <= bottom,
+            change_below_top(),
             "precondition: the change (line {change_line}) on screen below the top; \
-             lines {top}..={bottom} are"
+             lines {top}..={bottom} are, at {} of {}",
+            adjustment().value(),
+            adjustment().upper()
         );
 
         for command in ["undo", "redo", "undo"] {
@@ -1086,13 +1092,8 @@ mod gtk_integration_tests {
                 crate::testpump::Clock::Frame,
                 std::time::Duration::from_millis(800),
             );
-            let settled = crate::testpump::until_stable(
-                crate::testpump::Clock::Frame,
-                std::time::Duration::from_secs(10),
-                std::time::Duration::from_millis(300),
-                || adjustment().value() as i64,
-            );
-            assert!(settled.converged, "the preview to settle after {command}");
+            // A wrong reveal is carried out later, too: wait for the re-render to end.
+            crate::window::testkit::settle_panes(&st);
             let (now_top, _) = on_screen();
             assert!(
                 now_top.abs_diff(top) <= 1,
